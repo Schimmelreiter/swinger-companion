@@ -152,8 +152,30 @@
       const env = JSON.parse(res.responseText || '{}');
       return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
     }
+    // 0.7.10: warum eine Meldung an Home Assistant (noch) nicht geschickt wurde – für Prüflauf und Menü
+    function haGrund(platform, kind, grund) {
+      const k = `sc_ha_grund_${platform}_${kind}`;
+      const a = gm(k, null);
+      if (!a || a.grund !== grund) gs(k, { at: now(), grund });
+    }
+    // Stand der Meldungen einer Seite: [{ kind, text, art: 'ok'|'warn'|'err' }]
+    function haStatus(platform, kinds = ['msg', 'cal']) {
+      const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const keys = (() => { try { return GM_listValues(); } catch (e) { return []; } })();
+      return kinds.map((kind) => {
+        const st = keys.filter((k) => k.startsWith(`sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean)
+          .sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
+        const g = gm(`sc_ha_grund_${platform}_${kind}`, null);
+        if (!st) return { kind, art: 'warn', text: 'noch nie versucht' + (g ? ` – ${g.grund} (${de(g.at)})` : '') };
+        if (st.fehler && (st.fehlerAt || 0) >= (st.at || 0)) return { kind, art: 'err', text: `Fehler: ${st.fehler} (${de(st.fehlerAt || st.versuch)})${st.at ? ` · zuletzt angenommen ${de(st.at)}` : ''}` };
+        if (st.at) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)}` + (g && g.at > st.at && g.grund !== 'gesendet' ? ` · seitdem: ${g.grund}` : '') };
+        return { kind, art: 'warn', text: `versucht ${de(st.versuch)}, ${st.wartet || 'ohne Antwort'}` };
+      });
+    }
     async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
-      if (!haAdresse(adresse) || !account || !(account.uid || account.nick)) return null;
+      if (!haAdresse(adresse)) { haGrund(platform, kind, 'keine Home-Assistant-Adresse'); return null; }
+      if (!account || !(account.uid || account.nick)) { haGrund(platform, kind, 'eigenes Konto nicht erkannt'); return null; }
+      haGrund(platform, kind, 'gesendet');
       const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_${kind}`;
       const sig = JSON.stringify(inhalt);
       const alt = gm(k, null) || {};
@@ -163,9 +185,12 @@
       gs(k, Object.assign({}, alt, { versuch: t }));
       try {
         let r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt));
-        if (r && r.retry) { await sleep(60000); r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt)); }
+        if (r && r.retry) {
+          gs(k, Object.assign({}, alt, { versuch: t, wartet: 'Konto wird in Home Assistant angelegt' }));
+          await sleep(60000); r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt));
+        }
         if (r && r.ok) gs(k, { sig, at: now(), versuch: t, antwort: r });
-        else gs(k, Object.assign({}, alt, { versuch: t, fehler: 'keine Bestätigung', fehlerAt: now() }));
+        else gs(k, Object.assign({}, alt, { versuch: t, fehler: (r && r.error) || 'keine Bestätigung', fehlerAt: now() }));
         return r;
       } catch (e) {
         gs(k, Object.assign({}, alt, { versuch: t, fehler: String(e && e.message || e), fehlerAt: now() }));
@@ -224,5 +249,5 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, namensLink, vorrangPf };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();
