@@ -1,6 +1,13 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.10 (29.11.2026)
+- Meldungen an Home Assistant (Nachrichten-Zähler, eigene Events) zeigen ihren Stand: zuletzt angenommen, letzter
+  Fehler oder warum noch nie gesendet (keine Adresse, eigenes Konto nicht erkannt, Zähler-Abfrage fehlgeschlagen …).
+  xHamster: im Prüflauf; poppen.de: Menü „Stand der Meldungen an Home Assistant“
+- xHamster: die Zähler-Abfrage läuft über die Seite wie die übrigen Abfragen des Skripts
+- Antwortet Home Assistant „Konto wird angelegt“, steht das im Stand, bis der zweite Versuch durch ist
+
 0.7.9 (29.11.2026)
 - xHamster, Bilder und Videos: Ficks, die auf einer anderen Seite angelegt und erst später mit xHamster verknüpft wurden,
   werden gleich behandelt. Unvollständige Medien-Einträge (Short Videos nur gezählt, ohne Liste und Schalter) werden neu

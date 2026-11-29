@@ -3177,6 +3177,7 @@
       add('Regeln', 'Regeln von poppen.de', pr.src === 'poppen' ? (now() - (pr.popAt || 0) < 14 * 86400000 ? 'ok' : 'warn') : 'warn', pr.src === 'poppen' ? `Stand ${new Date(pr.popAt || 0).toLocaleString()}` : 'nur Vorgaben – poppen.de einmal öffnen');
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
+      for (const x of SC.haStatus('xhamster', ['msg'])) add('Home Assistant', 'Nachrichten und Benachrichtigungen', x.art, x.text);
       try { const l = await fickAll(true); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.length} Einträge · ${(gm('xh_fick_ids', []) || []).length} mit xHamster-Profil`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
       try { const l = await tplAll(); add('Messenger', 'Textvorlagen lesbar', l.length ? 'ok' : 'warn', `${l.length} Vorlagen`); } catch (e) { add('Messenger', 'Textvorlagen lesbar', 'err', e.message); }
       try { const t = await termUpcoming(); add('Messenger', 'Termin-Datei', t.length ? 'ok' : 'warn', t.length ? `${t.length} kommende Termine` : 'keine kommenden Termine oder keine Datei'); } catch (e) { add('Messenger', 'Termin-Datei', 'err', e.message); }
@@ -3577,16 +3578,18 @@
     }
     async function xhZaehler() {
       const m = me();
-      if (!m || !m.id || !SC.haAdresse(gm(K.ha, ''))) return;
+      if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
+      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       try {
-        const r = await fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
-        if (!r.ok) return;
-        const d = await r.json();
+        // 0.7.10: über die Seite (W.fetch) wie alle anderen Abfragen des Skripts, nicht über den Sandbox-fetch
+        const r = await W.fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
+        if (!r.ok) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage bei xHamster: ${r.status}`); return; }
+        const d = JSON.parse(await r.text());
         const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
         const counts = { nachrichten: zahl(d.messages), notifications: zahl(d.notifications), friends: zahl(d.friends), gifts: zahl(d.gifts) };
-        if (counts.nachrichten === undefined) return;
+        if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
         await SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 });
-      } catch (e) { /* nächstes Mal */ }
+      } catch (e) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage: ${String((e && e.message) || e).slice(0, 80)}`); }
     }
     function onReady() {
       if (retry503()) return;
@@ -3603,7 +3606,7 @@
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
-      if (window.top === window) { setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
+      if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
       recPage();
       collect();
       peopleWalk(initials());

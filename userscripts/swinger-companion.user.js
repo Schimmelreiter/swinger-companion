@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.9
+// @version      0.7.10
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -186,8 +186,30 @@
       const env = JSON.parse(res.responseText || '{}');
       return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
     }
+    // 0.7.10: warum eine Meldung an Home Assistant (noch) nicht geschickt wurde – für Prüflauf und Menü
+    function haGrund(platform, kind, grund) {
+      const k = `sc_ha_grund_${platform}_${kind}`;
+      const a = gm(k, null);
+      if (!a || a.grund !== grund) gs(k, { at: now(), grund });
+    }
+    // Stand der Meldungen einer Seite: [{ kind, text, art: 'ok'|'warn'|'err' }]
+    function haStatus(platform, kinds = ['msg', 'cal']) {
+      const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const keys = (() => { try { return GM_listValues(); } catch (e) { return []; } })();
+      return kinds.map((kind) => {
+        const st = keys.filter((k) => k.startsWith(`sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean)
+          .sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
+        const g = gm(`sc_ha_grund_${platform}_${kind}`, null);
+        if (!st) return { kind, art: 'warn', text: 'noch nie versucht' + (g ? ` – ${g.grund} (${de(g.at)})` : '') };
+        if (st.fehler && (st.fehlerAt || 0) >= (st.at || 0)) return { kind, art: 'err', text: `Fehler: ${st.fehler} (${de(st.fehlerAt || st.versuch)})${st.at ? ` · zuletzt angenommen ${de(st.at)}` : ''}` };
+        if (st.at) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)}` + (g && g.at > st.at && g.grund !== 'gesendet' ? ` · seitdem: ${g.grund}` : '') };
+        return { kind, art: 'warn', text: `versucht ${de(st.versuch)}, ${st.wartet || 'ohne Antwort'}` };
+      });
+    }
     async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
-      if (!haAdresse(adresse) || !account || !(account.uid || account.nick)) return null;
+      if (!haAdresse(adresse)) { haGrund(platform, kind, 'keine Home-Assistant-Adresse'); return null; }
+      if (!account || !(account.uid || account.nick)) { haGrund(platform, kind, 'eigenes Konto nicht erkannt'); return null; }
+      haGrund(platform, kind, 'gesendet');
       const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_${kind}`;
       const sig = JSON.stringify(inhalt);
       const alt = gm(k, null) || {};
@@ -197,9 +219,12 @@
       gs(k, Object.assign({}, alt, { versuch: t }));
       try {
         let r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt));
-        if (r && r.retry) { await sleep(60000); r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt)); }
+        if (r && r.retry) {
+          gs(k, Object.assign({}, alt, { versuch: t, wartet: 'Konto wird in Home Assistant angelegt' }));
+          await sleep(60000); r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt));
+        }
         if (r && r.ok) gs(k, { sig, at: now(), versuch: t, antwort: r });
-        else gs(k, Object.assign({}, alt, { versuch: t, fehler: 'keine Bestätigung', fehlerAt: now() }));
+        else gs(k, Object.assign({}, alt, { versuch: t, fehler: (r && r.error) || 'keine Bestätigung', fehlerAt: now() }));
         return r;
       } catch (e) {
         gs(k, Object.assign({}, alt, { versuch: t, fehler: String(e && e.message || e), fehlerAt: now() }));
@@ -258,7 +283,7 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, namensLink, vorrangPf };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();
 
   // =====================================================================
@@ -17650,6 +17675,14 @@
           if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
           GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
         });
+        // 0.7.10: was zuletzt an Home Assistant ging bzw. warum nicht
+        GM_registerMenuCommand('Swinger Companion: Stand der Meldungen an Home Assistant (poppen.de)', () => {
+          const n = { msg: 'Nachrichten-Zähler', cal: 'Eigene Events' };
+          const z = (G.get('sc_counter', null) || {}).at;
+          W.alert(SC.haStatus('poppen').map((x) => `${n[x.kind]}: ${x.text}`).join('\n')
+            + `\n\nZähler von poppen.de zuletzt gesehen: ${z ? new Date(z).toLocaleString('de-DE') : 'noch nie'}`
+            + `\nEigenes Konto erkannt: ${scKonto() ? 'ja' : 'nein'}`);
+        });
       } catch (e) { warn('Menü Home Assistant', e); }
     }
     function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
@@ -27882,6 +27915,7 @@
       G.set('sc_counter', { at: now(), att: counts.event_attended, bm: counts.event_bookmarked });
       const k = scKonto();
       if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      else SC.haGrund('poppen', 'msg', 'eigenes Konto nicht erkannt');
       scKalenderFaellig();
     }
     const evtStatus = (st) => (/bookmark/.test(st) ? 'bookmarked' : /pending|wait/.test(st) ? 'waitlist' : /member|attend/.test(st) ? 'registered' : '');
@@ -27900,7 +27934,9 @@
     }
     async function scKalender() {
       const k = scKonto();
-      if (!k || !SC.haAdresse(scHaAdr()) || window.top !== window) return;
+      if (window.top !== window) return;
+      if (!k) { SC.haGrund('poppen', 'cal', 'eigenes Konto nicht erkannt'); return; }
+      if (!SC.haAdresse(scHaAdr())) { SC.haGrund('poppen', 'cal', 'keine Home-Assistant-Adresse'); return; }
       if (now() - G.get('sc_cal_lauf', 0) < 20 * 60000) return;   // ein Tab, höchstens alle 20 Minuten
       G.set('sc_cal_lauf', now());
       const eigene = [];
@@ -31390,6 +31426,7 @@
       add('Regeln', 'Regeln von poppen.de', pr.src === 'poppen' ? (now() - (pr.popAt || 0) < 14 * 86400000 ? 'ok' : 'warn') : 'warn', pr.src === 'poppen' ? `Stand ${new Date(pr.popAt || 0).toLocaleString()}` : 'nur Vorgaben – poppen.de einmal öffnen');
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
+      for (const x of SC.haStatus('xhamster', ['msg'])) add('Home Assistant', 'Nachrichten und Benachrichtigungen', x.art, x.text);
       try { const l = await fickAll(true); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.length} Einträge · ${(gm('xh_fick_ids', []) || []).length} mit xHamster-Profil`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
       try { const l = await tplAll(); add('Messenger', 'Textvorlagen lesbar', l.length ? 'ok' : 'warn', `${l.length} Vorlagen`); } catch (e) { add('Messenger', 'Textvorlagen lesbar', 'err', e.message); }
       try { const t = await termUpcoming(); add('Messenger', 'Termin-Datei', t.length ? 'ok' : 'warn', t.length ? `${t.length} kommende Termine` : 'keine kommenden Termine oder keine Datei'); } catch (e) { add('Messenger', 'Termin-Datei', 'err', e.message); }
@@ -31790,16 +31827,18 @@
     }
     async function xhZaehler() {
       const m = me();
-      if (!m || !m.id || !SC.haAdresse(gm(K.ha, ''))) return;
+      if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
+      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       try {
-        const r = await fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
-        if (!r.ok) return;
-        const d = await r.json();
+        // 0.7.10: über die Seite (W.fetch) wie alle anderen Abfragen des Skripts, nicht über den Sandbox-fetch
+        const r = await W.fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
+        if (!r.ok) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage bei xHamster: ${r.status}`); return; }
+        const d = JSON.parse(await r.text());
         const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
         const counts = { nachrichten: zahl(d.messages), notifications: zahl(d.notifications), friends: zahl(d.friends), gifts: zahl(d.gifts) };
-        if (counts.nachrichten === undefined) return;
+        if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
         await SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 });
-      } catch (e) { /* nächstes Mal */ }
+      } catch (e) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage: ${String((e && e.message) || e).slice(0, 80)}`); }
     }
     function onReady() {
       if (retry503()) return;
@@ -31816,7 +31855,7 @@
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
-      if (window.top === window) { setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
+      if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
       recPage();
       collect();
       peopleWalk(initials());

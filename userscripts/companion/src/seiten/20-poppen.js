@@ -803,6 +803,14 @@
           if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
           GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
         });
+        // 0.7.10: was zuletzt an Home Assistant ging bzw. warum nicht
+        GM_registerMenuCommand('Swinger Companion: Stand der Meldungen an Home Assistant (poppen.de)', () => {
+          const n = { msg: 'Nachrichten-Zähler', cal: 'Eigene Events' };
+          const z = (G.get('sc_counter', null) || {}).at;
+          W.alert(SC.haStatus('poppen').map((x) => `${n[x.kind]}: ${x.text}`).join('\n')
+            + `\n\nZähler von poppen.de zuletzt gesehen: ${z ? new Date(z).toLocaleString('de-DE') : 'noch nie'}`
+            + `\nEigenes Konto erkannt: ${scKonto() ? 'ja' : 'nein'}`);
+        });
       } catch (e) { warn('Menü Home Assistant', e); }
     }
     function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
@@ -11035,6 +11043,7 @@
       G.set('sc_counter', { at: now(), att: counts.event_attended, bm: counts.event_bookmarked });
       const k = scKonto();
       if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      else SC.haGrund('poppen', 'msg', 'eigenes Konto nicht erkannt');
       scKalenderFaellig();
     }
     const evtStatus = (st) => (/bookmark/.test(st) ? 'bookmarked' : /pending|wait/.test(st) ? 'waitlist' : /member|attend/.test(st) ? 'registered' : '');
@@ -11053,7 +11062,9 @@
     }
     async function scKalender() {
       const k = scKonto();
-      if (!k || !SC.haAdresse(scHaAdr()) || window.top !== window) return;
+      if (window.top !== window) return;
+      if (!k) { SC.haGrund('poppen', 'cal', 'eigenes Konto nicht erkannt'); return; }
+      if (!SC.haAdresse(scHaAdr())) { SC.haGrund('poppen', 'cal', 'keine Home-Assistant-Adresse'); return; }
       if (now() - G.get('sc_cal_lauf', 0) < 20 * 60000) return;   // ein Tab, höchstens alle 20 Minuten
       G.set('sc_cal_lauf', now());
       const eigene = [];
