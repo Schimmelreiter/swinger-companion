@@ -184,10 +184,12 @@ async def test_fickliste_subentry(hass: HomeAssistant, hass_client_no_auth) -> N
     fl = [s for s in entry.subentries.values() if s.subentry_type == "fickliste"]
     assert len(fl) == 1 and fl[0].title == "Fickliste"
     devs = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    person = next(d for d in devs if d.model == "Person")
     for d in devs:
-        subs = d.config_entries_subentries[entry.entry_id]
-        assert None not in subs, d.name
-        assert (fl[0].subentry_id in subs) == (d.model in ("Person", "Fickliste")), d.name
+        assert d.config_subentry_id is not None, d.name
+        assert (d.config_subentry_id == fl[0].subentry_id) == (d.model in ("Person", "Fickliste")), d.name
+        # Fickliste-Personen und Konten hängen unter dem Gerät der Person (via_device_id statt via_device)
+        assert (d.via_device_id == person.id) == (d.model != "Person"), d.name
     ents = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     assert all(e.config_subentry_id is not None for e in ents)
     # a reload keeps exactly one
@@ -202,7 +204,10 @@ async def test_import_joyclub(hass: HomeAssistant, hass_client_no_auth, hass_sto
     from unittest.mock import patch
 
     from homeassistant.helpers import entity_registry as er
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    try:
+        from pytest_homeassistant_custom_component.common import MockConfigEntry
+    except ImportError:  # Test-Umgebung aus dem core-Repository
+        from pytest_homeassistant.common import MockConfigEntry
 
     hass_storage["joyclub"] = {"version": 1, "minor_version": 1, "key": "joyclub",
                                "data": {"rules": {"party a|faro": "03:00"}, "created": {"calendar.ziel": {"1735481": {"uid": "x"}}},

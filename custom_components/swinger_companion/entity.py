@@ -21,15 +21,32 @@ def fickliste_id(entry) -> str | None:
 
 @callback
 def async_move_to_fickliste(hass: HomeAssistant, entry) -> None:
-    """Geräte, die schon im Untereintrag "Fickliste" stehen, nicht mehr zusätzlich ohne Untereintrag führen."""
+    """Fickliste-Personen, die noch ohne Untereintrag geführt werden, in den Untereintrag "Fickliste" verschieben.
+
+    Seit HA 2026.11 gehört ein Gerät zu genau einem Untereintrag (config_subentry_id).
+    """
     sub_id = fickliste_id(entry)
     if sub_id is None:
         return
     reg = dr.async_get(hass)
     for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
-        subs = dev.config_entries_subentries.get(entry.entry_id, set())
-        if sub_id in subs and None in subs:
-            reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id, remove_config_subentry_id=None)
+        fick = any(d == DOMAIN and i.startswith(f"{entry.entry_id}_p_") for d, i in dev.identifiers)
+        if fick and dev.config_subentry_id is None:
+            reg.async_update_device(dev.id, new_config_subentry_id=sub_id)
+
+
+@callback
+def async_person_device(hass: HomeAssistant, entry) -> str:
+    """Gerät der Person anlegen bzw. finden; seine ID ist via_device_id der Fickliste- und Konto-Geräte."""
+    info = person_device(entry)
+    return dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers=info.identifiers, name=info.name,
+        manufacturer=info.manufacturer, model=info.model, entry_type=info.entry_type).id
+
+
+def _via(entry) -> str | None:
+    rt = getattr(entry, "runtime_data", None)
+    return getattr(rt, "person_device_id", None)
 
 
 def person_device(entry) -> DeviceInfo:
@@ -46,7 +63,7 @@ def fick_device(entry, p: dict[str, Any]) -> DeviceInfo:
     url = next((x.get("url") for x in p.get("profiles") or [] if x.get("url") and not x.get("dead")), None)
     return DeviceInfo(identifiers={fick_ident(entry, p["id"])}, name=p["name"], manufacturer="Swinger Companion",
                       model="Fickliste", model_id=", ".join(pfs) or None, configuration_url=url,
-                      via_device=(DOMAIN, entry.entry_id), entry_type=DeviceEntryType.SERVICE)
+                      via_device_id=_via(entry), entry_type=DeviceEntryType.SERVICE)
 
 
 @callback
@@ -119,7 +136,7 @@ def account_device(entry, sub) -> DeviceInfo:
     pf = sub.data.get(CONF_PLATFORM) or ""
     return DeviceInfo(identifiers={(DOMAIN, f"{entry.entry_id}_{sub.subentry_id}")}, name=sub.title,
                       manufacturer=PLATFORM_NAMES.get(pf, pf), model=f"Konto {sub.data.get(CONF_NICK) or ''}".strip(),
-                      via_device=(DOMAIN, entry.entry_id), entry_type=DeviceEntryType.SERVICE)
+                      via_device_id=_via(entry), entry_type=DeviceEntryType.SERVICE)
 
 
 class KontoEntity(Entity):

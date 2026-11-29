@@ -51,7 +51,7 @@ from .const import (
     THUMB_URL,
 )
 from .data import PersonData, decrypt, encrypt, parse_part, parse_pic, pic_rel, sign
-from .entity import async_move_to_fickliste, async_remove_stale_devices
+from .entity import async_move_to_fickliste, async_person_device, async_remove_stale_devices
 from .konto import Konto
 from .sync import CalendarSync
 from . import video_parts
@@ -69,6 +69,8 @@ class Runtime:
     data: PersonData
     kstore: Store | None = None
     konten: dict[str, Konto] | None = None
+    # Gerät der Person (Eintrag); Fickliste-Personen und Konten hängen darunter (via_device_id, HA 2026.11)
+    person_device_id: str | None = None
 
     def save_konten(self) -> None:
         if self.kstore is not None and self.konten is not None:
@@ -159,6 +161,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DOMAIN]["gedaechtnis"] = ged
 
     async def _ged_zu(_event: Event) -> None:
+        # Kalender-Abgleich nicht mehr nachlaufen lassen (Debouncer-Zeitgeber)
+        if (deb := hass.data[DOMAIN].get("debouncer")) is not None:
+            deb.async_shutdown()
         await hass.async_add_executor_job(ged.schliessen)
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _ged_zu)
@@ -282,6 +287,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
             data={}, subentry_type=SUBENTRY_FICKLISTE, title="Fickliste", unique_id=SUBENTRY_FICKLISTE))
     entry.runtime_data = rt = Runtime(store, PersonData.from_dict(await store.async_load()), kstore, {})
+    rt.person_device_id = async_person_device(hass, entry)
     sync: CalendarSync = hass.data[DOMAIN]["sync"]
     for sub in entry.subentries.values():
         if sub.subentry_type == SUBENTRY_ACCOUNT:
@@ -348,6 +354,7 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         _LOGGER.warning("Swinger Companion %s: data with a wrong key – is the address in the script up to date?", entry.title)
         return web.json_response({"error": "key"}, status=HTTPStatus.FORBIDDEN)
     if payload.get("format") != PAYLOAD_FORMAT or payload.get("v") != 1:
+        _LOGGER.warning("Swinger Companion %s: data in an unknown format (%s %s) rejected", entry.title, payload.get("format"), payload.get("v"))
         return web.json_response({"error": "format"}, status=HTTPStatus.BAD_REQUEST)
     if payload.get("kind") == "pic":
         return await _handle_pic(hass, entry, payload)
@@ -370,6 +377,8 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     acc = payload.get("account") if isinstance(payload.get("account"), dict) else {}
     uid, nick = str(acc.get(CONF_UID) or ""), str(acc.get(CONF_NICK) or "").strip()
     if platform not in PLATFORM_NAMES or not (uid or nick):
+        _LOGGER.warning("Swinger Companion %s: %s data from platform %r without a known account rejected (script %s)",
+                        entry.title, payload.get("kind"), platform, payload.get("script"))
         return web.json_response({"error": "account"}, status=HTTPStatus.BAD_REQUEST)
     sub = subentry_for(entry, platform, uid, nick)
     akey = sub.unique_id if sub is not None and sub.unique_id else account_key(platform, uid, nick)
@@ -384,6 +393,7 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     except ValueError:
         return web.json_response({"error": "persons"}, status=HTTPStatus.BAD_REQUEST)
     if sub is None:
+        _LOGGER.info("Swinger Companion %s: new account %s@%s (first data), added as a device", entry.title, nick or uid, PLATFORM_NAMES[platform])
         # first data of this account: it becomes a device of this person (the entry reloads, so save now)
         await rt.store.async_save(rt.data.as_dict())
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
@@ -402,6 +412,8 @@ async def _handle_konto(hass: HomeAssistant, entry: SCConfigEntry, payload: dict
     """0.7: Termine (kind "cal": events, complete) und Nachrichten (kind "msg": counts) eines Kontos."""
     key = entry.data[CONF_KEY]
     if sub is None:
+        _LOGGER.info("Swinger Companion %s: new account %s@%s (first %s), added as a device; the script sends again",
+                     entry.title, nick or uid, PLATFORM_NAMES[platform], payload["kind"])
         # erstes Lebenszeichen des Kontos: als Gerät anlegen (der Eintrag lädt neu), das Skript schickt erneut
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
             data={CONF_PLATFORM: platform, CONF_UID: uid, CONF_NICK: nick}, subentry_type=SUBENTRY_ACCOUNT,
