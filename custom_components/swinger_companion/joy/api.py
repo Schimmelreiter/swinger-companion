@@ -62,7 +62,11 @@ class JoyclubClient:
         self._set_sso_cookie()
 
     def _set_sso_cookie(self) -> None:
-        self._session.cookie_jar.update_cookies({"SSOAUTOID": self._ssoautoid}, URL(IDENTITY + "/"))
+        # SSOAUTOID, or the newer "FUP_sso_autologin=<value>" (parser.extract_ssoautoid), both for identity.joyclub.com
+        name, value = "SSOAUTOID", self._ssoautoid
+        if self._ssoautoid.startswith(parser.FUP_AUTOLOGIN + "="):
+            name, value = self._ssoautoid.split("=", 1)
+        self._session.cookie_jar.update_cookies({name: value}, URL(IDENTITY + "/"))
 
     # ------------------------------------------------------------ transport
     async def _request(self, method: str, url: str, **kwargs: Any) -> tuple[int, str, str]:

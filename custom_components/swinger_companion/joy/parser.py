@@ -92,6 +92,9 @@ def scroll_params(page: str) -> tuple[str, dict] | None:
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
 
+FUP_AUTOLOGIN = "FUP_sso_autologin"  # newer logins (since 2026): "stay logged in" cookie on .joyclub.com instead of SSOAUTOID
+
+
 def extract_ssoautoid(text: str) -> str | None:
     """SSOAUTOID from whatever the user pastes.
 
@@ -109,16 +112,24 @@ def extract_ssoautoid(text: str) -> str | None:
     if isinstance(data, dict):
         data = [{"name": k, "value": v} for k, v in data.items()] if "name" not in data else [data]
     if isinstance(data, list):
-        for c in data:
-            if isinstance(c, dict) and c.get("name") == "SSOAUTOID" and isinstance(c.get("value"), str):
-                return c["value"].strip() or None
+        found = {c.get("name"): c.get("value") for c in data if isinstance(c, dict) and isinstance(c.get("value"), str)}
+        if (v := (found.get("SSOAUTOID") or "").strip()):
+            return v
+        if (v := (found.get(FUP_AUTOLOGIN) or "").strip()):
+            return f"{FUP_AUTOLOGIN}={v}"
         return None
-    for line in text.splitlines():  # Netscape cookies.txt: domain flag path secure expiry name value
-        parts = line.strip().split("\t")
-        if len(parts) >= 7 and parts[5] == "SSOAUTOID":
-            return parts[6].strip() or None
+    for name in ("SSOAUTOID", FUP_AUTOLOGIN):
+        for line in text.splitlines():  # Netscape cookies.txt: domain flag path secure expiry name value
+            parts = line.strip().split("\t")
+            if len(parts) >= 7 and parts[5] == name and parts[6].strip():
+                return parts[6].strip() if name == "SSOAUTOID" else f"{FUP_AUTOLOGIN}={parts[6].strip()}"
     if m := re.search(r"SSOAUTOID\s*[=:]\s*\"?([^\s;\",]+)", text):
         return m.group(1)
+    if m := re.search(FUP_AUTOLOGIN + r"\s*[=:]\s*\"?([^\s;\",]+)", text):
+        return f"{FUP_AUTOLOGIN}={m.group(1)}"
+    if re.fullmatch(r"[A-Za-z0-9+/=%_-]{8,}\.[A-Za-z0-9+/=%_-]{8,}", text):
+        # bare value of the newer autologin cookie ("…==.…%3D%3D")
+        return f"{FUP_AUTOLOGIN}={text}"
     if re.fullmatch(_UUID, text) or re.fullmatch(r"[^\s;=]{16,}", text):
         return text
     return None
