@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.2 (29.11.2026)
+- Umzug sichtbar: Hinweis unten rechts, sobald die Daten eines alten Einzelskripts übernommen sind
+- Tampermonkey-Menü „Swinger Companion: Umzug-Status <Seite>“: fertig (wann, wie viele Werte) oder wartend
+
 0.7.1 (29.11.2026)
 - JOYclub als drittes Modul (Stand des Einzelskripts 2.26): alle drei Seiten laufen jetzt im Gesamtskript
 - Umzug JOYclub: das alte Skript (2.27) legt alle eigenen Werte in Paketen im Briefkasten ab; das Gesamtskript

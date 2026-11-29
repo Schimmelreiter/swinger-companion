@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.1
+// @version      0.7.2
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -118,6 +118,23 @@
     // Änderung einer Ablage (auch aus anderen Tabs): fn(remote)
     function beiAenderung(store, fn) { try { GM_addValueChangeListener(verKey(store), (k, alt, neu, remote) => fn(remote)); } catch (e) { /* egal */ } }
 
+    // ---------- kurze Hinweise unten rechts (unabhängig von den Seitenmodulen) ----------
+    function hinweis(text, ms = 12000) {
+      const zeigen = () => {
+        if (!document.body) return;
+        const d = document.createElement('div');
+        d.className = 'sc-hinweis';
+        d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;'
+          + 'background:#1f2933;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);cursor:pointer';
+        d.textContent = text;
+        d.title = 'Klick schließt den Hinweis';
+        d.addEventListener('click', () => d.remove());
+        document.body.appendChild(d);
+        if (ms) setTimeout(() => d.remove(), ms);
+      };
+      if (document.body) zeigen(); else document.addEventListener('DOMContentLoaded', zeigen, { once: true });
+    }
+
     // ---------- Umzug aus den alten Einzelskripten ----------
     // Ein altes Einzelskript legt seine Einstellungen (eigener Tampermonkey-Speicher) als meta „umzug_<Seite>“ in den
     // Briefkasten; die Brücke bringt sie in die gemeinsamen Ablagen. Beim ersten Start des Moduls werden sie übernommen.
@@ -137,6 +154,8 @@
         // große Umzugs-Pakete leeren (der neuere, leere Stand gelangt über die Brücke auch in den Briefkasten)
         if (q.aufraeumen) { const t = tabelle('meta'); for (const k of q.aufraeumen) t[k] = { k, leer: true, at: now() }; speichern('meta', t); }
         console.info(`[Swinger Companion] ${titel}: ${n} Einstellungen aus dem alten Skript übernommen`);
+        gs('sc_umzug_info_' + name, { at: now(), n });
+        hinweis(`Swinger Companion: Umzug ${titel} fertig – ${n} Werte aus dem alten ${titel}-Skript übernommen. Das alte Skript kann jetzt in Tampermonkey deaktiviert werden.`, 20000);
         return true;
       };
       if (!uebernehmen()) beiAenderung('meta', () => { if (uebernehmen()) setTimeout(() => location.reload(), 500); });
@@ -154,6 +173,13 @@
         if (window.top === window) try {
           GM_registerMenuCommand(`Swinger Companion: ${s.titel} ${istAus ? 'einschalten' : 'ausschalten'}`, () => {
             const a = aus(); if (istAus) delete a[s.name]; else a[s.name] = true; gs('sc_seiten_aus', a); location.reload();
+          });
+        } catch (e) { /* egal */ }
+        if (window.top === window) try {
+          GM_registerMenuCommand(`Swinger Companion: Umzug-Status ${s.titel}`, () => {
+            const i = gm('sc_umzug_info_' + s.name, null), t = gm('sc_umzug_' + s.name, 0);
+            hinweis(t ? `Umzug ${s.titel}: fertig am ${new Date(t).toLocaleString('de-DE')}${i ? ` (${i.n} Werte übernommen)` : ''}.`
+              : `Umzug ${s.titel}: wartet auf die Daten des alten ${s.titel}-Skripts. Das alte Skript muss dafür aktuell sein und einmal auf dieser Seite laufen; danach diese Seite neu laden.`, 20000);
           });
         } catch (e) { /* egal */ }
         if (istAus) continue;
