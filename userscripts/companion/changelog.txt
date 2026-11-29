@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.8 (29.11.2026)
+- Fickliste, Namenslink: führt zum Profil auf der Seite, auf der man die Fickliste ansieht, wenn es dort eins gibt;
+  sonst zum ersten verfügbaren in der Reihenfolge JOYclub, poppen.de, eroNity, xHamster (gelöschte zählen nicht)
+- xHamster, Bearbeiten: das Hauptprofil ist deutlich gekennzeichnet („Hauptprofil“, die anderen „als Haupt“ zum
+  Umstellen); vorher sah es im dunklen Design so aus, als wären alle Profile Hauptprofile
+
 0.7.7 (29.11.2026)
 - Fickliste: für eine Person, die auf einer anderen Seite angelegt wurde, lässt sich jetzt auch das Profil der gerade
   aktiven Seite zufügen – auf JOYclub ein JOYclub-Profil, auf poppen.de ein poppen-Profil (auf xHamster ging es schon)

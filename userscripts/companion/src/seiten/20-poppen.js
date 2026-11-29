@@ -5865,7 +5865,7 @@
         // 2.52: Hauptprofil auf einer anderen Plattform (z. B. JOYclub) → dessen Nick und Link; das poppen-Profil als Zeichen daneben
         const fu = foreignUrl(p);
         const name = (fu && (p.main.nick || p.main.name)) || (m && m.nick) || (pm(p) && pm(p).nick) || (p.main && p.main.nick) || (p.ext && p.ext.name) || '?';
-        const base = { p, name, img: await fickImg(p), del: fu ? !!p.main.dead : !!(m && m.del) || !!(p.ext && p.ext.gone), inactive: !fu && m && m.active === false, url: fu || (pm(p) ? profileUrl(name) : ((p.profiles || []).find((x) => x.pf === OWN_PF && x.url) || {}).url || extUrl(p)),
+        const base = { p, name, img: await fickImg(p), del: fu ? !!p.main.dead : !!(m && m.del) || !!(p.ext && p.ext.gone), inactive: !fu && m && m.active === false, url: pm(p) ? profileUrl((m && m.nick) || pm(p).nick || name) : (SC.namensLink([...(p.main ? [Object.assign({}, p.main, { url: fu || p.main.url })] : []), ...(p.profiles || [])], OWN_PF) || extUrl(p)),
           popTitle: fu && pm(p) ? `poppen: ${(m && m.nick) || pm(p).nick || ''}` : '', popUrl: fu && pm(p) ? profileUrl((m && m.nick) || pm(p).nick || '') : '', arch: '/setting/profile#archiv=' + encodeURIComponent(pm(p) ? pm(p).uid : p.id), pfs: uniq([...(p.main && p.main.pf && p.main.pf !== 'poppen' ? [p.main.pf] : []), ...(p.profiles || []).map((x) => x.pf)]),
           badges: uniq([...(foreignUrl(p) ? [p.main.pf + '|'] : []), ...otherProfiles(p).map((x) => `${x.pf}|${x.pf === 'other' ? (x.pfName || '') : ''}`)]) };
         if (!(p.meets || []).length) rows.push({ ...base, t: null });

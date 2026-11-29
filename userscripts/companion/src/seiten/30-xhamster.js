@@ -1348,7 +1348,8 @@
     function flItemHtml(r) {
       const nick = (r.main && (r.main.nick || r.main.name)) || (r.ext && r.ext.name) || '';
       const name = r.alias && nick && norm(r.alias) !== norm(nick) ? `${esc(r.alias)} <span style="opacity:.6">(${esc(nick)})</span>` : esc(flName(r));
-      const mainUrl = profUrl(r.main);
+      // 0.7.8: Namenslink – xHamster-Profil, wenn es eins gibt, sonst nach Vorrang (SC.namensLink)
+      const mainUrl = SC.namensLink([r.main, ...(r.profiles || [])].filter(Boolean).map((x) => Object.assign({}, x, { url: profUrl(x) })), 'xhamster') || profUrl(r.main);
       const img = r.thumb && /^data:image\//.test(r.thumb) ? `<img class="xh-avatar normal" src="${esc(r.thumb)}" alt="" style="width:80px;height:80px;object-fit:cover">`
         : `<div class="xh-avatar normal" style="width:80px;height:80px;background:#3a3d44;display:flex;align-items:center;justify-content:center;font:600 30px system-ui;color:#bbb">${esc(flName(r).slice(0, 1).toUpperCase())}</div>`;
       const profs = [r.main, ...(r.profiles || [])].filter((p) => p && p.pf && !p.dead && !p.deleted && !p.gone);
@@ -1583,7 +1584,7 @@
       function profRow(pr, i) {
         const own = pr.sync ? 'sync' : (pr.status || '');
         return `<div class="row" data-pi="${i}">
-          <label title="Hauptprofil"><input type="radio" name="xhsc-main" value="${i}" ${i === mainIdx ? 'checked' : ''}> Haupt</label>
+          <label title="${i === mainIdx ? 'Hauptprofil: hier wurde die Person zuerst angelegt' : 'zum Hauptprofil machen'}" style="min-width:96px;cursor:pointer;${i === mainIdx ? 'font-weight:700' : 'opacity:.7'}"><input type="radio" name="xhsc-main" value="${i}" ${i === mainIdx ? 'checked' : ''} style="appearance:auto;-webkit-appearance:radio;width:15px;height:15px;accent-color:#e34449"> ${i === mainIdx ? 'Hauptprofil' : 'als Haupt'}</label>
           <select data-k="pf" style="width:120px">${optList(PF_CODES.map((c) => [c, PF_LABEL[c] || c]), pr.pf || 'other')}</select>
           <input type="text" data-k="link" placeholder="Link oder Benutzername" value="${esc(pr.url || pr.text || '')}" style="flex:2 1 220px">
           <input type="text" data-k="name" placeholder="Name" value="${esc(pr.name || pr.nick || '')}" style="flex:1 1 120px">
@@ -1656,6 +1657,7 @@
         ta.oninput = cnt; cnt();
         bd.querySelector('[data-a=padd]').onclick = () => { read(); profs.push({ pf: 'other' }); if (mainIdx < 0 && !ext) mainIdx = profs.length - 1; draw(); };
         bd.querySelector('[data-a=madd]').onclick = () => { read(); d.meets.push({ id: rid('m'), date: new Date().toISOString().slice(0, 10), at: now() }); draw(); const m = bd.querySelector(`[data-mi="${d.meets.length - 1}"] [data-k=club]`); if (m) m.focus(); };
+        for (const r of bd.querySelectorAll('input[name=xhsc-main]')) r.onchange = () => { read(); draw(); };
         for (const b of bd.querySelectorAll('[data-a=prm]')) b.onclick = () => { read(); const i = +b.closest('[data-pi]').dataset.pi; profs.splice(i, 1); if (mainIdx > i) mainIdx--; draw(); };
         for (const b of bd.querySelectorAll('[data-a=mrm]')) b.onclick = () => { read(); d.meets.splice(+b.closest('[data-mi]').dataset.mi, 1); draw(); };
         for (const i of bd.querySelectorAll('[data-mi] [data-k=link]')) i.oninput = () => { const s = i.closest('[data-mi]').querySelector('[data-pfl]'); s.textContent = i.value.trim() ? (PF_LABEL[pfOfUrl(i.value.trim())] || '') : ''; };

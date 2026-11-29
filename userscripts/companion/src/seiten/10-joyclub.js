@@ -13423,7 +13423,17 @@
         const t = ts || (stands.some((s) => s.ts === p.lastStand) ? p.lastStand : (stands[stands.length - 1] || {}).ts) || 0;
         return flCarrierUrl(p.id, t, nav);
       }
-      const flLiveUrl = (p, nav = true) => { if (flForeignMain(p)) return flMainUrl(p); if (flIsExt(p.id)) return flCarrierUrl(p.id, 0, nav); const b = flPath(p); return location.origin + b + (nav ? (b.includes('?') ? '&' : '?') + 'flnav=1' : ''); };
+      // 0.7.8: Namenslink – JOYclub-Profil, wenn es eins gibt, sonst nach Vorrang (SC.namensLink)
+      const flLiveUrl = (p, nav = true) => {
+        if (flIsExt(p.id)) {
+          const jp = (p.profiles || []).find((x) => x && x.pf === 'joyclub' && !x.dead && flJoyIdOf(x));
+          if (jp) return jp.url || `https://www.joyclub.de/profile/${flJoyIdOf(jp)}.html`;
+          const u = SC.namensLink([...(p.main ? [Object.assign({}, p.main, { url: flMainUrl(p) })] : []), ...(p.profiles || [])], 'joyclub');
+          if (u) return u;
+          return flCarrierUrl(p.id, 0, nav);
+        }
+        const b = flPath(p); return location.origin + b + (nav ? (b.includes('?') ? '&' : '?') + 'flnav=1' : '');
+      };
       const flNavOn = (pid) => ssGet('jaf_flnav') === pid;
       // Navigation „Profil-Archiv“ (überblendet, wie die JOYclub-Infoleiste)
       function flShowNav(p, curTs) {

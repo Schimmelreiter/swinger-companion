@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.7
+// @version      0.7.8
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -208,6 +208,16 @@
       }
     }
 
+    // ---------- Namenslink einer Person der Fickliste (0.7.8) ----------
+    // Gibt es ein (nicht gelöschtes) Profil auf der Seite, auf der man die Fickliste gerade ansieht, führt der Name dorthin;
+    // sonst zum ersten verfügbaren in der Reihenfolge JOYclub, poppen.de, eroNity, xHamster, danach zu jedem anderen.
+    const LINK_VORRANG = ['joyclub', 'poppen', 'eronity', 'xhamster'];
+    function namensLink(profile, aktiv) {
+      const ok = (profile || []).filter((x) => x && x.url && !x.dead && !x.deleted && !x.gone);
+      const auf = (pf) => ok.find((x) => x.pf === pf);
+      return ((aktiv && auf(aktiv)) || LINK_VORRANG.map(auf).find(Boolean) || ok[0] || {}).url || '';
+    }
+
     // ---------- Seitenmodule ----------
     const seiten = [];
     function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
@@ -243,7 +253,7 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, namensLink };
   })();
 
   // =====================================================================
@@ -13793,7 +13803,17 @@
         const t = ts || (stands.some((s) => s.ts === p.lastStand) ? p.lastStand : (stands[stands.length - 1] || {}).ts) || 0;
         return flCarrierUrl(p.id, t, nav);
       }
-      const flLiveUrl = (p, nav = true) => { if (flForeignMain(p)) return flMainUrl(p); if (flIsExt(p.id)) return flCarrierUrl(p.id, 0, nav); const b = flPath(p); return location.origin + b + (nav ? (b.includes('?') ? '&' : '?') + 'flnav=1' : ''); };
+      // 0.7.8: Namenslink – JOYclub-Profil, wenn es eins gibt, sonst nach Vorrang (SC.namensLink)
+      const flLiveUrl = (p, nav = true) => {
+        if (flIsExt(p.id)) {
+          const jp = (p.profiles || []).find((x) => x && x.pf === 'joyclub' && !x.dead && flJoyIdOf(x));
+          if (jp) return jp.url || `https://www.joyclub.de/profile/${flJoyIdOf(jp)}.html`;
+          const u = SC.namensLink([...(p.main ? [Object.assign({}, p.main, { url: flMainUrl(p) })] : []), ...(p.profiles || [])], 'joyclub');
+          if (u) return u;
+          return flCarrierUrl(p.id, 0, nav);
+        }
+        const b = flPath(p); return location.origin + b + (nav ? (b.includes('?') ? '&' : '?') + 'flnav=1' : '');
+      };
       const flNavOn = (pid) => ssGet('jaf_flnav') === pid;
       // Navigation „Profil-Archiv“ (überblendet, wie die JOYclub-Infoleiste)
       function flShowNav(p, curTs) {
@@ -22687,7 +22707,7 @@
         // 2.52: Hauptprofil auf einer anderen Plattform (z. B. JOYclub) → dessen Nick und Link; das poppen-Profil als Zeichen daneben
         const fu = foreignUrl(p);
         const name = (fu && (p.main.nick || p.main.name)) || (m && m.nick) || (pm(p) && pm(p).nick) || (p.main && p.main.nick) || (p.ext && p.ext.name) || '?';
-        const base = { p, name, img: await fickImg(p), del: fu ? !!p.main.dead : !!(m && m.del) || !!(p.ext && p.ext.gone), inactive: !fu && m && m.active === false, url: fu || (pm(p) ? profileUrl(name) : ((p.profiles || []).find((x) => x.pf === OWN_PF && x.url) || {}).url || extUrl(p)),
+        const base = { p, name, img: await fickImg(p), del: fu ? !!p.main.dead : !!(m && m.del) || !!(p.ext && p.ext.gone), inactive: !fu && m && m.active === false, url: pm(p) ? profileUrl((m && m.nick) || pm(p).nick || name) : (SC.namensLink([...(p.main ? [Object.assign({}, p.main, { url: fu || p.main.url })] : []), ...(p.profiles || [])], OWN_PF) || extUrl(p)),
           popTitle: fu && pm(p) ? `poppen: ${(m && m.nick) || pm(p).nick || ''}` : '', popUrl: fu && pm(p) ? profileUrl((m && m.nick) || pm(p).nick || '') : '', arch: '/setting/profile#archiv=' + encodeURIComponent(pm(p) ? pm(p).uid : p.id), pfs: uniq([...(p.main && p.main.pf && p.main.pf !== 'poppen' ? [p.main.pf] : []), ...(p.profiles || []).map((x) => x.pf)]),
           badges: uniq([...(foreignUrl(p) ? [p.main.pf + '|'] : []), ...otherProfiles(p).map((x) => `${x.pf}|${x.pf === 'other' ? (x.pfName || '') : ''}`)]) };
         if (!(p.meets || []).length) rows.push({ ...base, t: null });
@@ -29536,7 +29556,8 @@
     function flItemHtml(r) {
       const nick = (r.main && (r.main.nick || r.main.name)) || (r.ext && r.ext.name) || '';
       const name = r.alias && nick && norm(r.alias) !== norm(nick) ? `${esc(r.alias)} <span style="opacity:.6">(${esc(nick)})</span>` : esc(flName(r));
-      const mainUrl = profUrl(r.main);
+      // 0.7.8: Namenslink – xHamster-Profil, wenn es eins gibt, sonst nach Vorrang (SC.namensLink)
+      const mainUrl = SC.namensLink([r.main, ...(r.profiles || [])].filter(Boolean).map((x) => Object.assign({}, x, { url: profUrl(x) })), 'xhamster') || profUrl(r.main);
       const img = r.thumb && /^data:image\//.test(r.thumb) ? `<img class="xh-avatar normal" src="${esc(r.thumb)}" alt="" style="width:80px;height:80px;object-fit:cover">`
         : `<div class="xh-avatar normal" style="width:80px;height:80px;background:#3a3d44;display:flex;align-items:center;justify-content:center;font:600 30px system-ui;color:#bbb">${esc(flName(r).slice(0, 1).toUpperCase())}</div>`;
       const profs = [r.main, ...(r.profiles || [])].filter((p) => p && p.pf && !p.dead && !p.deleted && !p.gone);
@@ -29771,7 +29792,7 @@
       function profRow(pr, i) {
         const own = pr.sync ? 'sync' : (pr.status || '');
         return `<div class="row" data-pi="${i}">
-          <label title="Hauptprofil"><input type="radio" name="xhsc-main" value="${i}" ${i === mainIdx ? 'checked' : ''}> Haupt</label>
+          <label title="${i === mainIdx ? 'Hauptprofil: hier wurde die Person zuerst angelegt' : 'zum Hauptprofil machen'}" style="min-width:96px;cursor:pointer;${i === mainIdx ? 'font-weight:700' : 'opacity:.7'}"><input type="radio" name="xhsc-main" value="${i}" ${i === mainIdx ? 'checked' : ''} style="appearance:auto;-webkit-appearance:radio;width:15px;height:15px;accent-color:#e34449"> ${i === mainIdx ? 'Hauptprofil' : 'als Haupt'}</label>
           <select data-k="pf" style="width:120px">${optList(PF_CODES.map((c) => [c, PF_LABEL[c] || c]), pr.pf || 'other')}</select>
           <input type="text" data-k="link" placeholder="Link oder Benutzername" value="${esc(pr.url || pr.text || '')}" style="flex:2 1 220px">
           <input type="text" data-k="name" placeholder="Name" value="${esc(pr.name || pr.nick || '')}" style="flex:1 1 120px">
@@ -29844,6 +29865,7 @@
         ta.oninput = cnt; cnt();
         bd.querySelector('[data-a=padd]').onclick = () => { read(); profs.push({ pf: 'other' }); if (mainIdx < 0 && !ext) mainIdx = profs.length - 1; draw(); };
         bd.querySelector('[data-a=madd]').onclick = () => { read(); d.meets.push({ id: rid('m'), date: new Date().toISOString().slice(0, 10), at: now() }); draw(); const m = bd.querySelector(`[data-mi="${d.meets.length - 1}"] [data-k=club]`); if (m) m.focus(); };
+        for (const r of bd.querySelectorAll('input[name=xhsc-main]')) r.onchange = () => { read(); draw(); };
         for (const b of bd.querySelectorAll('[data-a=prm]')) b.onclick = () => { read(); const i = +b.closest('[data-pi]').dataset.pi; profs.splice(i, 1); if (mainIdx > i) mainIdx--; draw(); };
         for (const b of bd.querySelectorAll('[data-a=mrm]')) b.onclick = () => { read(); d.meets.splice(+b.closest('[data-mi]').dataset.mi, 1); draw(); };
         for (const i of bd.querySelectorAll('[data-mi] [data-k=link]')) i.oninput = () => { const s = i.closest('[data-mi]').querySelector('[data-pfl]'); s.textContent = i.value.trim() ? (PF_LABEL[pfOfUrl(i.value.trim())] || '') : ''; };
