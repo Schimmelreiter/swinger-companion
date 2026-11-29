@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.2
+// @version      0.7.3
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -166,7 +166,6 @@
     function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
     const aus = () => gm('sc_seiten_aus', {}) || {};
     function starten() {
-      try { document.documentElement.setAttribute('data-swinger-companion', VER || '1'); } catch (e) { /* egal */ }
       for (const s of seiten) {
         if (!s.passt(location.hostname)) continue;
         const istAus = !!aus()[s.name];
@@ -183,6 +182,8 @@
           });
         } catch (e) { /* egal */ }
         if (istAus) continue;
+        // Kennzeichen für die alten Einzelskripte: nur, wenn ein Modul diese Seite wirklich übernimmt (0.7.3)
+        try { document.documentElement.setAttribute('data-swinger-companion', VER || '1'); } catch (e) { /* egal */ }
         if (window.top === window) umzug(s.name, s.titel, s.umzugQuelle);
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }

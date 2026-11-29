@@ -1,6 +1,6 @@
 # Swinger Companion – ein Skript für alle Seiten
 
-Stand: Version 0.7.2 – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Version 0.7.3 – Änderungen siehe [changelog.txt](changelog.txt)
 
 Das Gesamtskript fasst die bisherigen Einzelskripte zusammen. Es besteht im Quelltext aus Modulen und wird zu einer
 Datei gebaut: [`userscripts/swinger-companion.user.js`](../swinger-companion.user.js)
