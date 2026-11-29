@@ -51,10 +51,11 @@
       try { p = new URL(u, location.origin).pathname; } catch (e) { p = String(u || ''); }
       return p.replace(/\/api\/front\/batch\/[^/]+/, '/api/front/batch/{b64}').replace(/\/[0-9a-f]{20,}(?=\/|$)/gi, '/{id}').replace(/\/\d+(?=\/|$)/g, '/{n}').replace(/-\d{4,}(?=\/|$)/g, '-{n}');
     }
-    function shrink(v, keep, d = 0) {
-      if (d > 14) return '[…]';
+    function shrink(v, keep, d = 0, st = { n: 0, seen: new WeakSet() }) {
+      if (d > 14 || ++st.n > 20000) return '[…]';
+      if (v && typeof v === 'object') { if (st.seen.has(v)) return '[Kreisbezug]'; st.seen.add(v); }   // 0.7.12
       if (Array.isArray(v)) {
-        const a = v.slice(0, 3).map((x) => shrink(x, keep, d + 1));
+        const a = v.slice(0, 3).map((x) => shrink(x, keep, d + 1, st));
         if (v.length > 3) a.push(`[… ${v.length} Einträge]`);
         return a;
       }
@@ -66,7 +67,7 @@
           if (++n > 90) { o['…'] = `${Object.keys(v).length} Felder`; break; }
           if (SECRET_K.test(k)) o[k] = '[x]';
           else if (TEXT_K.test(k) && typeof x === 'string' && x) o[k] = keep && keep(x) ? x : `(Text, ${x.length} Zeichen)`;
-          else o[k] = shrink(x, keep, d + 1);
+          else o[k] = shrink(x, keep, d + 1, st);
         }
         return o;
       }
@@ -959,11 +960,14 @@
       People.byNick.set(p.nick.toLowerCase(), p);
       if (p.url) People.byUrl.set(urlKey(p.url), p);
     }
-    function peopleWalk(o, d = 0) {
-      if (!o || typeof o !== 'object' || d > 9) return;
-      if (Array.isArray(o)) { for (const x of o.slice(0, 400)) peopleWalk(x, d + 1); return; }
+    // 0.7.12: mit Merkliste und Obergrenze – die Seitendaten neuer xHamster-Seiten (Short Videos) enthalten Kreisbezüge,
+    // der Durchlauf hatte dort die Seite bis zum Hängen beschäftigt
+    function peopleWalk(o, d = 0, st = { n: 0, seen: new WeakSet() }) {
+      if (!o || typeof o !== 'object' || d > 9 || ++st.n > 50000 || st.seen.has(o)) return;
+      st.seen.add(o);
+      if (Array.isArray(o)) { for (const x of o.slice(0, 400)) peopleWalk(x, d + 1, st); return; }
       if (o.id != null && typeof o.name === 'string' && (o.personalInfo || o.pageURL || o.retired === true) && /user/i.test(o.modelName || 'user')) peopleAdd(o);
-      for (const k in o) if (o[k] && typeof o[k] === 'object' && k !== 'layout') peopleWalk(o[k], d + 1);
+      for (const k in o) if (o[k] && typeof o[k] === 'object' && k !== 'layout') peopleWalk(o[k], d + 1, st);
     }
 
     // =====================================================================

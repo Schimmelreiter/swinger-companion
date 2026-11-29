@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.13 (29.11.2026)
+- xHamster: zweiter Anlauf gegen das Hängen der Short-Video-Seiten. Das Skript durchsucht die Seitendaten nach Profilen
+  (und der Rekorder verkleinert sie); bei Kreisbezügen in den Daten neuer Seiten lief das praktisch endlos. Jetzt mit
+  Merkliste besuchter Teile und Obergrenze
+
 0.7.12 (29.11.2026)
 - xHamster: Short Videos laden wieder. Das Skript las jede Antwort der Seite mit, auch die Videoteile, die der Player
   per fetch lädt – es kopierte und dekodierte sie als Text, das lastete die Seite bis zum Hängen aus. Jetzt werden nur
