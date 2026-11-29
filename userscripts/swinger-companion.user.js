@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.4
+// @version      0.7.5
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -161,6 +161,53 @@
       if (!uebernehmen()) beiAenderung('meta', () => { if (uebernehmen()) setTimeout(() => location.reload(), 500); });
     }
 
+    // ---------- Meldungen an Home Assistant (0.7.5: Termine „cal“ und Nachrichten „msg“ je Konto) ----------
+    // adresse: „https://…/api/webhook/<id>#<Schlüssel>“ aus dem jeweiligen Modul. Gesendet wird nur bei Änderungen
+    // (je Seite, Konto und Art), höchstens alle „min“ ms, sonst spätestens nach „max“ ms zur Bestätigung.
+    // Antwortet Home Assistant mit „retry“ (das Konto wurde gerade erst angelegt), einmal nach einer Minute erneut.
+    const haAdresse = (v) => { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; };
+    const b64 = (u8) => { let x = ''; const v = new Uint8Array(u8); for (let i = 0; i < v.length; i += 0x8000) x += String.fromCharCode.apply(null, v.subarray(i, i + 0x8000)); return btoa(x); };
+    const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+    const b64url = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (t.length % 4)) % 4));
+    function haPost(url, body) {
+      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 60000,
+        onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
+    }
+    async function haFrage(adresse, obj) {
+      const a = haAdresse(adresse);
+      if (!a) throw new Error('Home-Assistant-Adresse fehlt');
+      const key = await crypto.subtle.importKey('raw', b64url(a.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(Object.assign({ format: 'swinger-companion', v: 1, script: VER }, obj))));
+      const res = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });
+      if (res.status === 403) throw new Error('Schlüssel passt nicht – Adresse in Home Assistant neu kopieren');
+      if (res.status === 404) throw new Error('Adresse unbekannt – Integration in Home Assistant eingerichtet?');
+      if (res.status < 200 || res.status >= 300) throw new Error('Home Assistant antwortet mit ' + res.status);
+      const env = JSON.parse(res.responseText || '{}');
+      return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
+    }
+    async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
+      if (!haAdresse(adresse) || !account || !(account.uid || account.nick)) return null;
+      const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_${kind}`;
+      const sig = JSON.stringify(inhalt);
+      const alt = gm(k, null) || {};
+      const t = now();
+      if (alt.sig === sig && t - (alt.at || 0) < max) return null;
+      if (t - (alt.versuch || 0) < min) return null;
+      gs(k, Object.assign({}, alt, { versuch: t }));
+      try {
+        let r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt));
+        if (r && r.retry) { await sleep(60000); r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt)); }
+        if (r && r.ok) gs(k, { sig, at: now(), versuch: t, antwort: r });
+        else gs(k, Object.assign({}, alt, { versuch: t, fehler: 'keine Bestätigung', fehlerAt: now() }));
+        return r;
+      } catch (e) {
+        gs(k, Object.assign({}, alt, { versuch: t, fehler: String(e && e.message || e), fehlerAt: now() }));
+        console.warn(`[Swinger Companion] ${platform} ${kind} an Home Assistant`, e);
+        return null;
+      }
+    }
+
     // ---------- Seitenmodule ----------
     const seiten = [];
     function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
@@ -196,7 +243,7 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden };
   })();
 
   // =====================================================================
@@ -16514,6 +16561,21 @@
         } finally { haBusy = false; GM_setValue(K_HA_LOCK, 0); }
       }
       if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => haSend(false), 15000); setInterval(() => haSend(false), 15 * 60000); }
+      // 0.7.5: ungelesene ClubMails an Home Assistant (aus der Navigation, data-clubmail-state; nur bei Änderungen)
+      function jcClubmail() {
+        try {
+          const el = document.getElementById('clubmail_notify');
+          const raw = el && el.getAttribute('data-clubmail-state');
+          if (!raw) return;
+          const d = JSON.parse(raw), counts = {};
+          for (const [k, v] of Object.entries(d || {})) if (typeof v === 'number' && isFinite(v)) counts[k] = v;
+          if (!Object.keys(counts).length) return;
+          const uid = String(tplMe() || ''), nick = ownNick() || '';
+          if (!uid && !nick) return;
+          SC.haMelden(GM_getValue(K_HA_URL, ''), 'joyclub', { uid, nick }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
+        } catch (e) { /* nächstes Mal */ }
+      }
+      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(jcClubmail, 20000); setInterval(jcClubmail, 3 * 60000); }
 
       // ---- Termin-Datei (meta.termine_file): eine Datei für alle, neuere gewinnt, Text immer roh ----
       // h = Datei-Griff (oder null), picked = gerade neu gewählt → { text, note } oder null
@@ -27747,6 +27809,63 @@
       }
     }
     function initEvents() { setInterval(() => { evtPageButton().catch(() => {}); try { awoBadges(); } catch (e) { warn('AWO-Plaketten', e); } }, 1500); }
+
+    // ---------- 0.7.5: Nachrichten und eigene Events an Home Assistant ----------
+    // Zähler aus global/counter (läuft ohnehin ständig mit). Eigene Events: poppen hat keine Liste „Meine Events“; die
+    // Event-Suche nennt aber je Event attendee_status (guest = nicht angemeldet). Im Hintergrund alle 6 Stunden und wenn
+    // sich die Zahl angemeldeter/gemerkter Events ändert, alle Seiten der Suche (weltweit) durchgehen. Passt die Zahl nicht
+    // zum Zähler, geht die Übertragung als unvollständig an Home Assistant (dort sichtbar), im Browser kein Hinweis.
+    const scHaAdr = () => GM_getValue(K_SC_HA, '');
+    const scKonto = () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick || '' } : null; };
+    const COUNT_KEYS = ['inbox', 'chat', 'system', 'visitor', 'rate', 'poke', 'friend_request', 'event_attended', 'event_bookmarked'];
+    function scCounter(d) {
+      if (!d || typeof d !== 'object' || window.top !== window) return;
+      const counts = {};
+      for (const k of COUNT_KEYS) if (typeof d[k] === 'number') counts[k] = d[k];
+      if (typeof counts.inbox !== 'number') return;
+      G.set('sc_counter', { at: now(), att: counts.event_attended, bm: counts.event_bookmarked });
+      const k = scKonto();
+      if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      scKalenderFaellig();
+    }
+    const evtStatus = (st) => (/bookmark/.test(st) ? 'bookmarked' : /pending|wait/.test(st) ? 'waitlist' : /member|attend/.test(st) ? 'registered' : '');
+    function evtFuerHa(ev, status) {
+      const iso = (ms) => { const n = +ms; return n > 0 ? new Date(n).toISOString() : undefined; };
+      const loc = ev.cms_location || {}, raw = ev.raw_location || {}, geo = ev.geo_location || {};
+      const o = { id: String(ev.cms_id), url: ev.profile_url ? 'https://www.poppen.de' + ev.profile_url : '', status, title: ev.name || '',
+        start: iso(ev.start_time), end: iso(ev.end_time), location: loc.name || '', address: raw.location_street || '', city: geo.city || '' };
+      if (geo.lat != null && geo.lng != null) { o.lat = geo.lat; o.lon = geo.lng; }
+      return o;
+    }
+    function scKalenderFaellig() {
+      const c = G.get('sc_counter', null) || {}, l = G.get('sc_cal', null) || {};
+      const geaendert = c.att != null && (c.att !== l.att || c.bm !== l.bm);
+      if (geaendert || now() - (l.at || 0) > 6 * 3600000) scKalender().catch((e) => warn('Events an HA', e));
+    }
+    async function scKalender() {
+      const k = scKonto();
+      if (!k || !SC.haAdresse(scHaAdr()) || window.top !== window) return;
+      if (now() - G.get('sc_cal_lauf', 0) < 20 * 60000) return;   // ein Tab, höchstens alle 20 Minuten
+      G.set('sc_cal_lauf', now());
+      const eigene = [];
+      let page = 1, voll = true;
+      try {
+        for (let guard = 0; guard < 60; guard++) {
+          const d = await apiPost('event/search', { sort: ['start_date'], order: ['asc'], category: EVT_CATS, limit: 20, page }, { _version: 2 });
+          const l = (d && d.cms_list) || [];
+          for (const ev of l) { const st = evtStatus(String(ev.attendee_status || '')); if (st && ev.start_time) eigene.push(evtFuerHa(ev, st)); }
+          if (!l.length || !d.next_page || d.next_page === page) break;
+          page = d.next_page;
+          await sleep(700);
+        }
+      } catch (e) { voll = false; warn('Event-Suche für HA', e); }
+      const c = G.get('sc_counter', null) || {};
+      const angemeldet = eigene.filter((e) => e.status !== 'bookmarked').length, gemerkt = eigene.length - angemeldet;
+      // passt die Zahl nicht zum Zähler (z. B. vergangene oder private Events), gilt die Übertragung als unvollständig
+      const passt = voll && (c.att == null || c.att === angemeldet) && (c.bm == null || c.bm === gemerkt);
+      const r = await SC.haMelden(scHaAdr(), 'poppen', k, 'cal', { complete: passt, events: eigene, diag: { gefunden: angemeldet, gemerkt, zaehler: c.att, zaehler_gemerkt: c.bm } }, { min: 0, max: 6 * 3600000 });
+      if (r !== undefined) G.set('sc_cal', { at: now(), att: c.att, bm: c.bm, n: eigene.length, passt });
+    }
     // =====================================================================================
     // Textvorlagen beim Import einer Sicherungsdatei (gemeinsames Regelwerk, Abschnitt 4)
     //  Fall A (eigenes Konto): ohne Rückfrage, mit Löschen · Fall B (Schalter „Auch Textvorlagen migrieren“):
@@ -27934,6 +28053,9 @@
       initResolver();
       initXxl();
       initEvents();
+      onApi(/^global\/counter$/, (d) => scCounter(d));
+      setTimeout(() => scKalenderFaellig(), 90000);
+      setInterval(() => scKalenderFaellig(), 30 * 60000);
       initFeed();
       initShared();
       initGroupRequests();
@@ -31575,6 +31697,19 @@
       setTimeout(() => location.reload(), wait);
       return true;
     }
+    async function xhZaehler() {
+      const m = me();
+      if (!m || !m.id || !SC.haAdresse(gm(K.ha, ''))) return;
+      try {
+        const r = await fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
+        if (!r.ok) return;
+        const d = await r.json();
+        const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
+        const counts = { nachrichten: zahl(d.messages), notifications: zahl(d.notifications), friends: zahl(d.friends), gifts: zahl(d.gifts) };
+        if (counts.nachrichten === undefined) return;
+        await SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 });
+      } catch (e) { /* nächstes Mal */ }
+    }
     function onReady() {
       if (retry503()) return;
       me();
@@ -31589,6 +31724,8 @@
       bodyLearn();
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
+      // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
+      if (window.top === window) { setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
       recPage();
       collect();
       peopleWalk(initials());

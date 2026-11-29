@@ -3541,6 +3541,19 @@
       setTimeout(() => location.reload(), wait);
       return true;
     }
+    async function xhZaehler() {
+      const m = me();
+      if (!m || !m.id || !SC.haAdresse(gm(K.ha, ''))) return;
+      try {
+        const r = await fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
+        if (!r.ok) return;
+        const d = await r.json();
+        const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
+        const counts = { nachrichten: zahl(d.messages), notifications: zahl(d.notifications), friends: zahl(d.friends), gifts: zahl(d.gifts) };
+        if (counts.nachrichten === undefined) return;
+        await SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 });
+      } catch (e) { /* nächstes Mal */ }
+    }
     function onReady() {
       if (retry503()) return;
       me();
@@ -3555,6 +3568,8 @@
       bodyLearn();
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
+      // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
+      if (window.top === window) { setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
       recPage();
       collect();
       peopleWalk(initials());

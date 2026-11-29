@@ -16191,6 +16191,21 @@
         } finally { haBusy = false; GM_setValue(K_HA_LOCK, 0); }
       }
       if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => haSend(false), 15000); setInterval(() => haSend(false), 15 * 60000); }
+      // 0.7.5: ungelesene ClubMails an Home Assistant (aus der Navigation, data-clubmail-state; nur bei Änderungen)
+      function jcClubmail() {
+        try {
+          const el = document.getElementById('clubmail_notify');
+          const raw = el && el.getAttribute('data-clubmail-state');
+          if (!raw) return;
+          const d = JSON.parse(raw), counts = {};
+          for (const [k, v] of Object.entries(d || {})) if (typeof v === 'number' && isFinite(v)) counts[k] = v;
+          if (!Object.keys(counts).length) return;
+          const uid = String(tplMe() || ''), nick = ownNick() || '';
+          if (!uid && !nick) return;
+          SC.haMelden(GM_getValue(K_HA_URL, ''), 'joyclub', { uid, nick }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
+        } catch (e) { /* nächstes Mal */ }
+      }
+      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(jcClubmail, 20000); setInterval(jcClubmail, 3 * 60000); }
 
       // ---- Termin-Datei (meta.termine_file): eine Datei für alle, neuere gewinnt, Text immer roh ----
       // h = Datei-Griff (oder null), picked = gerade neu gewählt → { text, note } oder null

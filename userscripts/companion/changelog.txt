@@ -1,6 +1,15 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.5 (29.11.2026)
+- Ungelesene Nachrichten an Home Assistant, je Konto, nur bei Änderungen:
+  JOYclub (ClubMails aus der Navigation), poppen.de (global/counter: Postfach, Chat, Besucher, Bewertungen …),
+  xHamster (Nachrichten, Benachrichtigungen, Freundschaftsanfragen, Geschenke)
+- poppen.de: eigene Events (angemeldet, Warteliste, gemerkt) an Home Assistant. Im Hintergrund alle 6 Stunden und
+  sobald sich die Zahl angemeldeter/gemerkter Events ändert; passt das Ergebnis nicht zum Zähler, geht es als
+  unvollständig an Home Assistant (dort sichtbar), im Browser kein Hinweis
+- Kern: gemeinsame Sendefunktion für Home Assistant (verschlüsselt wie bisher)
+
 0.7.4 (29.11.2026)
 - Umzug-Status im Menü ausführlicher: letzter Briefkasten-Abgleich dieser Seite und welche Umzugsdaten der alten
   Skripte schon im gemeinsamen Speicher angekommen sind (Pakete, Größe, Zeit); bleibt stehen bis zum Klick
