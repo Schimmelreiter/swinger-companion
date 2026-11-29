@@ -14,11 +14,12 @@ from homeassistant.util import dt as dt_util
 
 from . import SCConfigEntry, person_view, thumb_url
 from .const import CONF_NICK, CONF_PLATFORM, DOMAIN, PLATFORM_NAMES, SIGNAL_UPDATE, STATUS_DONE, STATUS_WANT, SUBENTRY_ACCOUNT
-from .entity import FickEntity, async_track_persons, person_device
+from .entity import FickEntity, async_track_persons, fickliste_id, person_device
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    async_add_entities([ListSensor(entry, STATUS_WANT, "want"), ListSensor(entry, STATUS_DONE, "done"), LastMeetSensor(entry)])
+    async_add_entities([ListSensor(entry, STATUS_WANT, "want"), ListSensor(entry, STATUS_DONE, "done"), LastMeetSensor(entry)],
+                       config_subentry_id=fickliste_id(entry))
     for sub in entry.subentries.values():
         if sub.subentry_type == SUBENTRY_ACCOUNT:
             async_add_entities([AccountSensor(entry, sub.subentry_id)], config_subentry_id=sub.subentry_id)

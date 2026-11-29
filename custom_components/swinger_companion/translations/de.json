@@ -79,6 +79,12 @@
         "cookie_needed": "Pull braucht ein Login-Cookie.",
         "target_needed": "Bitte einen Zielkalender wählen."
       }
+    },
+    "fickliste": {
+      "entry_type": "Fickliste",
+      "initiate_flow": {
+        "user": "Fickliste"
+      }
     }
   },
   "selector": {
@@ -287,6 +293,20 @@
         "answer": {
           "name": "Antwort",
           "description": "accept / reject (gemerkt), delete / keep (abgemeldet)"
+        }
+      }
+    },
+    "import_joyclub": {
+      "name": "ha-joyclub übernehmen",
+      "description": "Übernimmt die JOYclub-Konten von ha-joyclub (Login, Optionen, gelernte Endzeiten, abgeglichene Termine) in die passenden Swinger-Companion-Konten und deaktiviert die ha-joyclub-Einträge. Ohne „Anwenden“ wird nur gezeigt, was passieren würde.",
+      "fields": {
+        "apply": {
+          "name": "Anwenden",
+          "description": "Wirklich umziehen; sonst nur eine Vorschau."
+        },
+        "take_over_entity_ids": {
+          "name": "Entitäts-IDs übernehmen",
+          "description": "Der neue Kalender und die neuen Sensoren bekommen die IDs der alten, damit Dashboards und Verlauf bleiben."
         }
       }
     }

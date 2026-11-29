@@ -86,8 +86,9 @@ async def test_push_cal_msg(hass: HomeAssistant, hass_client_no_auth) -> None:
 async def test_poppen_cal(hass: HomeAssistant, hass_client_no_auth) -> None:
     entry = await _entry(hass)
     client = await hass_client_no_auth()
-    pl = _base("poppen", "55", "PNick", kind="cal", complete=True,
-               events=[_ev("777", url="https://www.poppen.de/events/club-x/party/777", end=(dt_util.now() + timedelta(days=5, hours=8)).isoformat())])
+    ev = _ev("777", url="https://www.poppen.de/events/club-x/party/777")
+    ev["end"] = (dt_util.parse_datetime(ev["start"]) + timedelta(hours=8)).isoformat()
+    pl = _base("poppen", "55", "PNick", kind="cal", complete=True, events=[ev])
     assert (await _post(client, entry, pl))["retry"]
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
@@ -167,3 +168,82 @@ async def test_joy_pull_needs_cookie(hass: HomeAssistant, hass_client_no_auth) -
     assert res["type"] == "form" and res["errors"].get("cookies") == "cookie_needed"
     res = await hass.config_entries.subentries.async_configure(res["flow_id"], {"mode": "push"})
     assert res["type"] == "abort"
+
+
+async def test_fickliste_subentry(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.7: person device and the persons of the list belong to the fixed subentry "Fickliste"."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    from .test_integration import _payload
+
+    entry = await _entry(hass)
+    client = await hass_client_no_auth()
+    await _post(client, entry, _payload())
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    fl = [s for s in entry.subentries.values() if s.subentry_type == "fickliste"]
+    assert len(fl) == 1 and fl[0].title == "Fickliste"
+    devs = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    for d in devs:
+        subs = d.config_entries_subentries[entry.entry_id]
+        assert None not in subs, d.name
+        assert (fl[0].subentry_id in subs) == (d.model in ("Person", "Fickliste")), d.name
+    ents = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert all(e.config_subentry_id is not None for e in ents)
+    # a reload keeps exactly one
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    assert len([s for s in entry.subentries.values() if s.subentry_type == "fickliste"]) == 1
+
+
+async def test_import_joyclub(hass: HomeAssistant, hass_client_no_auth, hass_storage) -> None:
+    """0.7: ha-joyclub moves to the matching account: login, options, shared data, entity IDs; others are skipped."""
+    from unittest.mock import patch
+
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    hass_storage["joyclub"] = {"version": 1, "minor_version": 1, "key": "joyclub",
+                               "data": {"rules": {"party a|faro": "03:00"}, "created": {"calendar.ziel": {"1735481": {"uid": "x"}}},
+                                        "decisions": {}, "asked": {}}}
+    old = MockConfigEntry(domain="joyclub", unique_id="123", title="TestNick",
+                          data={"ssoautoid": "geheim", "cookie_file": "", "flaresolverr": ""},
+                          options={"sync": True, "target_calendar": "calendar.ziel", "default_hours": 7, "fremd": 1})
+    old.add_to_hass(hass)
+    other = MockConfigEntry(domain="joyclub", unique_id="999", title="Andere", data={"ssoautoid": "x"})
+    other.add_to_hass(hass)
+    reg = er.async_get(hass)
+    reg.async_get_or_create("sensor", "joyclub", "123_clubmail", config_entry=old, suggested_object_id="joyclub_testnick_ungelesene_clubmails")
+    reg.async_get_or_create("calendar", "joyclub", "123_events", config_entry=old, suggested_object_id="joyclub_testnick_termine")
+
+    entry = await _entry(hass)
+    client = await hass_client_no_auth()
+    await _post(client, entry, _base(kind="msg", counts={}))
+    await hass.async_block_till_done()
+
+    with patch("custom_components.swinger_companion.konto.Konto.async_pull_start"):
+        res = await hass.services.async_call(DOMAIN, "import_joyclub", {}, blocking=True, return_response=True)
+        assert res["angewendet"] is False
+        by = {k["uid"]: k for k in res["konten"]}
+        assert by["123"]["status"] == "bereit" and by["123"]["login"] and by["123"]["zielkalender"] == "calendar.ziel"
+        assert "geheim" not in str(res)
+        assert by["999"]["ziel"] is None
+        assert {p["alt"] for p in by["123"]["entitaeten"]} == {"sensor.joyclub_testnick_ungelesene_clubmails", "calendar.joyclub_testnick_termine"}
+        assert all(p["neu"] for p in by["123"]["entitaeten"])
+        assert res["gemeinsam"] == {"endzeiten": 1, "termine_je_kalender": {"calendar.ziel": 1}, "antworten": 0}
+
+        res = await hass.services.async_call(DOMAIN, "import_joyclub", {"apply": True}, blocking=True, return_response=True)
+        await hass.async_block_till_done()
+    assert {k["uid"]: k["status"] for k in res["konten"]}["123"] == "übernommen"
+    assert hass.config_entries.async_get_entry(old.entry_id).disabled_by is not None
+    assert hass.config_entries.async_get_entry(other.entry_id).disabled_by is None
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    sub = next(s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT)
+    assert sub.data["mode"] == "pull" and sub.data["ssoautoid"] == "geheim" and sub.data["target_calendar"] == "calendar.ziel"
+    assert sub.data["default_hours"] == 7 and "fremd" not in sub.data
+    e = reg.async_get("sensor.joyclub_testnick_ungelesene_clubmails")
+    assert e is not None and e.platform == DOMAIN
+    assert reg.async_get("calendar.joyclub_testnick_termine").platform == DOMAIN
+    sync = hass.data[DOMAIN]["sync"]
+    assert sync.rules["party a|faro"] == "03:00" and "1735481" in sync.created["calendar.ziel"]

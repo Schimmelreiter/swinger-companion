@@ -11,7 +11,25 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN, SIGNAL_UPDATE
+from .const import DOMAIN, SIGNAL_UPDATE, SUBENTRY_FICKLISTE
+
+
+def fickliste_id(entry) -> str | None:
+    """Untereintrag "Fickliste" des Eintrags (legt async_setup_entry an)."""
+    return next((s.subentry_id for s in entry.subentries.values() if s.subentry_type == SUBENTRY_FICKLISTE), None)
+
+
+@callback
+def async_move_to_fickliste(hass: HomeAssistant, entry) -> None:
+    """Geräte, die schon im Untereintrag "Fickliste" stehen, nicht mehr zusätzlich ohne Untereintrag führen."""
+    sub_id = fickliste_id(entry)
+    if sub_id is None:
+        return
+    reg = dr.async_get(hass)
+    for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
+        subs = dev.config_entries_subentries.get(entry.entry_id, set())
+        if sub_id in subs and None in subs:
+            reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id, remove_config_subentry_id=None)
 
 
 def person_device(entry) -> DeviceInfo:
@@ -61,7 +79,7 @@ def async_track_persons(hass: HomeAssistant, entry, make: Callable[[str], list[E
                 known.add(p["id"])
                 ents.extend(make(p["id"]))
         if ents:
-            add(ents)
+            add(ents, config_subentry_id=fickliste_id(entry))
 
     _new()
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_UPDATE.format(entry.entry_id), _new))

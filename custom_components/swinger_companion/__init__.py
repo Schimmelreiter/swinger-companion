@@ -47,10 +47,11 @@ from .const import (
     PLATFORM_NAMES,
     SIGNAL_UPDATE,
     SUBENTRY_ACCOUNT,
+    SUBENTRY_FICKLISTE,
     THUMB_URL,
 )
 from .data import PersonData, decrypt, encrypt, parse_part, parse_pic, pic_rel, sign
-from .entity import async_remove_stale_devices
+from .entity import async_move_to_fickliste, async_remove_stale_devices
 from .konto import Konto
 from .sync import CalendarSync
 from . import video_parts
@@ -173,6 +174,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return {"actions": await sync.async_sync([(k, k) for k in alle_konten(hass)], dry_run=True)}
 
     hass.services.async_register(DOMAIN, "refresh", refresh)
+
+    async def import_joyclub(call: ServiceCall) -> ServiceResponse:
+        from .umzug_joyclub import async_umzug
+
+        return await async_umzug(hass, call.data["apply"], call.data["take_over_entity_ids"])
+
+    hass.services.async_register(DOMAIN, "import_joyclub", import_joyclub, schema=vol.Schema({
+        vol.Optional("apply", default=False): cv.boolean, vol.Optional("take_over_entity_ids", default=True): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "preview", preview, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "answer", answer, schema=vol.Schema(
         {vol.Required("event_id"): cv.string, vol.Required("answer"): vol.In(list(ANSWERS))}))
@@ -257,6 +267,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
     kstore: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten")
     gespeichert = await kstore.async_load() or {}
+    if not any(s.subentry_type == SUBENTRY_FICKLISTE for s in entry.subentries.values()):
+        # 0.7: feste Gruppe "Fickliste" (vor dem Update-Listener angelegt, löst also kein Neuladen aus)
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            data={}, subentry_type=SUBENTRY_FICKLISTE, title="Fickliste", unique_id=SUBENTRY_FICKLISTE))
     entry.runtime_data = rt = Runtime(store, PersonData.from_dict(await store.async_load()), kstore, {})
     sync: CalendarSync = hass.data[DOMAIN]["sync"]
     for sub in entry.subentries.values():
@@ -271,6 +285,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     webhook.async_register(hass, DOMAIN, f"Swinger Companion {entry.title}", entry.data[CONF_WEBHOOK_ID],
                            _handle_webhook, allowed_methods=["POST"], local_only=False)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_move_to_fickliste(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_reload))
     # Abruf durch Home Assistant (Pull) im Hintergrund starten: ein Fehler dort hält den Eintrag nicht auf
     for k in rt.konten.values():

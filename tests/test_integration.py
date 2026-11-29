@@ -81,7 +81,7 @@ async def test_flow_webhook_sensors(hass: HomeAssistant, hass_client_no_auth) ->
     assert r.status == 200
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
-    assert sorted(s.title for s in entry.subentries.values()) == ["PNick@Poppen", "TestNick@JOYclub"]
+    assert sorted(s.title for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT) == ["PNick@Poppen", "TestNick@JOYclub"]
 
     # data survives a reload
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -113,7 +113,7 @@ async def test_manual_account_matches_later_data(hass: HomeAssistant, hass_clien
     assert r.status == 200
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
-    assert len(entry.subentries) == 1  # the hand-made one, found by nick
+    assert len([s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT]) == 1  # the hand-made one, found by nick
     st = [s for s in hass.states.async_all("sensor") if s.entity_id.endswith(("letzte_ubertragung", "last_transfer"))]
     assert st and st[0].state not in ("unknown", "unavailable")
 
@@ -368,4 +368,4 @@ async def test_recorder_upload(hass: HomeAssistant, hass_client_no_auth, tmp_pat
     bad = decrypt(key, await (await client.post(url, json=encrypt(key, {**msg, "data": "x"}))).json())
     assert bad == {"ok": False, "error": "no data"}
     # recorder data is no person list: the entry keeps no account device for it
-    assert not entry.subentries
+    assert not [s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT]

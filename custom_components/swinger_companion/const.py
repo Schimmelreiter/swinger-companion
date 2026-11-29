@@ -11,6 +11,7 @@ CONF_NICK = "nick"
 CONF_UID = "uid"
 
 SUBENTRY_ACCOUNT = "account"
+SUBENTRY_FICKLISTE = "fickliste"  # 0.7: feste Gruppe für das Personengerät und alle Personen der Fickliste
 
 PLATFORM_NAMES = {"joyclub": "JOYclub", "poppen": "Poppen"}
 
