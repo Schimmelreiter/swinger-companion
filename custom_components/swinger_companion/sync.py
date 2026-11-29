@@ -53,7 +53,7 @@ RETRY_QUIET = 5  # retries logged at debug level before a warning
 
 
 # poppen.de: Event-Seiten …/events/<Kategorie>/<Name>/<cms_id>
-_POPPEN_URL_RE = re.compile(r"https://(?:www\.)?poppen\.de/[^\s<>\"]*/events?/[^\s<>\"]*?/(\d+)/?(?=$|[\s<>\"?#])")
+_POPPEN_URL_RE = re.compile(r"https://(?:www\.)?poppen\.de/(?:[^\s<>\"]*/)?events?/[^\s<>\"]*?/(\d+)/?(?=$|[\s<>\"?#])")
 SUFFIXES = {
     "de": {parser.STATUS_WAITLIST: " (Warteliste)", parser.STATUS_BOOKMARKED: " (gemerkt)"},
     "en": {parser.STATUS_WAITLIST: " (waiting list)", parser.STATUS_BOOKMARKED: " (bookmarked)"},
