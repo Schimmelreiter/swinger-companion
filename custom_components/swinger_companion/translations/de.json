@@ -48,7 +48,7 @@
           "description": "JOYclub: Push = nimmt an, was die Userscripts schicken; Pull = Home Assistant fragt JOYclub selbst ab, mit dem Login-Cookie (derzeit: {cookie}); Push & Pull = beides, die letzte vollständige Übertragung gewinnt. Die Diagnose-Sensoren zeigen, wann welche Methode zuletzt geklappt hat.\n\nZielkalender: die Termine mit echten Endzeiten in einen anderen Kalender übertragen (z. B. Google). Vorher swinger_companion.preview aufrufen, um zu sehen, was passieren würde.",
           "data": {
             "mode": "Methode",
-            "cookies": "Login-Cookie (Cookie-Export, Wert von SSOAUTOID oder Pfad zu einer Cookie-Datei)",
+            "cookies": "Neues Login-Cookie (Cookie-Export, Wert von SSOAUTOID/FUP_sso_autologin oder Pfad zu einer Cookie-Datei)",
             "flaresolverr": "FlareSolverr-Adresse (optional)",
             "scan_hours": "Anmeldungen lesen alle (Stunden)",
             "clubmail_minutes": "ClubMails lesen alle (Minuten)",
@@ -62,6 +62,9 @@
             "clean_title": "Lesbare Titel",
             "abbreviations": "Abkürzungen (je Zeile: HÜ=H Ü)",
             "default_hours": "Dauer, wenn kein Ende bekannt ist (Stunden)"
+          },
+          "data_description": {
+            "cookies": "Leer lassen, um das eingetragene Cookie zu behalten. Nur für ein neues Cookie ausfüllen (auch das neuere FUP_sso_autologin wird erkannt)."
           }
         }
       },
