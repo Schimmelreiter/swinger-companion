@@ -3646,6 +3646,8 @@
       if (gm(K.oscan, null)) setTimeout(oscanRun, 3000);
       if (gm(ISCAN_K, null)) setTimeout(iscanRun, 3500);
       // Rekorder: neue Gifts (Zähler in den Seitendaten)
+      // 0.7.14: die Zähler stehen auch in den Seitendaten jeder normalen Seite (notificationsModel) – gleich beim Laden melden
+      try { const nm0 = (initials() || {}).notificationsModel; if (nm0 && typeof nm0.messages === 'number') zaehlerMelden(nm0); } catch (e) { /* egal */ }
       try { const nm = (initials() || {}).notificationsModel; if (nm && typeof nm.gifts === 'number') { const g0 = gm('xh_gifts_n', 0); if (nm.gifts > g0) recEvent('Neue Gifts', { info: `${g0} → ${nm.gifts}` }); gs('xh_gifts_n', nm.gifts); } } catch (e) { /* egal */ }
       if (gm(K.scan, null)) setTimeout(scanTick, 2500);
       if (gm(K.act, null)) setTimeout(actTick, 2500);

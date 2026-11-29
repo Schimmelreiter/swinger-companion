@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.14 (29.11.2026)
+- xHamster: Nachrichten-, Benachrichtigungs-, Freundschafts- und Geschenk-Zähler gehen gleich beim Laden jeder normalen
+  Seite an Home Assistant (sie stehen in den Seitendaten); Abfragen der Seite und eigene Abfrage bleiben als Ergänzung
+
 0.7.13 (29.11.2026)
 - xHamster: zweiter Anlauf gegen das Hängen der Short-Video-Seiten. Das Skript durchsucht die Seitendaten nach Profilen
   (und der Rekorder verkleinert sie); bei Kreisbezügen in den Daten neuer Seiten lief das praktisch endlos. Jetzt mit
