@@ -1,6 +1,6 @@
 # Swinger Companion – ein Skript für alle Seiten
 
-Stand: Version 0.6.0 – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Version 0.7.0 – Änderungen siehe [changelog.txt](changelog.txt)
 
 Das Gesamtskript fasst die bisherigen Einzelskripte zusammen. Es besteht im Quelltext aus Modulen und wird zu einer
 Datei gebaut: [`userscripts/swinger-companion.user.js`](../swinger-companion.user.js)
@@ -9,7 +9,7 @@ Datei gebaut: [`userscripts/swinger-companion.user.js`](../swinger-companion.use
 | Seite | Modul | Stand |
 | --- | --- | --- |
 | xHamster | `src/seiten/30-xhamster.js` | enthalten (ab 0.6.0; vorher Einzelskript bis 0.5.2) |
-| poppen.de | – | folgt (bis dahin Einzelskript) |
+| poppen.de | `src/seiten/20-poppen.js` | enthalten (ab 0.7.0; vorher Einzelskript bis 2.55) |
 | JOYclub | – | folgt (bis dahin Einzelskript) |
 
 ## Was der Kern macht

@@ -35,6 +35,23 @@
       if (o === 'get') return clone(tabelle(store)[String(a.k)]) || undefined;
       if (o === 'all') return Object.values(tabelle(store)).map(clone);
       if (o === 'count') return Object.keys(tabelle(store)).length;
+      if (o === 'byIndex') return Object.values(tabelle(store)).filter((v) => v && v[a.i] === a.k).map(clone);
+      if (o === 'clear') { speichern(store, {}); return { ok: true }; }
+      if (o === 'putMany') {
+        // Umzug/Wiederherstellung: neuere Stände gewinnen (updatedAt), der Versionszähler wird fortgeschrieben
+        const t = tabelle(store); let n = 0;
+        for (const v of a.list || []) {
+          const key = v && v[kp];
+          if (key === undefined || key === null) continue;
+          if (!VERSIONED.has(store)) { t[String(key)] = clone(v); n++; continue; }
+          const cur = t[String(key)];
+          if (cur && (cur.updatedAt || 0) >= (v.updatedAt || v.updated || 0)) continue;
+          t[String(key)] = Object.assign(clone(v), { rev: ((cur && cur.rev) || 0) + 1, updatedAt: v.updatedAt || v.updated || now() });
+          n++;
+        }
+        if (n) speichern(store, t);
+        return { ok: true, n };
+      }
       if (o !== 'put' && o !== 'del') throw new Error('unbekannter Aufruf ' + o);
       const t = tabelle(store);
       let key = o === 'del' ? a.k : a.v && a.v[kp];
@@ -70,14 +87,17 @@
     // ---------- Umzug aus den alten Einzelskripten ----------
     // Ein altes Einzelskript legt seine Einstellungen (eigener Tampermonkey-Speicher) als meta „umzug_<Seite>“ in den
     // Briefkasten; die Brücke bringt sie in die gemeinsamen Ablagen. Beim ersten Start des Moduls werden sie übernommen.
-    function umzug(name, titel) {
+    // quelle(meta) liefert die Einstellungen als { Schlüssel: Wert } oder null (Standard: meta „umzug_<Seite>“.data)
+    function umzug(name, titel, quelle) {
       if (gm('sc_umzug_' + name, 0)) return;
       const uebernehmen = () => {
         if (gm('sc_umzug_' + name, 0)) return true;
-        const e = tabelle('meta')['umzug_' + name];
-        if (!e || !e.data || typeof e.data !== 'object') return false;
+        const meta = tabelle('meta');
+        const e = meta['umzug_' + name];
+        const data = quelle ? quelle(meta) : e && e.data;
+        if (!data || typeof data !== 'object') return false;
         let n = 0;
-        for (const [k, v] of Object.entries(e.data)) { if (/^sc_/.test(k)) continue; gs(k, v); n++; }
+        for (const [k, v] of Object.entries(data)) { if (/^sc_/.test(k)) continue; gs(k, v); n++; }
         gs('sc_umzug_' + name, now());
         console.info(`[Swinger Companion] ${titel}: ${n} Einstellungen aus dem alten Skript übernommen`);
         return true;
@@ -87,7 +107,7 @@
 
     // ---------- Seitenmodule ----------
     const seiten = [];
-    function seite(name, titel, passt, start) { seiten.push({ name, titel, passt, start }); }
+    function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
     const aus = () => gm('sc_seiten_aus', {}) || {};
     function starten() {
       try { document.documentElement.setAttribute('data-swinger-companion', VER || '1'); } catch (e) { /* egal */ }
@@ -100,7 +120,7 @@
           });
         } catch (e) { /* egal */ }
         if (istAus) continue;
-        umzug(s.name, s.titel);
+        if (window.top === window) umzug(s.name, s.titel, s.umzugQuelle);
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }

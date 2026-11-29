@@ -1,6 +1,12 @@
 Changelog – poppen.de Opa-Scan (Userscript)
 Neueste Version oben.
 
+2.55 (29.11.2026)
+- Letzte Version dieses Einzelskripts: poppen.de zieht in das Gesamtskript „Swinger Companion“
+  (userscripts/swinger-companion.user.js). Läuft das Gesamtskript, legt dieses Skript nur noch seine Einstellungen und
+  den Datenbank-Schlüssel im Briefkasten ab, reicht Antworten der Seite unverändert durch und bittet darum, es in
+  Tampermonkey zu deaktivieren
+
 2.54 (27.11.2026)
 - Der Briefkasten-Rahmen bedient nur noch die eigenen Tabs; bisher hinterließen die Rahmen des JOYclub-Skripts (und ab
   xHamster 0.2.0 dessen Rahmen) Lebenszeichen im Tampermonkey-Speicher. Alte Reste (älter als ein Tag) werden beim

@@ -1,6 +1,13 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.0 (29.11.2026)
+- poppen.de als zweites Modul (Stand des Einzelskripts 2.54); Briefkasten-Aufrufe gehen direkt an die gemeinsamen
+  Ablagen des Kerns, kein eigener Briefkasten-Rahmen mehr
+- Umzug: Einstellungen und Datenbank-Schlüssel aus den Kopien, die das alte poppen-Skript ohnehin im Briefkasten
+  ablegt (meta poppen_gm, poppen_dbk); das Gedächtnis (IndexedDB von poppen.de) bleibt, wo es ist
+- Kern: weitere Aufrufe der Ablage (putMany, byIndex, clear) wie im alten Briefkasten
+
 0.6.0 (29.11.2026)
 - Neu: ein Skript für alle Seiten, aus Modulen gebaut (userscripts/companion/build.mjs)
 - Kern: gemeinsame Ablagen (Fickliste, Textvorlagen, eigene Konten, Archiv, meta) im Skript-Speicher statt im

@@ -3,7 +3,7 @@
 // @name:de      Swinger Companion – Poppen Edition
 // @name:en      Swinger Companion – Poppen Edition
 // @namespace    local.visitor-age-filter
-// @version      2.54
+// @version      2.55
 // @description  Swinger Companion für poppen.de: Opa-Schutz erkennt Mitglieder über einer Altersgrenze (Besucher, Likes, Sticker, Nachrichten, Gruppen, Mitgliedersuche) und blockiert sie in Etappen. Dazu Fickliste, Figur-Badges, Gruppen-Whitelist und mehr.
 // @homepageURL  https://github.com/Schimmelreiter/swinger-companion
 // @supportURL   https://github.com/Schimmelreiter/swinger-companion/issues
@@ -682,7 +682,10 @@
     if (b instanceof W.FormData) { const o = {}; b.forEach((v, k) => { o[k] = typeof v === 'string' ? v : '[Datei]'; }); return o; }
     return null;
   }
+  // 2.55: läuft das Gesamtskript „Swinger Companion“, bleibt dieses alte Skript aus (Antworten unverändert durchreichen)
+  const scAktiv = () => { try { return document.documentElement.hasAttribute('data-swinger-companion'); } catch { return false; } };
   function handleResponse(method, url, reqBody, text) {
+    if (scAktiv()) return null;
     let u;
     try { u = new URL(url, location.origin); } catch { return null; }
     const path = u.pathname.replace(/^\/v2-api\//, '');
@@ -11228,6 +11231,12 @@
   }
 
   async function init() {
+    if (scAktiv()) {
+      // 2.55: nur noch die Einstellungen für den Umzug in den Briefkasten legen, dann aus
+      try { bkEmbed(true); await mirrorKeyToBk(); await mirrorSettingsToBk(); } catch (e) { warn('Umzug', e); }
+      try { if (!sessionStorage.getItem('opa_umzug_note')) { sessionStorage.setItem('opa_umzug_note', '1'); toast('Das Gesamtskript „Swinger Companion“ läuft – dieses alte poppen-Skript ist aus. Bitte in Tampermonkey deaktivieren.', 12000); } } catch {}
+      return;
+    }
     ensureStyle();
     await migrateV1().catch((e) => warn('Umstellung', e));
     if (await handleSpecialPage()) return;
