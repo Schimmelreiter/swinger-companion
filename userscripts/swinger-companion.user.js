@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.11
+// @version      0.7.12
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -28454,6 +28454,15 @@
       } catch (e) { /* egal */ }
       return '';
     }
+    function lesenswert(url, res) {
+      try {
+        if (/xhcdn\.com|\.(m3u8|m4s|ts|mp4|webm|jpe?g|png|webp|gif|avif|woff2?)(\?|$)/i.test(url)) return false;
+        const ct = (res.headers && res.headers.get('content-type')) || '';
+        if (ct && !/json|text\/(plain|html)|javascript/i.test(ct)) return false;
+        const len = Number((res.headers && res.headers.get('content-length')) || 0);
+        return !(len > 3e6);
+      } catch (e) { return false; }
+    }
     function hookNetwork() {
       try {
         const of = W.fetch;
@@ -28465,7 +28474,9 @@
             if (/\/x-api(\?|$)/.test(url) && /post/i.test(method)) captureHdr((init && init.headers) || (input && input.headers));
             mediaUrlSeen(url);
             const p = of.apply(this, arguments);
-            p.then((res) => { try { res.clone().text().then((t) => { recReq(method, url, body, res.status, t, res.headers.get('content-type')); ingest(url, t); }).catch(() => {}); } catch (e) { /* egal */ } }).catch(() => {});
+            // 0.7.12: nur Text/JSON mitlesen – Videoteile (Short Videos laden ihre Stücke per fetch) nicht klonen und
+            // als Text dekodieren, das hat die Seite bis zum Hängen ausgelastet
+            p.then((res) => { try { if (!lesenswert(url, res)) return; res.clone().text().then((t) => { recReq(method, url, body, res.status, t, res.headers.get('content-type')); ingest(url, t); }).catch(() => {}); } catch (e) { /* egal */ } }).catch(() => {});
             return p;
           };
           nf.__xhRec = true;
@@ -28484,6 +28495,7 @@
             try {
               x.addEventListener('loadend', () => {
                 try {
+                  if (/xhcdn\.com|\.(m3u8|m4s|ts|mp4|webm)(\?|$)/i.test(x.__xhu || '')) return;   // 0.7.12: keine Videoteile
                   const t = x.responseType === '' || x.responseType === 'text' ? x.responseText : x.responseType === 'json' ? JSON.stringify(x.response) : '';
                   recReq(x.__xhm, x.__xhu, b, x.status, t, x.getResponseHeader('content-type'));
                   ingest(x.__xhu, t);

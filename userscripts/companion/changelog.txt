@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.12 (29.11.2026)
+- xHamster: Short Videos laden wieder. Das Skript las jede Antwort der Seite mit, auch die Videoteile, die der Player
+  per fetch lädt – es kopierte und dekodierte sie als Text, das lastete die Seite bis zum Hängen aus. Jetzt werden nur
+  noch Text/JSON-Antworten (bis 3 MB) mitgelesen, Videos, Bilder und Schriften nicht
+
 0.7.11 (29.11.2026)
 - xHamster: Nachrichten und Benachrichtigungen kommen jetzt in Home Assistant an. Die eigene Zähler-Abfrage des Skripts
   lehnte xHamster mit 403 ab; das Skript nimmt nun die Zähler, die die Seite ohnehin regelmäßig abfragt, und fragt nur
