@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.11 (29.11.2026)
+- xHamster: Nachrichten und Benachrichtigungen kommen jetzt in Home Assistant an. Die eigene Zähler-Abfrage des Skripts
+  lehnte xHamster mit 403 ab; das Skript nimmt nun die Zähler, die die Seite ohnehin regelmäßig abfragt, und fragt nur
+  selbst nach, wenn die Seite das länger nicht getan hat (dann mit den Kopfzeilen der Seite)
+
 0.7.10 (29.11.2026)
 - Meldungen an Home Assistant (Nachrichten-Zähler, eigene Events) zeigen ihren Stand: zuletzt angenommen, letzter
   Fehler oder warum noch nie gesendet (keine Adresse, eigenes Konto nicht erkannt, Zähler-Abfrage fehlgeschlagen …).

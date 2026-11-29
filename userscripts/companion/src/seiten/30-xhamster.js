@@ -3,6 +3,7 @@
   // =====================================================================
   SC.seite('xhamster', 'xHamster', (host) => /(^|\.)xhamster\.com$/.test(host), function () {
     const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    let zaehlerAt = 0;   // 0.7.11: zuletzt Zähler von der Seite selbst gesehen (früh deklariert, ingest läuft ab Seitenstart)
     const VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
     const K = {
       rec: 'xh_rec', recOn: 'xh_rec_on', scan: 'xh_scan', act: 'xh_act', ha: 'xh_ha_url', partner: 'xh_partner',
@@ -250,6 +251,8 @@
     function ingest(url, t) {
       if (!t || t.length > 3e6 || !/^\s*[[{]/.test(t)) return;
       try { if (!/xhamster/.test(new URL(url, location.origin).hostname)) return; } catch (e) { return; }
+      // 0.7.11: die Seite fragt die Zähler selbst regelmäßig ab – diese Antworten nutzen (eigene Abfrage bekam 403)
+      if (/\/api\/front\/notifications\/get-counters/.test(url)) { try { zaehlerMelden(JSON.parse(t)); } catch (e) { /* egal */ } }
       try { peopleWalk(JSON.parse(t)); } catch (e) { /* egal */ }
     }
     const routeName = () => { const m = document.querySelector('meta[name="sentry-route-name"]'); try { return m ? decodeURIComponent(m.content) : pathPattern(location.href); } catch (e) { return pathPattern(location.href); } };
@@ -3576,19 +3579,27 @@
       setTimeout(() => location.reload(), wait);
       return true;
     }
+    function zaehlerMelden(d) {
+      const m = me();
+      if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
+      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
+      const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
+      const counts = { nachrichten: zahl(d && d.messages), notifications: zahl(d && d.notifications), friends: zahl(d && d.friends), gifts: zahl(d && d.gifts) };
+      if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
+      zaehlerAt = now();
+      if (window.top !== window) return;
+      SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+    }
     async function xhZaehler() {
+      if (now() - zaehlerAt < 6 * 60000) return;   // die Seite hat die Zähler gerade selbst geholt
       const m = me();
       if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
       if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       try {
-        // 0.7.10: über die Seite (W.fetch) wie alle anderen Abfragen des Skripts, nicht über den Sandbox-fetch
-        const r = await W.fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: { Accept: 'application/json' } });
-        if (!r.ok) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage bei xHamster: ${r.status}`); return; }
-        const d = JSON.parse(await r.text());
-        const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
-        const counts = { nachrichten: zahl(d.messages), notifications: zahl(d.notifications), friends: zahl(d.friends), gifts: zahl(d.gifts) };
-        if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
-        await SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 });
+        // 0.7.11: mit den Kopfzeilen, die xHamster für eigene Abfragen erwartet (ohne kam 403)
+        const r = await W.fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: Object.assign({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, apiHdr || {}) });
+        if (!r.ok) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage bei xHamster: ${r.status} (wartet auf die Abfrage der Seite)`); return; }
+        zaehlerMelden(JSON.parse(await r.text()));
       } catch (e) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage: ${String((e && e.message) || e).slice(0, 80)}`); }
     }
     function onReady() {
