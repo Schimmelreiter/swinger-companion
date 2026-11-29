@@ -94,11 +94,14 @@
         if (gm('sc_umzug_' + name, 0)) return true;
         const meta = tabelle('meta');
         const e = meta['umzug_' + name];
-        const data = quelle ? quelle(meta) : e && e.data;
-        if (!data || typeof data !== 'object') return false;
+        const q = quelle ? quelle(meta) : e && e.data;
+        if (!q || typeof q !== 'object') return false;
+        const data = q.data && q.aufraeumen ? q.data : q;
         let n = 0;
         for (const [k, v] of Object.entries(data)) { if (/^sc_/.test(k)) continue; gs(k, v); n++; }
         gs('sc_umzug_' + name, now());
+        // große Umzugs-Pakete leeren (der neuere, leere Stand gelangt über die Brücke auch in den Briefkasten)
+        if (q.aufraeumen) { const t = tabelle('meta'); for (const k of q.aufraeumen) t[k] = { k, leer: true, at: now() }; speichern('meta', t); }
         console.info(`[Swinger Companion] ${titel}: ${n} Einstellungen aus dem alten Skript übernommen`);
         return true;
       };
@@ -114,7 +117,7 @@
       for (const s of seiten) {
         if (!s.passt(location.hostname)) continue;
         const istAus = !!aus()[s.name];
-        try {
+        if (window.top === window) try {
           GM_registerMenuCommand(`Swinger Companion: ${s.titel} ${istAus ? 'einschalten' : 'ausschalten'}`, () => {
             const a = aus(); if (istAus) delete a[s.name]; else a[s.name] = true; gs('sc_seiten_aus', a); location.reload();
           });

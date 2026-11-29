@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.1 (29.11.2026)
+- JOYclub als drittes Modul (Stand des Einzelskripts 2.26): alle drei Seiten laufen jetzt im Gesamtskript
+- Umzug JOYclub: das alte Skript (2.27) legt alle eigenen Werte in Paketen im Briefkasten ab; das Gesamtskript
+  übernimmt sie vollständig beim ersten Start und leert die Pakete danach. Unvollständige Pakete werden nicht übernommen
+- Kern: Tampermonkey-Menü nur im obersten Fenster; Briefkasten-Rahmen nur auf den drei Seiten
+
 0.7.0 (29.11.2026)
 - poppen.de als zweites Modul (Stand des Einzelskripts 2.54); Briefkasten-Aufrufe gehen direkt an die gemeinsamen
   Ablagen des Kerns, kein eigener Briefkasten-Rahmen mehr

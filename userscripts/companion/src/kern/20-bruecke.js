@@ -102,7 +102,7 @@
       setInterval(abgleichen, 60000);
     }
     function einbetten() {
-      if (window.top !== window || !gm('sc_bruecke', true)) return;
+      if (window.top !== window || !gm('sc_bruecke', true) || !/(^|\.)(xhamster\.com|poppen\.de|joyclub\.de)$/.test(location.hostname)) return;
       const put = () => {
         if (document.getElementById('sc-briefkasten') || !document.documentElement) return;
         const f = document.createElement('iframe');

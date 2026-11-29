@@ -1,6 +1,12 @@
 Changelog – JOYclub Opa-Scan (Userscript)
 Neueste Version oben. Einträge ab Version 1.70.
 
+2.27 (29.11.2026)
+- Letzte Version dieses Einzelskripts: JOYclub zieht in das Gesamtskript „Swinger Companion“
+  (userscripts/swinger-companion.user.js). Läuft das Gesamtskript, legt dieses Skript einmal alle eigenen Werte in
+  Paketen im Briefkasten ab (meta umzug_joyclub), schneidet nichts mehr mit und bittet darum, es in Tampermonkey zu
+  deaktivieren. Das Gedächtnis (IndexedDB von joyclub.de) bleibt, wo es ist
+
 2.26 (28.11.2026)
 - Neu: Wer ignoriert mich? Öffnet man das Profil eines Mitglieds, das einen ignoriert, leitet JOYclub auf die Seite
   „Der User ignoriert dich“ um. Das Skript merkt sich das (mit Datum und wie oft gesehen) und zeigt die Liste in den

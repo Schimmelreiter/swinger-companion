@@ -11,7 +11,7 @@ Tampermonkey-Userscripts für Dating- und Swinger-Seiten, die zusammenarbeiten �
 
 **Neu: ein Skript für alle Seiten.** Die Einzelskripte ziehen nach und nach in das Gesamtskript
 [Swinger Companion](userscripts/companion/README.md) ([installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js)).
-Enthalten sind bisher **xHamster** und **poppen.de**; JOYclub folgt. Das Gesamtskript übernimmt beim ersten Start die
+Enthalten sind **JOYclub**, **poppen.de** und **xHamster**. Das Gesamtskript übernimmt beim ersten Start die
 Einstellungen des alten Einzelskripts; das alte Skript schaltet sich dann selbst ab und kann in Tampermonkey deaktiviert werden.
 
 Die Skripte teilen Fickliste, Textvorlagen und Termin-Datei über eine gemeinsame Ablage

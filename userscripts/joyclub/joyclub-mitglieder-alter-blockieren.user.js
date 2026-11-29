@@ -3,7 +3,7 @@
 // @name:de      Swinger Companion – JOYclub Edition
 // @name:en      Swinger Companion – JOYclub Edition
 // @namespace    local.joyclub-age-filter
-// @version      2.26
+// @version      2.27
 // @description  Swinger Companion für JOYclub: Opa-Scan (Interaktionen, Profilbesucher, Partys, Gruppen und Mitgliedersuche nach Alter je Gruppe und Quelle durchsuchen und Treffer ignorieren), Fickliste, Textvorlagen, Partys synchronisieren, Abgleich mit poppen.de; Einstellungsseite, Whitelist, AWO-Faktor, Sicherung.
 // @match        https://www.joyclub.de/*
 // @match        https://identity.joyclub.com/*
@@ -462,6 +462,7 @@ const __jafWinName = (() => { try { return window.name || ''; } catch (e) { retu
   }
   const API_STATE = apiRecState();
   function apiNote(method, url, reqBody, status, resBody, ctype, hdrs) {
+    try { if (document.documentElement.hasAttribute('data-swinger-companion')) return; } catch (e) { /* egal */ }   // 2.27: Gesamtskript läuft
     try {
       const p = apiPath(url);
       if (!/joyclub\.(de|com)$/.test(p.host)) return;
@@ -16284,6 +16285,30 @@ fragment ImageUIDataFragment on ImageUIData {
     return { text, note: '' };
   }
 
+  // ---- 2.27: Umzug in das Gesamtskript „Swinger Companion“ ----
+  // Alle eigenen Werte (auch Fickliste, Partys, Gruppen-Fortschritt, im Speicher abgelegte Listen) einmal als Pakete
+  // meta „umzug_joyclub_<n>“ (je höchstens ~900 kB) plus Verzeichnis meta „umzug_joyclub“ in den Briefkasten legen.
+  // Das Gedächtnis (IndexedDB von joyclub.de) bleibt, wo es ist; sein Schlüssel liegt ohnehin als meta „joyclub_dbk“ dort.
+  const UMZUG_SKIP = /^jaf_(rpc[qra]_|lock|bk_|api_log|api_tl|state$|gate$|umzug_at$)/;
+  async function jafUmzugAblegen() {
+    if (GM_getValue('jaf_umzug_at', 0)) return true;
+    const at = Date.now(), pakete = [];
+    let cur = {}, len = 0;
+    for (const k of GM_listValues()) {
+      if (!k.startsWith('jaf_') || UMZUG_SKIP.test(k)) continue;
+      const v = GM_getValue(k); const l = JSON.stringify(v === undefined ? null : v).length + k.length;
+      if (len && len + l > 900000) { pakete.push(cur); cur = {}; len = 0; }
+      cur[k] = v; len += l;
+    }
+    if (len) pakete.push(cur);
+    try {
+      for (let i = 0; i < pakete.length; i++) await SH.call('put', { s: 'meta', v: { k: 'umzug_joyclub_' + i, at, data: pakete[i] } }, 30000);
+      await SH.call('put', { s: 'meta', v: { k: 'umzug_joyclub', at, n: pakete.length, ver: SH_VERSION } }, 20000);
+      GM_setValue('jaf_umzug_at', at);
+      return true;
+    } catch (e) { console.warn('[Alter-Filter] Umzug', e); return false; }
+  }
+
   // ---- Einstellungs-Kopie (meta.joyclub_gm): bei jedem Speichern, sonst alle 6 Stunden ----
   const SH_GM_SKIP = /\||^jaf_(dbk|memdb|anc|wal|fl|api_|rpc[qra]_|bk|sh_|lock|state|gate|login|vis_run|bg_job|peek|opa$|evscan|ms_|failed|accounts|log$|ignored|checked|watch|mem|pi_|store_v|mig|events|group_done|mj|done|other_types|gender_map|tpl$|owner)/;
   async function shMirrorSettings(force) {
@@ -16464,6 +16489,13 @@ fragment ImageUIDataFragment on ImageUIData {
   // Start erst nach der Kontobindung (braucht die angemeldete Nutzer-ID der Seite)
   (async () => {
     if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
+    // 2.27: läuft das Gesamtskript „Swinger Companion“, bleibt dieses alte Skript aus (nur einmal den Umzug ablegen)
+    if (document.documentElement.hasAttribute('data-swinger-companion')) {
+      if (IN_FRAME) return;
+      const ok2 = await jafUmzugAblegen();
+      try { if (!sessionStorage.getItem('jaf_umzug_note')) { sessionStorage.setItem('jaf_umzug_note', '1'); flToast(ok2 ? 'Das Gesamtskript „Swinger Companion“ läuft – dieses alte JOYclub-Skript ist aus. Bitte in Tampermonkey deaktivieren.' : 'Umzug in das Gesamtskript noch nicht möglich (Briefkasten nicht erreichbar) – nächstes Mal.', 12000); } } catch (e) { /* egal */ }
+      return;
+    }
     // Gedächtnis laden (verschlüsselt, ab 1.98) – vorher läuft nichts, was es braucht
     if (!(await memInit())) return;
     let ok = true;
