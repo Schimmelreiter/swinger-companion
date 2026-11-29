@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.6
+// @version      0.7.7
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -12573,7 +12573,7 @@
         other: { label: 'Andere …', ab: '?', bg: '#5c6470' },
       };
       const FL_PF_HINT = {
-        telegram: '@Name oder t.me/Name', whatsapp: 'Telefonnummer oder wa.me-Link', threema: 'Threema-ID (8 Zeichen)',
+        joyclub: 'JOYclub-Profil-Link', telegram: '@Name oder t.me/Name', whatsapp: 'Telefonnummer oder wa.me-Link', threema: 'Threema-ID (8 Zeichen)',
         signal: 'Telefonnummer, signal.me-Link oder Benutzername', other: 'Link oder Name',
       };
       const flPfLabel = (pf, pfName) => (pf === 'other' && pfName ? pfName : (FL_PF[pf] || FL_PF.other).label.replace(' …', ''));
@@ -12897,7 +12897,9 @@
             box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:10px 0 4px', '+ Profil zufügen'));
             const r2 = flEl('div', 'display:flex;gap:8px;flex-wrap:wrap');
             const sel = flEl('select', FL_INPUT_CSS);
-            for (const k of Object.keys(FL_PF)) if (k !== 'joyclub') sel.appendChild(new Option(FL_PF[k].label, k));
+            // 0.7.7: Einträge, die auf einer anderen Seite angelegt wurden (Hauptprofil dort), bekommen hier auch ihr JOYclub-Profil
+            const ohneJoy = flIsExt(pid) && !(p.profiles || []).some((x) => x && x.pf === 'joyclub');
+            for (const k of Object.keys(FL_PF)) if (k !== 'joyclub' || ohneJoy) sel.appendChild(new Option(FL_PF[k].label, k));
             const nm = flEl('input', FL_INPUT_CSS + ';width:130px;display:none'); nm.placeholder = 'Plattform';
             const inp = flEl('input', FL_INPUT_CSS + ';flex:1;min-width:180px');
             const sug = flEl('div', 'width:100%');
@@ -12998,6 +13000,19 @@
             x.profiles.push(pr);
           }
           for (const id of ids) for (const pr of fl[id].profiles || []) x.profiles.push(Object.assign({}, pr));
+          // 0.7.7: Hauptprofil ist das, wo die Person zuerst angelegt wurde. Hier intern übernommene Einträge (JOYclub-Profil
+          // dazugekommen) tragen ihr ursprüngliches Hauptprofil als „main: true“ in profiles – in der Ablage bleibt es vorn.
+          const urI = x.main && x.main.pf === 'joyclub' ? x.profiles.findIndex((pr) => pr && pr.main === true && pr.pf && pr.pf !== 'joyclub') : -1;
+          if (urI >= 0) {
+            const ur = x.profiles[urI], jm = x.main;
+            x.main = { pf: ur.pf, nick: ur.name || ur.nick || '', url: ur.url || '' };
+            if (ur.uid != null && ur.uid !== '') x.main.uid = ur.uid;
+            if (ur.dead) x.main.dead = true;
+            x.profiles.splice(urI, 1);
+            const jp = { pf: 'joyclub', uid: jm.uid, url: jm.url, name: jm.nick };
+            if (jm.dead) jp.dead = true;
+            x.profiles.unshift(jp);
+          }
           x.meets = [];
           for (const id of ids) for (const m of fl[id].meets || []) x.meets.push(flMeetOut(m, fl[id]));
           x.history = (prim.hist || []).map((h) => ({ at: h.ts, what: h.why }));
@@ -22479,7 +22494,8 @@
       await Fick.del(q.id);
     }
     function addProfileDialog(p, done) {
-      const pfOpts = Object.entries(PLATFORMS).filter(([k]) => k !== OWN_PF).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
+      // 0.7.7: Person ohne poppen-Profil (auf einer anderen Seite angelegt): hier auch ihr poppen-Profil zufügen
+      const pfOpts = Object.entries(PLATFORMS).filter(([k]) => k !== OWN_PF || !pm(p)).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
       const nick = (pm(p) && pm(p).nick) || (p.ext && p.ext.name) || (p.main && p.main.nick) || '';
       const m = modal({ title: 'Auch auf …', sub: esc(nick), html: `<div data-f="list"></div>
         <h3 style="margin:14px 0 6px;font-size:15px">+ Profil zufügen</h3>

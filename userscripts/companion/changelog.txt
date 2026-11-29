@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.7 (29.11.2026)
+- Fickliste: für eine Person, die auf einer anderen Seite angelegt wurde, lässt sich jetzt auch das Profil der gerade
+  aktiven Seite zufügen – auf JOYclub ein JOYclub-Profil, auf poppen.de ein poppen-Profil (auf xHamster ging es schon)
+- Das Hauptprofil bleibt das, wo die Person zuerst angelegt wurde: kommt auf JOYclub das JOYclub-Profil dazu, bleibt
+  z. B. das xHamster-Profil in der gemeinsamen Ablage vorn (vorher machte JOYclub sich selbst zum Hauptprofil)
+
 0.7.6 (29.11.2026)
 - poppen.de und xHamster: Home-Assistant-Adresse für alle Konten im Menü eintragen (bisher nur für die
   Rekorder-Testkonten erreichbar). Das Menü zeigt nur „eingetragen“, nie die Adresse selbst; leer lassen löscht sie

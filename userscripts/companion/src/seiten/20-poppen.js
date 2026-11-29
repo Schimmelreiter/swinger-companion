@@ -5672,7 +5672,8 @@
       await Fick.del(q.id);
     }
     function addProfileDialog(p, done) {
-      const pfOpts = Object.entries(PLATFORMS).filter(([k]) => k !== OWN_PF).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
+      // 0.7.7: Person ohne poppen-Profil (auf einer anderen Seite angelegt): hier auch ihr poppen-Profil zufügen
+      const pfOpts = Object.entries(PLATFORMS).filter(([k]) => k !== OWN_PF || !pm(p)).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
       const nick = (pm(p) && pm(p).nick) || (p.ext && p.ext.name) || (p.main && p.main.nick) || '';
       const m = modal({ title: 'Auch auf …', sub: esc(nick), html: `<div data-f="list"></div>
         <h3 style="margin:14px 0 6px;font-size:15px">+ Profil zufügen</h3>
