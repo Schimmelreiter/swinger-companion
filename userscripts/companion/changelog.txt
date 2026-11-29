@@ -1,0 +1,12 @@
+Changelog – Swinger Companion (Gesamtskript)
+Neueste Version oben.
+
+0.6.0 (29.11.2026)
+- Neu: ein Skript für alle Seiten, aus Modulen gebaut (userscripts/companion/build.mjs)
+- Kern: gemeinsame Ablagen (Fickliste, Textvorlagen, eigene Konten, Archiv, meta) im Skript-Speicher statt im
+  Briefkasten-Rahmen; dieselbe Schnittstelle wie bisher (Versionszähler gegen gleichzeitiges Schreiben)
+- Übergang: Abgleich mit dem alten Briefkasten auf jeder Seite, solange noch Einzelskripte laufen
+- Umzug: Einstellungen des alten Einzelskripts werden beim ersten Start übernommen
+- Schalter je Seite im Tampermonkey-Menü
+- xHamster: erstes Modul, Stand des Einzelskripts 0.5.1 (Abzeichen auf Notifications, Prüflauf, Blockierliste,
+  Interaktionen, Fickliste-Editor …)

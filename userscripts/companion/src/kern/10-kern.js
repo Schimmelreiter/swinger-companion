@@ -1,0 +1,108 @@
+  // =====================================================================
+  // Kern: gemeinsam für alle Seiten
+  // =====================================================================
+  // Alle Seitenmodule laufen in EINEM Tampermonkey-Skript und teilen damit einen Speicher. Die gemeinsamen
+  // Ablagen (Fickliste, Textvorlagen, eigene Konten, Archiv, meta) liegen im Skript-Speicher unter sc_db_<Ablage>,
+  // je Ablage eine Tabelle { Schlüssel: Eintrag }. Die Schnittstelle SC.SH.call(op, args) ist dieselbe wie beim
+  // früheren Briefkasten (get/all/put/del/count, Versionszähler „rev“ und „expect“ gegen gleichzeitiges Schreiben),
+  // damit die Seitenmodule unverändert bleiben.
+  const SC = (() => {
+    const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
+    const now = () => Date.now();
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const gm = (k, d) => { try { const v = GM_getValue(k, d); return v === undefined ? d : v; } catch (e) { return d; } };
+    const gs = (k, v) => { try { GM_setValue(k, v); } catch (e) { /* voll? */ } };
+    const TAB_ID = (() => {
+      let t = '';
+      try { t = sessionStorage.getItem('sc_tab_id') || ''; if (!t) { t = now().toString(36) + Math.random().toString(36).slice(2, 8); sessionStorage.setItem('sc_tab_id', t); } } catch (e) { t = now().toString(36) + Math.random().toString(36).slice(2, 8); }
+      return t;
+    })();
+
+    // ---------- gemeinsame Ablagen ----------
+    const SCHEMA = 1;
+    const STORES = { meta: { keyPath: 'k' }, fick: { keyPath: 'id' }, tpl: { keyPath: 'id' }, ich: { keyPath: 'id' }, arch: { keyPath: 'id', autoIncrement: true } };
+    const VERSIONED = new Set(['fick', 'tpl']);
+    const dbKey = (s) => 'sc_db_' + s;
+    const verKey = (s) => 'sc_dbv_' + s;
+    const tabelle = (s) => Object.assign({}, gm(dbKey(s), {}) || {});
+    function speichern(s, t) { gs(dbKey(s), t); gs(verKey(s), now() + Math.random()); }
+    const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+    async function op(o, a) {
+      const store = a && a.s;
+      if (!STORES[store]) throw new Error('unbekannte Ablage ' + store);
+      const kp = STORES[store].keyPath;
+      if (o === 'get') return clone(tabelle(store)[String(a.k)]) || undefined;
+      if (o === 'all') return Object.values(tabelle(store)).map(clone);
+      if (o === 'count') return Object.keys(tabelle(store)).length;
+      if (o !== 'put' && o !== 'del') throw new Error('unbekannter Aufruf ' + o);
+      const t = tabelle(store);
+      let key = o === 'del' ? a.k : a.v && a.v[kp];
+      if ((key === undefined || key === null) && STORES[store].autoIncrement && o === 'put') {
+        key = (gm('sc_db_seq_' + store, 0) || 0) + 1;
+        gs('sc_db_seq_' + store, key);
+        const v = Object.assign({}, a.v, { [kp]: key });
+        t[String(key)] = v; speichern(store, t);
+        return { ok: true, id: key };
+      }
+      const cur = t[String(key)];
+      if (VERSIONED.has(store)) {
+        const curRev = (cur && cur.rev) || 0;
+        if ('expect' in a && a.expect !== null && a.expect !== undefined && a.expect !== curRev) return { conflict: clone(cur) };
+        if ('expect' in a && a.expect === null && cur && !cur.deleted) return { conflict: clone(cur) };
+        const v = o === 'del' ? Object.assign({}, cur || { [kp]: key }, { deleted: true }) : Object.assign({}, a.v);
+        if (o !== 'del') delete v.deleted;
+        v.rev = curRev + 1; v.updatedAt = now(); v.updatedBy = a.by || { pf: 'swinger-companion', ver: VER };
+        t[String(key)] = v; speichern(store, t);
+        return { ok: true, rev: v.rev, v: clone(v) };
+      }
+      if (o === 'del') delete t[String(key)]; else t[String(key)] = clone(a.v);
+      speichern(store, t);
+      return { ok: true };
+    }
+    if (!gm(dbKey('meta'), null) || !(gm(dbKey('meta'), {})['schema'])) {
+      const t = tabelle('meta'); t.schema = { k: 'schema', schema: SCHEMA }; gs(dbKey('meta'), t);
+    }
+    const SH = { call: (o, a) => op(o, a), alive: () => true };
+    // Änderung einer Ablage (auch aus anderen Tabs): fn(remote)
+    function beiAenderung(store, fn) { try { GM_addValueChangeListener(verKey(store), (k, alt, neu, remote) => fn(remote)); } catch (e) { /* egal */ } }
+
+    // ---------- Umzug aus den alten Einzelskripten ----------
+    // Ein altes Einzelskript legt seine Einstellungen (eigener Tampermonkey-Speicher) als meta „umzug_<Seite>“ in den
+    // Briefkasten; die Brücke bringt sie in die gemeinsamen Ablagen. Beim ersten Start des Moduls werden sie übernommen.
+    function umzug(name, titel) {
+      if (gm('sc_umzug_' + name, 0)) return;
+      const uebernehmen = () => {
+        if (gm('sc_umzug_' + name, 0)) return true;
+        const e = tabelle('meta')['umzug_' + name];
+        if (!e || !e.data || typeof e.data !== 'object') return false;
+        let n = 0;
+        for (const [k, v] of Object.entries(e.data)) { if (/^sc_/.test(k)) continue; gs(k, v); n++; }
+        gs('sc_umzug_' + name, now());
+        console.info(`[Swinger Companion] ${titel}: ${n} Einstellungen aus dem alten Skript übernommen`);
+        return true;
+      };
+      if (!uebernehmen()) beiAenderung('meta', () => { if (uebernehmen()) setTimeout(() => location.reload(), 500); });
+    }
+
+    // ---------- Seitenmodule ----------
+    const seiten = [];
+    function seite(name, titel, passt, start) { seiten.push({ name, titel, passt, start }); }
+    const aus = () => gm('sc_seiten_aus', {}) || {};
+    function starten() {
+      try { document.documentElement.setAttribute('data-swinger-companion', VER || '1'); } catch (e) { /* egal */ }
+      for (const s of seiten) {
+        if (!s.passt(location.hostname)) continue;
+        const istAus = !!aus()[s.name];
+        try {
+          GM_registerMenuCommand(`Swinger Companion: ${s.titel} ${istAus ? 'einschalten' : 'ausschalten'}`, () => {
+            const a = aus(); if (istAus) delete a[s.name]; else a[s.name] = true; gs('sc_seiten_aus', a); location.reload();
+          });
+        } catch (e) { /* egal */ }
+        if (istAus) continue;
+        umzug(s.name, s.titel);
+        try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
+      }
+    }
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten };
+  })();

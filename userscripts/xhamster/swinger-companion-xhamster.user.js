@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – xHamster
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.5.1
+// @version      0.5.2
 // @description  Swinger Companion für xHamster: Opas markieren und blockieren (Regeln von poppen.de oder eigene), gemeinsame Fickliste mit Bildern und Videos für Home Assistant, Textvorlagen, ohne Werbung; Rekorder für die Testkonten
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -3781,7 +3781,26 @@
     setTimeout(() => location.reload(), wait);
     return true;
   }
+  // 0.5.2: Umzug in das Gesamtskript „Swinger Companion“ (ein Skript für alle Seiten): die eigenen Einstellungen als
+  // meta „umzug_xhamster“ in den Briefkasten legen; das Gesamtskript übernimmt sie beim ersten Start
+  const UMZUG_SKIP = /^xh_(rpc[qra]_|bkm_|bkv_|rec$|tab_|oscan_lock$|media_lock$|umzug_at$)/;
+  async function umzugAblegen(sofort) {
+    if (!sofort && now() - (gm('xh_umzug_at', 0) || 0) < 864e5) return;
+    let keys = [];
+    try { keys = GM_listValues(); } catch (e) { return; }
+    const data = {};
+    for (const k of keys) if (/^xh_/.test(k) && !UMZUG_SKIP.test(k)) data[k] = gm(k, null);
+    try { await SH.call('put', { s: 'meta', v: { k: 'umzug_xhamster', at: now(), ver: VER, data } }, 20000); gs('xh_umzug_at', now()); } catch (e) { /* nächstes Mal */ }
+  }
   function onReady() {
+    // 0.5.2: läuft das Gesamtskript, bleibt dieses Skript aus (nur noch den Umzug ablegen)
+    if (document.documentElement.hasAttribute('data-swinger-companion')) {
+      umzugAblegen(true).then(() => {
+        try { if (!sessionStorage.getItem('xhsc_umzug_note')) { sessionStorage.setItem('xhsc_umzug_note', '1'); uiToast('Das Gesamtskript „Swinger Companion“ läuft – dieses alte xHamster-Skript ist aus. Bitte in Tampermonkey deaktivieren.'); } } catch (e) { /* egal */ }
+      });
+      return;
+    }
+    setTimeout(() => umzugAblegen(false), 20000);
     if (retry503()) return;
     me();
     // 0.5.0: Kontobindung – bei einem anderen Konto bleibt das Skript aus

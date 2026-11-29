@@ -9,6 +9,11 @@ Tampermonkey-Userscripts für Dating- und Swinger-Seiten, die zusammenarbeiten �
 | poppen.de | [userscripts/poppen](userscripts/poppen/README.md) | [installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/poppen/poppen-opa-schutz.user.js) |
 | xHamster | [userscripts/xhamster](userscripts/xhamster/README.md) | [installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/xhamster/swinger-companion-xhamster.user.js) |
 
+**Neu: ein Skript für alle Seiten.** Die Einzelskripte ziehen nach und nach in das Gesamtskript
+[Swinger Companion](userscripts/companion/README.md) ([installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js)).
+Enthalten ist bisher **xHamster**; poppen.de und JOYclub folgen. Das Gesamtskript übernimmt beim ersten Start die
+Einstellungen des alten Einzelskripts; das alte Skript schaltet sich dann selbst ab und kann in Tampermonkey deaktiviert werden.
+
 Die Skripte teilen Fickliste, Textvorlagen und Termin-Datei über eine gemeinsame Ablage
 (`https://schimmelreiter.github.io/briefkasten.html`, nur lokal im Browser, für keine
 Plattform lesbar). Das gemeinsame Datenformat steht in [docs/FORMAT.md](docs/FORMAT.md).

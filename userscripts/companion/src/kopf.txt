@@ -1,0 +1,25 @@
+// ==UserScript==
+// @name         Swinger Companion
+// @namespace    https://github.com/Schimmelreiter/swinger-companion
+// @version      {{VERSION}}
+// @description  Swinger Companion für {{SEITEN}}: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
+{{MATCH}}
+// @icon         https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/custom_components/swinger_companion/brand/icon.png
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_listValues
+// @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
+// @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
+// @grant        GM_setClipboard
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      *
+// @run-at       document-start
+// @homepageURL  https://github.com/Schimmelreiter/swinger-companion
+// @supportURL   https://github.com/Schimmelreiter/swinger-companion/issues
+// @updateURL    https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js
+// @downloadURL  https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js
+// ==/UserScript==
