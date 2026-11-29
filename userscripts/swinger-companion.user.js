@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.5
+// @version      0.7.6
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -17597,6 +17597,21 @@
         });
       } catch (e) { warn('Rekorder-Menü', e); }
     }
+    // 0.7.6: Home-Assistant-Adresse für alle Konten (vorher nur für die Rekorder-Testkonten erreichbar)
+    let scHaMenuDone = false;
+    function scHaMenu() {
+      if (scHaMenuDone || window.top !== window) return; scHaMenuDone = true;
+      try {
+        GM_registerMenuCommand('Swinger Companion: Home-Assistant-Adresse (poppen.de)', () => {
+          const da = !!scHaParse(GM_getValue(K_SC_HA, ''));
+          const v = W.prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
+          if (v == null) return;
+          if (!v.trim()) { if (da && W.confirm('Home-Assistant-Adresse löschen?')) { GM_setValue(K_SC_HA, ''); toast('Gelöscht.'); } return; }
+          if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
+          GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
+        });
+      } catch (e) { warn('Menü Home Assistant', e); }
+    }
     function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
     function scHaPost(url, body) {
       return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 120000,
@@ -28053,6 +28068,7 @@
       initResolver();
       initXxl();
       initEvents();
+      scHaMenu();
       onApi(/^global\/counter$/, (d) => scCounter(d));
       setTimeout(() => scKalenderFaellig(), 90000);
       setInterval(() => scKalenderFaellig(), 30 * 60000);
@@ -28923,8 +28939,10 @@
       } catch (e) { if (!auto) alert('Senden fehlgeschlagen: ' + (e && e.message || e)); else console.warn('[xHamster-SC] Rekorder an HA', e); }
     }
     function haSetup() {
-      const v = prompt('Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel:', '');
+      const da = !!haParse(gm(K.ha, ''));
+      const v = prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
       if (v == null) return;
+      if (!v.trim()) { if (da && confirm('Home-Assistant-Adresse löschen?')) { gs(K.ha, ''); alert('Gelöscht.'); } return; }
       if (!haParse(v)) { alert('Das ist keine gültige Adresse.'); return; }
       gs(K.ha, v.trim());
       alert('Gespeichert.');
@@ -31618,7 +31636,7 @@
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder: Vorgabe wiederherstellen (nur Testkonten)', fn: () => { GM_deleteValue(K.recOn); alert('Rekorder läuft jetzt nur für die Testkonten.'); } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder leeren', fn: () => { if (confirm('Alles Gesammelte löschen?')) { recBuf = null; GM_deleteValue(K.rec); } } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Partnerkonto eintragen', fn: () => { const v = prompt('Nick des Partnerkontos (leer = Vorgabe):', gm(K.partner, '') || partner()); if (v != null) gs(K.partner, v.trim()); } },
-      { g: 'rec', gate: true, icon: 'rec', label: () => 'Home-Assistant-Adresse eintragen', fn: haSetup },
+      { g: 'rec', icon: 'send', label: () => `Home-Assistant-Adresse (${haParse(gm(K.ha, '')) ? 'eingetragen' : 'noch nicht eingetragen'})`, fn: haSetup },
     ];
     for (const x of ACTIONS) if ((!x.gate || recGate()) && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
     // Symbole (20 × 20, Stil wie die xHamster-Menüsymbole)

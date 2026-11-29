@@ -790,6 +790,21 @@
         });
       } catch (e) { warn('Rekorder-Menü', e); }
     }
+    // 0.7.6: Home-Assistant-Adresse für alle Konten (vorher nur für die Rekorder-Testkonten erreichbar)
+    let scHaMenuDone = false;
+    function scHaMenu() {
+      if (scHaMenuDone || window.top !== window) return; scHaMenuDone = true;
+      try {
+        GM_registerMenuCommand('Swinger Companion: Home-Assistant-Adresse (poppen.de)', () => {
+          const da = !!scHaParse(GM_getValue(K_SC_HA, ''));
+          const v = W.prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
+          if (v == null) return;
+          if (!v.trim()) { if (da && W.confirm('Home-Assistant-Adresse löschen?')) { GM_setValue(K_SC_HA, ''); toast('Gelöscht.'); } return; }
+          if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
+          GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
+        });
+      } catch (e) { warn('Menü Home Assistant', e); }
+    }
     function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
     function scHaPost(url, body) {
       return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 120000,
@@ -11246,6 +11261,7 @@
       initResolver();
       initXxl();
       initEvents();
+      scHaMenu();
       onApi(/^global\/counter$/, (d) => scCounter(d));
       setTimeout(() => scKalenderFaellig(), 90000);
       setInterval(() => scKalenderFaellig(), 30 * 60000);

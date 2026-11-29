@@ -767,8 +767,10 @@
       } catch (e) { if (!auto) alert('Senden fehlgeschlagen: ' + (e && e.message || e)); else console.warn('[xHamster-SC] Rekorder an HA', e); }
     }
     function haSetup() {
-      const v = prompt('Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel:', '');
+      const da = !!haParse(gm(K.ha, ''));
+      const v = prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
       if (v == null) return;
+      if (!v.trim()) { if (da && confirm('Home-Assistant-Adresse löschen?')) { gs(K.ha, ''); alert('Gelöscht.'); } return; }
       if (!haParse(v)) { alert('Das ist keine gültige Adresse.'); return; }
       gs(K.ha, v.trim());
       alert('Gespeichert.');
@@ -3462,7 +3464,7 @@
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder: Vorgabe wiederherstellen (nur Testkonten)', fn: () => { GM_deleteValue(K.recOn); alert('Rekorder läuft jetzt nur für die Testkonten.'); } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder leeren', fn: () => { if (confirm('Alles Gesammelte löschen?')) { recBuf = null; GM_deleteValue(K.rec); } } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Partnerkonto eintragen', fn: () => { const v = prompt('Nick des Partnerkontos (leer = Vorgabe):', gm(K.partner, '') || partner()); if (v != null) gs(K.partner, v.trim()); } },
-      { g: 'rec', gate: true, icon: 'rec', label: () => 'Home-Assistant-Adresse eintragen', fn: haSetup },
+      { g: 'rec', icon: 'send', label: () => `Home-Assistant-Adresse (${haParse(gm(K.ha, '')) ? 'eingetragen' : 'noch nicht eingetragen'})`, fn: haSetup },
     ];
     for (const x of ACTIONS) if ((!x.gate || recGate()) && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
     // Symbole (20 × 20, Stil wie die xHamster-Menüsymbole)
