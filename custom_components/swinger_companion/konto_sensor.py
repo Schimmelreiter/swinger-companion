@@ -17,6 +17,8 @@ NACHRICHT_FELDER = {
     "nachrichten": "ungelesene Nachrichten", "unread_message_count": "ungelesene Einzelnachrichten",
     "inbox": "Postfach", "chat": "Chat", "system": "System", "visitor": "Besucher", "rate": "Bewertungen",
     "poke": "Anstupser", "friend_request": "Freundschaftsanfragen", "new_compliment_count": "Komplimente",
+    "event_attended": "angemeldete Events", "event_bookmarked": "gemerkte Events",
+    "notifications": "Benachrichtigungen", "friends": "Freundschaftsanfragen", "gifts": "Geschenke",
 }
 
 
