@@ -42,10 +42,42 @@
             "nick": "Nick",
             "uid": "Profil-ID (falls bekannt)"
           }
+        },
+        "reconfigure": {
+          "title": "Kontoeinstellungen: {konto}",
+          "description": "JOYclub: Push = nimmt an, was die Userscripts schicken; Pull = Home Assistant fragt JOYclub selbst ab, mit dem Login-Cookie (derzeit: {cookie}); Push & Pull = beides, die letzte vollständige Übertragung gewinnt. Die Diagnose-Sensoren zeigen, wann welche Methode zuletzt geklappt hat.\n\nZielkalender: die Termine mit echten Endzeiten in einen anderen Kalender übertragen (z. B. Google). Vorher swinger_companion.preview aufrufen, um zu sehen, was passieren würde.",
+          "data": {
+            "mode": "Methode",
+            "cookies": "Login-Cookie (Cookie-Export, Wert von SSOAUTOID oder Pfad zu einer Cookie-Datei)",
+            "flaresolverr": "FlareSolverr-Adresse (optional)",
+            "scan_hours": "Anmeldungen lesen alle (Stunden)",
+            "clubmail_minutes": "ClubMails lesen alle (Minuten)",
+            "sync": "Termine in den Zielkalender übertragen",
+            "target_calendar": "Zielkalender",
+            "waitlist": "Wartelisten mit übertragen",
+            "bookmarked": "Gemerkte Termine",
+            "cancelled": "Abgemeldete Termine löschen",
+            "invite": "Zu neuen Terminen einladen (nur Google)",
+            "description": "Beschreibung",
+            "clean_title": "Lesbare Titel",
+            "abbreviations": "Abkürzungen (je Zeile: HÜ=H Ü)",
+            "default_hours": "Dauer, wenn kein Ende bekannt ist (Stunden)"
+          }
         }
       },
       "abort": {
-        "already_configured": "Dieses Konto gibt es schon."
+        "already_configured": "Dieses Konto gibt es schon.",
+        "nothing_to_configure": "Für diese Seite gibt es keine Einstellungen.",
+        "reconfigure_successful": "Einstellungen gespeichert."
+      },
+      "error": {
+        "cookie_file": "Die Cookie-Datei ist nicht lesbar.",
+        "no_cookie": "Kein SSOAUTOID gefunden.",
+        "invalid_auth": "JOYclub hat das Cookie abgelehnt.",
+        "cannot_connect": "JOYclub nicht erreichbar.",
+        "wrong_account": "Das Cookie gehört zu einem anderen JOYclub-Konto.",
+        "cookie_needed": "Pull braucht ein Login-Cookie.",
+        "target_needed": "Bitte einen Zielkalender wählen."
       }
     }
   },
@@ -53,7 +85,8 @@
     "platform": {
       "options": {
         "joyclub": "JOYclub",
-        "poppen": "poppen.de"
+        "poppen": "poppen.de",
+        "xhamster": "xHamster"
       }
     },
     "status": {
@@ -63,6 +96,26 @@
         "done": "Gefickt",
         "no": "Nein, danke!",
         "never": "Nie wieder!"
+      }
+    },
+    "mode": {
+      "options": {
+        "push": "Push (Userscripts)",
+        "pull": "Pull (Home Assistant fragt JOYclub ab)",
+        "both": "Push & Pull"
+      }
+    },
+    "answer": {
+      "options": {
+        "yes": "Ja",
+        "no": "Nein",
+        "ask": "Fragen"
+      }
+    },
+    "description": {
+      "options": {
+        "short": "Kurz (wie „Zum Kalender hinzufügen“)",
+        "full": "Ganzer Text des Veranstalters"
       }
     }
   },
@@ -82,6 +135,18 @@
       },
       "fick_last_meet": {
         "name": "Letztes Treffen"
+      },
+      "nachrichten": {
+        "name": "Ungelesene Nachrichten"
+      },
+      "next_party": {
+        "name": "Nächste Party"
+      },
+      "letzter_push": {
+        "name": "Letzter Push"
+      },
+      "letzter_pull": {
+        "name": "Letzter Pull"
       }
     },
     "select": {
@@ -102,6 +167,16 @@
       },
       "alias": {
         "name": "Eigener Name"
+      }
+    },
+    "calendar": {
+      "termine": {
+        "name": "Termine"
+      }
+    },
+    "binary_sensor": {
+      "login_problem": {
+        "name": "Login-Cookie"
       }
     }
   },
@@ -192,6 +267,34 @@
           "description": "Ordner auf dem Home-Assistant-Rechner, z. B. /config/swinger_companion/import/alex."
         }
       }
+    },
+    "refresh": {
+      "name": "Termine aktualisieren",
+      "description": "Alle Konten jetzt abfragen und die Zielkalender abgleichen."
+    },
+    "preview": {
+      "name": "Vorschau Kalender-Abgleich",
+      "description": "Was der nächste Abgleich anlegen, umbenennen und löschen würde – ändert nichts."
+    },
+    "answer": {
+      "name": "Frage beantworten",
+      "description": "Antwort auf eine Frage zu einem gemerkten oder abgemeldeten Termin.",
+      "fields": {
+        "event_id": {
+          "name": "Termin",
+          "description": "Termin-ID aus dem Ereignis."
+        },
+        "answer": {
+          "name": "Antwort",
+          "description": "accept / reject (gemerkt), delete / keep (abgemeldet)"
+        }
+      }
+    }
+  },
+  "issues": {
+    "cookie_abgelaufen": {
+      "title": "JOYclub-Anmeldung von {konto} fehlgeschlagen",
+      "description": "Home Assistant kann JOYclub für {konto} nicht mehr abfragen: Das Login-Cookie ist abgelaufen oder wurde abgelehnt. Bitte in den Kontoeinstellungen ein neues eintragen (Swinger Companion → Konto → Neu konfigurieren) oder das Konto auf Push stellen."
     }
   }
 }

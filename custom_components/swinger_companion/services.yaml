@@ -61,3 +61,16 @@ import_files:
       required: true
       selector:
         text:
+refresh:
+preview:
+answer:
+  fields:
+    event_id:
+      required: true
+      selector:
+        text:
+    answer:
+      required: true
+      selector:
+        select:
+          options: ["accept", "reject", "delete", "keep"]

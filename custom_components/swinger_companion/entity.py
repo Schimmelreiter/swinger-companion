@@ -93,3 +93,30 @@ class FickEntity(Entity):
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE.format(self.entry.entry_id), self.async_write_ha_state))
+
+
+def account_device(entry, sub) -> DeviceInfo:
+    """Ein Konto als Gerät unter der Person (wie der Sensor „Letzte Übertragung“)."""
+    from .const import CONF_NICK, CONF_PLATFORM, PLATFORM_NAMES
+    pf = sub.data.get(CONF_PLATFORM) or ""
+    return DeviceInfo(identifiers={(DOMAIN, f"{entry.entry_id}_{sub.subentry_id}")}, name=sub.title,
+                      manufacturer=PLATFORM_NAMES.get(pf, pf), model=f"Konto {sub.data.get(CONF_NICK) or ''}".strip(),
+                      via_device=(DOMAIN, entry.entry_id), entry_type=DeviceEntryType.SERVICE)
+
+
+class KontoEntity(Entity):
+    """Basis für Entitäten eines Kontos (Termine, Nachrichten, Diagnose)."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, entry, konto, key: str) -> None:
+        self.entry = entry
+        self.konto = konto
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{entry.entry_id}_{konto.entry_id}_{key}"
+        self._attr_device_info = account_device(entry, konto.sub)
+
+    async def async_added_to_hass(self) -> None:
+        from .const import SIGNAL_ACCOUNT
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_ACCOUNT.format(self.konto.entry_id), self.async_write_ha_state))

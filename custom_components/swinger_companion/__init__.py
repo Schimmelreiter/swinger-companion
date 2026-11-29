@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
@@ -50,11 +51,14 @@ from .const import (
 )
 from .data import PersonData, decrypt, encrypt, parse_part, parse_pic, pic_rel, sign
 from .entity import async_remove_stale_devices
+from .konto import Konto
+from .sync import CalendarSync
 from . import video_parts
 from .media_import import _remux_ts, import_dir
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SELECT, Platform.SENSOR, Platform.TEXT]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SELECT, Platform.SENSOR, Platform.TEXT]
+ANSWERS = {"accept": "yes", "reject": "no", "delete": "delete", "keep": "keep"}
 STORE_VERSION = 1
 
 
@@ -62,6 +66,20 @@ STORE_VERSION = 1
 class Runtime:
     store: Store
     data: PersonData
+    kstore: Store | None = None
+    konten: dict[str, Konto] | None = None
+
+    def save_konten(self) -> None:
+        if self.kstore is not None and self.konten is not None:
+            self.kstore.async_delay_save(lambda: {k: v.as_dict() for k, v in (self.konten or {}).items()}, 2)
+
+
+def alle_konten(hass: HomeAssistant) -> list[Konto]:
+    """Alle Konten aller geladenen Einträge (für den Kalender-Abgleich)."""
+    out: list[Konto] = []
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        out += list((entry.runtime_data.konten or {}).values())
+    return out
 
 
 type SCConfigEntry = ConfigEntry[Runtime]
@@ -129,6 +147,36 @@ STATUS_OPTIONS = ["none", "want", "done", "no", "never"]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    # 0.7: Kalender-Abgleich (aus ha-joyclub) – gemeinsam für alle Konten
+    sync = CalendarSync(hass)
+    await sync.async_load()
+    hass.data.setdefault(DOMAIN, {})["sync"] = sync
+
+    async def _run_sync() -> None:
+        await sync.async_sync([(k, k) for k in alle_konten(hass)])
+
+    hass.data[DOMAIN]["debouncer"] = Debouncer(hass, _LOGGER, cooldown=10, immediate=False, function=_run_sync)
+
+    async def refresh(call: ServiceCall) -> None:
+        for k in alle_konten(hass):
+            for c in (k.events, k.clubmail):
+                if c is not None:
+                    await c.async_request_refresh()
+        await hass.data[DOMAIN]["debouncer"].async_call()
+
+    async def answer(call: ServiceCall) -> None:
+        sync.decide(str(call.data["event_id"]), ANSWERS[call.data["answer"]])
+        await _run_sync()
+
+    async def preview(call: ServiceCall) -> ServiceResponse:
+        """Was der nächste Abgleich täte, ohne etwas zu ändern."""
+        return {"actions": await sync.async_sync([(k, k) for k in alle_konten(hass)], dry_run=True)}
+
+    hass.services.async_register(DOMAIN, "refresh", refresh)
+    hass.services.async_register(DOMAIN, "preview", preview, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "answer", answer, schema=vol.Schema(
+        {vol.Required("event_id"): cv.string, vol.Required("answer"): vol.In(list(ANSWERS))}))
+
     async def _target(call: ServiceCall) -> tuple[SCConfigEntry, str]:
         dev = dr.async_get(hass).async_get(call.data["device_id"])
         for ident in (i for d, i in (dev.identifiers if dev else set()) if d == DOMAIN):
@@ -207,7 +255,15 @@ async def async_remove_config_entry_device(hass: HomeAssistant, entry: SCConfigE
 
 async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
-    entry.runtime_data = Runtime(store, PersonData.from_dict(await store.async_load()))
+    kstore: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten")
+    gespeichert = await kstore.async_load() or {}
+    entry.runtime_data = rt = Runtime(store, PersonData.from_dict(await store.async_load()), kstore, {})
+    sync: CalendarSync = hass.data[DOMAIN]["sync"]
+    for sub in entry.subentries.values():
+        if sub.subentry_type == SUBENTRY_ACCOUNT:
+            k = Konto(hass, entry, sub, gespeichert.get(sub.subentry_id), lambda: sync.rules)
+            k._on_change.append(lambda _k: (rt.save_konten(), hass.async_create_task(hass.data[DOMAIN]["debouncer"].async_call())))
+            rt.konten[sub.subentry_id] = k
     if not hass.data.get(f"{DOMAIN}_view"):
         hass.http.register_view(ThumbView())
         hass.http.register_view(PicView())
@@ -216,6 +272,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
                            _handle_webhook, allowed_methods=["POST"], local_only=False)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
+    # Abruf durch Home Assistant (Pull) im Hintergrund starten: ein Fehler dort hält den Eintrag nicht auf
+    for k in rt.konten.values():
+        entry.async_create_background_task(hass, k.async_pull_start(), f"{DOMAIN} pull {k.title}")
+    hass.async_create_task(hass.data[DOMAIN]["debouncer"].async_call())
     return True
 
 
@@ -225,12 +285,18 @@ async def _reload(hass: HomeAssistant, entry: SCConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     webhook.async_unregister(hass, entry.data[CONF_WEBHOOK_ID])
-    await entry.runtime_data.store.async_save(entry.runtime_data.data.as_dict())
+    rt = entry.runtime_data
+    await rt.store.async_save(rt.data.as_dict())
+    for k in (rt.konten or {}).values():
+        await k.async_pull_stop()
+    if rt.kstore is not None:
+        await rt.kstore.async_save({key: k.as_dict() for key, k in (rt.konten or {}).items()})
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SCConfigEntry) -> None:
     await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten").async_remove()
 
 
 def _entry_for_webhook(hass: HomeAssistant, webhook_id: str) -> SCConfigEntry | None:
@@ -274,6 +340,8 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     sub = subentry_for(entry, platform, uid, nick)
     akey = sub.unique_id if sub is not None and sub.unique_id else account_key(platform, uid, nick)
     rt = entry.runtime_data
+    if payload.get("kind") in ("cal", "msg"):
+        return await _handle_konto(hass, entry, payload, sub, platform, uid, nick, akey)
     rt.data.ack(payload.get("ack"))
     if files := rt.data.drop_pics(payload.get("dropPics")):
         await hass.async_add_executor_job(_unlink, pic_dir(hass, entry), files)
@@ -293,6 +361,28 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         async_remove_stale_devices(hass, entry)
     return web.json_response(encrypt(key, {"ok": True, "count": len(rt.data.persons), "need": need, "needPics": rt.data.need_pics(),
                                             "changes": rt.data.pending()}))
+
+
+async def _handle_konto(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any], sub: ConfigSubentry | None,
+                        platform: str, uid: str, nick: str, akey: str) -> web.Response:
+    """0.7: Termine (kind "cal": events, complete) und Nachrichten (kind "msg": counts) eines Kontos."""
+    key = entry.data[CONF_KEY]
+    if sub is None:
+        # erstes Lebenszeichen des Kontos: als Gerät anlegen (der Eintrag lädt neu), das Skript schickt erneut
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            data={CONF_PLATFORM: platform, CONF_UID: uid, CONF_NICK: nick}, subentry_type=SUBENTRY_ACCOUNT,
+            title=f"{nick or uid}@{PLATFORM_NAMES[platform]}", unique_id=akey))
+        return web.json_response(encrypt(key, {"ok": False, "retry": True}))
+    konto = (entry.runtime_data.konten or {}).get(sub.subentry_id)
+    if konto is None:
+        return web.json_response(encrypt(key, {"ok": False, "retry": True}))
+    now = dt_util.utcnow()
+    out: dict[str, Any] = {"ok": True}
+    if payload["kind"] == "cal":
+        out["count"] = konto.push_termine(payload.get("events") or [], bool(payload.get("complete")), now)
+    else:
+        konto.push_nachrichten(payload.get("counts") or {}, now)
+    return web.json_response(encrypt(key, out))
 
 
 def rec_file(hass: HomeAssistant, entry: ConfigEntry, platform: str, nick: str, now: datetime) -> Path:

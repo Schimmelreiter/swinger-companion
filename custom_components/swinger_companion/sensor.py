@@ -22,6 +22,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry, async_add
     for sub in entry.subentries.values():
         if sub.subentry_type == SUBENTRY_ACCOUNT:
             async_add_entities([AccountSensor(entry, sub.subentry_id)], config_subentry_id=sub.subentry_id)
+    # 0.7: je Konto Nachrichten, nächste Party und Diagnose je Methode
+    from .konto_sensor import konto_sensoren
+    for k in (entry.runtime_data.konten or {}).values():
+        async_add_entities(konto_sensoren(entry, k), config_subentry_id=k.entry_id)
     async_track_persons(hass, entry, lambda pid: [FickLastMeet(entry, pid, "fick_last_meet")], async_add_entities)
 
 
