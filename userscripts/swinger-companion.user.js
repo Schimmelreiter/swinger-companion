@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.3
+// @version      0.7.4
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -125,7 +125,7 @@
         const d = document.createElement('div');
         d.className = 'sc-hinweis';
         d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;'
-          + 'background:#1f2933;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);cursor:pointer';
+          + 'background:#1f2933;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);cursor:pointer;white-space:pre-line';
         d.textContent = text;
         d.title = 'Klick schließt den Hinweis';
         d.addEventListener('click', () => d.remove());
@@ -177,8 +177,16 @@
         if (window.top === window) try {
           GM_registerMenuCommand(`Swinger Companion: Umzug-Status ${s.titel}`, () => {
             const i = gm('sc_umzug_info_' + s.name, null), t = gm('sc_umzug_' + s.name, 0);
-            hinweis(t ? `Umzug ${s.titel}: fertig am ${new Date(t).toLocaleString('de-DE')}${i ? ` (${i.n} Werte übernommen)` : ''}.`
-              : `Umzug ${s.titel}: wartet auf die Daten des alten ${s.titel}-Skripts. Das alte Skript muss dafür aktuell sein und einmal auf dieser Seite laufen; danach diese Seite neu laden.`, 20000);
+            // 0.7.4: was im gemeinsamen Speicher angekommen ist (Umzugs-Pakete, Kopien der alten Skripte, letzter Briefkasten-Abgleich)
+            const meta = tabelle('meta');
+            const zeit = (x) => (x ? new Date(x).toLocaleString('de-DE') : '–');
+            const pakete = Object.values(meta).filter((v) => v && (String(v.k).startsWith('umzug_' + s.name) || v.k === s.name + '_gm' || v.k === 'poppen_gm' && s.name === 'poppen'))
+              .sort((x, y) => String(x.k).localeCompare(String(y.k), 'de', { numeric: true }))
+              .map((v) => `${v.k}: ${v.leer ? 'geleert' : (v.n ? v.n + ' Pakete' : Math.round(JSON.stringify(v.data || {}).length / 1024) + ' kB')}, ${zeit(v.at)}`);
+            const bk = `Briefkasten zuletzt abgeglichen: ${zeit(gm('sc_bk_at_' + location.hostname, 0))}`;
+            hinweis((t ? `Umzug ${s.titel}: fertig am ${zeit(t)}${i ? ` (${i.n} Werte übernommen)` : ''}.`
+              : `Umzug ${s.titel}: wartet auf die Daten des alten ${s.titel}-Skripts. Das alte Skript muss dafür aktuell sein und einmal auf dieser Seite laufen; danach diese Seite neu laden.`)
+              + `\n\n${bk}\n${pakete.length ? pakete.join('\n') : 'Keine Umzugsdaten im gemeinsamen Speicher.'}`, 0);
           });
         } catch (e) { /* egal */ }
         if (istAus) continue;

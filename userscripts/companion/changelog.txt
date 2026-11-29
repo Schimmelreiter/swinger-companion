@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.4 (29.11.2026)
+- Umzug-Status im Menü ausführlicher: letzter Briefkasten-Abgleich dieser Seite und welche Umzugsdaten der alten
+  Skripte schon im gemeinsamen Speicher angekommen sind (Pakete, Größe, Zeit); bleibt stehen bis zum Klick
+
 0.7.3 (29.11.2026)
 - Das Kennzeichen für die alten Einzelskripte setzt der Kern nur noch, wenn das Modul der Seite eingeschaltet ist.
   Ist eine Seite im Menü ausgeschaltet, läuft dort das alte Einzelskript wieder normal (z. B. für eine Sicherung)
