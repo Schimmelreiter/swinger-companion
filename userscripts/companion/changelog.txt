@@ -1,6 +1,15 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.9 (29.11.2026)
+- xHamster, Bilder und Videos: Ficks, die auf einer anderen Seite angelegt und erst später mit xHamster verknüpft wurden,
+  werden gleich behandelt. Unvollständige Medien-Einträge (Short Videos nur gezählt, ohne Liste und Schalter) werden neu
+  eingesammelt; Short Videos und Videos werden einmalig noch einmal angeboten; was Home Assistant laut eigener Antwort
+  noch vermisst, gilt nicht mehr als geschickt; abgelehnte Videos stehen im Rekorder
+- xHamster: ein nachträglich zugefügtes xHamster-Profil bekommt beim Besuch seine Kennung; Status, Vorschaubild und
+  „Aus der Fickliste löschen“ hängen nicht mehr daran, welches Profil zuerst angelegt wurde (Vorschaubild: wenn die
+  Person noch keins hat oder xHamster nach Vorrang ihr erstes Profil ist)
+
 0.7.8 (29.11.2026)
 - Fickliste, Namenslink: führt zum Profil auf der Seite, auf der man die Fickliste ansieht, wenn es dort eins gibt;
   sonst zum ersten verfügbaren in der Reihenfolge JOYclub, poppen.de, eroNity, xHamster (gelöschte zählen nicht)

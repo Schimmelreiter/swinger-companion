@@ -986,7 +986,8 @@
           v.status = status; v.statusAt = at;
           const prof = (v.profiles || []).find((x) => isXh(x, p));
           if (prof && prof.status !== undefined && !prof.sync) { prof.status = status; prof.statusAt = at; }
-          if (v.main && v.main.pf === 'xhamster' && isXh(v.main, p)) Object.assign(v.main, { uid: p.id, nick: p.nick, url: p.url || v.main.url });
+          // 0.7.9: jedes passende xHamster-Profil bekommt Kennung und Nick, nicht nur das zuerst angelegte
+          for (const x of [v.main, ...(v.profiles || [])]) if (x && x.pf === 'xhamster' && isXh(x, p) && p.id) Object.assign(x, { uid: p.id, nick: p.nick, url: p.url || x.url });
         } else {
           if (!status) return { ok: true };
           expect = null;
@@ -998,15 +999,17 @@
       }
       throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
     }
+    // 0.7.9: löschen darf xHamster nur Personen, die ausschließlich xHamster-Profile haben (egal, welches zuerst kam)
+    const nurXh = (r) => [r.main, ...(r.profiles || [])].filter(Boolean).every((x) => x.pf === 'xhamster');
     async function fickDelete(p) {
       const list = await fickAll(true);
       const cur = fickFind(list, p);
       if (!cur) return;
-      if (!(cur.main && cur.main.pf === 'xhamster') || (cur.profiles || []).length) throw new Error('Die Person hat weitere Profile – dort löschen oder nur den Status entfernen.');
+      if (!nurXh(cur)) throw new Error('Die Person hat weitere Profile – dort löschen oder nur den Status entfernen.');
       await SH.call('del', { s: 'fick', k: cur.id, expect: cur.rev || 0, by: fickBy() }, 20000);
       fickCache = null;
     }
-    // Vorschaubild (höchstens 150 px) – nur, wenn xHamster das Hauptprofil ist
+    // Vorschaubild (höchstens 150 px) – 0.7.9: wenn die Person noch keins hat oder xHamster nach Vorrang ihr erstes Profil ist
     function gmBlob(url) {
       return new Promise((res, rej) => GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 30000, onload: (r) => (r.status === 200 && r.response ? res(r.response) : rej(new Error('Bild ' + r.status))), onerror: () => rej(new Error('Bild nicht ladbar')), ontimeout: () => rej(new Error('Zeitüberschreitung')) }));
     }
@@ -1018,7 +1021,9 @@
       return c.toDataURL('image/jpeg', 0.82);
     }
     async function fickThumb(rec, p) {
-      if (!rec || !rec.main || rec.main.pf !== 'xhamster' || !isXh(rec.main, p) || !p.thumb) return;
+      const profs = rec ? [rec.main, ...(rec.profiles || [])] : [];
+      if (!rec || !p.thumb || !profs.some((x) => x && x.pf === 'xhamster' && isXh(x, p))) return;
+      if (rec.thumb && SC.vorrangPf(profs) !== 'xhamster') return;
       if (rec.thumb && now() - (gm('xh_thumb_' + rec.id, 0) || 0) < 7 * 86400000) return;
       const t = await thumbData(p.thumb);
       gs('xh_thumb_' + rec.id, now());
@@ -1234,6 +1239,16 @@
       flProfileBlock(p, cur);
       archSnap(p, cur).catch(() => {});
       flMarkGone(p, cur).catch(() => {});
+      fickFillUid(p, cur).catch(() => {});
+    }
+    // 0.7.9: ein auf einer anderen Seite zugefügtes xHamster-Profil bekommt beim Besuch Kennung und Nick (einmal)
+    async function fickFillUid(p, cur) {
+      if (!cur || !p || !p.id) return;
+      const miss = (x) => x && x.pf === 'xhamster' && isXh(x, p) && (String(x.uid || '') !== String(p.id) || (!x.nick && p.nick));
+      if (![cur.main, ...(cur.profiles || [])].some(miss)) return;
+      const v = clone(cur);
+      for (const x of [v.main, ...(v.profiles || [])]) if (miss(x)) Object.assign(x, { uid: String(p.id), nick: p.nick || x.nick, url: x.url || p.url || profileUrl(p.nick) });
+      await fickPut(v, cur.rev || 0);
     }
 
     // =====================================================================
@@ -1280,7 +1295,7 @@
       const stt = cur && cur.status;
       const rows = FL_ORDER.filter((k) => k !== stt).map((k) => ({ k, html: flIcon(FL_KIND[k], { size: 20, redGef: true }), text: FL_MENU[k] }));
       if (stt) rows.push({ k: 'reset', html: flIcon('trash', { size: 20 }), text: 'Fickstatus zurücksetzen' });
-      if (cur && cur.main && cur.main.pf === 'xhamster' && isXh(cur.main, p) && !(cur.profiles || []).length) rows.push({ k: 'del', html: flIcon('trash', { size: 20 }), text: 'Aus der Fickliste löschen' });
+      if (cur && nurXh(cur)) rows.push({ k: 'del', html: flIcon('trash', { size: 20 }), text: 'Aus der Fickliste löschen' });
       for (const e of rows) {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:9px 16px;cursor:pointer';
@@ -2413,6 +2428,9 @@
     const DONE_K = 'xh_ha_done';     // [k, …] schon in Home Assistant
     const WAIT_K = 'xh_ha_wait';     // { k: Zeitpunkt } – Home Assistant wollte es noch nicht
     const VIDEO_AUTO_MAX = 5;
+    // 0.7.9: Format 2 = mit Liste der Short Videos; ältere oder unvollständige Einträge werden neu eingesammelt
+    const MEDIA_FMT = 2;
+    const mediaStale = (m) => !m || (m.fmt || 0) < MEDIA_FMT || (m.nShorts && !(m.shorts || []).length);
     const media = () => gm(MEDIA_K, {}) || {};
     const nickOfUrl = (u) => { const m = /\/users\/(?:profiles\/)?([^/?#]+)/i.exec(String(u || '')); return m ? decodeURIComponent(m[1]) : ''; };
     function xhProfileOf(rec) {
@@ -2501,7 +2519,7 @@
       for (const g of gals) { try { pics.push(...await galleryPhotos(g.pageURL)); } catch (e) { recEvent('Medien: Galerie nicht lesbar', { info: String(e.message || e).slice(0, 120) }); } }
       const shorts = await listPages(xp.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id));
       const vids = await listPages(xp.nick, 'videos', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment'));
-      m.nick = xp.nick; m.uid = xp.uid; m.scanAt = now();
+      m.nick = xp.nick; m.uid = xp.uid; m.scanAt = now(); m.fmt = MEDIA_FMT;
       m.nPics = pics.length; m.nShorts = shorts.length;
       m.shorts = shorts.map((v) => ({ id: String(v.id), title: v.title || '', thumb: v.thumbURL || '', url: v.pageURL || '' }));
       m.videos = vids.map((v) => ({ id: String(v.id), title: v.title || '', thumb: v.thumbURL || '', url: v.pageURL || '', dur: v.duration || 0 }));
@@ -2512,6 +2530,7 @@
         ...m.videos.filter((v) => videoOn(m, v.id)).map((v) => ({ k: 'xhamster-v' + v.id, src: '', pf: 'xhamster', at: now(), v: 1, vid: v.id, page: v.url })),
       ];
       await picsMerge(rec.id, add, m.shorts.filter((v) => !shortOn(m, v.id)).map((v) => 'xhamster-s' + v.id));
+      recEvent('Medien eingesammelt', { info: `${rec.id}: ${pics.length} Bilder, ${m.shorts.length} Short Videos, ${m.videos.length} Videos` });
     }
     // pics eines Eintrags ergänzen (neue k anhängen) und ein-/ausschalten (off), mit Versionsprüfung
     async function picsMerge(recId, add, offKeys, onKeys = []) {
@@ -2559,8 +2578,12 @@
       const res = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });
       if (res.status < 200 || res.status >= 300) throw new Error('Home Assistant antwortet mit ' + res.status);
       const env = JSON.parse(res.responseText || '{}');
-      return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
+      const out = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
+      // 0.7.9: was Home Assistant noch vermisst, gilt nicht als geschickt (falls der Browser es fälschlich als erledigt führt)
+      if (out && Array.isArray(out.needPics)) haNeed = new Set(out.needPics.map((x) => (Array.isArray(x) ? String(x[1]) : '')).filter((k) => /^xhamster-/.test(k)));
+      return out;
     }
+    let haNeed = null;
     function gmGet(url, type, headers) {
       return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url, responseType: type, timeout: 180000, headers: Object.assign({ Referer: 'https://xhamster.com/' }, headers || {}),
         onload: (x) => (x.status >= 200 && x.status < 300 ? resolve(x) : reject(new Error('HTTP ' + x.status))),
@@ -2654,8 +2677,11 @@
       mediaBusy = true;
       const t0 = now();
       if (gm('xh_media_ver', '') !== VER) { gs(WAIT_K, {}); gs('xh_media_ver', VER); }
+      // 0.7.9: einmalig alle Short Videos und Videos noch einmal anbieten (Home Assistant nimmt sie ggf. erneut)
+      if (!gm('xh_media_fix079', 0)) { gs(DONE_K, (gm(DONE_K, []) || []).filter((k) => !/^xhamster-[sv]\d/.test(k))); gs('xh_media_fix079', now()); }
       try {
         const done = new Set(gm(DONE_K, []) || []);
+        const needOff = () => { if (haNeed) { for (const k of haNeed) done.delete(k); haNeed = null; } };
         const wait = gm(WAIT_K, {}) || {};
         const vurl = gm(VURL_K, {}) || {};
         const list = await fickAll(true);
@@ -2684,8 +2710,12 @@
                 ok = await haVideo(rec, p.k, (cb) => hlsParts(u.u, cb));
               }
             } catch (e) { why = String((e && e.message) || e); }
-            if (ok) { done.add(p.k); delete wait[p.k]; gs(DONE_K, [...done].slice(-20000)); }
-            else { wait[p.k] = now(); if (!/unknown picture/.test(why)) recEvent('Medien: nicht an Home Assistant', { info: `${p.k}: ${why}`.slice(0, 160) }); }
+            if (ok) { done.add(p.k); delete wait[p.k]; needOff(); gs(DONE_K, [...done].slice(-20000)); }
+            else {
+              wait[p.k] = now();
+              // „unknown picture“ bei Bildern ist normal (HA kennt sie erst nach der nächsten Fickliste-Lieferung); bei Videos protokollieren
+              if (!/unknown picture/.test(why) || p.v) recEvent('Medien: nicht an Home Assistant', { info: `${rec.id} ${p.k}: ${why}`.slice(0, 160) });
+            }
             gs(WAIT_K, wait);
             await sleep(800);
           }
@@ -2696,7 +2726,7 @@
       if (!mediaLockMine()) return;
       const list = await fickAll(true);
       const ms = media();
-      const due = list.filter((r) => xhProfileOf(r) && now() - ((ms[r.id] || {}).scanAt || 0) > 24 * 3600000);
+      const due = list.filter((r) => xhProfileOf(r) && (mediaStale(ms[r.id]) || now() - ((ms[r.id] || {}).scanAt || 0) > 24 * 3600000));
       if (!due.length) return;
       gs('xh_media_lock', { tab: TAB_ID, at: now() });
       try { await mediaCollectOne(due[0]); } catch (e) { recEvent('Medien: Sammeln fehlgeschlagen', { info: String(e.message || e).slice(0, 160) }); }

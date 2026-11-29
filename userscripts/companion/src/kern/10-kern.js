@@ -183,6 +183,11 @@
       const auf = (pf) => ok.find((x) => x.pf === pf);
       return ((aktiv && auf(aktiv)) || LINK_VORRANG.map(auf).find(Boolean) || ok[0] || {}).url || '';
     }
+    // Plattform des nach Vorrang ersten lebenden Profils (0.7.9), z. B. für das Vorschaubild
+    function vorrangPf(profile) {
+      const pfs = new Set((profile || []).filter((x) => x && x.pf && !x.dead && !x.deleted && !x.gone).map((x) => x.pf));
+      return LINK_VORRANG.find((pf) => pfs.has(pf)) || [...pfs][0] || '';
+    }
 
     // ---------- Seitenmodule ----------
     const seiten = [];
@@ -219,5 +224,5 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, namensLink };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, namensLink, vorrangPf };
   })();
