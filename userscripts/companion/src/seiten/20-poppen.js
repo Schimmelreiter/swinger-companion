@@ -11002,6 +11002,63 @@
       }
     }
     function initEvents() { setInterval(() => { evtPageButton().catch(() => {}); try { awoBadges(); } catch (e) { warn('AWO-Plaketten', e); } }, 1500); }
+
+    // ---------- 0.7.5: Nachrichten und eigene Events an Home Assistant ----------
+    // Zähler aus global/counter (läuft ohnehin ständig mit). Eigene Events: poppen hat keine Liste „Meine Events“; die
+    // Event-Suche nennt aber je Event attendee_status (guest = nicht angemeldet). Im Hintergrund alle 6 Stunden und wenn
+    // sich die Zahl angemeldeter/gemerkter Events ändert, alle Seiten der Suche (weltweit) durchgehen. Passt die Zahl nicht
+    // zum Zähler, geht die Übertragung als unvollständig an Home Assistant (dort sichtbar), im Browser kein Hinweis.
+    const scHaAdr = () => GM_getValue(K_SC_HA, '');
+    const scKonto = () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick || '' } : null; };
+    const COUNT_KEYS = ['inbox', 'chat', 'system', 'visitor', 'rate', 'poke', 'friend_request', 'event_attended', 'event_bookmarked'];
+    function scCounter(d) {
+      if (!d || typeof d !== 'object' || window.top !== window) return;
+      const counts = {};
+      for (const k of COUNT_KEYS) if (typeof d[k] === 'number') counts[k] = d[k];
+      if (typeof counts.inbox !== 'number') return;
+      G.set('sc_counter', { at: now(), att: counts.event_attended, bm: counts.event_bookmarked });
+      const k = scKonto();
+      if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      scKalenderFaellig();
+    }
+    const evtStatus = (st) => (/bookmark/.test(st) ? 'bookmarked' : /pending|wait/.test(st) ? 'waitlist' : /member|attend/.test(st) ? 'registered' : '');
+    function evtFuerHa(ev, status) {
+      const iso = (ms) => { const n = +ms; return n > 0 ? new Date(n).toISOString() : undefined; };
+      const loc = ev.cms_location || {}, raw = ev.raw_location || {}, geo = ev.geo_location || {};
+      const o = { id: String(ev.cms_id), url: ev.profile_url ? 'https://www.poppen.de' + ev.profile_url : '', status, title: ev.name || '',
+        start: iso(ev.start_time), end: iso(ev.end_time), location: loc.name || '', address: raw.location_street || '', city: geo.city || '' };
+      if (geo.lat != null && geo.lng != null) { o.lat = geo.lat; o.lon = geo.lng; }
+      return o;
+    }
+    function scKalenderFaellig() {
+      const c = G.get('sc_counter', null) || {}, l = G.get('sc_cal', null) || {};
+      const geaendert = c.att != null && (c.att !== l.att || c.bm !== l.bm);
+      if (geaendert || now() - (l.at || 0) > 6 * 3600000) scKalender().catch((e) => warn('Events an HA', e));
+    }
+    async function scKalender() {
+      const k = scKonto();
+      if (!k || !SC.haAdresse(scHaAdr()) || window.top !== window) return;
+      if (now() - G.get('sc_cal_lauf', 0) < 20 * 60000) return;   // ein Tab, höchstens alle 20 Minuten
+      G.set('sc_cal_lauf', now());
+      const eigene = [];
+      let page = 1, voll = true;
+      try {
+        for (let guard = 0; guard < 60; guard++) {
+          const d = await apiPost('event/search', { sort: ['start_date'], order: ['asc'], category: EVT_CATS, limit: 20, page }, { _version: 2 });
+          const l = (d && d.cms_list) || [];
+          for (const ev of l) { const st = evtStatus(String(ev.attendee_status || '')); if (st && ev.start_time) eigene.push(evtFuerHa(ev, st)); }
+          if (!l.length || !d.next_page || d.next_page === page) break;
+          page = d.next_page;
+          await sleep(700);
+        }
+      } catch (e) { voll = false; warn('Event-Suche für HA', e); }
+      const c = G.get('sc_counter', null) || {};
+      const angemeldet = eigene.filter((e) => e.status !== 'bookmarked').length, gemerkt = eigene.length - angemeldet;
+      // passt die Zahl nicht zum Zähler (z. B. vergangene oder private Events), gilt die Übertragung als unvollständig
+      const passt = voll && (c.att == null || c.att === angemeldet) && (c.bm == null || c.bm === gemerkt);
+      const r = await SC.haMelden(scHaAdr(), 'poppen', k, 'cal', { complete: passt, events: eigene, diag: { gefunden: angemeldet, gemerkt, zaehler: c.att, zaehler_gemerkt: c.bm } }, { min: 0, max: 6 * 3600000 });
+      if (r !== undefined) G.set('sc_cal', { at: now(), att: c.att, bm: c.bm, n: eigene.length, passt });
+    }
     // =====================================================================================
     // Textvorlagen beim Import einer Sicherungsdatei (gemeinsames Regelwerk, Abschnitt 4)
     //  Fall A (eigenes Konto): ohne Rückfrage, mit Löschen · Fall B (Schalter „Auch Textvorlagen migrieren“):
@@ -11189,6 +11246,9 @@
       initResolver();
       initXxl();
       initEvents();
+      onApi(/^global\/counter$/, (d) => scCounter(d));
+      setTimeout(() => scKalenderFaellig(), 90000);
+      setInterval(() => scKalenderFaellig(), 30 * 60000);
       initFeed();
       initShared();
       initGroupRequests();

@@ -127,6 +127,53 @@
       if (!uebernehmen()) beiAenderung('meta', () => { if (uebernehmen()) setTimeout(() => location.reload(), 500); });
     }
 
+    // ---------- Meldungen an Home Assistant (0.7.5: Termine „cal“ und Nachrichten „msg“ je Konto) ----------
+    // adresse: „https://…/api/webhook/<id>#<Schlüssel>“ aus dem jeweiligen Modul. Gesendet wird nur bei Änderungen
+    // (je Seite, Konto und Art), höchstens alle „min“ ms, sonst spätestens nach „max“ ms zur Bestätigung.
+    // Antwortet Home Assistant mit „retry“ (das Konto wurde gerade erst angelegt), einmal nach einer Minute erneut.
+    const haAdresse = (v) => { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; };
+    const b64 = (u8) => { let x = ''; const v = new Uint8Array(u8); for (let i = 0; i < v.length; i += 0x8000) x += String.fromCharCode.apply(null, v.subarray(i, i + 0x8000)); return btoa(x); };
+    const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+    const b64url = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (t.length % 4)) % 4));
+    function haPost(url, body) {
+      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 60000,
+        onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
+    }
+    async function haFrage(adresse, obj) {
+      const a = haAdresse(adresse);
+      if (!a) throw new Error('Home-Assistant-Adresse fehlt');
+      const key = await crypto.subtle.importKey('raw', b64url(a.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(Object.assign({ format: 'swinger-companion', v: 1, script: VER }, obj))));
+      const res = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });
+      if (res.status === 403) throw new Error('Schlüssel passt nicht – Adresse in Home Assistant neu kopieren');
+      if (res.status === 404) throw new Error('Adresse unbekannt – Integration in Home Assistant eingerichtet?');
+      if (res.status < 200 || res.status >= 300) throw new Error('Home Assistant antwortet mit ' + res.status);
+      const env = JSON.parse(res.responseText || '{}');
+      return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
+    }
+    async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
+      if (!haAdresse(adresse) || !account || !(account.uid || account.nick)) return null;
+      const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_${kind}`;
+      const sig = JSON.stringify(inhalt);
+      const alt = gm(k, null) || {};
+      const t = now();
+      if (alt.sig === sig && t - (alt.at || 0) < max) return null;
+      if (t - (alt.versuch || 0) < min) return null;
+      gs(k, Object.assign({}, alt, { versuch: t }));
+      try {
+        let r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt));
+        if (r && r.retry) { await sleep(60000); r = await haFrage(adresse, Object.assign({ kind, platform, account }, inhalt)); }
+        if (r && r.ok) gs(k, { sig, at: now(), versuch: t, antwort: r });
+        else gs(k, Object.assign({}, alt, { versuch: t, fehler: 'keine Bestätigung', fehlerAt: now() }));
+        return r;
+      } catch (e) {
+        gs(k, Object.assign({}, alt, { versuch: t, fehler: String(e && e.message || e), fehlerAt: now() }));
+        console.warn(`[Swinger Companion] ${platform} ${kind} an Home Assistant`, e);
+        return null;
+      }
+    }
+
     // ---------- Seitenmodule ----------
     const seiten = [];
     function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
@@ -162,5 +209,5 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden };
   })();
