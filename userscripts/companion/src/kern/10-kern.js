@@ -174,6 +174,77 @@
       }
     }
 
+    // ---------- Gemeinsames Gedächtnis in Home Assistant (0.7.6) ----------
+    // Die gemeinsamen Ablagen (Fickliste, Textvorlagen, eigene Konten, Einstellungen) gleichen sich über Home Assistant
+    // zwischen allen Browsern und Rechnern ab. Gesendet wird nur, was sich seit dem letzten Abgleich geändert hat; je
+    // Eintrag gewinnt der neuere Stand. Lokal bleibt alles erhalten (ohne Home Assistant läuft alles wie bisher).
+    const MEM_ABLAGEN = ['fick', 'tpl', 'ich', 'meta'];
+    const MEM_PAKET = 1200000;
+    const memZeit = (s, v) => (VERSIONED.has(s) ? (v && v.updatedAt) || 0 : (v && (v.at || v.updatedAt)) || 1);
+    const memAus = (s, id, v) => !v || (s === 'meta' && (/^umzug_/.test(id) || id === 'schema' || v.leer));
+    const memAdresse = () => ['sc_ha_url', 'jaf_ha_url', 'xh_ha_url'].map((k) => gm(k, '')).find((v) => haAdresse(v)) || '';
+    let memLaeuft = false;
+    async function gedaechtnis() {
+      const adr = memAdresse();
+      if (!adr || memLaeuft || window.top !== window) return;
+      if (now() - (gm('sc_mem_lock', 0) || 0) < 90000) return;   // ein anderer Tab gleicht gerade ab
+      memLaeuft = true; gs('sc_mem_lock', now());
+      const st = Object.assign({ seq: 0, sent: {} }, gm('sc_mem', null) || {});
+      let gesendet = 0, empfangen = 0;
+      try {
+        for (let runde = 0; runde < 40; runde++) {
+          const changes = []; let groesse = 0;
+          for (const s of MEM_ABLAGEN) {
+            const sent = st.sent[s] || {};
+            for (const [id, v] of Object.entries(tabelle(s))) {
+              if (memAus(s, id, v)) continue;
+              const t = memZeit(s, v);
+              if (sent[id] === t) continue;
+              const n = JSON.stringify(v).length;
+              if (changes.length && groesse + n > MEM_PAKET) break;
+              changes.push({ s, id, t, data: v }); groesse += n;
+            }
+            if (groesse > MEM_PAKET) break;
+          }
+          const r = await haFrage(adr, { kind: 'mem', platform: location.hostname, since: st.seq, changes });
+          if (!r || !r.ok) throw new Error('keine Bestätigung');
+          for (const c of changes) (st.sent[c.s] = st.sent[c.s] || {})[c.id] = c.t;
+          gesendet += changes.length;
+          const neu = {};
+          for (const it of r.items || []) (neu[it.s] = neu[it.s] || []).push(it);
+          for (const [s, liste] of Object.entries(neu)) {
+            if (!STORES[s]) continue;
+            const t = tabelle(s); let geaendert = false;
+            const sent = (st.sent[s] = st.sent[s] || {});
+            for (const it of liste) {
+              const cur = t[it.id];
+              if (!cur || memZeit(s, cur) < it.t) {
+                const v = clone(it.data);
+                if (VERSIONED.has(s)) v.rev = Math.max((cur && cur.rev) || 0, v.rev || 0) + 1;
+                t[it.id] = v; geaendert = true; empfangen++;
+                sent[it.id] = it.t;
+              }
+            }
+            if (geaendert) speichern(s, t);
+          }
+          st.seq = r.seq || st.seq;
+          gs('sc_mem', st); gs('sc_mem_lock', now());
+          if (!r.more && !changes.length) break;
+        }
+        gs('sc_mem_stat', { at: now(), gesendet, empfangen, seq: st.seq });
+      } catch (e) {
+        gs('sc_mem_stat', Object.assign({}, gm('sc_mem_stat', {}) || {}, { fehler: String(e && e.message || e), fehlerAt: now() }));
+      } finally { memLaeuft = false; gs('sc_mem_lock', 0); }
+    }
+    function gedaechtnisStarten() {
+      if (window.top !== window || location.hostname === BRUECKE.BK_HOST) return;
+      let tm = 0;
+      const bald = () => { clearTimeout(tm); tm = setTimeout(() => gedaechtnis().catch(() => {}), 20000); };
+      setTimeout(() => gedaechtnis().catch(() => {}), 30000);
+      setInterval(() => gedaechtnis().catch(() => {}), 3 * 60000);
+      for (const s of MEM_ABLAGEN) beiAenderung(s, (remote) => { if (!remote && !memLaeuft) bald(); });
+    }
+
     // ---------- Seitenmodule ----------
     const seiten = [];
     function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
@@ -209,5 +280,5 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, gedaechtnis, gedaechtnisStarten };
   })();

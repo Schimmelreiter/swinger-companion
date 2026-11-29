@@ -20,8 +20,8 @@ from aiohttp import web
 from homeassistant.components import webhook
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -152,6 +152,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     sync = CalendarSync(hass)
     await sync.async_load()
     hass.data.setdefault(DOMAIN, {})["sync"] = sync
+    # 0.7: gemeinsames Gedächtnis der Skripte (lesbar, SQLite im Konfigurationsordner)
+    from .gedaechtnis import Gedaechtnis
+
+    ged = Gedaechtnis(Path(hass.config.path(DOMAIN, "gedaechtnis.db")))
+    hass.data[DOMAIN]["gedaechtnis"] = ged
+
+    async def _ged_zu(_event: Event) -> None:
+        await hass.async_add_executor_job(ged.schliessen)
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _ged_zu)
 
     async def _run_sync() -> None:
         await sync.async_sync([(k, k) for k in alle_konten(hass)])
@@ -347,6 +357,15 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         return await _handle_vidresume(hass, entry, payload)
     if payload.get("kind") == "rec":
         return await _handle_rec(hass, entry, payload)
+    if payload.get("kind") == "mem":
+        ged = hass.data[DOMAIN]["gedaechtnis"]
+        quelle = f"{payload.get('platform') or ''}:{(payload.get('account') or {}).get('nick') or ''} {payload.get('script') or ''}".strip()
+        try:
+            seit = int(payload.get("since") or 0)
+        except (TypeError, ValueError):
+            seit = 0
+        ans = await hass.async_add_executor_job(ged.abgleichen, seit, payload.get("changes") or [], quelle)
+        return web.json_response(encrypt(key, ans))
     platform = str(payload.get("platform") or "")
     acc = payload.get("account") if isinstance(payload.get("account"), dict) else {}
     uid, nick = str(acc.get(CONF_UID) or ""), str(acc.get(CONF_NICK) or "").strip()

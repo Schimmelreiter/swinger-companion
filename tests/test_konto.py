@@ -247,3 +247,36 @@ async def test_import_joyclub(hass: HomeAssistant, hass_client_no_auth, hass_sto
     assert reg.async_get("calendar.joyclub_testnick_termine").platform == DOMAIN
     sync = hass.data[DOMAIN]["sync"]
     assert sync.rules["party a|faro"] == "03:00" and "1735481" in sync.created["calendar.ziel"]
+
+
+async def test_gedaechtnis(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.7: shared memory: newer wins, deltas by seq, own changes are not echoed, readable SQLite."""
+    import os
+    import sqlite3
+
+    path = hass.config.path("swinger_companion", "gedaechtnis.db")
+    for f in (path, path + "-wal", path + "-shm"):
+        if os.path.exists(f):
+            os.remove(f)
+    entry = await _entry(hass)
+    client = await hass_client_no_auth()
+    mem = lambda since, ch: _base(kind="mem", since=since, changes=ch)  # noqa: E731
+    a = await _post(client, entry, mem(0, [{"s": "fick", "id": "j:1", "t": 100, "data": {"id": "j:1", "status": "want"}},
+                                         {"s": "meta", "id": "x", "t": 5, "data": {"k": "x"}},
+                                         {"s": "boese", "id": "y", "t": 1, "data": {}}]))
+    assert a["ok"] and a["angenommen"] == 2 and a["items"] == [] and a["seq"] == 2
+    # another browser: gets both, sends an older and a newer state
+    b = await _post(client, entry, mem(0, [{"s": "fick", "id": "j:1", "t": 50, "data": {"id": "j:1", "status": "old"}}]))
+    assert b["angenommen"] == 0 and {i["id"] for i in b["items"]} == {"x"}  # j:1 was sent by it: not echoed
+    c = await _post(client, entry, mem(0, []))
+    assert [i["data"]["status"] for i in c["items"] if i["id"] == "j:1"] == ["want"]
+    d = await _post(client, entry, mem(c["seq"], [{"s": "fick", "id": "j:1", "t": 200, "data": {"id": "j:1", "status": "done"}}]))
+    assert d["angenommen"] == 1 and d["items"] == []
+    e = await _post(client, entry, mem(a["seq"], []))
+    assert [(i["id"], i["data"]["status"]) for i in e["items"]] == [("j:1", "done")]
+    rows = await hass.async_add_executor_job(lambda: sqlite3.connect(path).execute("select ablage, id, daten from eintrag order by ablage").fetchall())
+    assert rows[0][0] == "fick" and '"status":"done"' in rows[0][2]
+    await hass.async_add_executor_job(hass.data["swinger_companion"]["gedaechtnis"].schliessen)
+    for f in (path, path + "-wal", path + "-shm"):
+        if os.path.exists(f):
+            os.remove(f)

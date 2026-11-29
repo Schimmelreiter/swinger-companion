@@ -7,4 +7,5 @@
   }
   BRUECKE.einbetten();
   SC.starten();
+  SC.gedaechtnisStarten();
   if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC, BRUECKE);   // nur für die Tests

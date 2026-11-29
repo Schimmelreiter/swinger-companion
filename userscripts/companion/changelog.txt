@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.7.6 (29.11.2026)
+- Gemeinsames Gedächtnis in Home Assistant: Fickliste, Textvorlagen, eigene Konten und gemeinsame Einstellungen
+  gleichen sich über Home Assistant zwischen allen Browsern und Rechnern ab (nur Änderungen, der neuere Stand
+  gewinnt; lokal bleibt alles). Braucht Swinger Companion 0.7.0 in Home Assistant. Bilder folgen.
+
 0.7.5 (29.11.2026)
 - Ungelesene Nachrichten an Home Assistant, je Konto, nur bei Änderungen:
   JOYclub (ClubMails aus der Navigation), poppen.de (global/counter: Postfach, Chat, Besucher, Bewertungen …),
