@@ -3882,6 +3882,50 @@
         el.after(b, a);
       }
     }
+    // Nachrichten: Creator mit FapHouse-Fanclub lassen sich nur noch über FapHouse (kostenpflichtig) anschreiben
+    // (initials.conversationCollection[].partner.isCreator + hasFapHouseFanClub). Markiert in der Liste und im offenen Chat.
+    function xhChatFlags() {
+      if (!/^\/my\/messages/.test(location.pathname)) return;
+      const cc = ((initials() || {}).conversationCollection) || [];
+      if (!cc.length) return;
+      const by = new Map(cc.filter((c) => c && c.partner && c.partner.name).map((c) => [String(c.partner.name).toLowerCase(), c]));
+      const fh = (c) => !!(c && c.partner && c.partner.isCreator && c.partner.hasFapHouseFanClub);
+      const mo = gm('xh_msgok', {}) || {}; let ch = false;
+      for (const c of cc) if (fh(c) && c.partner.id != null && !(mo[c.partner.id] && mo[c.partner.id].fh)) { mo[c.partner.id] = { ok: false, fh: true, why: 'nur über FapHouse (Fanclub, kostenpflichtig)', at: now() }; ch = true; }
+      if (ch) gs('xh_msgok', mo);
+      for (const it of document.querySelectorAll('.conversation-list-item')) {
+        if (it.querySelector('.xhsc-fh')) continue;
+        const un = it.querySelector('.username');
+        const c = un && by.get(un.textContent.trim().toLowerCase());
+        if (c && c.partner.retired && !it.querySelector('.xhsc-ret')) {
+          const r = document.createElement('span'); r.className = 'xhsc-ret'; r.textContent = 'entfernt';
+          r.title = 'Von xHamster entfernt oder gelöscht – Profil lässt sich nicht mehr aufrufen';
+          r.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ff7875';
+          un.after(r);
+        }
+        if (!fh(c)) continue;
+        const b = document.createElement('span');
+        b.className = 'xhsc-fh'; b.textContent = 'FapHouse';
+        b.title = 'Creator mit FapHouse-Fanclub: anschreiben nur noch über FapHouse (kostenpflichtig)';
+        b.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ffb74d';
+        un.after(b);
+      }
+      const m = decodeURIComponent(location.pathname).match(/^\/my\/messages\/[^/]+\/([^/?#]+)/);
+      const c = m && by.get(m[1].toLowerCase());
+      let w = document.getElementById('xhsc-chat-fh');
+      if (c && c.partner.retired && !document.getElementById('xhsc-chat-ret')) {
+        const inp0 = document.querySelector('[data-role="message-input-component"]') || document.querySelector('.message-input-container');
+        if (inp0) { const r = document.createElement('div'); r.id = 'xhsc-chat-ret'; r.style.cssText = 'font:12px/1.4 system-ui,sans-serif;color:#ff7875;margin:4px 8px'; r.textContent = 'Konto von xHamster entfernt oder gelöscht – Nachrichten erreichen es vermutlich nicht mehr.'; inp0.before(r); }
+      }
+      if (!fh(c)) { if (w) w.remove(); return; }
+      if (w) return;
+      const inp = document.querySelector('[data-role="message-input-component"]') || document.querySelector('.message-input-container');
+      if (!inp) return;
+      w = document.createElement('div'); w.id = 'xhsc-chat-fh';
+      w.style.cssText = 'font:12px/1.4 system-ui,sans-serif;color:#ffb74d;margin:4px 8px';
+      w.textContent = 'Nicht anschreibbar über xHamster: Creator mit FapHouse-Fanclub – Nachrichten nur über FapHouse (kostenpflichtig).';
+      inp.before(w);
+    }
     function xhFriendsUi() {
       if (/^\/my\/friends\/?$/.test(location.pathname)) {
         for (const it of document.querySelectorAll('.item.friend:not(.request)')) {
@@ -3925,7 +3969,7 @@
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
       if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
-      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); xhDeletedUi(); xhVideoAuthorUi(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
+      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); xhDeletedUi(); xhVideoAuthorUi(); xhChatFlags(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
       recPage();
       collect();
       peopleWalk(initials());
