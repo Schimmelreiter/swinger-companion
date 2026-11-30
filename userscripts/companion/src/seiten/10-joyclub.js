@@ -12262,6 +12262,8 @@
         return { id, nick: slug && !/^html$/i.test(slug) ? slug : `Profil ${id}`, path, type: '', age: 0, guess: true };
       }
       async function flLinkAdd(pid, otherRef) {
+        // 0.8.7: auch Unterseiten-Links (/profile/friends/<id>.<nick>.html, /profile/fotos/…) auf das Profil zurückführen
+        { const m = String(otherRef || '').match(/\/(?:profile|my)\/(?:[a-z_-]+\/)+(\d+)\.([^/?#\s]+?)(?:\.html)?(?:[?#\s]|$)/i); if (m) otherRef = `${location.origin}/profile/${m[1]}.${m[2]}.html`; }
         const id = idOf(otherRef) || (Object.values(getFl()).find((q) => norm(q.nick) === norm(otherRef)) || {}).id ||
           ([...flKnownProfiles().values()].find((q) => norm(q.nick) === norm(otherRef)) || {}).id;
         if (!id) return 'Kein Profil-Link und kein bekannter Nick.';

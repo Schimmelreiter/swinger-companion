@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.7 (30.11.2026)
+- JOYclub Fickliste, „Profil verknüpfen“: Links auf Unterseiten eines Profils (z. B. /profile/friends/<id>.<nick>.html)
+  werden erkannt
+
 0.8.6 (30.11.2026)
 - JOYclub ClubMail: der Knopf „Freigaben“ (Schloss) sitzt jetzt im Kopf der Unterhaltung neben dem Namen. In der
   Eingabe-Werkzeugleiste ließ jede Ergänzung die Leiste von selbst aufklappen
