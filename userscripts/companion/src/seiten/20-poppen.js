@@ -1159,6 +1159,22 @@
     const avatarExpiry = (u) => { const x = String(u || '').match(/,(\d{9,11})\//); return x ? +x[1] * 1000 : 0; };
     const avatarExpired = (u) => { const t = avatarExpiry(u); return !!t && t < now() + 3600000; };
     // Gesehenes Mitglied verbuchen. src = „Likes“, „Sticker“, „Nachrichten“, „Besucher“, „Gruppen“, „Suche“, „Profil“, „Blockierliste“ …
+    // 0.8.0: Typwechsel: Vom Skript Gesperrte neu beurteilen – passt die Regel nicht mehr, entsperren; sonst Notiz anpassen.
+    // Fickliste: Archiv-Vermerk „Typ geändert: A → B“. Von Hand Gesperrte bleiben unberührt.
+    async function typeChangeHandle(m) {
+      const tc = m.typeChanged; if (!tc) return;
+      const name = (g) => (g || []).map((c) => TYPE_NAMES[c] || c).join(' + ');
+      log(`Typwechsel: ${m.nick} ${name(tc.from)} → ${name(tc.to)}`);
+      try {
+        const f = await Fick.get(Fick.idOf(m.uid));
+        if (f && !f.deleted) { f.notes = ((f.notes ? f.notes + '\n' : '') + `Typ geändert am ${deDate(new Date(tc.at))}: ${name(tc.from)} → ${name(tc.to)}`).slice(0, 8000); await Fick.put(f); }
+      } catch (e) { /* Fickliste später */ }
+      if (m.blk && m.blk.opa && !m.unblk) {
+        const c = classify(Object.assign({}, m, { g: tc.to }), m.blk.src || 'suche');
+        if (!c.ignore && !dry()) { try { await unblockOne(m); log(`Typwechsel: ${m.nick} entsperrt (Regel passt nicht mehr)`); } catch (e) { warn('Typwechsel entsperren', e); } }
+      }
+      await Members.update(m.uid, (x) => { delete x.typeChanged; });
+    }
     async function seen(u, src, { images = true } = {}) {
       const x = u && u.uid && u.g ? u : normUser(u);
       if (!x) return null;
@@ -1166,6 +1182,12 @@
       const m = await Members.update(x.uid, (m) => {
         if (x.nick && m.nick && m.nick !== x.nick) { m.nicks = uniq([...(m.nicks || []), m.nick]).slice(-10); }
         if (x.nick) m.nick = x.nick;
+        // 0.8.0: Typwechsel (z. B. Mann → Paar) festhalten und danach neu beurteilen (wie JOYclub)
+        if (x.g && x.g.length && m.g && m.g.length && typeCode(m.g) && typeCode(x.g) && typeCode(m.g) !== typeCode(x.g)) {
+          m.typeHist = [...(m.typeHist || []), { from: m.g, to: x.g, at: now() }].slice(-10);
+          m.typeChanged = { from: m.g, to: x.g, at: now() };
+          delete m.birth;   // andere Personen → Geburtszeiträume neu
+        }
         if (x.g && x.g.length) m.g = x.g;
         if (x.ages && x.ages.length) {
           // Geburtszeiträume eingrenzen (Paare: gleiche Reihenfolge, sonst neu)
@@ -1203,6 +1225,7 @@
         if (src) m.seen[src] = now();
       });
       if (legacy && !m.legacyDone) { await legacyApply(m); m.legacyDone = 1; Members.put(m); }
+      if (m.typeChanged) typeChangeHandle(m).catch((e) => warn('Typwechsel', e));
       if (images && IMG_SOURCES.has(src) && m.avatar && (m.avatarNew || !m.img)) Images.want(m.uid, m.avatar);
       return m;
     }
@@ -4184,6 +4207,8 @@
             btnS('Aus Rettungsanker wiederherstellen', async () => { if (W.confirm('Daten aus dem Rettungsanker wiederherstellen? Neuere vorhandene Einträge bleiben erhalten.')) await mirrorRestore(false); }));
         }
         row(cs, 'Gedächtnis', 'Wissen über andere Mitglieder, Fickliste & Textvorlagen', btnS('Exportieren ohne Bilder', () => exportMemory(false)), btnS('mit Bildern', () => exportMemory(true)), btnS('Importieren (mischen)', () => importMemory()));
+        { const t0 = G.get('selftest_last', null); row(cs, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', `<span class="vaf-mini">${t0 ? `zuletzt ${deDateTime(t0.at)}: ${t0.err} Fehler, ${t0.warn} Hinweise` : 'noch nie'}</span>`, btnS('Prüflauf starten', () => selfTest().then(() => rerender()))); }
+        row(cs, 'Lauf zurücksetzen', 'Bricht laufende Vorgänge ab und gibt die Tab-Sperre frei; Listen bleiben', btnS('Zurücksetzen', async () => { const v = await ask('Lauf zurücksetzen', '<p>Alle laufenden Vorgänge und die Tab-Sperre zurücksetzen? Listen bleiben erhalten.</p>', [{ label: 'Zurücksetzen', value: 'yes', primary: true }, { label: 'Abbrechen', value: null, cancel: true }]); if (v === 'yes') resetRuns(); }));
 
         // ---- Experten ----
         const exp = document.createElement('div'); exp.className = 'vaf-exp'; exp.textContent = '▸ Experten-Einstellungen';
@@ -5800,9 +5825,34 @@
       goHash('extern=' + encodeURIComponent(p.id));
     }
 
+    // ---------- 0.8.0: Lebendprüfung (wie JOYclub): poppen-Profile der Fickliste, je Profil höchstens 1× am Tag ----------
+    // über user/info (kein Profilaufruf, keine Besucherspur); nicht gefunden → Profil als gelöscht (dead) markieren, wieder da → Vermerk weg
+    let liveBusy = false;
+    async function flLiveCheck(max = 25) {
+      if (liveBusy || !isOn()) return 0;
+      liveBusy = true;
+      let n = 0;
+      try {
+        const chk = G.get('live_chk', {}) || {};
+        const due = (await Fick.all()).filter((p) => p && !p.deleted && pm(p) && pm(p).nick && now() - (chk[pm(p).uid || pm(p).nick] || 0) > DAY).slice(0, max);
+        for (const p of due) {
+          const x = pm(p), key = x.uid || x.nick;
+          let state = '';
+          try { const d = await apiGet('user/info/' + encodeURIComponent(x.nick), { _version: 2 }); state = d && (d.userInfo || d.user_trait) ? 'ok' : 'dead'; }
+          catch (e) { state = e && (e.status === 404 || /not.?found|nicht gefunden|gelöscht|deleted|existiert nicht/i.test(String(e.message))) ? 'dead' : ''; }
+          chk[key] = now();
+          if (state === 'dead' && !isDead(x)) { x.dead = true; x.deadAt = now(); await Fick.put(p); n++; }
+          else if (state === 'ok' && isDead(x)) { delete x.dead; delete x.deleted; delete x.gone; await Fick.put(p); n++; }
+          await sleep(800 + Math.random() * 1200);
+        }
+        G.set('live_chk', chk);
+      } finally { liveBusy = false; }
+      return n;
+    }
     // ---------- Meine Fickliste ----------
     async function renderFickList(el) {
       ensureStyle();
+      setTimeout(() => flLiveCheck().then((n) => { if (n) toast(`Lebendprüfung: ${n} Profile geändert (gelöscht/wieder da)`); }).catch(() => {}), 3000);
       const persons = await Fick.all();
       const st = { sort: 'date', dir: -1, member: '', where: '', club: '', from: '', to: '', pfs: [], status: '' };
       try { Object.assign(st, JSON.parse(sessionStorage.getItem('vaf_fl') || '{}')); } catch {}
@@ -11165,6 +11215,46 @@
       setInterval(() => feedMark(), 4000);
     }
 
+    // =====================================================================================
+    // 0.8.0: Prüflauf (wie JOYclub/xHamster) – geht die wichtigen Funktionen durch, ändert nichts
+    // =====================================================================================
+    async function selfTest() {
+      const rows = [];
+      const add = (bereich, was, art, text) => rows.push({ bereich, was, art, text: String(text || '') });
+      const tt = toast('Prüflauf läuft …', 0);
+      try {
+        const me = Me.get();
+        add('Konto', 'Eigenes Profil', me && me.uid ? 'ok' : 'err', me ? `${me.nick} (${me.uid})` : 'unbekannt – einmal neu laden');
+        const o = (typeof Owner !== 'undefined') ? Owner.get() : null;
+        add('Konto', 'Kontobindung', o ? 'ok' : 'warn', o ? `gebunden an ${o.nick}` : 'noch nicht gebunden');
+        try { const d = await apiGet('user/session/info'); add('poppen.de', 'Schnittstelle erreichbar', d ? 'ok' : 'warn', d ? 'session/info antwortet' : 'keine Antwort'); } catch (e) { add('poppen.de', 'Schnittstelle erreichbar', 'err', e.message); }
+        const s = S();
+        const ign = GROUP_KEYS.filter((gk) => s.groups[gk].ignore).map((gk) => GROUP_NAMES[gk]);
+        add('Regeln', 'Globale Regeln', 'ok', `${ign.length ? 'ignoriert: ' + ign.join(', ') : 'niemand wird ignoriert'} · ${s.expert.sharedLimits ? 'gemeinsame Grenzen' : 'Grenzen je Quelle'}`);
+        add('Regeln', 'Hauptschalter', isOn() ? 'ok' : 'warn', isOn() ? 'aktiv' : 'aus – nichts wird automatisch gesperrt');
+        try { add('Gedächtnis', 'Mitglieder', 'ok', `${fmtN(await Members.count())} gemerkt`); } catch (e) { add('Gedächtnis', 'Mitglieder', 'err', e.message); }
+        try { add('Blockieren', 'Warteliste', 'ok', `${fmtN(await Queue.count())} warten`); } catch (e) { add('Blockieren', 'Warteliste', 'err', e.message); }
+        add('Blockieren', 'Blockierliste', G.get('blocked_count', null) == null ? 'warn' : 'ok', G.get('blocked_count', null) == null ? 'noch nicht gezählt' : `${fmtN(G.get('blocked_count', 0))} Einträge`);
+        try { const l = await Fick.all(); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.filter((x) => !x.deleted).length} Einträge`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
+        try { const r = await SC.SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Ablage', 'Gemeinsame Ablage', r ? 'ok' : 'warn', r ? 'Format ' + r.schema : 'leer'); } catch (e) { add('Ablage', 'Gemeinsame Ablage', 'err', e.message); }
+        for (const x of SC.haStatus('poppen')) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' }[x.kind] || x.kind, x.art, x.text);
+        add('Rekorder', 'API-Rekorder', 'ok', s.expert.recorder ? 'läuft' : 'aus');
+      } finally { tt.remove && tt.remove(); }
+      const err = rows.filter((r) => r.art === 'err').length, wrn = rows.filter((r) => r.art === 'warn').length;
+      G.set('selftest_last', { at: now(), err, warn: wrn, ver: VERSION });
+      const col = { ok: '#43a047', warn: '#ffb020', err: '#e53935' };
+      await ask(`Prüflauf: ${err} Fehler, ${wrn} Hinweise`, `<table style="border-collapse:collapse;width:100%">${rows.map((r) => `<tr><td style="padding:3px 8px;color:${col[r.art] || '#ccc'}">●</td><td style="padding:3px 8px;opacity:.7">${esc(r.bereich)}</td><td style="padding:3px 8px">${esc(r.was)}</td><td style="padding:3px 8px">${esc(r.text)}</td></tr>`).join('')}</table>`,
+        [{ label: 'Schließen', value: null, primary: true, cancel: true }]);
+      return { err, warn: wrn, rows };
+    }
+    // 0.8.0: „Lauf zurücksetzen“ – bricht laufende Vorgänge ab und gibt Tab-Sperren frei (Listen bleiben)
+    function resetRuns() {
+      try { if (typeof Etappe !== 'undefined') Etappe.running = false; } catch {}
+      for (const k of GM_listValues()) if (/^vaf2_(lock|tablock|scan_state|bgscan|prio)/.test(k)) GM_deleteValue(k);
+      G.set('scan', null);
+      toast('Laufende Vorgänge zurückgesetzt. Die Seite lädt neu.');
+      setTimeout(() => location.reload(), 800);
+    }
     // =====================================================================================
     // Start
     // =====================================================================================

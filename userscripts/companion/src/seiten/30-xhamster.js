@@ -895,6 +895,18 @@
     // =====================================================================
     const People = { byId: new Map(), byNick: new Map(), byUrl: new Map() };
     const urlKey = (u) => String(u || '').toLowerCase().split(/[?#]/)[0].replace(/\/users\/profiles\//, '/users/').replace(/\/+$/, '');
+    // 0.8.0: Typwechsel (Geschlecht/Profiltyp geändert): vom Skript Blockierte neu beurteilen, passt die Regel nicht mehr → entsperren
+    const TYPEH_K = 'xh_type_hist';
+    function xhTypeCheck(p) {
+      const b = gm(BYME_K, {}) || {};
+      const r = b[p.id];
+      if (!r || !r.g || r.g === p.gender) return;
+      const h = gm(TYPEH_K, {}) || {};
+      (h[p.id] = h[p.id] || []).push({ from: r.g, to: p.gender, at: now() });
+      gs(TYPEH_K, h);
+      r.g = p.gender; b[p.id] = r; gs(BYME_K, b);
+      if (!classify(p, 'suche').ignore && mainOn()) blockUser(p.id, false).then((x) => { if (x.ok) { const l = gm(K.lists, {}) || {}; l.blocked = (l.blocked || []).filter((i) => i !== p.id); gs(K.lists, l); delete b[p.id]; gs(BYME_K, b); uiLog(`Typwechsel: ${p.nick} entsperrt (${r.g} → ${p.gender})`); } }).catch(() => {});
+    }
     function peopleAdd(u) {
       const p = personOf(u);
       if (!p || !p.id || !p.nick) return;
@@ -903,6 +915,7 @@
       if (old && old.age != null && p.age == null) { p.age = old.age; p.gender = p.gender || old.gender; }
       People.byId.set(p.id, p);
       People.byNick.set(p.nick.toLowerCase(), p);
+      if (p.gender) try { xhTypeCheck(p); } catch (e) { /* egal */ }
       if (p.url) People.byUrl.set(urlKey(p.url), p);
     }
     // 0.7.12: mit Merkliste und Obergrenze – die Seitendaten neuer xHamster-Seiten (Short Videos) enthalten Kreisbezüge,
@@ -1427,7 +1440,37 @@
       return true;
     }
     // Übersicht öffnen: in „Friends“ an Ort und Stelle, sonst dorthin wechseln
+    // 0.8.0: Lebendprüfung (wie JOYclub): xHamster-Profile der Fickliste, je Profil höchstens 1× am Tag (xHamster hat keine Besucherliste)
+    let xLiveBusy = false;
+    async function xhLiveCheck(max = 20) {
+      if (xLiveBusy || window.top !== window) return 0;
+      xLiveBusy = true; let n = 0;
+      try {
+        const chk = gm('xh_live_chk', {}) || {};
+        const list = await fickAll(true);
+        for (const r of list) {
+          if (n >= max) break;
+          for (const pr of [r.main, ...(r.profiles || [])]) {
+            if (!pr || pr.pf !== 'xhamster' || !(pr.url || pr.nick)) continue;
+            const key = String(pr.uid || pr.nick);
+            if (now() - (chk[key] || 0) < 86400000) continue;
+            chk[key] = now();
+            const url = pr.url || `https://xhamster.com/users/${encodeURIComponent(String(pr.nick).toLowerCase())}`;
+            let st = 0; try { st = (await W.fetch(url, { credentials: 'include', method: 'GET' })).status; } catch (e) { st = 0; }
+            const dead = st === 404 || st === 410;
+            if (dead !== !!pr.dead && st) {
+              if (dead) { pr.dead = true; pr.deadAt = now(); } else { delete pr.dead; delete pr.deleted; delete pr.gone; }
+              try { await fickPut(r, r.rev); n++; } catch (e) { /* nächstes Mal */ }
+            }
+            await sleep(1000 + Math.random() * 1500);
+          }
+        }
+        gs('xh_live_chk', chk);
+      } finally { xLiveBusy = false; }
+      return n;
+    }
     function flOpen() {
+      setTimeout(() => xhLiveCheck().then((n) => { if (n) uiToast(`Lebendprüfung: ${n} Profile geändert`); }).catch(() => {}), 3000);
       if (/^\/my\/friends\/?$/.test(location.pathname) && flPage()) { if (location.hash !== FL_HASH) try { history.replaceState(null, '', location.pathname + location.search + FL_HASH); } catch (e) { /* egal */ } return; }
       location.assign(flUrl());
     }
