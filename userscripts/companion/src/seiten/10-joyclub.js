@@ -15337,7 +15337,7 @@
       try {
         GM_registerMenuCommand('Swinger Companion: Rekorder exportieren', () => { apiRecDownload(); });
         GM_registerMenuCommand('Swinger Companion: Rekorder leeren', () => { if (confirm('Alle Rekorder-Daten löschen (auch Fehlschläge und Typen-Info)?')) apiRecClear(); });
-        GM_registerMenuCommand('Swinger Companion: Prüflauf', () => { selfTest().catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); });
+        // 0.8.0: Prüflauf steht in den Einstellungen (Tampermonkey-Menü nur noch für Fehlersuche)
       } catch (e) { /* ältere Tampermonkey-Version */ }
 
       // Sperre erneuern, solange dieser Tab arbeitet; sonst freigeben

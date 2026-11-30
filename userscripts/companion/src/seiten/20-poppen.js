@@ -722,24 +722,7 @@
     let scHaMenuDone = false;
     function scHaMenu() {
       if (scHaMenuDone || window.top !== window) return; scHaMenuDone = true;
-      try {
-        GM_registerMenuCommand('Swinger Companion: Home-Assistant-Adresse (poppen.de)', () => {
-          const da = !!scHaParse(SC.haUrl());
-          const v = W.prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
-          if (v == null) return;
-          if (!v.trim()) { if (da && W.confirm('Home-Assistant-Adresse löschen?')) { SC.haUrlSet(''); toast('Gelöscht.'); } return; }
-          if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
-          SC.haUrlSet(v.trim()); toast('Gespeichert.');
-        });
-        // 0.7.10: was zuletzt an Home Assistant ging bzw. warum nicht
-        GM_registerMenuCommand('Swinger Companion: Stand der Meldungen an Home Assistant (poppen.de)', () => {
-          const n = { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' };
-          const z = (G.get('sc_counter', null) || {}).at;
-          W.alert(SC.haStatus('poppen', ['msg', 'cal', 'fick']).map((x) => `${n[x.kind]}: ${x.text}`).join('\n')
-            + `\n\nZähler von poppen.de zuletzt gesehen: ${z ? new Date(z).toLocaleString('de-DE') : 'noch nie'}`
-            + `\nEigenes Konto erkannt: ${scKonto() ? 'ja' : 'nein'}`);
-        });
-      } catch (e) { warn('Menü Home Assistant', e); }
+      // 0.8.0: Tampermonkey-Menü nur noch für Fehlersuche – Adresse und Stand stehen in den Einstellungen (Sicherung) und im Prüflauf
     }
     function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
     function scHaPost(url, body) {
@@ -1725,7 +1708,7 @@
             const busy = Prio.busy();
             if (busy) { this.setState('pause'); await sleep(2000); continue; }
             const s = S();
-            if ((G.get('blocked_count', 0) || 0) >= s.expert.limit) { st.limit = true; break; }
+            // 0.8.0: keine Höchstzahl auf poppen.de (nur JOYclub hat eine von der Seite vorgegebene)
             const q = (await Queue.list()).find((x) => !done.has(x.uid));
             if (!q) break;
             done.add(q.uid);
@@ -4278,8 +4261,6 @@
         row(ce, lab('Debug-Ausgaben', 'expert.debug'), 'zusätzliche Ausgaben in der Konsole (F12)', sw(x.debug, (v) => { x.debug = v; touch(); }));
         row(ce, lab('Testlauf', 'expert.dryRun'), 'nichts wird verändert, nur protokolliert', sw(x.dryRun, (v) => { x.dryRun = v; touch(); }));
         row(ce, lab('Obergrenze erster Scan', 'expert.firstScanMax'), 'Profilbesucher / Interaktionen', numIn(x.firstScanMax, (v) => { x.firstScanMax = v; touch(); }, 10, 1000000));
-        const lim = row(ce, lab('Höchstzahl der Einträge auf der Blockierliste', 'expert.limit'), '', numIn(x.limit, (v) => { x.limit = v; touch(); }, 1, 1e9));
-        lim.querySelector('.vaf-num').style.width = '120px';
 
         // ---- Fuß ----
         const foot = document.createElement('div'); foot.className = 'vaf-foot';
@@ -4297,9 +4278,9 @@
     async function updateCounts() {
       // „Derzeit blockiert: Summe (blockiert + Warteliste) / Höchstzahl“
       const e1 = document.getElementById('vaf-cur-n');
-      const b = G.get('blocked_count', null), lim = S().expert.limit;
+      const b = G.get('blocked_count', null);
       const q = await Queue.count();
-      if (e1) e1.innerHTML = b == null ? `<b>?</b> (${fmtN(q)} auf der Warteliste) / ${fmtN(lim)}` : `<b>${fmtN(b + q)}</b> (${fmtN(b)} + ${fmtN(q)} auf der Warteliste) / ${fmtN(lim)}`;
+      if (e1) e1.innerHTML = b == null ? `<b>?</b> (${fmtN(q)} auf der Warteliste)` : `<b>${fmtN(b + q)}</b> (${fmtN(b)} + ${fmtN(q)} auf der Warteliste)`;
     }
     // „Nach Anwenden der neuen Einstellungen“: aus dem Gedächtnis aller bekannten Mitglieder
     let projT = null;
@@ -4318,12 +4299,10 @@
         return;
       }
       const p = await projection(S(), draft);
-      const lim = draft.expert.limit;
       // Basis ist die ganze Blockierliste (auch von Hand Blockierte); verändert wird nur, was die neuen Regeln wegnehmen oder hinzufügen
       const cur = G.get('blocked_count', null);
       const after = cur == null ? p.keep + p.add : Math.max(0, cur - p.drop + p.add);
-      e.textContent = `${fmtN(after)} / ${fmtN(lim)}`;
-      e.style.color = after > lim ? '#ff7875' : lim - after < 50 ? '#ffa940' : '';
+      e.textContent = fmtN(after);
       e.title = `bleiben ${fmtN(p.keep)}, fallen weg ${fmtN(p.drop)}, kommen dazu ${fmtN(p.add)}`;
     }, 600); }
 
