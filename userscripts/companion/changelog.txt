@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.5 (30.11.2026)
+- poppen.de geheime Fotos: Freigeben ging an die falsche ID (die Gesprächs-ID des Messengers statt der uid) und
+  scheiterte mit HTTP 500. Die uid kommt jetzt aus dem Profil (user/info), ebenso der Stand der Freigabe
+- JOYclub Freigaben-Popup: Alben und Videos tragen wieder ihren Namen; Knöpfe lesbar (nicht mehr weiß auf weiß)
+
 0.8.4 (30.11.2026)
 - poppen.de geheime Fotos: der Stand kommt jetzt von poppen selbst (Profil-Abfrage, secret_access); antwortet poppen
   beim Freigeben mit einem Fehler, die Freigabe ist aber gesetzt, gilt sie als erfolgreich. Bestehende Freigaben ohne

@@ -14987,9 +14987,11 @@
         for (const cb of form.querySelectorAll('input[type="checkbox"]')) {
           const m = (cb.getAttribute('name') || '').match(GR_RE);
           if (!m) continue;
-          const row = cb.closest('label, tr, li, .access_page_access_list_item, div') || cb.parentElement;
+          // Zeile: .profile_access_item_row mit Titel (.profile_access_item_title .btn-text) und Haken
+          const row = cb.closest('.profile_access_item_row') || cb.closest('label, tr, li') || cb.parentElement;
+          const tEl = row && (row.querySelector('.profile_access_item_title .btn-text') || row.querySelector('.profile_access_item_title'));
           items.push({ key: `${m[1]}|${m[2]}`, name: cb.getAttribute('name'), typ: m[1], checked: cb.checked || cb.hasAttribute('checked'),
-            label: ((row && row.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
+            label: ((tEl && tEl.textContent) || (row && row.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
         }
         const hidden = [...form.querySelectorAll('input[type="hidden"]')].map((i) => [i.getAttribute('name'), i.getAttribute('value') || '']).filter((x) => x[0]);
         const uidIn = form.querySelector('input[name="access_user_id"]');
@@ -15023,7 +15025,7 @@
         const body = flEl('div', 'max-height:55vh;overflow:auto'); body.textContent = 'Lade …'; box.appendChild(body);
         const st = flEl('div', 'font-size:12px;opacity:.8;margin-top:8px'); box.appendChild(st);
         const bar = flEl('div', 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap'); box.appendChild(bar);
-        const b = (t, fn, prim) => { const x = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;${prim ? 'background:#c8102e;color:#fff' : ''}`); x.type = 'button'; x.textContent = t; x.onclick = fn; bar.appendChild(x); return x; };
+        const b = (t, fn, prim) => { const x = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;color:#fff;background:${prim ? '#c8102e' : '#3a404c'}`); x.type = 'button'; x.textContent = t; x.onclick = fn; bar.appendChild(x); return x; };
         document.body.appendChild(box);
         const url = `${location.origin}/profile/zugriff/${uid}.${slug || encodeURIComponent(String(nick || '').toLowerCase())}.html`;
         let p;

@@ -7243,7 +7243,8 @@
       return out;
     }
     function installSecretHooks() {
-      onApi(/^messenger\/p2p\/permission$/, (d, info) => { const b = info.body || {}; if (b.group_id) secretPartner = { uid: String(b.group_id), nick: b.nickname || '' }; });
+      // group_id ist eine Gesprächs-ID (UUID), nicht die uid – die uid kommt aus user/info/<nick>
+      onApi(/^messenger\/p2p\/permission$/, (d, info) => { const b = info.body || {}; if (b.nickname) secretPartner = { uid: '', gid: String(b.group_id || ''), nick: b.nickname }; });
       onApi(/^secret\/grant$/, (d, info) => { const b = info.body || {}; if (b.uid != null) secretMerk(b.uid, '', b.accept).catch((e) => warn('Freigabe merken', e)); });
       onApi(/^secret\/pending$/, (d) => { for (const e of secretEintraege(d)) if (e.id) secretPending.set(e.id, e); });
       onApi(/^secret\/pending\/operate$/, (d, info) => {
@@ -7272,7 +7273,9 @@
       try { d = await apiGet('user/info/' + encodeURIComponent(String(nick).toLowerCase()), { _version: 2 }); } catch (e) { return null; }
       const find = (o, dd = 0) => { if (!o || typeof o !== 'object' || dd > 4) return null; if (o.secret_access && o.secret_access.grant_acts) return o.secret_access.grant_acts; for (const k of Object.keys(o)) { const r = find(o[k], dd + 1); if (r) return r; } return null; };
       const g = find(d);
-      return g ? { forever: !!g.forever, limit: !!g.limit } : null;
+      const ui = d && (d.userInfo || d.user_info || d);
+      const uid = ui && ui.uid != null ? String(ui.uid) : '';
+      return g || uid ? { forever: !!(g && g.forever), limit: !!(g && g.limit), known: !!g, uid } : null;
     }
     async function secretSetzen(uid, nick, accept) {
       let anfrage = null;
@@ -7289,7 +7292,7 @@
       } catch (e) {
         // poppen antwortet manchmal mit Fehler, obwohl die Freigabe gesetzt ist (z. B. schon freigegeben): Stand nachlesen
         const g = await secretStand(nick);
-        const ok = g && (+accept === 0 ? !g.forever && !g.limit : +accept === 1 ? g.forever : g.limit);
+        const ok = g && g.known && (+accept === 0 ? !g.forever && !g.limit : +accept === 1 ? g.forever : g.limit);
         if (!ok) throw e;
       }
       await secretMerk(uid, nick, accept);
@@ -7392,10 +7395,12 @@
         ul.appendChild(row);
         const box = row.firstElementChild;
         box.style.whiteSpace = 'normal'; box.style.overflow = 'visible';
+        if (p && !p.uid && p.nick) { const si = await secretStand(p.nick); if (si && si.uid) p.uid = si.uid; }
         if (!p || !p.uid) { box.innerHTML = '<div>Meine geheimen Fotos</div><div style="font-size:12px;opacity:.6">Gesprächspartner noch nicht erkannt</div>'; return; }
         let m = await Members.get(p.uid).catch(() => null);
         // Stand bei poppen nachlesen: ohne eigene Aufzeichnung = Altbestand ab jetzt; bei poppen nicht (mehr) freigegeben = aus
-        const g = await secretStand(p.nick);
+        const g0 = await secretStand(p.nick);
+        const g = g0 && g0.known ? g0 : null;
         if (g) {
           const recA = secretAktiv(m && m.secret);
           if ((g.forever || g.limit) && (!recA || (g.forever ? m.secret.art !== 'immer' : m.secret.art !== '30min'))) {
@@ -7440,10 +7445,10 @@
       sec.setOpen(sec.open0);
       if (sec.open0) render();
       // Gesprächspartner kommt evtl. erst nach dem Aufbau: einmal nachziehen
-      let last = secretPartner && secretPartner.uid;
+      let last = secretPartner && secretPartner.nick;
       const iv = setInterval(() => {
         if (!sec.item.isConnected) { clearInterval(iv); return; }
-        const u = secretPartner && secretPartner.uid;
+        const u = secretPartner && secretPartner.nick;
         if (u !== last) { last = u; if (sec.isOpen()) render(); }
       }, 1000);
     }
