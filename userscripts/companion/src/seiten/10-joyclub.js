@@ -8519,8 +8519,19 @@
       }
 
       // ---- Figur: drei zusätzliche Auswahlwerte (JOYclub-Suche bekommt „Eher etwas mehr“) ----
-      const FIG_MODES = { mollig: { label: 'Mollig', min: 30, hide: 0 }, mastschwein: { label: 'Mastschwein', min: 35, hide: 35 }, qualle: { label: 'Qualle', min: 40, hide: 40 } };
-      const FIG_BANDS = [[40, 'Qualle'], [35, 'Mastschwein'], [30, 'Mollig']];
+      // 0.8.0: Bezeichnungen und BMI-Stufen kommen aus den globalen Moppel-Einstellungen (alle Plattformen)
+      function figCfg() {
+        const mo = (SC.Regeln.load() || {}).moppel || {};
+        const b = Array.isArray(mo.bmi) && mo.bmi.length === 3 ? mo.bmi.map(Number) : [30, 35, 40];
+        const l = Array.isArray(mo.labels) && mo.labels.length >= 5 ? mo.labels : ['Mollig', 'Mollige', 'Mastschwein', 'Mastschweine', 'Qualle', 'Quallen'];
+        return { on: mo.on !== false, b, l: [l[0], l[2], l[4]] };
+      }
+      const FIG_MODES = new Proxy({}, {
+        get(_, k) { const c = figCfg(); const m = { mollig: { label: c.l[0], min: c.b[0], hide: 0 }, mastschwein: { label: c.l[1], min: c.b[1], hide: c.b[1] }, qualle: { label: c.l[2], min: c.b[2], hide: c.b[2] } }; return m[k]; },
+        ownKeys() { return ['mollig', 'mastschwein', 'qualle']; },
+        getOwnPropertyDescriptor(_, k) { return ['mollig', 'mastschwein', 'qualle'].includes(k) ? { enumerable: true, configurable: true, value: FIG_MODES[k] } : undefined; },
+      });
+      const figBands = () => { const c = figCfg(); return [[c.b[2], c.l[2]], [c.b[1], c.l[1]], [c.b[0], c.l[0]]]; };
       const ssGet = (k) => { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } };
       const ssSet = (k, v) => { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch (e) { /* egal */ } };
       const figMode = () => { const m = ssGet('jaf_fig'); return FIG_MODES[m] && isMemberSearchPage() && /[?&]user_bmi=3(&|$)/.test(location.search) ? m : ''; };
@@ -8529,7 +8540,7 @@
         for (const sel of figSelects()) {
           let items = [];
           try { items = JSON.parse(sel.getAttribute('items') || '[]'); } catch (e) { continue; }
-          if (!items.some((x) => String(x.value) === '3') || items.some((x) => x.label === 'Mollig')) continue;
+          if (!items.some((x) => String(x.value) === '3') || items.some((x) => x.label === FIG_MODES.mollig.label) || !figCfg().on) continue;
           items = items.concat(Object.values(FIG_MODES).map((m) => ({ label: m.label, value: '3' })));
           sel.setAttribute('items', JSON.stringify(items));
         }
@@ -8547,7 +8558,7 @@
       if (!IN_FRAME) document.addEventListener('click', (ev) => {
         const path = ev.composedPath ? ev.composedPath() : [];
         if (!path.some((e) => e && e.tagName === 'J-SETTING-SELECT' && /^figur$/i.test(e.getAttribute('label') || ''))) return;
-        const el = path.find((e) => e && e.nodeType === 1 && /^(Eher schlank|Normale Figur|Eher etwas mehr|Mollig|Mastschwein|Qualle)$/.test((e.textContent || '').trim()));
+        const el = path.find((e) => e && e.nodeType === 1 && (/^(Eher schlank|Normale Figur|Eher etwas mehr)$/.test((e.textContent || '').trim()) || figCfg().l.includes((e.textContent || '').trim())));
         if (!el) return;
         const t = el.textContent.trim();
         const k = Object.keys(FIG_MODES).find((x) => FIG_MODES[x].label === t);
@@ -8641,7 +8652,7 @@
           let txt = '';
           if (r.done) {
             if (r.bmi == null) txt = `${M.label}? · BMI ?`;
-            else if (r.bmi >= Math.max(30, M.min)) txt = `${(FIG_BANDS.find(([t]) => r.bmi >= t) || [])[1]} · BMI ${r.bmi.toFixed(1).replace('.', ',')}`;
+            else if (r.bmi >= Math.max(figCfg().b[0], M.min)) txt = `${(figBands().find(([t]) => r.bmi >= t) || [])[1]} · BMI ${r.bmi.toFixed(1).replace('.', ',')}`;
           }
           if (!txt) { if (el) el.remove(); continue; }
           if (!el) {
@@ -10800,6 +10811,23 @@
             }
             if (!box.children.length) box.textContent = 'Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder /groups/ öffnen.';
             r('Beim Gruppen-Scan prüfen', 'Haken weg = Gruppe auslassen (sofort wirksam)', box);
+          }
+          {
+            // 0.8.0: Moppel-Liebhaber global (alle Plattformen): Bezeichnungen und BMI-Stufen, sofort wirksam
+            const mo = gl.moppel || {};
+            const lb = Array.isArray(mo.labels) ? mo.labels.slice() : [];
+            const bm = Array.isArray(mo.bmi) ? mo.bmi.slice() : [30, 35, 40];
+            const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+            const save = () => { SC.Regeln.patch({ 'moppel.labels': lb.slice(), 'moppel.bmi': bm.slice() }); };
+            for (let i = 0; i < 3; i++) {
+              const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+              const mk = (v, w, fn, type = 'text') => { const x = document.createElement('input'); x.type = type; x.className = 'form-control'; x.style.cssText = `display:inline-block;width:${w}px`; x.value = v == null ? '' : v; x.addEventListener('change', () => { fn(x.value); save(); }); return x; };
+              const t1 = document.createElement('span'); t1.textContent = 'ab BMI';
+              row.append(t1, mk(bm[i], 70, (v) => { const n = Math.max(20, Math.min(80, +v || bm[i])); bm[i] = n; }, 'number'),
+                mk(lb[i * 2], 140, (v) => { lb[i * 2] = v.trim().slice(0, 30) || lb[i * 2]; }), mk(lb[i * 2 + 1], 140, (v) => { lb[i * 2 + 1] = v.trim().slice(0, 30) || lb[i * 2 + 1]; }));
+              box.appendChild(row);
+            }
+            r('Moppel-Liebhaber', 'global (alle Plattformen): Stufen für Figur-Suche und Einstufung – Einzahl / Mehrzahl', mkToggle(mo.on !== false, mo.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.patch({ 'moppel.on': on }); renderSettingsPage(); }), box);
           }
           const qn = document.createElement('span'); qn.textContent = `${Queue.all().length} Mitglieder`;
           r('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Ignorieren)', qn, btn('Anzeigen', queuePopup),
