@@ -15074,30 +15074,26 @@
         const path = location.pathname;
         try {
           if (/^\/clubmail/.test(path)) {
-            // dritter Eintrag im Anhang-Menü – erst beim Klick auf den Bilder-Knopf einhängen (vorher nichts anfassen).
-            // j-context-menu-item ist ein Web-Component: die Beschriftung steht im Attribut „content“, nicht im Text.
-            if (!document.__jafGrMenu) {
-              document.__jafGrMenu = true;
-              document.addEventListener('click', (ev) => {
-                const act = ev.target && ev.target.closest && ev.target.closest('[data-e2e="button-image"]');
-                if (!act) return;
-                const menu = act.closest('j-context-menu');
-                const up = menu && menu.querySelector('[data-e2e="menu-upload"]');
-                if (!up || menu.querySelector('[data-e2e="menu-sc-freigaben"]')) return;
-                const it = document.createElement('j-context-menu-item');
-                it.setAttribute('data-e2e', 'menu-sc-freigaben');
-                it.setAttribute('justify-content', 'left');
-                it.setAttribute('content', 'Freigaben');
-                try { it.content = 'Freigaben'; } catch (e) { /* egal */ }
-                it.addEventListener('click', (e) => {
-                  e.preventDefault(); e.stopPropagation();
-                  try { menu.open = false; } catch (x) { /* egal */ }
-                  const p = cmPartner();
-                  if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
-                  grPopup(p.uid, p.nick, p.slug).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
-                }, true);
-                up.after(it);
+            // 0.8.4: „Freigaben“ als eigener Knopf in der Werkzeugleiste direkt neben dem Bilder-Knopf (Schloss-Symbol).
+            // Ein Eintrag im Bilder-Menü (j-context-menu) ließ das Menü bzw. die Leiste von selbst aufklappen.
+            const imgBtn = document.querySelector('[data-e2e="button-image"]');
+            const host = imgBtn && (imgBtn.closest('j-context-menu') || imgBtn).parentElement;
+            if (host && !host.parentElement.querySelector('.jaf-gr-btn')) {
+              const w = document.createElement('div');
+              w.className = 'jaf-gr-btn';
+              const b = document.createElement('j-control-button');
+              b.setAttribute('type', 'button'); b.setAttribute('icon-only', 'true'); b.setAttribute('variant', 'transparent');
+              b.setAttribute('aria-label', 'Freigaben'); b.setAttribute('title', 'Freigaben (Alben und Videos für dieses Mitglied)');
+              const ic = document.createElement('j-icon');
+              ic.setAttribute('type', 'j-ico-lock-keyhole'); ic.setAttribute('size', '16'); ic.setAttribute('color', 'currentColor');
+              b.appendChild(ic); w.appendChild(b);
+              w.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const p = cmPartner();
+                if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
+                grPopup(p.uid, p.nick, p.slug).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
               }, true);
+              host.after(w);
             }
             // 0.8.0 anschreibbar: fehlt die Eingabezeile, nennt eine (wegklickbare) Fehlermeldung darüber den Grund
             // (Filter, gelöscht …). Gemerkt je Mitglied in jaf_msgok { <uid|nick>: { ok, why, at } }.

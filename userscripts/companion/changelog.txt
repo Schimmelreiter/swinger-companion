@@ -1,6 +1,13 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.4 (30.11.2026)
+- poppen.de geheime Fotos: der Stand kommt jetzt von poppen selbst (Profil-Abfrage, secret_access); antwortet poppen
+  beim Freigeben mit einem Fehler, die Freigabe ist aber gesetzt, gilt sie als erfolgreich. Bestehende Freigaben ohne
+  eigene Aufzeichnung werden beim Öffnen übernommen
+- JOYclub ClubMail: „Freigaben“ ist jetzt ein eigener Knopf (Schloss) neben dem Bilder-Knopf – der Eintrag im
+  Bilder-Menü ließ das Menü von selbst aufklappen
+
 0.8.3 (30.11.2026)
 - poppen.de Messenger, geheime Fotos: Freigeben schlug mit HTTP 500 fehl – die uid geht jetzt wie bei poppen als Text
 - Schnellzugriff: Symbole in poppens Farbe und gleiche Schrift wie unter „Aktionen“ (berechnete Stile werden

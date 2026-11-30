@@ -7265,6 +7265,15 @@
       });
     }
     // eigene Freigabe aus dem Messenger: liegt eine Anfrage vor, diese beantworten, sonst direkt freigeben
+    // Stand laut poppen: user/info/<nick> → secret_access.grant_acts { forever, limit }
+    async function secretStand(nick) {
+      if (!nick) return null;
+      let d = null;
+      try { d = await apiGet('user/info/' + encodeURIComponent(String(nick).toLowerCase()), { _version: 2 }); } catch (e) { return null; }
+      const find = (o, dd = 0) => { if (!o || typeof o !== 'object' || dd > 4) return null; if (o.secret_access && o.secret_access.grant_acts) return o.secret_access.grant_acts; for (const k of Object.keys(o)) { const r = find(o[k], dd + 1); if (r) return r; } return null; };
+      const g = find(d);
+      return g ? { forever: !!g.forever, limit: !!g.limit } : null;
+    }
     async function secretSetzen(uid, nick, accept) {
       let anfrage = null;
       if (+accept) {
@@ -7274,8 +7283,15 @@
         } catch (e) { warn('Anfragen lesen', e); }
       }
       // Rekorder: Anfragen werden mit accept 1 (annehmen) oder 0 (ablehnen) beantwortet; 30 Minuten gibt es nur über secret/grant
-      if (anfrage && anfrage.id && +accept === 1) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: 1, ignore: 0 });
-      else await apiPost('secret/grant', { uid: String(uid), accept: +accept });   // poppen schickt die uid als Text (Rekorder); als Zahl kam HTTP 500
+      try {
+        if (anfrage && anfrage.id && +accept === 1) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: 1, ignore: 0 });
+        else await apiPost('secret/grant', { uid: String(uid), accept: +accept });   // poppen schickt die uid als Text (Rekorder)
+      } catch (e) {
+        // poppen antwortet manchmal mit Fehler, obwohl die Freigabe gesetzt ist (z. B. schon freigegeben): Stand nachlesen
+        const g = await secretStand(nick);
+        const ok = g && (+accept === 0 ? !g.forever && !g.limit : +accept === 1 ? g.forever : g.limit);
+        if (!ok) throw e;
+      }
       await secretMerk(uid, nick, accept);
       try { await apiGet('secret/pending'); } catch (e) { /* nur zur Kontrolle */ }
     }
@@ -7377,7 +7393,17 @@
         const box = row.firstElementChild;
         box.style.whiteSpace = 'normal'; box.style.overflow = 'visible';
         if (!p || !p.uid) { box.innerHTML = '<div>Meine geheimen Fotos</div><div style="font-size:12px;opacity:.6">Gesprächspartner noch nicht erkannt</div>'; return; }
-        const m = await Members.get(p.uid).catch(() => null);
+        let m = await Members.get(p.uid).catch(() => null);
+        // Stand bei poppen nachlesen: ohne eigene Aufzeichnung = Altbestand ab jetzt; bei poppen nicht (mehr) freigegeben = aus
+        const g = await secretStand(p.nick);
+        if (g) {
+          const recA = secretAktiv(m && m.secret);
+          if ((g.forever || g.limit) && (!recA || (g.forever ? m.secret.art !== 'immer' : m.secret.art !== '30min'))) {
+            if (!recA) await secretMerk(p.uid, p.nick, g.forever ? 1 : 2, { alt: !!g.forever });
+            if (g.limit && !g.forever && !recA) await secretMerk(p.uid, p.nick, 2);
+          } else if (!g.forever && !g.limit && recA) await secretMerk(p.uid, p.nick, 0);
+          m = await Members.get(p.uid).catch(() => null);
+        }
         const st = m && m.secret;
         const aktiv = secretAktiv(st);
         // Schalter im Stil von poppen (ant-switch wie „Benachrichtigungen stummschalten“)
