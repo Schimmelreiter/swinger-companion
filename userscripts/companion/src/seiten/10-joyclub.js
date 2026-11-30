@@ -14445,6 +14445,15 @@
           const p = flByNick((head.getAttribute('data-jaf-nick') || head.textContent).trim());
           if (p && p.live !== 'dead') flSetLive(p, 'dead', 'laut ClubMail');
           if (p) flDeletedDecor(document.querySelector('.cm-conversation-header j-avatar-image, .cm-conversation-header__avatar'), head, p);
+          // 0.8.0: auch ohne Fickliste – merken (nicht anschreibbar, gelöscht), von der Warteliste, Name durchstreichen
+          const nick = (head.getAttribute('data-jaf-nick') || head.textContent || '').trim();
+          if (nick && !head.__jafGone) {
+            head.__jafGone = true;
+            const g = GM_getValue('jaf_gone', {}) || {};
+            if (!g[norm(nick)]) { g[norm(nick)] = { nick, at: Date.now(), why: 'ClubMail: Empfänger existiert nicht oder wurde gelöscht' }; GM_setValue('jaf_gone', g); }
+            try { const q = Queue.all(), r = q.filter((x) => norm(x.name || '') !== norm(nick)); if (r.length !== q.length) Queue.set(r); } catch (e) { /* egal */ }
+            if (!p && !head.getAttribute('data-jaf-del')) { head.style.textDecoration = 'line-through'; head.style.opacity = '.75'; head.title = 'Gelöscht oder nicht mehr vorhanden – nicht anschreibbar'; }
+          }
         }
         // JOY-Team-Meldung „Dein Kontakt … hat sich gelöscht“: Zusatz in der Sprechblase
         for (const bub of document.querySelectorAll('.cm-message-bubble__content')) {
