@@ -5548,7 +5548,9 @@
       async function scanEventList(onProgress) {
         if (isRegistrationsPage()) {
           if (onProgress) onProgress(readRegistrations().length);
-          return loadAllRegistrations(onProgress);
+          const all = await loadAllRegistrations(onProgress);
+          jcKalenderMerken(all, true);
+          return all;
         }
         return readAppointments();
       }
@@ -6359,6 +6361,7 @@
             await waitFor(() => document.querySelector('button.button_past_events'), 10000);
             insertRegOpaButton(); insertPartySyncButton();
             saveEventsFromList(readRegistrations());
+            jcKalenderMerken(readRegistrations(), false);
           } else {
             if (!isOwnAppointments()) return false;
             await waitFor(eventsHeadline, 10000);
@@ -16494,6 +16497,71 @@
         } catch (e) { /* nächstes Mal */ }
       }
       if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(jcClubmail, 20000); setInterval(jcClubmail, 3 * 60000); }
+
+      // 0.8.0: eigene Partys (angemeldet, gemerkt) an Home Assistant, wie auf poppen.de (kind 'cal').
+      // Quelle ist die Seite „Meine Anmeldungen“; vollständig nur nach dem kompletten Nachladen der Liste.
+      // Beginn und Ende stehen nur auf der Party-Seite: fehlen sie, holt das Skript die Seite im Hintergrund.
+      const K_CAL = 'jaf_cal'; // { at, ids: [{id, st}], complete }
+      function jcKalenderMerken(list, complete) {
+        try {
+          const heute = new Date(); heute.setHours(0, 0, 0, 0);
+          const ids = (list || []).filter((e) => e && e.id && (e.status === 'A' || e.status === 'M') && (!e.dayTs || e.dayTs >= heute.getTime()))
+            .map((e) => ({ id: String(e.id), st: e.status === 'M' ? 'bookmarked' : 'registered' }));
+          const alt = gmGet(K_CAL, {}) || {};
+          // unvollständige Liste: bekannte Einträge behalten, neue ergänzen
+          if (!complete && Array.isArray(alt.ids)) for (const x of alt.ids) if (!ids.some((y) => y.id === x.id)) ids.push(x);
+          gmSet(K_CAL, { at: Date.now(), ids, complete: !!complete || (!!alt.complete && Date.now() - (alt.at || 0) < 24 * 3600000 && ids.length === (alt.ids || []).length) });
+          setTimeout(() => jcKalender().catch((e) => console.warn('[Swinger Companion] Partys an HA', e)), 1500);
+        } catch (e) { console.warn('[Swinger Companion] Partys merken', e); }
+      }
+      async function jcPartyZeit(id, url) {
+        const r = await fetch(url || `https://www.joyclub.de/event/${id}.html`, { credentials: 'include' });
+        if (r.status && (r.status < 200 || r.status >= 300)) return null;
+        const t = await r.text();
+        const st = (t.match(/"startDate"\s*:\s*"([^"]+)"/) || [])[1] || '';
+        const en = (t.match(/"endDate"\s*:\s*"([^"]+)"/) || [])[1] || '';
+        const nm = (t.match(/"@type"\s*:\s*"Event"[\s\S]{0,400}?"name"\s*:\s*"([^"]+)"/) || [])[1] || '';
+        return st ? { start: st, end: en, name: nm } : null;
+      }
+      let jcKalLauf = false;
+      async function jcKalender() {
+        if (window.top !== window || jcKalLauf) return;
+        const c = gmGet(K_CAL, null);
+        if (!c || !Array.isArray(c.ids)) return;
+        const uid = String(tplMe() || ''), nick = ownNick() || '';
+        if (!uid && !nick) { SC.haGrund('joyclub', 'cal', 'eigenes Konto nicht erkannt'); return; }
+        if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('joyclub', 'cal', 'keine Home-Assistant-Adresse'); return; }
+        jcKalLauf = true;
+        try {
+          let m = getEvents(), geholt = 0, fehlt = 0;
+          for (const x of c.ids) {
+            const e = m[x.id] || {};
+            if (e.start || geholt >= 8) continue;
+            geholt++;
+            try {
+              const z = await jcPartyZeit(x.id, e.url);
+              if (z) { m = getEvents(); m[x.id] = Object.assign(m[x.id] || {}, { start: z.start, end: z.end || (m[x.id] || {}).end, name: (m[x.id] || {}).name || z.name }); gmSet(K_EVENTS, m); }
+            } catch (err) { /* nächstes Mal */ }
+            await sleep(700);
+          }
+          m = getEvents();
+          const events = [];
+          for (const x of c.ids) {
+            const e = m[x.id] || {};
+            const start = e.start ? new Date(Date.parse(e.start)) : null;
+            if (!start || isNaN(start)) { fehlt++; continue; }
+            if (start.getTime() < Date.now() - 36 * 3600000) continue;   // vorbei
+            const o = { id: x.id, url: e.url || `https://www.joyclub.de/event/${x.id}.html`, status: x.st, title: e.name || '', start: start.toISOString(), location: e.location || '' };
+            const end = e.end ? new Date(Date.parse(e.end)) : null;
+            if (end && !isNaN(end) && end > start) o.end = end.toISOString();
+            events.push(o);
+          }
+          await SC.haMelden(SC.haUrl(), 'joyclub', { uid, nick }, 'cal',
+            { complete: !!c.complete && !fehlt, events, diag: { gefunden: events.length, ohne_beginn: fehlt, liste_vollstaendig: !!c.complete } },
+            { min: 0, max: 6 * 3600000 });
+        } finally { jcKalLauf = false; }
+      }
+      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => jcKalender().catch(() => {}), 40000); setInterval(() => jcKalender().catch(() => {}), 60 * 60000); }
 
       // ---- Termin-Datei (meta.termine_file): eine Datei für alle, neuere gewinnt, Text immer roh ----
       // h = Datei-Griff (oder null), picked = gerade neu gewählt → { text, note } oder null
