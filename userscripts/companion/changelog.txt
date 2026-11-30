@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.1 (30.11.2026)
+- JOYclub ClubMail: der Eintrag „Freigaben“ im Bilder-Menü hat wieder eine Beschriftung (JOYclub erwartet sie im
+  Attribut „content“) und wird erst beim Klick auf den Bilder-Knopf eingehängt – vorher fasst das Skript die
+  Werkzeugleiste nicht mehr an
+
 0.8.0 (30.11.2026)
 Gleiche Regeln und Funktionen auf allen Plattformen
 - Globale Einstellungen: Altersgrenzen, Bezeichnungen, Paar-Regel, Sugar Daddy/Mom, Moppel, Warnalter und Automatik

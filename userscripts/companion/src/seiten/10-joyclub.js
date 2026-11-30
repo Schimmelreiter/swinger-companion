@@ -15074,20 +15074,30 @@
         const path = location.pathname;
         try {
           if (/^\/clubmail/.test(path)) {
-            // dritter Eintrag im Anhang-Menü
-            const up = document.querySelector('[data-e2e="menu-upload"]');
-            if (up && !up.parentElement.querySelector('[data-e2e="menu-sc-freigaben"]')) {
-              const it = up.cloneNode(true);
-              it.setAttribute('data-e2e', 'menu-sc-freigaben');
-              const lab = [...it.querySelectorAll('*')].reverse().find((e) => !e.children.length && (e.textContent || '').trim()) || it;
-              lab.textContent = 'Freigaben';
-              it.addEventListener('click', (e) => {
-                e.preventDefault(); e.stopPropagation();
-                const p = cmPartner();
-                if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
-                grPopup(p.uid, p.nick, p.slug).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
+            // dritter Eintrag im Anhang-Menü – erst beim Klick auf den Bilder-Knopf einhängen (vorher nichts anfassen).
+            // j-context-menu-item ist ein Web-Component: die Beschriftung steht im Attribut „content“, nicht im Text.
+            if (!document.__jafGrMenu) {
+              document.__jafGrMenu = true;
+              document.addEventListener('click', (ev) => {
+                const act = ev.target && ev.target.closest && ev.target.closest('[data-e2e="button-image"]');
+                if (!act) return;
+                const menu = act.closest('j-context-menu');
+                const up = menu && menu.querySelector('[data-e2e="menu-upload"]');
+                if (!up || menu.querySelector('[data-e2e="menu-sc-freigaben"]')) return;
+                const it = document.createElement('j-context-menu-item');
+                it.setAttribute('data-e2e', 'menu-sc-freigaben');
+                it.setAttribute('justify-content', 'left');
+                it.setAttribute('content', 'Freigaben');
+                try { it.content = 'Freigaben'; } catch (e) { /* egal */ }
+                it.addEventListener('click', (e) => {
+                  e.preventDefault(); e.stopPropagation();
+                  try { menu.open = false; } catch (x) { /* egal */ }
+                  const p = cmPartner();
+                  if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
+                  grPopup(p.uid, p.nick, p.slug).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
+                }, true);
+                up.after(it);
               }, true);
-              up.after(it);
             }
             // 0.8.0 anschreibbar: fehlt die Eingabezeile, nennt eine (wegklickbare) Fehlermeldung darüber den Grund
             // (Filter, gelöscht …). Gemerkt je Mitglied in jaf_msgok { <uid|nick>: { ok, why, at } }.
