@@ -3735,6 +3735,36 @@
       const nick = itemNick(b.closest('.item.friend.request'));
       if (nick) friendMerk(nick, false);
     }, true);
+    // 0.8.0: von xHamster entfernte/gelöschte Profile (lassen sich nicht mehr aufrufen) in Listen markieren:
+    // Kennzeichen data-tooltip="User is retired" (Avatar, Name). Nicht mehr blockieren (Warteliste), in der Fickliste als gelöscht.
+    const retSeen = new Set();
+    function xhRetiredUi() {
+      for (const el of document.querySelectorAll('[data-tooltip="User is retired"]')) {
+        const row = el.closest('.notifications-row, .item.friend, .conversation-list-item, li') || el.parentElement;
+        if (!row || row.__xhRet) continue;
+        const nameEl = row.querySelector('.event-user, .username, .info-line .retired, span.retired:not(.xh-avatar)') ||
+          [...row.querySelectorAll('[data-tooltip="User is retired"]')].find((x) => !x.classList.contains('xh-avatar') && (x.textContent || '').trim());
+        const nick = ((nameEl && nameEl.textContent) || '').trim();
+        if (!nick) continue;
+        row.__xhRet = true;
+        if (!row.querySelector('.xhsc-ret')) {
+          const b = document.createElement('span');
+          b.className = 'xhsc-ret';
+          b.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ff7875';
+          b.textContent = 'entfernt';
+          b.title = 'Von xHamster entfernt oder gelöscht – Profil lässt sich nicht mehr aufrufen';
+          nameEl.after(b);
+        }
+        const k = nick.toLowerCase();
+        if (retSeen.has(k)) continue;
+        retSeen.add(k);
+        const p = People.byNick.get(k);
+        if (p) { p.retired = true; Q.remove(p.id); }
+        const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k);
+        if (r.length !== q.length) gs(QUEUE_K, r);
+        if (p && p.id) fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(Object.assign({}, p, { retired: true }), cur); }).catch(() => {});
+      }
+    }
     function xhFriendsUi() {
       if (/^\/my\/friends\/?$/.test(location.pathname)) {
         for (const it of document.querySelectorAll('.item.friend:not(.request)')) {
@@ -3777,7 +3807,7 @@
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
       if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
-      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
+      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
       recPage();
       collect();
       peopleWalk(initials());
