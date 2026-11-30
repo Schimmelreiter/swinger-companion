@@ -793,53 +793,20 @@
     }
 
     // =====================================================================
-    // Regeln von poppen.de (ab 0.2.0): Altersgrenzen, Bezeichnungen, Whitelist aus der Einstellungs-Kopie des
-    // poppen-Skripts im Briefkasten (meta.poppen_gm). Ohne Kopie gelten die Vorgaben des poppen-Skripts.
+    // Regeln (0.8.0): global für alle Plattformen (Kern, SC.Regeln) – dieselben Werte wie auf poppen.de.
+    // Whitelist-Namen von poppen.de gelten mit; Präfixe gibt es nur auf poppen.de.
     // =====================================================================
-    const POP_SRC = ['global', 'interaktionen', 'besucher', 'party', 'gruppen', 'suche'];
-    const ages3 = (a, b, c) => Object.fromEntries(POP_SRC.map((k) => [k, [a, b, c]]));
-    const POP_DEFAULTS = {
-      groups: {
-        m: { visual: true, ignore: true, types: ['m'], src: ages3(29, 48, 50), labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'] },
-        w: { visual: false, ignore: false, types: ['w'], src: ages3(29, 48, 50), labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'] },
-        p: { visual: false, ignore: false, types: ['p'], separate: false, coupleMode: 'any', src: ages3(29, 48, 50), srcW: ages3(29, 48, 50), srcM: ages3(29, 48, 50),
-          sugarDaddy: { on: false, gap: 15 }, sugarMom: { on: false, gap: 15 }, labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'] },
-      },
-      warnYears: 1,
-      watch: true,
-      whitelist: { names: [], prefixes: ['Pop-MOD-'] },
-      expert: { sharedLimits: true },
-      // Moppel-Liebhaber (nur an/aus, Bezeichnungen, gesuchte Typen)
-      moppel: { on: false, labels: ['Kurvig', 'Kurvige', 'Üppig', 'Üppige', 'XXL', 'XXL'], types: ['m', 'w'] },
-    };
-    const AGE_MAX = 99;
-    const openTop = (x) => (x >= AGE_MAX ? Infinity : x);
+    const R = SC.Regeln;
+    const POP_SRC = R.LIM_KEYS;
+    const POP_DEFAULTS = R.DEFAULTS;
+    const AGE_MAX = R.AGE_MAX;
+    const openTop = R.openTop;
     const clone = (o) => JSON.parse(JSON.stringify(o));
-    const getPath = (o, p) => p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
-    function setPath(o, p, v) { const ks = p.split('.'); let x = o; for (let i = 0; i < ks.length - 1; i++) { if (x[ks[i]] == null || typeof x[ks[i]] !== 'object') x[ks[i]] = {}; x = x[ks[i]]; } x[ks[ks.length - 1]] = v; }
-    function flatten(o, pre = '', out = {}) { for (const [k, v] of Object.entries(o)) { const p = pre ? pre + '.' + k : k; if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, p, out); else out[p] = v; } return out; }
-    // gespeicherte poppen-Einstellungen ({ Pfad: { v, src } }, nur Abweichungen) auf die Vorgaben legen – wie loadSettings()
-    // im poppen-Skript: Hat sich der Quelltext-Wert seitdem geändert, gilt der neue Quelltext-Wert
-    function popRules(stored) {
-      const s = clone(POP_DEFAULTS);
-      const st = Object.assign({}, stored || {});
-      const flatDef = flatten(POP_DEFAULTS);
-      for (const gk of Object.keys(POP_DEFAULTS.groups)) for (const key of ['src', 'srcW', 'srcM']) {
-        const pre = `groups.${gk}.${key}`;
-        if (!(pre + '.global' in st) && st[pre + '.interaktionen']) st[pre + '.global'] = Object.assign({}, st[pre + '.interaktionen']);
-      }
-      for (const [p, e] of Object.entries(st)) {
-        if (!e || typeof e !== 'object' || !('v' in e)) continue;
-        if (!/^(groups\.|warnYears$|watch$|whitelist\.(names|prefixes)$|expert\.sharedLimits$|moppel\.(on|labels|types)$)/.test(p)) continue;
-        if (p === 'whitelist.names') { if (Array.isArray(e.v)) setPath(s, p, clone(e.v)); continue; }
-        const def = p in flatDef ? flatDef[p] : getPath(POP_DEFAULTS, p);
-        if (def !== undefined && stable(def) !== stable(e.src)) continue;
-        setPath(s, p, clone(e.v));
-      }
-      for (const g of Object.values(s.groups)) for (const key of ['src', 'srcW', 'srcM']) {
-        if (!g[key]) continue;
-        for (const k of POP_SRC) if (Array.isArray(g[key][k])) g[key][k] = g[key][k].map((x) => Math.max(18, Math.min(AGE_MAX, Number(x) || 18)));
-      }
+    function popRules() {
+      const s = R.load();
+      const st = gm(R.K, {}) || {};
+      const wn = st['whitelist.names'];
+      s.whitelist = { names: wn && Array.isArray(wn.v) ? clone(wn.v) : [], prefixes: [] };
       return s;
     }
     // Ruhrgebiet: „Oppa“ statt „Opa“ (wie im poppen-Skript; Wohnorte aus dessen eigenem Profil)
@@ -851,46 +818,24 @@
     const REGIONAL = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
     const norm = (s) => String(s || '').trim().toLowerCase();
     const ruhrOf = (cities) => (cities || []).some((c) => RUHR.includes(norm(c).replace(/\s*\(.*\)$/, '')));
-    // Stand: { at, src: 'poppen'|'vorgabe', stored, ruhr }
-    const POPK = 'xh_poprules';
-    const OWNK = 'xh_own_rules';
+    const POPK = 'xh_poprules';   // bis 0.7.x: Kopie der poppen-Regeln (nur noch für „ruhr“ alter Stände)
+    const OWNK = 'xh_own_rules';  // bis 0.7.x: eigene Werte für xHamster (0.8.0: unbenutzt, alles global)
     let rulesCache = null;
+    R.onChange(() => { rulesCache = null; });
     function rules() {
       if (rulesCache) return rulesCache;
-      const r = gm(POPK, null) || {};
-      rulesCache = popRules(r.stored);
-      rulesCache.ruhr = !!r.ruhr;
-      rulesCache.popG = r.popG || [];
-      rulesCache.sextype = r.sextype || [];
-      rulesCache.from = r.src === 'poppen' ? `poppen.de (Stand ${new Date(r.popAt || r.at || 0).toLocaleString('de-DE')})` : 'Vorgaben des poppen-Skripts';
-      // 0.3.0: eigene Werte je Gruppe (Einstellungsseite) gehen den poppen-Werten vor: { m: { lim: [a, b, c], visual, ignore } }
+      rulesCache = popRules();
+      const pm = gm('vaf2_me', null) || {};
+      rulesCache.ruhr = ruhrOf(pm.cities || []) || (!pm.cities && !!(gm(POPK, null) || {}).ruhr);
+      rulesCache.popG = pm.g || [];
+      rulesCache.sextype = gm('vaf2_my_sextype', null) || [];
+      rulesCache.from = 'global (alle Plattformen)';
       rulesCache.own = {};
-      const own = gm(OWNK, {}) || {};
-      for (const gk of ['m', 'w', 'p']) {
-        const o = own[gk];
-        if (!o || typeof o !== 'object') continue;
-        const g = rulesCache.groups[gk];
-        if (Array.isArray(o.lim) && o.lim.length === 3) { const l = o.lim.map((x) => Math.max(18, Math.min(AGE_MAX, Number(x) || 18))); for (const k of POP_SRC) { g.src[k] = [...l]; if (g.srcW) g.srcW[k] = [...l]; if (g.srcM) g.srcM[k] = [...l]; } }
-        if ('visual' in o) g.visual = !!o.visual;
-        if ('ignore' in o) g.ignore = !!o.ignore;
-        if (Array.isArray(o.labels) && o.labels.length === 6 && o.labels.every((x) => typeof x === 'string' && x.trim())) { g.labels = o.labels.map((x) => x.trim()); rulesCache.ownLabels = Object.assign(rulesCache.ownLabels || {}, { [gk]: true }); }
-        if (Array.isArray(o.lim) || 'visual' in o || 'ignore' in o) rulesCache.own[gk] = true;
-      }
       return rulesCache;
     }
-    async function rulesRefresh(force = false) {
-      const cur = gm(POPK, null);
-      if (!force && cur && now() - (cur.at || 0) < 30 * 60000) return false;
-      let r = null;
-      try { r = await SH.call('get', { s: 'meta', k: 'poppen_gm' }, 20000); } catch (e) { recEvent('Briefkasten nicht erreichbar', { info: String(e && e.message || e) }); gs(POPK, Object.assign({}, cur || {}, { at: now() })); return false; }
-      const data = (r && r.data) || null;
-      const next = data && data.vaf2_settings !== undefined
-        ? { at: now(), src: 'poppen', popAt: r.at || 0, popVer: r.ver || '', stored: data.vaf2_settings || {}, ruhr: ruhrOf(((data.vaf2_me || {}).cities) || []), popG: ((data.vaf2_me || {}).g) || [], sextype: data.vaf2_my_sextype || [] }
-        : { at: now(), src: 'vorgabe', stored: {}, ruhr: false };
-      const changed = !cur || stable(cur.stored || {}) !== stable(next.stored) || cur.ruhr !== next.ruhr || stable(cur.popG || []) !== stable(next.popG || []);
-      gs(POPK, next); rulesCache = null;
-      return changed;
-    }
+    async function rulesRefresh() { rulesCache = null; return false; }
+    // 0.8.0: Änderungen auf der xHamster-Einstellungsseite gelten global
+    function rulesPatch(changes) { R.patch(changes); rulesCache = null; }
     function labelsOf(gk, s = rules()) {
       const l = [...(s.groups[gk].labels || POP_DEFAULTS.groups[gk].labels)];
       if (s.ruhr && !(s.ownLabels || {})[gk]) for (const i of [4, 5]) if (REGIONAL[l[i]]) l[i] = REGIONAL[l[i]];
@@ -905,7 +850,6 @@
       if (n && (s.whitelist.prefixes || []).some((x) => x && n.startsWith(norm(x)))) return 'Whitelist (Präfix)';
       const ow = gm('xh_white', null);
       if (ow && n && (ow.names || []).some((x) => norm(x) === n)) return 'Whitelist (xHamster)';
-      if (ow && n && (ow.prefixes || []).some((x) => x && n.startsWith(norm(x)))) return 'Whitelist (xHamster, Präfix)';
       const lists = gm(K.lists, {}) || {};
       if (p.id && (lists.subs || []).includes(p.id)) return 'Abo';
       if (p.relation === 'friend' || (lists.friends || []).includes(p.id)) return 'Freund';
@@ -926,8 +870,9 @@
       const lim = (s.expert.sharedLimits ? set.global : set[src]) || set.interaktionen;
       r.lim = lim;
       r.stage = p.age <= openTop(lim[0]) ? 1 : p.age <= openTop(lim[1]) ? 2 : 3;
-      const over = p.age >= lim[2];
-      r.near = !over && p.age + (s.warnYears || 0) >= lim[2] && !!s.watch;
+      const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
+      const over = p.age >= ig;
+      r.near = !over && p.age + (s.warnYears || 0) >= ig && !!s.watch;
       r.label = labelsOf(r.gk, s)[(r.stage - 1) * 2];
       r.ignore = !!grp.ignore && over && !r.white;
       if (r.ignore) r.reason = `über der Grenze (${p.age} ≥ ${lim[2]})`;
@@ -938,7 +883,7 @@
     const STAGE_COL = { 1: '#43a047', 2: '#ffb74d', 3: '#ef6c00' };
     // Wort wie im poppen-Skript: Männer schützen sich vor „Omas“, alle anderen vor „Opas“; Ruhrgebiet „Omma“/„Oppa“
     // (Geschlecht aus dem eigenen xHamster-Profil)
-    function OW() { const male = gm('xh_me_gender', '') === 'male'; const ruhr = !!(gm(POPK, null) || {}).ruhr; return male ? (ruhr ? 'Omma' : 'Oma') : (ruhr ? 'Oppa' : 'Opa'); }
+    function OW() { const male = gm('xh_me_gender', '') === 'male'; const ruhr = !!rules().ruhr; return male ? (ruhr ? 'Omma' : 'Oma') : (ruhr ? 'Oppa' : 'Opa'); }
     const OWs = () => OW() + 's';
     // 0.3.2: Opa-/Oma-Figur wie im JOYclub- und poppen-Skript (eigener Mann → Oma, sonst Opa)
     const OPA_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
@@ -2130,33 +2075,40 @@
     const effLim = (g, s) => [...((s.expert.sharedLimits ? g.src.global : g.src.suche) || g.src.interaktionen)];
     function grpHtml(gk, s) {
       const g = s.groups[gk]; const l = labelsOf(gk, s); const x = effLim(g, s);
-      const own = !!s.own[gk];
+      const own = false;   // 0.8.0: keine eigenen xHamster-Werte mehr, alles global
       const sw = (k, on, lab) => `<span><input type="checkbox" class="switcher" id="xhsc-g-${gk}-${k}" data-g="${gk}" data-sw="${k}" ${on ? 'checked' : ''}><label for="xhsc-g-${gk}-${k}" class="switcher-visible"></label>${lab}</span>`;
       return `<div class="xs-grp" data-g="${gk}">
-        <div class="xs-gh"><b>${GROUP_NAME[gk]}</b><span class="xs-src${own ? ' own' : ''}">${own ? 'eigene Werte für xHamster' : 'wie poppen.de'}</span>${own ? `<button type="button" class="xs-mini" data-reset="${gk}">Wieder wie poppen.de</button>` : ''}</div>
+        <div class="xs-gh"><b>${GROUP_NAME[gk]}</b><span class="xs-src">gilt auf allen Plattformen</span></div>
         <div class="xs-slider" data-g="${gk}"><div class="xs-track"><div class="xs-seg" data-s="1" style="background:${STAGE_COL[1]}"></div><div class="xs-seg" data-s="2" style="background:${STAGE_COL[2]}"></div><div class="xs-seg" data-s="3" style="background:${STAGE_COL[3]}"></div><div class="xs-seg" data-s="4" style="background:#e53935"></div></div>
-        ${x.map((v, i) => `<input type="range" min="18" max="${AGE_MAX}" step="1" value="${v}" data-i="${i}" aria-label="${['Stufe 1 bis', 'Stufe 2 bis', 'Ignorieren ab'][i]}">`).join('')}</div>
+        ${x.map((v, i) => `<input type="range" min="18" max="${R.AGE_AUS}" step="1" value="${v}" data-i="${i}" aria-label="${['Stufe 1 bis', 'Stufe 2 bis', 'Ignorieren ab (ganz rechts = aus)'][i]}">`).join('')}</div>
         <div class="xs-vals" data-g="${gk}" data-l="${esc(JSON.stringify([l[0], l[2], l[4]]))}"></div>
-        <div class="xs-sw">${sw('visual', g.visual, 'markieren')}${sw('ignore', g.ignore, 'ignorieren')}${own ? sw('age', !!((gm(OWNK, {}) || {})[gk] || {}).age, 'Grenzen altern mit mir') : ''}</div></div>`;
+        <div class="xs-sw">${sw('visual', g.visual, 'markieren')}${sw('ignore', g.ignore, 'ignorieren')}${sw('age', !!(g.ageVisual || g.ageIgnore), 'Grenzen altern mit mir')}</div></div>`;
     }
     // Segmente und Text eines Reglers nach den aktuellen Werten
     function sliderPaint(box, gk) {
       const sl = box.querySelector(`.xs-slider[data-g="${gk}"]`);
       const v = [...sl.querySelectorAll('input')].map((i) => +i.value);
-      const pct = (a) => ((a - 18) / (AGE_MAX - 18)) * 100;
+      const pct = (a) => ((a - 18) / (R.AGE_AUS - 18)) * 100;
       const seg = (n, a, b) => { const e = sl.querySelector(`.xs-seg[data-s="${n}"]`); e.style.left = pct(a) + '%'; e.style.width = Math.max(0, pct(b) - pct(a)) + '%'; };
-      seg(1, 18, v[0]); seg(2, v[0], v[1]); seg(3, v[1], v[2]); seg(4, v[2], AGE_MAX);
+      seg(1, 18, v[0]); seg(2, v[0], v[1]); seg(3, v[1], v[2]); seg(4, v[2], R.AGE_AUS);
       const vals = box.querySelector(`.xs-vals[data-g="${gk}"]`);
       const l = JSON.parse(vals.dataset.l);
       const top = (a) => (a >= AGE_MAX ? 'offen' : a);
-      vals.innerHTML = `${esc(l[0])} bis <b>${top(v[0])}</b> · ${esc(l[1])} bis <b>${top(v[1])}</b> · ${esc(l[2])} ab <b>${v[2] >= AGE_MAX ? '–' : v[2]}</b>`;
+      vals.innerHTML = `${esc(l[0])} bis <b>${top(v[0])}</b> · ${esc(l[1])} bis <b>${top(v[1])}</b> · ${esc(l[2])} ab <b>${v[2] >= R.AGE_AUS ? 'aus' : v[2]}</b>`;
     }
+    // 0.8.0: Änderungen gelten global (alle Plattformen); lim setzt alle Quellen der Gruppe
     function ownSet(gk, patch) {
-      const own = gm(OWNK, {}) || {};
-      const s = rules();
-      const cur = own[gk] || { lim: effLim(s.groups[gk], s), visual: !!s.groups[gk].visual, ignore: !!s.groups[gk].ignore };
-      own[gk] = Object.assign(cur, patch);
-      gs(OWNK, own); rulesCache = null;
+      const ch = {};
+      if (Array.isArray(patch.lim)) {
+        const l = patch.lim.map((x) => Math.max(18, Math.min(R.AGE_AUS, Number(x) || 18)));
+        const g = rules().groups[gk];
+        for (const key of ['src', 'srcW', 'srcM']) if (g[key]) for (const k of POP_SRC) ch[`groups.${gk}.${key}.${k}`] = [...l];
+      }
+      if ('visual' in patch) ch[`groups.${gk}.visual`] = !!patch.visual;
+      if ('ignore' in patch) ch[`groups.${gk}.ignore`] = !!patch.ignore;
+      if ('age' in patch) { ch[`groups.${gk}.ageVisual`] = !!patch.age; ch[`groups.${gk}.ageIgnore`] = !!patch.age; }
+      if (Array.isArray(patch.labels)) ch[`groups.${gk}.labels`] = patch.labels;
+      rulesPatch(ch);
     }
     function setPanelHtml() {
       const s = rules();
@@ -2169,20 +2121,19 @@
       const ms = mediaStats();
       return `<style>${SET_CSS}${SLIDER_CSS}</style>
         <section><h3>Altersgrenzen</h3>
-        <p class="xs-note">Vorgabe sind die Werte von poppen.de. Was Du hier verschiebst, gilt nur für xHamster.</p>
+        <p class="xs-note">Diese Werte gelten auf allen Plattformen (auf JOYclub nur, solange dort keine eigenen Grenzen eingestellt sind).</p>
         ${['m', 'w', 'p'].map((gk) => grpHtml(gk, s)).join('')}</section>
         <section><h3>Von poppen.de</h3><div class="xs-grid">
         ${setRow('Stand', fromPoppen ? esc(s.from) : '<span class="xs-warn">Vorgaben des poppen-Skripts – keine Einstellungs-Kopie von poppen.de gefunden</span>', fromPoppen ? '' : 'poppen.de einmal mit installiertem xHamster-Skript öffnen, dann „Regeln neu laden“')}
-        ${setRow('Bezeichnungen und Whitelist', `${(s.whitelist.names || []).length} Namen · Präfixe: ${esc((s.whitelist.prefixes || []).join(', ') || '–')}`, 'dazu immer: Freunde, Fickliste, Du selbst')}
+        ${setRow('Bezeichnungen und Whitelist', `${(s.whitelist.names || []).length} Namen · Präfixe: ${esc((s.whitelist.prefixes || []).join(', ') || '–')}`, 'dazu immer: Freunde, Fickliste, Du selbst; Präfixe gibt es nur auf poppen.de')}
         ${setRow('Moppel-Liebhaber', s.moppel.on ? `an – Link „${esc((s.moppel.labels || [])[5] || 'XXL')}“ in der Kopfzeile` : 'aus')}
         ${s.moppel.on ? setRow(`Länder für „${(s.moppel.labels || [])[5] || 'XXL'}“`, `<input class="xs-in" data-k="mopcty" value="${esc(gm('xh_mop_cty', 'de'))}">`, 'Kürzel, durch Komma getrennt; mehrere = Aufklappmenü') : ''}
         </div>
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="reload">Regeln neu laden</button></div></section>
         <section><h3>Bezeichnungen und Whitelist für xHamster</h3>
-        <p class="xs-note">Leer = wie poppen.de. Je Stufe Einzahl und Mehrzahl.</p><div class="xs-grid">
-        ${['m', 'w', 'p'].map((gk) => { const l = labelsOf(gk, s); const ownL = ((gm(OWNK, {}) || {})[gk] || {}).labels; return setRow(GROUP_NAME[gk], [0, 1, 2, 3, 4, 5].map((i) => `<input class="xs-in" data-lab="${gk}" value="${esc(ownL ? ownL[i] : '')}" placeholder="${esc(l[i])}" style="max-width:130px;margin:0 4px 4px 0">`).join(''), ownL ? 'eigene Bezeichnungen' : ''); }).join('')}
+        <p class="xs-note">Gelten auf allen Plattformen. Je Stufe Einzahl und Mehrzahl.</p><div class="xs-grid">
+        ${['m', 'w', 'p'].map((gk) => { const l = labelsOf(gk, s); const ownL = s.groups[gk].labels; return setRow(GROUP_NAME[gk], [0, 1, 2, 3, 4, 5].map((i) => `<input class="xs-in" data-lab="${gk}" value="${esc(ownL ? ownL[i] : '')}" placeholder="${esc(l[i])}" style="max-width:130px;margin:0 4px 4px 0">`).join(''), ownL ? 'eigene Bezeichnungen' : ''); }).join('')}
         ${setRow('Whitelist: Namen', `<textarea class="xs-in" data-white="names" rows="3" style="max-width:360px;width:100%">${esc(ownWhite().names.join('\n'))}</textarea>`, 'ein Nick je Zeile – zusätzlich zur Whitelist von poppen.de')}
-        ${setRow('Whitelist: Präfixe', `<textarea class="xs-in" data-white="prefixes" rows="2" style="max-width:360px;width:100%">${esc(ownWhite().prefixes.join('\n'))}</textarea>`, 'Nicks, die so anfangen')}
         ${setRow('Immer ausgenommen', 'Freunde, Abos (Subscriptions), Fickliste, Du selbst')}
         </div></section>
         <section><h3>Anzeige</h3><div class="xs-grid">
@@ -2238,17 +2189,13 @@
         sliderPaint(box, gk);
       }
       for (const c of box.querySelectorAll('input[data-sw]')) c.onchange = () => { ownSet(c.dataset.g, { [c.dataset.sw]: !!c.checked }); if (c.dataset.sw === 'age') gs('xh_my_age_last', ageOf(gm('xh_me_bday', null)) || 0); setFill(box); if (c.dataset.sw === 'ignore') relaxCheck(); };
-      for (const b of box.querySelectorAll('[data-reset]')) b.onclick = () => { const own = gm(OWNK, {}) || {}; const lab = (own[b.dataset.reset] || {}).labels; if (lab) own[b.dataset.reset] = { labels: lab }; else delete own[b.dataset.reset]; gs(OWNK, own); rulesCache = null; setFill(box); relaxCheck(); };
       // 0.5.0: eigene Bezeichnungen, eigene Whitelist, Blockierliste, Interaktionen, Sicherung, Prüflauf
       for (const gk of ['m', 'w', 'p']) {
         const ins = [...box.querySelectorAll(`input[data-lab="${gk}"]`)];
         ins.forEach((inp) => { inp.onchange = () => {
-          const own = gm(OWNK, {}) || {};
           const v = ins.map((i) => i.value.trim());
-          own[gk] = Object.assign({}, own[gk] || {});
-          if (v.every(Boolean)) own[gk].labels = v; else delete own[gk].labels;
-          if (!Object.keys(own[gk]).length) delete own[gk];
-          gs(OWNK, own); rulesCache = null; setFill(box);
+          if (v.every(Boolean)) ownSet(gk, { labels: v });
+          setFill(box);
         }; });
       }
       for (const t of box.querySelectorAll('textarea[data-white]')) t.onchange = () => { const w = ownWhite(); w[t.dataset.white] = t.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000); gs(WHITE_K, w); rulesCache = null; relaxCheck(); };
@@ -2802,24 +2749,9 @@
     const ownWhite = () => Object.assign({ names: [], prefixes: [] }, gm(WHITE_K, {}) || {});
     // eigenes Alter (Geburtstag aus dem eigenen Profil, Kopfzeile) → Grenzen der eigenen Werte mit „altern mit mir“ anheben
     function ageWithMe() {
+      // 0.8.0: „Grenzen altern mit mir“ ist global und wird im Kern genau einmal je Geburtstag angewandt
       const a = ageOf(gm('xh_me_bday', null));
-      if (!a) return;
-      const last = gm('xh_my_age_last', 0);
-      if (!last || a < last) { gs('xh_my_age_last', a); return; }
-      if (a === last) return;
-      gs('xh_my_age_last', a);
-      const own = gm(OWNK, {}) || {};
-      const names = [];
-      for (const gk of ['m', 'w', 'p']) {
-        const o = own[gk];
-        if (!o || !o.age || !Array.isArray(o.lim)) continue;
-        o.lim = o.lim.map((x) => Math.min(AGE_MAX, x + (a - last)));
-        names.push(GROUP_NAME[gk]);
-      }
-      if (!names.length) return;
-      gs(OWNK, own); rulesCache = null;
-      gs('xh_aged_at', now());          // kein „Regeln gelockert“ wegen des Alterns
-      uiToast(`Alles Gute! Die eigenen Altersgrenzen (${esc(names.join(', '))}) sind mit Dir um ${a - last === 1 ? 'ein Jahr' : (a - last) + ' Jahre'} gealtert.`);
+      if (a && R.altern(a)) { rulesCache = null; gs('xh_aged_at', now()); uiToast('Alles Gute! Die Altersgrenzen mit „Grenzen altern mit mir“ sind um ein Jahr gealtert.'); }
     }
     // Vormerken: kurz vor der Grenze (Warnalter) merken und sperren, sobald die Person drüber ist
     function vmAdd(p, c) {

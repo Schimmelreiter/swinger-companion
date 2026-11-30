@@ -134,10 +134,12 @@
     // Einstellungen (Quelltext-Werte). Auf der Seite „Opa-Schutz“ änderbar; dort geänderte Werte
     // gelten, solange der Quelltext-Wert unverändert bleibt.
     // =====================================================================================
-    const SRC_KEYS = ['interaktionen', 'besucher', 'party', 'gruppen', 'suche'];
+    // 0.8.0: Regeln sind global (Kern, SC.Regeln) – dieselben Werte gelten auf allen Plattformen
+    const R = SC.Regeln;
+    const SRC_KEYS = R.SRC_KEYS;
     // „Global“: gemeinsame Grenzen für alle Quellen (Experten-Schalter „Gemeinsame Grenzen für alle Quellen“)
-    const LIM_KEYS = ['global', ...SRC_KEYS];
-    const AGE_MAX = 99;           // Schieberegler 18–99; 99 = offenes Ende (schließt auch Ältere ein)
+    const LIM_KEYS = R.LIM_KEYS;
+    const AGE_MAX = R.AGE_MAX;    // 99 = offenes Ende; Regler „Ignorieren ab“ bis 100 = aus
     const SOURCES = {
       interaktionen: { label: 'Interaktionen', avail: true, tip: 'Mitglieder, die dir ein Like, einen Sticker oder eine Nachricht geschickt haben' },
       besucher: { label: 'Profilbesucher', avail: true, tip: 'Mitglieder, die dein Profil besucht haben' },
@@ -151,43 +153,21 @@
       Besucher: 'besucher', Profilbesucher: 'besucher', Gruppen: 'gruppen', Suche: 'suche', Mitgliedersuche: 'suche',
       Vorgemerkt: 'suche', Sync: 'sync', Events: 'party', Partygäste: 'party', Profil: 'besucher', Warteliste: 'suche',
     };
-    const ages3 = (a, b, c) => ({ global: [a, b, c], interaktionen: [a, b, c], besucher: [a, b, c], party: [a, b, c], gruppen: [a, b, c], suche: [a, b, c] });
-
-    const DEFAULTS = {
-      groups: {
-        m: { visual: true, ignore: true, ageVisual: false, ageIgnore: false, types: ['m'], src: ages3(29, 48, 50),
-          labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'] },
-        w: { visual: false, ignore: false, ageVisual: false, ageIgnore: false, types: ['w'], src: ages3(29, 48, 50),
-          labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'] },
-        p: { visual: false, ignore: false, ageVisual: false, ageIgnore: false, types: ['p'], separate: false, coupleMode: 'any',
-          src: ages3(29, 48, 50), srcW: ages3(29, 48, 50), srcM: ages3(29, 48, 50),
-          sugarDaddy: { on: false, gap: 15 }, sugarMom: { on: false, gap: 15 },
-          labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'] },
-      },
-      // Moppel-Liebhaber: Figur-Stufen nach BMI (Griffe = Beginn Stufe 1/2/3; darunter Stufe 0 „Plus-Size“)
-      // AWO-Faktor der Events (gemeinsame Formel mit dem JOYclub-Skript): Anwesenheitsquote je Gruppe und Stufe, Gewichtung m/w/p
-      awo: { quota: { m: [33, 66, 95], w: [95, 95, 95], p: [90, 90, 90] }, weight: [67, 0, 33] },
-      moppel: { on: false, bmi: [25, 40, 45], labels: ['Kurvig', 'Kurvige', 'Üppig', 'Üppige', 'XXL', 'XXL'], radius: 100, types: ['m', 'w'] },
-      warnYears: 1,                 // so viele Jahre vor „Ignorieren ab“: dunkelorange + vormerken
-      watch: true,
+    // nur poppen.de: Whitelist (Namen, Präfixe), Gruppen, Wartung, Experten-Werte (globale Werte: SC.Regeln.DEFAULTS)
+    const POP_EXTRA = {
       whitelist: {
         names: [],                  // Beispiel: [{ n: 'Nick_1', g: 'Freunde' }]
         groups: [],
         prefixes: ['Pop-MOD-'],
       },
-      auto: { besucher: true, suche: true, interaktionen: true },   // auf der Seite automatisch auf die Warteliste
-      autoLogin: true,
-      autoLoginPauseMin: 30,
+      autoLoginPauseMin: 30,        // 0.8.0: Anmelden fest an (wie JOYclub), höchstens alle 30 Minuten
       maintenanceMin: 15,
       groupScan: {},                // cms_id → false = beim Gruppen-Scan auslassen (Standard: alle)
       managedWhitelist: {},         // cms_id → false = Mitglieder NICHT whitelisten (Standard: whitelisten)
       expert: {
-        sharedLimits: true,           // „Gemeinsame Grenzen für alle Quellen“: nur die Zeile „Global“ gilt
         debug: false,
-        dryRun: false,
         firstScanMax: 1000,
         limit: 10000000,
-        rank: ['interaktionen', 'besucher', 'party', 'gruppen', 'suche', 'sync'],
         writeNote: true,              // fest (nicht mehr einstellbar)
         noteRequired: true,           // fest: ohne Notiz keine Sperre (nicht mehr einstellbar)
         noteText: '{bezeichnung} ({quelle}) geblockt am {datum} um {uhrzeit}',
@@ -200,99 +180,47 @@
         evil: [],                     // „Besonders böse Popsters“: User-IDs oder Nicknames, je Zeile einer
       },
     };
+    const DEFAULTS = R.merge(R.DEFAULTS, POP_EXTRA);
 
-    // ---------- flach ↔ verschachtelt ----------
-    function flatten(o, pre = '', out = {}) {
-      for (const [k, v] of Object.entries(o)) {
-        const p = pre ? pre + '.' + k : k;
-        if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, p, out);
-        else out[p] = v;
-      }
-      return out;
-    }
-    function getPath(o, p) { return p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o); }
-    function setPath(o, p, v) {
-      const ks = p.split('.'); let x = o;
-      for (let i = 0; i < ks.length - 1; i++) { if (x[ks[i]] == null || typeof x[ks[i]] !== 'object') x[ks[i]] = {}; x = x[ks[i]]; }
-      x[ks[ks.length - 1]] = v;
-    }
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-    const K_SETTINGS = 'vaf2_settings';      // { path: { v, src } }  nur Abweichungen vom Quelltext
+    const { flatten, getPath, setPath, same } = R;
+    const K_SETTINGS = R.K;      // { path: { v, src } }  nur Abweichungen vom Quelltext
     let SETTINGS = null;
 
     function loadSettings() {
       const stored = GM_getValue(K_SETTINGS, {}) || {};
-      const s = clone(DEFAULTS);
-      const flatDef = flatten(DEFAULTS);
-      // 2.29: neue Quelle „Global“ übernimmt anfangs die Werte von „Interaktionen“
-      for (const gk of Object.keys(DEFAULTS.groups)) for (const key of ['src', 'srcW', 'srcM']) {
-        const pre = `groups.${gk}.${key}`;
-        if (!(pre + '.global' in stored) && stored[pre + '.interaktionen']) stored[pre + '.global'] = { ...stored[pre + '.interaktionen'] };
-      }
-      for (const [p, e] of Object.entries(stored)) {
-        if (!e || typeof e !== 'object' || !('v' in e)) continue;
-        if (p.startsWith('groupReq.')) continue;   // 2.29: Einstellung „Gruppenanfragen: Gruppen“ entfernt
-        const def = p in flatDef ? flatDef[p] : getPath(DEFAULTS, p);
-        // Quelltext geändert → der neue Quelltext-Wert gilt
-        // 2.1: Pop-MOD-Klarsinn aus dem Quelltext entfernt (über das Präfix „Pop-MOD-“ abgedeckt) – eigene Namen bleiben
-        if (p === 'whitelist.names' && Array.isArray(e.v) && Array.isArray(e.src)) {
-          const drop = (a) => a.filter((x) => (x && x.n) !== 'Pop-MOD-Klarsinn');
-          if (same(def, drop(e.src))) { setPath(s, p, clone(drop(e.v))); continue; }
-          // 2.47: im Quelltext stehen keine echten Nicks mehr – eigene Namen bleiben trotzdem erhalten
-          setPath(s, p, clone(drop(e.v))); continue;
-        }
-        if (def !== undefined && !same(def, e.src)) continue;
-        setPath(s, p, clone(e.v));
-      }
+      const s = R.load(POP_EXTRA);
+      // eigene Whitelist-Namen gelten immer (2.47: im Quelltext stehen keine echten Nicks mehr)
+      const wn = stored['whitelist.names'];
+      if (wn && Array.isArray(wn.v)) s.whitelist.names = clone(wn.v.filter((x) => (x && x.n) !== 'Pop-MOD-Klarsinn'));
       normalizeSettings(s);
       // 2.38: nur noch im Quelltext (in der Oberfläche nicht mehr änderbar) – gespeicherte Werte gelten nicht mehr
       for (const k of ['pauseMin', 'pauseMax', 'bodyValidDays', 'bodyUnknownDays', 'groupGraceDays']) s.expert[k] = DEFAULTS.expert[k];
       SETTINGS = s;
       return s;
     }
-    // Feste Werte und Kopplungen, die auf der Seite nicht (mehr) einstellbar sind
+    // Feste Werte, die auf der Seite nicht (mehr) einstellbar sind
     function normalizeSettings(s) {
-      // Notiz: immer schreiben, Pflicht, fester Text
       s.expert.writeNote = true;
       s.expert.noteRequired = true;
       s.expert.noteText = DEFAULTS.expert.noteText;
-      // Partygäste (gibt es auf poppen.de nicht, ausgeblendet) = Profilbesucher
-      for (const k of Object.keys(s.groups || {})) {
-        const g = s.groups[k];
-        for (const key of ['src', 'srcW', 'srcM']) {
-          if (!g[key]) continue;
-          if (g[key].besucher) g[key].party = [...g[key].besucher];
-          for (const k of LIM_KEYS) if (Array.isArray(g[key][k])) g[key][k] = g[key][k].map((x) => Math.max(18, Math.min(AGE_MAX, Number(x) || 18)));
-        }
-      }
-      return s;
+      return R.normalize(s);
     }
     // Ganze Einstellungen speichern: nur Abweichungen vom Quelltext werden abgelegt
     function saveSettings(s) {
       s = normalizeSettings(clone(s));
-      const flat = flatten(s);
-      const flatDef = flatten(DEFAULTS);
-      const out = {};
-      const paths = new Set([...Object.keys(flat), ...Object.keys(flatDef)]);
-      // Container ohne Unterschlüssel (z. B. groupScan = {}) als Ganzes vergleichen
-      for (const p of paths) {
-        const v = p in flat ? flat[p] : getPath(s, p);
-        const def = p in flatDef ? flatDef[p] : getPath(DEFAULTS, p);
-        if (!same(v, def)) out[p] = { v: clone(v), src: clone(def) };
-      }
-      GM_setValue(K_SETTINGS, out);
+      R.save(s, POP_EXTRA);
       SETTINGS = clone(s);
       Bus.emit('settings', SETTINGS);
     }
     const S = () => SETTINGS || loadSettings();
+    // andere Tabs/Plattformen ändern die globalen Regeln → neu laden
+    R.onChange(() => { SETTINGS = null; Bus.emit('settings', S()); });
     // Weicht ein Wert vom Quelltext ab?
     const deviates = (path, s = S()) => !same(getPath(s, path), getPath(DEFAULTS, path));
 
     // Schalter „Opa-Schutz“ im Profil-Menü (Automatik an/aus)
-    const K_ON = 'vaf2_on';
-    const isOn = () => GM_getValue(K_ON, true) !== false;
-    const setOn = (v) => { GM_setValue(K_ON, !!v); Bus.emit('on', !!v); };
+    const isOn = () => S().on !== false;
+    const setOn = (v) => { const s = clone(S()); s.on = !!v; saveSettings(s); Bus.emit('on', !!v); };
     const dry = () => !!S().expert.dryRun;
 
     // =====================================================================================
@@ -1116,7 +1044,8 @@
       const per = ages.map((a, i) => {
         const lim = limitsOf(r.gk, sk, ages.length > 1 ? i : -1, s);
         const stage = a <= openTop(lim[0]) ? 1 : a <= openTop(lim[1]) ? 2 : 3;
-        return { a, lim, stage, over: a >= lim[2], near: a < lim[2] && a + (s.warnYears || 0) >= lim[2] };
+        const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
+        return { a, lim, stage, over: a >= ig, near: a < ig && a + (s.warnYears || 0) >= ig };
       });
       const pick = (f) => (mode === 'all' ? per.every(f) : per.some(f));
       r.stage = mode === 'all' ? Math.min(...per.map((p) => p.stage)) : Math.max(...per.map((p) => p.stage));
@@ -1453,16 +1382,13 @@
       if (!a) return;
       if (!(await Lock.take('agewithme', 'Grenzen altern'))) return;
       try {
-        const last = G.get('my_age_last', 0);
-        if (!last || a < last) { G.set('my_age_last', a); return; }
-        if (a === last) return;
-        G.set('my_age_last', a);
-        const s = clone(S());
-        const names = shiftLimits(s, a - last);
-        if (!names.length) return;
-        saveSettings(s);
-        log(`Grenzen altern mit: ${a - last} Jahr(e) älter → ${names.join(', ')}`);
-        toast(`Alles Gute! Die Altersgrenzen (${names.join(', ')}) sind mit dir um ${a - last === 1 ? 'ein Jahr' : (a - last) + ' Jahre'} gealtert.`);
+        // 0.8.0: global im Kern (einmal je Geburtstag für alle Plattformen)
+        const g = R.altern(a);
+        if (!g || !g.length) return;
+        SETTINGS = null;
+        const names = g.map((gk) => GROUP_NAMES[gk] || gk);
+        log(`Grenzen altern mit → ${names.join(', ')}`);
+        toast(`Alles Gute! Die Altersgrenzen (${names.join(', ')}) sind mit dir um ein Jahr gealtert.`);
       } finally { Lock.release('agewithme'); }
     }
     // Zweitwohnsitz: aus der Einstellungsseite (Zeile „Zweitwohnsitz“), höchstens einmal täglich
@@ -3941,7 +3867,7 @@
       const draw = () => {
         const b = [min, ...cur, max];
         segs.forEach((sg, i) => { sg.style.cssText = `position:absolute;top:22px;height:4px;border-radius:2px;background:${colors[i]};left:${pos(b[i])};width:calc((100% - 16px) * ${(b[i + 1] - b[i]) / (max - min)})`; });
-        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.style.borderColor = '#fff'; h.querySelector('.v').textContent = cur[i]; });
+        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.style.borderColor = '#fff'; h.querySelector('.v').textContent = cur[i] >= R.AGE_AUS ? 'aus' : cur[i]; });
       };
       hs.forEach((h, i) => h.addEventListener('pointerdown', (e) => {
         e.preventDefault(); h.setPointerCapture(e.pointerId);
@@ -3966,7 +3892,7 @@
       const cur = [...vals];
       const pos = (v) => `calc(8px + (100% - 16px) * ${(v - min) / (max - min)})`;
       const draw = () => {
-        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.querySelector('.v').textContent = cur[i]; });
+        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.querySelector('.v').textContent = cur[i] >= R.AGE_AUS ? 'aus' : cur[i]; });
         if (cur.length === 2) { f.style.left = pos(cur[0]); f.style.width = `calc((100% - 16px) * ${(cur[1] - cur[0]) / (max - min)})`; }
         else { f.style.left = pos(cur[0]); f.style.width = `calc((100% - 16px) * ${(max - cur[0]) / (max - min)})`; }
       };
@@ -4013,7 +3939,22 @@
       const body = el.querySelector('#vaf-set-body');
       const touch = () => { settingsDirty = true; projectLater(); };
       const lab = (text, path) => `<span data-path="${path}">${text}</span>`;
-      const rerender = () => { const y = W.scrollY; body.innerHTML = ''; build(); W.scrollTo(0, y); };
+      const rerender = () => { const y = W.scrollY; body.innerHTML = ''; build(); markDev(); W.scrollTo(0, y); };
+      // 0.8.0: „Quelltext-Wert“ an jeder Einstellung, die vom Werkswert abweicht (wie auf JOYclub)
+      function markDev() {
+        for (const sp of body.querySelectorAll('[data-path]')) {
+          const p = sp.dataset.path;
+          if (!p || sp.nextElementSibling && sp.nextElementSibling.classList.contains('vaf-src-reset')) continue;
+          const def = getPath(DEFAULTS, p);
+          if (def === undefined || same(getPath(draft, p), def)) continue;
+          const a = document.createElement('a');
+          a.href = '#'; a.className = 'vaf-src-reset'; a.textContent = 'Quelltext-Wert';
+          a.title = 'Auf den Wert aus dem Quelltext zurücksetzen: ' + JSON.stringify(def).slice(0, 200);
+          a.style.cssText = 'margin-left:8px;font-size:11px;font-weight:normal;opacity:.8';
+          a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setPath(draft, p, clone(def)); rerender(); touch(); });
+          sp.after(a);
+        }
+      }
 
       function build() {
         // ---- Gruppen ----
@@ -4077,9 +4018,9 @@
               if (!g[key][sk]) g[key][sk] = [...g[key].interaktionen];
               const v = g[key][sk];
               const s1 = slider(18, AGE_MAX, [v[0], v[1]], (x) => { v[0] = x[0]; v[1] = x[1]; touch(); });
-              const s2 = slider(18, AGE_MAX, [v[2]], (x) => { v[2] = x[0]; touch(); });
+              const s2 = slider(18, R.AGE_AUS, [v[2]], (x) => { v[2] = x[0]; touch(); });
               dep(s1, 'v', true); dep(s2, 'i', true);
-              if (shared) { s1.title = s2.title = 'Gilt für alle Quellen · 99 = offenes Ende'; grid.append(s1, s2); continue; }
+              if (shared) { s1.title = 'Gilt für alle Quellen · 99 = offenes Ende'; s2.title = 'Gilt für alle Quellen · ganz rechts = aus (nie ignorieren)'; grid.append(s1, s2); continue; }
               const name = document.createElement('div');
               name.innerHTML = lab(esc(SOURCES[sk].label), `groups.${gk}.${key}.${sk}`); name.title = SOURCES[sk].tip;
               grid.append(name, s1, s2);
@@ -4165,7 +4106,7 @@
         row(cu, lab('Besucherliste', 'auto.besucher'), '', sw(draft.auto.besucher, (v) => { draft.auto.besucher = v; touch(); }), 'beim Öffnen automatisch prüfen');
         row(cu, lab('Mitgliedersuche (Seite)', 'auto.suche'), '', sw(draft.auto.suche, (v) => { draft.auto.suche = v; touch(); }), 'beim Öffnen automatisch prüfen');
         row(cu, lab('Interaktionen (Seiten)', 'auto.interaktionen'), 'Likes, Sticker, Posteingang', sw(draft.auto.interaktionen, (v) => { draft.auto.interaktionen = v; touch(); }), 'beim Öffnen automatisch prüfen');
-        row(cu, lab('Automatisch anmelden', 'autoLogin'), 'nur mit vom Browser ausgefüllten Daten', sw(draft.autoLogin, (v) => { draft.autoLogin = v; touch(); }), 'Pause zwischen Versuchen', numIn(draft.autoLoginPauseMin, (x) => { draft.autoLoginPauseMin = x; touch(); }, 1, 1440), 'Min.');
+        // 0.8.0: „Automatisch anmelden“ ist fest an (wie JOYclub), höchstens alle 30 Minuten
         row(cu, lab('Wartungsseite', 'maintenanceMin'), '', 'neuer Versuch nach', numIn(draft.maintenanceMin, (x) => { draft.maintenanceMin = x; touch(); }, 1, 1440), 'Min.');
 
         // ---- Moppel-Liebhaber ----
@@ -4310,6 +4251,7 @@
         body.appendChild(foot);
       }
       build();
+      markDev();
       updateCounts();
       projectLater();
       const iv = setInterval(() => { if (!el.isConnected) clearInterval(iv); else updateCounts(); }, 5000);
@@ -6727,7 +6669,7 @@
         return;
       }
       const lastTry = G.get('login_try', 0);
-      if (S().autoLogin && Date.now() - lastTry > S().autoLoginPauseMin * 60000) {
+      if (Date.now() - lastTry > S().autoLoginPauseMin * 60000) {
         G.set('login_try', Date.now());
         specialPanel('Login', 'Melde mich an …');
         const b = submit();

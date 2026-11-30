@@ -1335,6 +1335,9 @@
           ],
         },
 
+        // 0.8.0: gemeinsame Grenzen für alle Quellen und Warnalter (eigene JOYclub-Werte; ohne „eigene“ global)
+        SHARED: false,
+        WARN: { years: 1, watch: true },
         TEST_MAX_PROFILES: 3,   // im Testmodus höchstens so viele Profile, dann zurück zur Suche
         DEBUG_PAUSE_MS: 1200,
 
@@ -1438,7 +1441,7 @@
       // dieser (auch wenn vorher auf der Seite „Opa-Schutz“ etwas anderes gespeichert war). Solange der Quelltext-Wert
       // unverändert bleibt, gilt der gespeicherte Wert. Listen werden als Ganzes verglichen.
       // WRITE_NOTE / NOTE_REQUIRED sind seit 1.88 fest an (nicht mehr einstellbar; alte gespeicherte Werte gelten nicht mehr)
-      const SETTING_KEYS = ['DRY_RUN', 'DEBUG', 'IGNORE_LIMIT', 'MYJOY_FIRST_MAX', 'GROUPS', 'AWO', 'WHITELIST', 'SOURCE_RANK'];
+      const SETTING_KEYS = ['DRY_RUN', 'DEBUG', 'IGNORE_LIMIT', 'MYJOY_FIRST_MAX', 'GROUPS', 'AWO', 'WHITELIST', 'SOURCE_RANK', 'SHARED', 'WARN'];
       // Einstellungen bis 1.73 (werden einmalig in GROUPS übernommen und dann entfernt)
       const OLD_RULE_KEYS = ['SEARCH_IGNORE', 'MAX_AGE', 'WARN_AGE', 'ONLY_TYPES', 'COUPLE_MODE', 'COUPLE_AGE_GAP', 'COUPLE_BOTH_MIN_AGE'];
       const K_SETTINGS = 'jaf_settings'; // { KEY: { value, src } }
@@ -1508,6 +1511,85 @@
         for (const k of ['jaf_pauses', 'jaf_ms_protocol', 'jaf_ms_would']) if (gmGet(k, null) != null) GM_deleteValue(k);
         if (ch) gmSet(K_SETTINGS, st);
       })();
+      // ---------- 0.8.0: globale Regeln (Kern, SC.Regeln) ----------
+      // Bezeichnungen, „Grenzen altern mit mir“ und AWO-Faktor kommen immer aus den globalen Regeln. Grenzen und
+      // Blockiereinstellungen auch – außer der Schalter „Eigene Grenzen und Blockiereinstellungen“ (jaf_own) ist an
+      // (JOYclub behält nur 1000 Sperren, darum oft strengere Grenzen als auf anderen Plattformen).
+      const cJ = (x) => JSON.parse(JSON.stringify(x));
+      const K_OWN = 'jaf_own';
+      const jafOwn = () => GM_getValue(K_OWN, false) === true;
+      const GKEY = { m: 'm', f: 'w', p: 'p' };
+      const QKEY = { Likes: 'interaktionen', Besucher: 'besucher', Party: 'party', Gruppen: 'gruppen', Suche: 'suche' };
+      const RANK_J2G = { Likes: 'interaktionen', Besucher: 'besucher', Party: 'party', Gruppen: 'gruppen', Suche: 'suche', Sync: 'sync' };
+      const RANK_G2J = Object.fromEntries(Object.entries(RANK_J2G).map(([a, b]) => [b, a]));
+      // globale Werte → JOYclub-Format (types bleiben die von JOYclub)
+      function globalToJoy(G, own = jafOwn(), s = SC.Regeln.load()) {
+        G = cJ(G);
+        for (const g of GROUP_KEYS) {
+          const gs = s.groups[GKEY[g]], x = G[g];
+          if (!gs || !x) continue;
+          const l = gs.labels || [];
+          if (l.length === 6) x.names = { one: [l[0], l[2], l[4]], many: [l[1], l[3], l[5]] };
+          x.ageVisual = !!gs.ageVisual; x.ageIgnore = !!gs.ageIgnore;
+          if (own) continue;
+          x.visual = !!gs.visual; x.ignore = !!gs.ignore;
+          const lim = (set, q) => [...((s.expert.sharedLimits ? set.global : set[QKEY[q]]) || set.interaktionen)];
+          for (const q of SCAN_SOURCES) {
+            if (g === 'p') x.src[q] = { f: lim(gs.separate ? gs.srcW : gs.src, q), m: lim(gs.separate ? gs.srcM : gs.src, q) };
+            else x.src[q] = lim(gs.src, q);
+          }
+          if (g === 'p') {
+            x.split = !!gs.separate; x.coupleMode = gs.coupleMode === 'all' ? 'all' : 'any';
+            x.sd = { on: !!gs.sugarDaddy.on, gap: gs.sugarDaddy.gap }; x.sm = { on: !!gs.sugarMom.on, gap: gs.sugarMom.gap };
+          }
+        }
+        return G;
+      }
+      // JOYclub-Entwurf → Änderungen an den globalen Regeln (Bezeichnungen/Altern/AWO immer, Rest nur ohne „eigene“)
+      function joyToGlobal(d, own = jafOwn()) {
+        const ch = {}, s = SC.Regeln.load();
+        const G = isRuhr() ? ruhrNames(cJ(d.GROUPS), true) : d.GROUPS;
+        for (const g of GROUP_KEYS) {
+          const gk = GKEY[g], x = G[g];
+          if (!x) continue;
+          if (x.names) ch[`groups.${gk}.labels`] = [x.names.one[0], x.names.many[0], x.names.one[1], x.names.many[1], x.names.one[2], x.names.many[2]];
+          ch[`groups.${gk}.ageVisual`] = !!x.ageVisual; ch[`groups.${gk}.ageIgnore`] = !!x.ageIgnore;
+          if (own) continue;
+          ch[`groups.${gk}.visual`] = !!x.visual; ch[`groups.${gk}.ignore`] = !!x.ignore;
+          for (const q of SCAN_SOURCES) {
+            const v = x.src[q]; if (!v) continue;
+            const k = QKEY[q];
+            if (g === 'p') { ch[`groups.p.srcW.${k}`] = [...v.f]; ch[`groups.p.srcM.${k}`] = [...v.m]; ch[`groups.p.src.${k}`] = [...v.f]; }
+            else ch[`groups.${gk}.src.${k}`] = [...v];
+          }
+          // gemeinsame Grenzen: die erste Zeile (Interaktionen) gilt als „Global“
+          const f = x.src.Likes;
+          if (f) { if (g === 'p') { ch['groups.p.srcW.global'] = [...f.f]; ch['groups.p.srcM.global'] = [...f.m]; ch['groups.p.src.global'] = [...f.f]; } else ch[`groups.${gk}.src.global`] = [...f]; }
+          if (g === 'p') {
+            ch['groups.p.separate'] = !!x.split; ch['groups.p.coupleMode'] = x.coupleMode === 'all' ? 'all' : 'any';
+            ch['groups.p.sugarDaddy'] = { on: !!x.sd.on, gap: x.sd.gap }; ch['groups.p.sugarMom'] = { on: !!x.sm.on, gap: x.sm.gap };
+          }
+        }
+        if (d.AWO) { ch['awo.quota'] = { m: d.AWO.quota.m, w: d.AWO.quota.f, p: d.AWO.quota.p }; ch['awo.weight'] = [d.AWO.weight.m, d.AWO.weight.f, d.AWO.weight.p]; }
+        if (!own && Array.isArray(d.SOURCE_RANK)) ch['expert.rank'] = d.SOURCE_RANK.map((q) => RANK_J2G[q] || q);
+        if (!own && 'SHARED' in d) ch['expert.sharedLimits'] = !!d.SHARED;
+        if (!own && 'WARN' in d) { ch.warnYears = d.WARN.years; ch.watch = !!d.WARN.watch; }
+        return ch;
+      }
+      // beim Start: globale Werte über CONFIG legen
+      function applyGlobal() {
+        const s = SC.Regeln.load(), own = jafOwn();
+        CONFIG.GROUPS = globalToJoy(CONFIG.GROUPS, own, s);
+        CONFIG.AWO = { quota: { m: [...s.awo.quota.m], f: [...s.awo.quota.w], p: [...s.awo.quota.p] }, weight: { m: s.awo.weight[0], f: s.awo.weight[1], p: s.awo.weight[2] } };
+        if (!own) {
+          CONFIG.SOURCE_RANK = (s.expert.rank || []).map((k) => RANK_G2J[k] || k).filter((q) => SOURCE_DEFAULTS.SOURCE_RANK.includes(q));
+          for (const q of SOURCE_DEFAULTS.SOURCE_RANK) if (!CONFIG.SOURCE_RANK.includes(q)) CONFIG.SOURCE_RANK.push(q);
+          CONFIG.SHARED = !!s.expert.sharedLimits;
+          CONFIG.WARN = { years: s.warnYears, watch: s.watch !== false };
+        }
+        CONFIG.ON = s.on !== false;   // Hauptschalter „Opa-Schutz aktiv“ (global)
+      }
+      applyGlobal();
       // ---------- Region des eigenen Profils: im Ruhrgebiet heißt es „Oppa“ und „Omma“ ----------
       // Feste Listen (Kreise/kreisfreie Städte, wie JOYclub sie als Ort anzeigt). Rheinland dient vorerst nur der Einordnung.
       const K_REGION = 'jaf_region'; // { <eigene ID>: { region: 'ruhr' | 'rheinland' | 'anderswo' | 'unbekannt', place, ts } }
@@ -2047,8 +2129,10 @@
         return ranked[ranked.length - 1] || 'Suche';
       }
       const vals = (g, src, who, cfg = CONFIG) => {
-        const v = cfg.GROUPS[g].src[srcKey(src, cfg)];
-        return g === 'p' ? v[who || 'm'] : v;
+        // 0.8.0: gemeinsame Grenzen → erste Zeile (Interaktionen) für alle Quellen; „Ignorieren ab“ 100 = aus
+        const row = cfg.GROUPS[g].src[cfg.SHARED ? 'Likes' : srcKey(src, cfg)] || cfg.GROUPS[g].src[srcKey(src, cfg)];
+        const v = g === 'p' ? row[who || 'm'] : row;
+        return [v[0], v[1], SC.Regeln.ignTop(v[2])];
       };
       const stageOf = (age, v) => (age == null ? null : age <= v[0] ? 1 : age <= v[1] ? 2 : 3);
       // Einordnung eines Mitglieds { type, ages } für eine Quelle:
@@ -3090,7 +3174,7 @@
       }
       setInterval(() => { try { recordVisibleAccounts(); } catch (e) { console.warn('[Alter-Filter] Geburtsjahr', e); } }, 5000);
 
-      // ---------- Vormerkliste: genau 1 Jahr unter der Schwelle (je Gruppe und Quelle; nur Einzelpersonen) ----------
+      // ---------- Vormerkliste: bis zu „Warnalter“ Jahre unter der Schwelle (je Gruppe und Quelle; nur Einzelpersonen) ----------
       // { path: { name, url, type, ages, persons: [{lo,hi}], added } }
       const K_WATCH = 'jaf_watch';
       const getWatch = () => gmGet(K_WATCH, {});
@@ -3103,7 +3187,9 @@
         for (const c of cards) {
           const g = groupOfType(c.type);
           const single = g && g !== 'p' && !isCoupleType(c.type) && c.ages.length === 1;
-          const eligible = single && CONFIG.GROUPS[g].ignore && c.ages[0] === vals(g, source || 'Suche')[2] - 1 && !white.includes(norm(c.name)) && !isBlocked(c.path, log_, ign);
+          // 0.8.0: Warnalter einstellbar (CONFIG.WARN.years Jahre vor „Ignorieren ab“), Vormerken abschaltbar
+          const thr = vals(g, source || 'Suche')[2], wy = Math.max(0, Number((CONFIG.WARN || {}).years) || 0);
+          const eligible = single && (CONFIG.WARN || {}).watch !== false && wy > 0 && thr !== Infinity && CONFIG.GROUPS[g].ignore && c.ages[0] < thr && c.ages[0] >= thr - wy && !white.includes(norm(c.name)) && !isBlocked(c.path, log_, ign);
           if (eligible) {
             const persons = ((acc[c.path] || {}).persons) || c.ages.map((x) => birthRange(x));
             const prev = w[c.path];
@@ -9947,6 +10033,9 @@
         if (IN_FRAME) return;
         const a = myAgeNow();
         if (!a) return;
+        // 0.8.0: globale Grenzen altern im Kern (einmal je Geburtstag für alle Plattformen)
+        try { if (SC.Regeln.altern(a)) { applyGlobal(); try { flToast('Alles Gute! Die Altersgrenzen sind mit Dir um ein Jahr gealtert.', 8000); } catch (e) { /* egal */ } } } catch (e) { /* egal */ }
+        if (!jafOwn()) { GM_setValue(K_MY_AGE_LAST, a); return; }
         const last = GM_getValue(K_MY_AGE_LAST, 0);
         if (!last || a < last) { GM_setValue(K_MY_AGE_LAST, a); return; }
         if (a === last) return;
@@ -10205,8 +10294,12 @@
         const d = settingsDraft;
         const vals = {};
         for (const k of SETTING_KEYS) vals[k] = d[k];
+        // 0.8.0: Bezeichnungen/Altern/AWO immer global, ohne „eigene“ auch Grenzen und Blockiereinstellungen
+        try { SC.Regeln.patch(joyToGlobal(d, 'OWN' in d ? !!d.OWN : jafOwn())); } catch (e) { console.warn('[Swinger Companion] globale Regeln', e); }
+        if ('OWN' in d) GM_setValue(K_OWN, !!d.OWN);
         saveSettings(vals);
         for (const k of SETTING_KEYS) CONFIG[k] = cloneJ(d[k]);
+        applyGlobal();
         rememberNoteLabels();
         try { shMirrorSettings(true); } catch (e) { /* egal */ }
         // automatische Whitelist: gelöschte Einträge und solche, die jetzt auf der eigenen Whitelist stehen, entfernen
@@ -10294,7 +10387,7 @@
           const p = v.map(pos);
           const cuts = [0].concat(p, [100]);
           segs.forEach((s, i) => { s.style.left = cuts[i] + '%'; s.style.width = Math.max(0, cuts[i + 1] - cuts[i]) + '%'; });
-          knobs.forEach((k, i) => { k.style.left = p[i] + '%'; if (k.firstChild) k.firstChild.textContent = v[i]; k.setAttribute('aria-valuenow', v[i]); });
+          knobs.forEach((k, i) => { k.style.left = p[i] + '%'; if (k.firstChild) k.firstChild.textContent = kind === 'ign' && v[i] >= 100 ? 'aus' : v[i]; k.setAttribute('aria-valuenow', v[i]); });
           tip();
         };
         const setI = (i, x) => { const n = clampI(i, x); if (n === v[i]) return; v[i] = n; render(); onInput(v.slice(), i); };
@@ -10405,11 +10498,12 @@
           hd.children[1].title = 'Visuell = Farben, Umbenennen, eigene Reiter. Unter dem ersten Griff Stufe 1, dazwischen Stufe 2, darüber Stufe 3.';
           hd.children[2].title = 'Ignorieren = Sperren mit Notiz, rotes X.';
           t.appendChild(hd);
-          for (const q of SCAN_SOURCES) {
+          // 0.8.0: gemeinsame Grenzen → nur eine Zeile „Alle Quellen“ (gilt für jede Quelle)
+          for (const q of d.SHARED ? [SCAN_SOURCES[0]] : SCAN_SOURCES) {
             for (const who of g === 'p' ? ['f', 'm'] : [null]) {
               const tr = document.createElement('tr');
               tr.innerHTML = '<td></td><td class="v"></td><td class="i"></td>';
-              tr.children[0].textContent = who === 'm' ? '' : SOURCE_LABELS[q] || q;
+              tr.children[0].textContent = who === 'm' ? '' : d.SHARED ? 'Alle Quellen' : SOURCE_LABELS[q] || q;
               tr.children[0].title = SOURCE_TIPS[q] || '';
               if (who) { const w = document.createElement('span'); w.className = 'jaf-who'; w.textContent = who === 'f' ? 'Frau' : 'Mann'; tr.children[0].appendChild(w); }
               const key = `${q}|${who || ''}`;
@@ -10427,8 +10521,9 @@
                   const os = sliders[g][`${q}|${ow}`];
                   if (os) { os.vis.set([o[0], o[1]]); os.ign.set([o[2]]); }
                 }
+                if (d.SHARED) for (const q2 of SCAN_SOURCES.slice(1)) G.src[q2] = cloneJ(G.src[q]);
                 settingsDirty = true;
-                if (q === 'Party') updAwo();
+                if (q === 'Party' || d.SHARED) updAwo();
                 refresh();
               };
               const v = draftVals(d, g, q, who);
@@ -10455,7 +10550,7 @@
             changed();
           });
           cpr.children[1].appendChild(cp);
-          t.appendChild(cpr);
+          if (!d.SHARED) t.appendChild(cpr);
           if (g === 'p') {
             const sel = document.createElement('select');
             sel.className = 'f_select';
@@ -10594,6 +10689,7 @@
           settingsDraft = {};
           for (const k of SETTING_KEYS) settingsDraft[k] = cloneJ(CONFIG[k]);
           settingsDraft.autoDel = [];
+          settingsDraft.OWN = jafOwn();
         }
         document.title = opaT('Opa-Schutz - JOYclub');
         const tb = document.querySelector('.navigation_title_bar_title');
@@ -10633,6 +10729,42 @@
         const changed = () => { settingsDirty = true; renderSettingsPage(); };
         ensureSetCss();
         const refreshInfo = renderSetInfo(c, d);
+        // ---- 0.8.0: eigene Grenzen für JOYclub oder globale Werte ----
+        {
+          const h = document.createElement('div'); h.className = 'h2'; h.innerHTML = '<h2 class="m0">Grenzen und Blockieren</h2>'; c.appendChild(h);
+          const t = document.createElement('table'); t.className = 'table_row_xs'; t.innerHTML = '<tbody></tbody>'; c.appendChild(t);
+          const tb = t.querySelector('tbody');
+          const r = (label, desc, ...els) => {
+            const tr = document.createElement('tr'); const th = document.createElement('th'); th.className = 'td_fh top'; th.textContent = label;
+            if (desc) { const sp = document.createElement('span'); sp.className = 'jaf-desc'; sp.textContent = desc; th.appendChild(sp); }
+            const td = document.createElement('td'); td.className = 'td_fc'; const w = document.createElement('div'); w.className = 'jaf-row2'; els.forEach((e) => w.append(e)); td.appendChild(w);
+            tr.append(th, td); tb.appendChild(tr);
+          };
+          r('Eigene Grenzen und Blockiereinstellungen', d.OWN ? 'Gilt nur für JOYclub (wegen der 1000er-Grenze von JOYclub oft strenger)' : 'Aus: es gelten die globalen Werte – dieselben wie auf poppen.de und xHamster',
+            mkToggle(!!d.OWN, d.OWN ? 'eigene Werte für JOYclub' : 'globale Werte', (on) => {
+              d.OWN = on;
+              if (!on) {
+                const gs = SC.Regeln.load();
+                d.GROUPS = globalToJoy(d.GROUPS, false, gs);
+                d.SHARED = !!gs.expert.sharedLimits;
+                d.WARN = { years: gs.warnYears, watch: gs.watch !== false };
+                d.SOURCE_RANK = (gs.expert.rank || []).map((k) => RANK_G2J[k] || k).filter((q) => SOURCE_DEFAULTS.SOURCE_RANK.includes(q));
+                for (const q of SOURCE_DEFAULTS.SOURCE_RANK) if (!d.SOURCE_RANK.includes(q)) d.SOURCE_RANK.push(q);
+              }
+              changed();
+            }));
+          r('Gemeinsame Grenzen für alle Quellen', d.OWN ? 'nur JOYclub' : 'global', mkToggle(!!d.SHARED, 'eine Zeile „Alle Quellen“', (on) => {
+            d.SHARED = on;
+            if (on) for (const g of GROUP_KEYS) for (const q of SCAN_SOURCES.slice(1)) d.GROUPS[g].src[q] = cloneJ(d.GROUPS[g].src[SCAN_SOURCES[0]]);
+            changed();
+          }));
+          const wy = document.createElement('input'); wy.type = 'number'; wy.min = '0'; wy.max = '10'; wy.className = 'form-control'; wy.style.cssText = 'display:inline-block;width:80px';
+          wy.value = (d.WARN || {}).years != null ? d.WARN.years : 1;
+          wy.addEventListener('change', () => { const v = Math.max(0, Math.min(10, Math.round(+wy.value) || 0)); d.WARN = Object.assign({}, d.WARN, { years: v }); changed(); });
+          const yl = document.createElement('span'); yl.textContent = 'Jahr(e) vor „Ignorieren ab“';
+          r('Warnalter', 'kurz vor der Grenze vormerken und später automatisch sperren', wy, yl,
+            mkToggle((d.WARN || {}).watch !== false, 'vormerken', (on) => { d.WARN = Object.assign({}, d.WARN, { watch: on }); changed(); }));
+        }
         const deviates = (k) => JSON.stringify(d[k]) !== JSON.stringify(SOURCE_DEFAULTS[k]);
         const section = (title, extraBtn) => {
           const h = document.createElement('div');
