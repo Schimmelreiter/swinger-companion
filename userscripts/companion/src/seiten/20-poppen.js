@@ -733,9 +733,9 @@
         });
         // 0.7.10: was zuletzt an Home Assistant ging bzw. warum nicht
         GM_registerMenuCommand('Swinger Companion: Stand der Meldungen an Home Assistant (poppen.de)', () => {
-          const n = { msg: 'Nachrichten-Zähler', cal: 'Eigene Events' };
+          const n = { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' };
           const z = (G.get('sc_counter', null) || {}).at;
-          W.alert(SC.haStatus('poppen').map((x) => `${n[x.kind]}: ${x.text}`).join('\n')
+          W.alert(SC.haStatus('poppen', ['msg', 'cal', 'fick']).map((x) => `${n[x.kind]}: ${x.text}`).join('\n')
             + `\n\nZähler von poppen.de zuletzt gesehen: ${z ? new Date(z).toLocaleString('de-DE') : 'noch nie'}`
             + `\nEigenes Konto erkannt: ${scKonto() ? 'ja' : 'nein'}`);
         });
@@ -11047,7 +11047,7 @@
       if (typeof counts.inbox !== 'number') return;
       G.set('sc_counter', { at: now(), att: counts.event_attended, bm: counts.event_bookmarked });
       const k = scKonto();
-      if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
       else SC.haGrund('poppen', 'msg', 'eigenes Konto nicht erkannt');
       scKalenderFaellig();
     }
@@ -11250,7 +11250,7 @@
         add('Blockieren', 'Blockierliste', G.get('blocked_count', null) == null ? 'warn' : 'ok', G.get('blocked_count', null) == null ? 'noch nicht gezählt' : `${fmtN(G.get('blocked_count', 0))} Einträge`);
         try { const l = await Fick.all(); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.filter((x) => !x.deleted).length} Einträge`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
         try { const r = await SC.SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Ablage', 'Gemeinsame Ablage', r ? 'ok' : 'warn', r ? 'Format ' + r.schema : 'leer'); } catch (e) { add('Ablage', 'Gemeinsame Ablage', 'err', e.message); }
-        for (const x of SC.haStatus('poppen')) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' }[x.kind] || x.kind, x.art, x.text);
+        for (const x of SC.haStatus('poppen', ['msg', 'cal', 'fick'])) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' }[x.kind] || x.kind, x.art, x.text);
         add('Rekorder', 'API-Rekorder', 'ok', s.expert.recorder ? 'läuft' : 'aus');
       } finally { tt.remove && tt.remove(); }
       const err = rows.filter((r) => r.art === 'err').length, wrn = rows.filter((r) => r.art === 'warn').length;

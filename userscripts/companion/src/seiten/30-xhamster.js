@@ -3187,7 +3187,7 @@
       add('Regeln', 'Regeln von poppen.de', pr.src === 'poppen' ? (now() - (pr.popAt || 0) < 14 * 86400000 ? 'ok' : 'warn') : 'warn', pr.src === 'poppen' ? `Stand ${new Date(pr.popAt || 0).toLocaleString()}` : 'nur Vorgaben – poppen.de einmal öffnen');
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
-      for (const x of SC.haStatus('xhamster', ['msg'])) add('Home Assistant', 'Nachrichten und Benachrichtigungen', x.art, x.text);
+      for (const x of SC.haStatus('xhamster', ['msg', 'fick'])) add('Home Assistant', x.kind === 'fick' ? 'Fickliste' : 'Nachrichten und Benachrichtigungen', x.art, x.text);
       try { const l = await fickAll(true); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.length} Einträge · ${(gm('xh_fick_ids', []) || []).length} mit xHamster-Profil`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
       try { const l = await tplAll(); add('Messenger', 'Textvorlagen lesbar', l.length ? 'ok' : 'warn', `${l.length} Vorlagen`); } catch (e) { add('Messenger', 'Textvorlagen lesbar', 'err', e.message); }
       try { const t = await termUpcoming(); add('Messenger', 'Termin-Datei', t.length ? 'ok' : 'warn', t.length ? `${t.length} kommende Termine` : 'keine kommenden Termine oder keine Datei'); } catch (e) { add('Messenger', 'Termin-Datei', 'err', e.message); }
@@ -3673,10 +3673,10 @@
       if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
       zaehlerAt = now();
       if (window.top !== window) return;
-      SC.haMelden(SC.haUrl(), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      SC.haMelden(SC.haUrl(), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
     }
     async function xhZaehler() {
-      if (now() - zaehlerAt < 6 * 60000) return;   // die Seite hat die Zähler gerade selbst geholt
+      if (now() - zaehlerAt < 3 * 60000) return;   // die Seite hat die Zähler gerade selbst geholt
       const m = me();
       if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
       if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
@@ -3702,7 +3702,7 @@
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
-      if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
+      if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
       recPage();
       collect();
       peopleWalk(initials());

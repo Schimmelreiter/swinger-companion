@@ -163,9 +163,18 @@
       const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const keys = (() => { try { return GM_listValues(); } catch (e) { return []; } })();
       return kinds.map((kind) => {
-        const st = keys.filter((k) => k.startsWith(`sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean)
-          .sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
+        // 0.8.0: die Fickliste ist gemeinsam – es zählt der letzte Versuch von irgendeiner Plattform (auch der JOYclub-Teil)
+        const fremd = kind === 'fick';
+        const kand = keys.filter((k) => k.startsWith(fremd ? 'sc_ha_meld_' : `sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean);
+        if (fremd) {
+          const j = gm('jaf_ha_stat', null);
+          if (j && (j.at || j.errAt)) kand.push({ at: j.at, versuch: Math.max(j.at || 0, j.errAt || 0), fehler: j.err, fehlerAt: j.errAt, von: 'JOYclub' });
+          const f = gm('sc_ha_fick', null);
+          for (const x of kand) if (!x.von && f && f.at === x.at && f.by) x.von = { joyclub: 'JOYclub', poppen: 'poppen.de', xhamster: 'xHamster' }[f.by] || f.by;
+        }
+        const st = kand.sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
         const g = gm(`sc_ha_grund_${platform}_${kind}`, null);
+        if (st && st.von && st.at && !(st.fehler && (st.fehlerAt || 0) >= (st.at || 0))) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)} (gesendet von ${st.von})` };
         if (!st) return { kind, art: 'warn', text: 'noch nie versucht' + (g ? ` – ${g.grund} (${de(g.at)})` : '') };
         if (st.fehler && (st.fehlerAt || 0) >= (st.at || 0)) return { kind, art: 'err', text: `Fehler: ${st.fehler} (${de(st.fehlerAt || st.versuch)})${st.at ? ` · zuletzt angenommen ${de(st.at)}` : ''}` };
         if (st.at) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)}` + (g && g.at > st.at && g.grund !== 'gesendet' ? ` · seitdem: ${g.grund}` : '') };

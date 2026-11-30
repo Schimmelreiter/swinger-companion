@@ -10919,7 +10919,10 @@
             await haSend(true);
             st.textContent = haStatusText();
           };
-          row2(tb2, 'Home Assistant', 'Fickliste an die Integration „Swinger Companion“ senden', inp, jb('Speichern und senden', save), st);
+          const st2 = txt('', 'jaf-st');
+          const st2f = () => { st2.textContent = SC.haStatus('joyclub', ['msg', 'cal']).map((x) => ({ msg: 'ClubMail-Zähler', cal: 'Eigene Partys' }[x.kind] + ': ' + x.text)).join(' · '); };
+          st2f(); setInterval(st2f, 30000);
+          row2(tb2, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen; Fickliste, ClubMail-Zähler und eigene Partys', inp, jb('Speichern und senden', save), st, st2);
         }
         // ---- AWO-Faktor ----
         renderAwoSettings(d, section, row, grpRefs);
