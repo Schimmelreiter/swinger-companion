@@ -2146,6 +2146,13 @@
         ${setRow('Letzter Lauf', lastTxt)}
         </div>
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="dry">Probelauf (zählt nur)</button><button type="button" class="xh-button red" data-a="block">${OWs()} blockieren</button></div></section>
+        <section><h3>${OW()}-Schutz und Automatik</h3><div class="xs-grid">
+        ${setRow(`${OW()}-Schutz aktiv`, sw('xhsc-set-on', s.on !== false), 'global (alle Plattformen): aus = nichts wird automatisch blockiert')}
+        ${setRow('Automatik: Dating-Suche', sw('xhsc-set-asuche', !!(s.auto || {}).suche), 'global: Treffer beim Ansehen auf die Warteliste')}
+        ${setRow('Automatik: Interaktionen', sw('xhsc-set-aint', !!(s.auto || {}).interaktionen), 'Benachrichtigungen, Nachrichten, Freundschaftsanfragen')}
+        ${setRow('Warteliste', `${Q.all().length} warten`, 'wird im Hintergrund blockiert')}
+        </div>
+        <div class="xs-btns"><button type="button" class="xh-button black" data-a="qshow">Warteliste anzeigen</button><button type="button" class="xh-button black" data-a="qrun">Jetzt abarbeiten</button><button type="button" class="xh-button black" data-a="qclear">Leeren</button></div></section>
         <section><h3>Blockierliste und Interaktionen</h3><div class="xs-grid">
         ${setRow('Blockiert', `${((gm(K.lists, {}) || {}).blocked || []).length} · davon ${Object.keys(gm(BYME_K, {}) || {}).length} vom Skript · abgeglichen ${gm('xh_blocksync_at', 0) ? esc(new Date(gm('xh_blocksync_at', 0)).toLocaleString('de-DE')) : 'noch nie'}`, 'Abgleichen liest alle Seiten von „Blocked users“; danach Rückfrage, falls nach den Regeln jemand entsperrt werden kann')}
         ${setRow('Vorgemerkt', `${Object.keys(gm(VORM_K, {}) || {}).length} kurz vor der Grenze · ${vmDue().length} inzwischen drüber`, `werden beim nächsten „${OWs()} blockieren“ zuerst gesperrt`)}
@@ -2166,6 +2173,12 @@
       const q = (sel) => box.querySelector(sel);
       q('[data-a=reload]').onclick = async () => { await rulesRefresh(true); setFill(box); uiToast('Regeln neu geladen.'); relaxCheck(); };
       q('#xhsc-set-hide').onchange = (e) => { const o = opa(); o.hide = !!e.target.checked; gs(K.opa, o); };
+      q('#xhsc-set-on').onchange = (e) => { R.setOn(!!e.target.checked); rulesCache = null; };
+      q('#xhsc-set-asuche').onchange = (e) => rulesPatch({ 'auto.suche': !!e.target.checked });
+      q('#xhsc-set-aint').onchange = (e) => rulesPatch({ 'auto.interaktionen': !!e.target.checked });
+      q('[data-a=qshow]').onclick = xhQueueShow;
+      q('[data-a=qrun]').onclick = () => { if (xqBusy) xqStop = true; else xhQueueRun(true).then(() => setFill(box)); };
+      q('[data-a=qclear]').onclick = () => { Q.clear(); setFill(box); };
       q('[data-k=cty]').onchange = (e) => gs('xh_oscan_cty', e.target.value.trim());
       q('[data-k=max]').onchange = (e) => gs('xh_oscan_max', Math.max(1, parseInt(e.target.value, 10) || 200));
       const mc = q('[data-k=mopcty]'); if (mc) mc.onchange = (e) => gs('xh_mop_cty', e.target.value.trim());
@@ -3424,10 +3437,85 @@
     const running = () => !!(gm(K.scan, null) || gm(K.act, null) || gm(K.oscan, null) || gm(ISCAN_K, null));
     const stopAll = () => { gs(K.scan, null); gs(K.act, null); gs(K.oscan, null); gs(ISCAN_K, null); gs('xh_oscan_lock', null); gs('xh_accept', 0); uiStatus('Angehalten.'); recEvent('Von Hand angehalten'); };
     const toggleHide = () => { const o = opa(); o.hide = !o.hide; gs(K.opa, o); alert(o.hide ? `${OWs()} werden in der Dating-Suche ausgeblendet (ab dem nächsten Laden).` : `${OWs()} werden nur abgedunkelt (ab dem nächsten Laden).`); };
+    // =====================================================================
+    // 0.8.0: Hauptschalter, Automatik und sichtbare Warteliste (wie poppen.de; Schalter global)
+    // Dating-Suche und Interaktions-Seiten: Treffer beim Ansehen auf die Warteliste, ein Tab blockiert im Hintergrund.
+    // =====================================================================
+    const QUEUE_K = 'xh_queue';
+    const Q = {
+      all: () => gm(QUEUE_K, []) || [],
+      add(list, source) {
+        const q = Q.all(), have = new Set(q.map((x) => x.id)); let n = 0;
+        for (const p of list) { if (!p || !p.id || have.has(p.id)) continue; q.push({ id: p.id, nick: p.nick || '', age: p.age, gender: p.gender || '', bday: p.bday != null ? p.bday : null, source, added: now() }); have.add(p.id); n++; }
+        if (n) gs(QUEUE_K, q);
+        return n;
+      },
+      remove(id) { const q = Q.all(); const r = q.filter((x) => x.id !== id); if (r.length !== q.length) gs(QUEUE_K, r); },
+      clear() { gs(QUEUE_K, []); },
+    };
+    const mainOn = () => rules().on !== false;
+    const autoOnXh = (src) => mainOn() && !!(rules().auto || {})[src];
+    function xhAutoQueue() {
+      const path = location.pathname;
+      const src = /^\/dating(\/|$)/.test(path) ? 'suche' : /^\/my\/(notifications|messages|friends)/.test(path) ? 'interaktionen' : '';
+      if (!src || !autoOnXh(src)) return 0;
+      const blocked = new Set(((gm(K.lists, {}) || {}).blocked) || []);
+      const hits = [...People.byId.values()].filter((p) => p && p.id && !blocked.has(p.id) && classify(p, src).ignore);
+      return Q.add(hits, src);
+    }
+    let xqBusy = false, xqStop = false;
+    async function xhQueueRun(manual = false) {
+      if (xqBusy || window.top !== window) return 0;
+      if (!manual && !mainOn()) return 0;
+      if (!Q.all().length) return 0;
+      const lk = gm('xh_queue_lock', null);
+      if (lk && lk.tab !== TAB_ID && now() - lk.ts < 30000) return 0;
+      xqBusy = true; xqStop = false;
+      let done = 0;
+      try {
+        while (!xqStop) {
+          const q = Q.all(); if (!q.length) break;
+          if (!manual && !mainOn()) break;
+          gs('xh_queue_lock', { tab: TAB_ID, ts: now() });
+          const cur = q[0];
+          const lists = gm(K.lists, {}) || {};
+          const blocked = new Set(lists.blocked || []);
+          const c = classify(cur, cur.source || 'suche');
+          if (blocked.has(cur.id) || !c.ignore) { Q.remove(cur.id); continue; }
+          let r;
+          try { r = await blockUser(cur.id, true); } catch (e) { r = { ok: false, msg: e.message }; }
+          Q.remove(cur.id);
+          if (r.ok) {
+            done++; blocked.add(cur.id); lists.blocked = [...blocked]; gs(K.lists, lists);
+            bymeAdd(cur);
+            uiLog(`Warteliste: blockiert ${cur.nick} (${cur.age})`);
+          } else uiLog(`Warteliste: ${cur.nick} nicht blockiert (${r.msg || r.status || '?'})`);
+          await sleep(1500 + Math.random() * 2500);
+        }
+      } finally { xqBusy = false; gs('xh_queue_lock', null); }
+      if (manual || done) uiToast(`Warteliste: ${done} blockiert${Q.all().length ? ` · ${Q.all().length} warten noch` : ''}`);
+      return done;
+    }
+    let xqSig = '';
+    function xhAutoTick() {
+      try {
+        if (window.top !== window) return;
+        const sig = location.pathname + '|' + People.byId.size;
+        if (sig === xqSig) return;
+        xqSig = sig;
+        if (xhAutoQueue()) setTimeout(() => xhQueueRun(false), 3000);
+      } catch (e) { /* nächstes Mal */ }
+    }
+    function xhQueueShow() {
+      const q = Q.all();
+      uiToast(`<b>Warteliste: ${q.length}</b>${q.length ? '<br>' + q.slice(0, 40).map((x) => `${esc(x.nick)} (${x.age ?? '?'}) · ${x.source === 'suche' ? 'Suche' : 'Interaktionen'}`).join('<br>') + (q.length > 40 ? '<br>…' : '') : ''}`);
+    }
+    if (window.top === window) { setInterval(xhAutoTick, 5000); setInterval(() => xhQueueRun(false), 60000); }
     const ACTIONS = [
       { g: 'fl', icon: 'fick', label: () => 'Fickliste', fn: flOpen },
       { g: 'fl', icon: 'figur', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
+      { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, fn: () => oscanStart('block') },
       { g: 'opa', icon: 'scan', label: () => 'Interaktionen prüfen: Probelauf (Benachrichtigungen)', fn: () => iscanStart('dry') },
