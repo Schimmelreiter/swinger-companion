@@ -3696,6 +3696,11 @@
       }
 
       // ---- Schritt 1: „Alle meine Gruppen“ aufklappen und Gruppen einsammeln ----
+      // 0.8.0: Gruppenwahl (wie poppen.de): einzelne Gruppen beim Opa-Scan auslassen; bekannte Gruppen werden gemerkt
+      const K_GROUP_SCAN = 'jaf_group_scan';   // { key: false } = auslassen
+      const K_GROUP_KNOWN = 'jaf_groups_known'; // { key: name }
+      const groupScanOn = (key) => (gmGet(K_GROUP_SCAN, {}) || {})[key] !== false;
+      function rememberGroups(list) { const k = gmGet(K_GROUP_KNOWN, {}) || {}; let ch = false; for (const g of list || []) if (g && g.key && k[g.key] !== g.name) { k[g.key] = g.name; ch = true; } if (ch) gmSet(K_GROUP_KNOWN, k); }
       function readMyGroups() {
         const sec = document.querySelector('section[aria-labelledby="my-groups-heading"]') || document;
         return [...sec.querySelectorAll('j-card-group[data-key]')].map((c) => {
@@ -3852,7 +3857,8 @@
           await expandMyGroups();
           // Reihenfolge: am längsten nicht komplett bearbeitet zuerst (ohne Datum = ganz vorne)
           const doneMap = getGroupDone();
-          const groups = readMyGroups()
+          rememberGroups(readMyGroups());
+          const groups = readMyGroups().filter((g) => groupScanOn(g.key))
             .map((g, i) => ({ g, i, ts: (doneMap[g.key] || {}).ts || 0 }))
             .sort((a, b) => a.ts - b.ts || a.i - b.i)
             .map((x) => x.g);
@@ -9621,7 +9627,8 @@
           bgUi('Gruppen', 'Lade „Alle meine Gruppen“ …', 0, stats());
           const data = await bgFrameG(location.origin + CONFIG.GROUPS_PATH + '/', 'jaf-bg-grp', null, 5 * 60000);
           const doneMap = getGroupDone();
-          const groups = (data.groups || []).map((g, i) => ({ g, i, ts: (doneMap[g.key] || {}).ts || 0 })).sort((a, b) => a.ts - b.ts || a.i - b.i).map((x) => x.g);
+          rememberGroups(data.groups);
+          const groups = (data.groups || []).filter((g) => groupScanOn(g.key)).map((g, i) => ({ g, i, ts: (doneMap[g.key] || {}).ts || 0 })).sort((a, b) => a.ts - b.ts || a.i - b.i).map((x) => x.g);
           let former = [];
           for (let gi = 0; gi < groups.length && !bgScan.stop; gi++) {
             const g = groups[gi];
@@ -10779,6 +10786,18 @@
           const at = (k, lab) => mkToggle(!!au[k], lab, (on) => { SC.Regeln.patch({ ['auto.' + k]: on }); renderSettingsPage(); });
           r('Automatik', 'global: beim Öffnen der Liste prüfen und Treffer auf die Warteliste', at('besucher', 'Profilbesuche'), at('interaktionen', '„Mögen mich“ und ClubMail'), at('suche', 'Mitgliedersuche'), at('party', 'Partygäste'));
           const btn = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-default btn-xs'; b.style.cssText = 'border-radius:14px;padding:3px 12px;margin-right:6px'; b.textContent = t; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }); return b; };
+          {
+            const known = gmGet(K_GROUP_KNOWN, {}) || {}, sel = gmGet(K_GROUP_SCAN, {}) || {};
+            const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:3px;max-height:220px;overflow:auto';
+            for (const [key, name] of Object.entries(known).sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'de'))) {
+              const l = document.createElement('label'); l.style.cssText = 'font-weight:normal;display:flex;gap:6px;align-items:center';
+              const ch = document.createElement('input'); ch.type = 'checkbox'; ch.checked = sel[key] !== false;
+              ch.addEventListener('change', () => { const m = gmGet(K_GROUP_SCAN, {}) || {}; if (ch.checked) delete m[key]; else m[key] = false; gmSet(K_GROUP_SCAN, m); });
+              l.append(ch, document.createTextNode(name)); box.appendChild(l);
+            }
+            if (!box.children.length) box.textContent = 'Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder /groups/ öffnen.';
+            r('Beim Gruppen-Scan prüfen', 'Haken weg = Gruppe auslassen (sofort wirksam)', box);
+          }
           const qn = document.createElement('span'); qn.textContent = `${Queue.all().length} Mitglieder`;
           r('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Ignorieren)', qn, btn('Anzeigen', queuePopup),
             btn(qBusy ? 'Anhalten' : 'Jetzt abarbeiten', () => { if (qBusy) { qStop = true; } else queueRun(true).then(() => renderSettingsPage()); }),

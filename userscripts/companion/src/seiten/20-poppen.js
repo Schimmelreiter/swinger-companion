@@ -3389,7 +3389,7 @@
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         const v = await confirmUnblock(nick);
         if (!v) return;
-        if (v === 'white') addToWhitelist(nick);
+        if (v === 'white') addToWhitelist(nick, '', 'entsperrt in der Blockierliste');
         if (m) await Members.update(m.uid, (x) => { x.unblk = now(); x.blk = null; });
         trashBypass = true;
         try { btn.click(); } finally { setTimeout(() => { trashBypass = false; }, 500); }
@@ -3402,9 +3402,12 @@
         { label: 'Abbrechen', value: null, focus: true, primary: true, cancel: true },
       ]);
     }
-    function addToWhitelist(nick, group = '') {
+    // 0.8.0: Notiz beim Whitelisten (wie JOYclub) – poppen hat für nicht Blockierte keine Notiz, darum im Skript-Speicher am Eintrag
+    function addToWhitelist(nick, group = '', why = '') {
       const s = clone(S());
-      if (!s.whitelist.names.some((x) => norm(x.n) === norm(nick))) s.whitelist.names.push({ n: nick, g: group });
+      const note = `Whitelist: ${why || 'von Hand'} am ${deDate(new Date())} um ${deTime(new Date())}`.slice(0, 500);
+      const e = s.whitelist.names.find((x) => norm(x.n) === norm(nick));
+      if (e) { e.note = e.note || note; e.at = e.at || now(); } else s.whitelist.names.push({ n: nick, g: group, note, at: now() });
       saveSettings(s);
     }
 
@@ -3436,7 +3439,7 @@
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         const v = await confirmUnblock(realNick);
         if (!v) return;
-        if (v === 'white') addToWhitelist(realNick);
+        if (v === 'white') addToWhitelist(realNick, '', 'entsperrt auf dem Profil');
         await Members.update(m.uid, (x) => { x.unblk = now(); x.blk = null; });
         trashBypass = true; unb.click(); setTimeout(() => { trashBypass = false; }, 500);
       }, true);
@@ -3456,7 +3459,7 @@
       const v = await ask(`${nick} nicht mehr ignorieren`, `<p>${esc(nick)} wird dauerhaft entsperrt.</p>`, [
         { label: 'Entsperren', value: 'yes' }, { label: 'Entsperren & Whitelist', value: 'white' }, { label: 'Abbrechen', value: null, focus: true, primary: true, cancel: true }]);
       if (!v) return;
-      if (v === 'white') addToWhitelist(nick);
+      if (v === 'white') addToWhitelist(nick, '', 'dauerhaft entsperrt');
       if (m && m.uid) { const r = await unblockOne(m); if (r !== 'ok' && r !== 'Test') { toast('Fehler: ' + esc(r)); return; } }
       location.reload();
     }

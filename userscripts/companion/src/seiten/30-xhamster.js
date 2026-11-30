@@ -2254,7 +2254,7 @@
           setFill(box);
         }; });
       }
-      for (const t of box.querySelectorAll('textarea[data-white]')) t.onchange = () => { const w = ownWhite(); w[t.dataset.white] = t.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000); gs(WHITE_K, w); rulesCache = null; relaxCheck(); };
+      for (const t of box.querySelectorAll('textarea[data-white]')) t.onchange = () => { const w = ownWhite(); const old = new Set(w[t.dataset.white] || []); w[t.dataset.white] = t.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000); w.notes = w.notes || {}; for (const n of w[t.dataset.white]) if (!old.has(n) && !w.notes[n]) w.notes[n] = `Whitelist: von Hand am ${new Date().toLocaleDateString('de-DE')}`.slice(0, 500); gs(WHITE_K, w); rulesCache = null; relaxCheck(); };
       const bt = (a, f) => { const e = q(`[data-a=${a}]`); if (e) e.onclick = f; };
       bt('bsync', async () => { try { await blockSync(); setFill(box); relaxCheck(); } catch (e) { uiToast(esc(e.message)); } });
       bt('idry', () => iscanStart('dry'));
@@ -2835,9 +2835,12 @@
       if (ch) gs(VORM_K, v);
       return out;
     }
-    function bymeAdd(p) {
+    // 0.8.0: Notiz zur Sperre im Skript-Speicher (xHamster hat keine Notizen; bis 500 Zeichen)
+    function bymeAdd(p, src = 'suche') {
       const b = gm(BYME_K, {}) || {};
-      b[p.id] = { nick: p.nick, bday: p.bday != null ? p.bday : null, g: p.gender || '', at: now() };
+      const c = classify(p, src); const d = new Date();
+      const note = `${c.label || OW()} (${src === 'interaktionen' ? 'Interaktionen' : 'Suche'}) blockiert am ${d.toLocaleDateString('de-DE')} um ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`.slice(0, 500);
+      b[p.id] = { nick: p.nick, bday: p.bday != null ? p.bday : null, g: p.gender || '', at: now(), note };
       gs(BYME_K, b);
     }
     // ganze Blockierliste lesen (/my/blocked-users, alle Seiten) → lists.blocked, Angaben je Person
@@ -3530,7 +3533,7 @@
           Q.remove(cur.id);
           if (r.ok) {
             done++; blocked.add(cur.id); lists.blocked = [...blocked]; gs(K.lists, lists);
-            bymeAdd(cur);
+            bymeAdd(cur, cur.source || 'suche');
             uiLog(`Warteliste: blockiert ${cur.nick} (${cur.age})`);
           } else uiLog(`Warteliste: ${cur.nick} nicht blockiert (${r.msg || r.status || '?'})`);
           await sleep(1500 + Math.random() * 2500);
