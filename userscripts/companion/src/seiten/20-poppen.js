@@ -7151,7 +7151,9 @@
       const attItem = att.closest('.ant-collapse-item');
       const actItem = act.closest('.ant-collapse-item');
       let item = document.getElementById('vaf-terms');
-      if (item && item.nextElementSibling === attItem) return;
+      const quick = document.getElementById('vaf-quick');
+      const vor = quick && quick.previousElementSibling === actItem ? quick : actItem;
+      if (item && item.nextElementSibling === attItem && item.previousElementSibling === vor) return;
       if (item) item.remove();
       // Aufbau wie die vorhandenen Abschnitte
       item = attItem.cloneNode(false);
@@ -7165,7 +7167,7 @@
       body.className = 'ant-collapse-body';
       panel.appendChild(body);
       item.append(head, panel);
-      actItem.after(item);
+      vor.after(item);
       const menuCls = (actItem.querySelector('ul.ant-menu') || {}).className || 'ant-menu ant-menu-root ant-menu-vertical ant-menu-light ant-theme';
       const icon = actItem.querySelector('.ant-collapse-expand-icon');
       const setOpen = (open) => {
@@ -7216,6 +7218,217 @@
       setOpen(open);
       if (open) render(false);
       void icon;
+    }
+
+    // =====================================================================================
+    // 0.8.0 Messenger: „Aktionen“ zugeklappt (letzten Zustand merken), Abschnitt „Schnellzugriff“ zwischen „Aktionen“
+    // und „Termine“ (Kopien von „Als ungelesen markieren“, „Ausblenden“, „Ignorieren“ + „Meine geheimen Fotos“).
+    // Geheime Fotos: POST secret/grant {uid, accept: 0 entziehen | 1 für immer | 2 für 30 Minuten}; liegt eine Anfrage des
+    // Gesprächspartners vor (GET secret/pending), wird sie über secret/pending/operate {id, accept, ignore: 0} beantwortet.
+    // Freigabe-Zeitpunkt je Mitglied im Gedächtnis: m.secret = { at, art: 'immer'|'30min', bis, aktiv, alt }, egal wo freigegeben.
+    // =====================================================================================
+    const SECRET_ART = { 1: 'immer', 2: '30min' };
+    let secretPartner = null;          // { uid, nick } aus messenger/p2p/permission
+    const secretPending = new Map();   // Anfrage-id → { uid, nick }
+    const secretApproved = new Map();  // Eintrag-id → { uid, nick }
+    async function secretMerk(uid, nick, accept, { alt = false } = {}) {
+      uid = String(uid || '');
+      if (!/^\d+$/.test(uid)) return;
+      accept = +accept;
+      await Members.update(uid, (x) => {
+        if (nick && !x.nick) x.nick = nick;
+        const o = x.secret || {};
+        if (alt) { if (!o.at || o.aktiv === false) x.secret = { at: now(), art: 'immer', aktiv: true, alt: true }; return; }
+        if (accept === 0) x.secret = Object.assign({}, o, { aktiv: false, entzogen: now() });
+        else if (SECRET_ART[accept]) x.secret = { at: now(), art: SECRET_ART[accept], bis: accept === 2 ? now() + 30 * 60000 : undefined, aktiv: true };
+      });
+    }
+    const secretAktiv = (sec) => !!(sec && sec.aktiv && sec.at && (!sec.bis || sec.bis > now()));
+    function secretText(sec) {
+      if (!secretAktiv(sec)) return '';
+      const tage = Math.floor((now() - sec.at) / DAY);
+      return `freigegeben am ${deDateTime(sec.at)}${sec.art === '30min' ? ` (bis ${deTime(new Date(sec.bis))})` : ''} · ${tage === 0 ? 'seit heute' : tage === 1 ? 'seit 1 Tag' : `seit ${tage} Tagen`}`;
+    }
+    // Listen der Seite (Anfragen an mich, „Mit Zugriff“): Einträge mit Mitglied und Eintrag-id
+    function secretEintraege(d) {
+      const l = (d && (Array.isArray(d) ? d : d.list || d.items || d.data)) || [];
+      const out = [];
+      for (const it of Array.isArray(l) ? l : []) {
+        if (!it || typeof it !== 'object') continue;
+        const u = it.sender || it.receiver || it.user || it.member || it.profile || it;
+        const uid = u && (u.uid || u.user_id || u.id);
+        if (!uid || !/^\d+$/.test(String(uid))) continue;
+        out.push({ id: String((it.request && it.request.id) || (u !== it && it.id) || ''), uid: String(uid), nick: u.nickname || u.nick || '' });
+      }
+      return out;
+    }
+    function installSecretHooks() {
+      onApi(/^messenger\/p2p\/permission$/, (d, info) => { const b = info.body || {}; if (b.group_id) secretPartner = { uid: String(b.group_id), nick: b.nickname || '' }; });
+      onApi(/^secret\/grant$/, (d, info) => { const b = info.body || {}; if (b.uid != null) secretMerk(b.uid, '', b.accept).catch((e) => warn('Freigabe merken', e)); });
+      onApi(/^secret\/pending$/, (d) => { for (const e of secretEintraege(d)) if (e.id) secretPending.set(e.id, e); });
+      onApi(/^secret\/pending\/operate$/, (d, info) => {
+        const b = info.body || {}, e = secretPending.get(String(b.id));
+        if (e && +b.accept) secretMerk(e.uid, e.nick, b.accept).catch((x) => warn('Freigabe merken', x));
+      });
+      onApi(/^secret\/approved\/operate$/, (d, info) => {
+        const b = info.body || {}, e = secretApproved.get(String(b.id));
+        if (e && !+b.accept) secretMerk(e.uid, e.nick, 0).catch((x) => warn('Entzug merken', x));
+      });
+      // „Mit Zugriff“: Altbestand ohne eigene Aufzeichnung = Zeitpunkt des ersten Aufrufs
+      onApi(/^secret\/approved(\/list)?$/, (d) => {
+        for (const e of secretEintraege(d)) {
+          if (e.id) secretApproved.set(e.id, e);
+          Members.get(e.uid).then((m) => { if (!secretAktiv(m && m.secret)) return secretMerk(e.uid, e.nick, 1, { alt: true }); }).catch(() => {});
+        }
+        setTimeout(() => secretApprovedUi().catch(() => {}), 300);
+      });
+    }
+    // eigene Freigabe aus dem Messenger: liegt eine Anfrage vor, diese beantworten, sonst direkt freigeben
+    async function secretSetzen(uid, nick, accept) {
+      let anfrage = null;
+      if (+accept) {
+        try {
+          const d = await apiGet('secret/pending');
+          for (const e of secretEintraege(d)) { if (e.id) secretPending.set(e.id, e); if (e.uid === String(uid)) anfrage = e; }
+        } catch (e) { warn('Anfragen lesen', e); }
+      }
+      if (anfrage && anfrage.id) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: +accept, ignore: 0 });
+      else await apiPost('secret/grant', { uid: Number(uid) || uid, accept: +accept });
+      await secretMerk(uid, nick, accept);
+      try { await apiGet('secret/pending'); } catch (e) { /* nur zur Kontrolle */ }
+    }
+    // Abschnitt-Gerüst in der rechten Spalte (wie „Termine“)
+    function asideSection(id, title, after, attItem, openKey, def) {
+      let item = document.getElementById(id);
+      if (item && item.previousElementSibling === after) return null;
+      if (item) item.remove();
+      item = attItem.cloneNode(false);
+      item.id = id;
+      item.className = attItem.className.replace(/\bant-collapse-item-active\b/g, '').trim();
+      const head = attItem.querySelector('.ant-collapse-header').cloneNode(true);
+      head.querySelector('.ant-collapse-title').textContent = title;
+      const panel = document.createElement('div');
+      const body = document.createElement('div');
+      body.className = 'ant-collapse-body';
+      panel.appendChild(body);
+      item.append(head, panel);
+      after.after(item);
+      const setOpen = (open) => {
+        item.classList.toggle('ant-collapse-item-active', open);
+        head.setAttribute('aria-expanded', String(open));
+        panel.className = 'ant-collapse-panel ' + (open ? 'ant-collapse-panel-active' : 'ant-collapse-panel-inactive ant-collapse-panel-hidden');
+        panel.style.display = open ? '' : 'none';
+        const svg = head.querySelector('.ant-collapse-expand-icon svg');
+        if (svg) svg.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+      };
+      return { item, head, body, setOpen, isOpen: () => item.classList.contains('ant-collapse-item-active'), open0: !!G.get(openKey, def) };
+    }
+    const AKT_KOPIEN = ['Als ungelesen markieren', 'Ausblenden', 'Ignorieren'];
+    function messengerAktionen() {
+      const titles = [...document.querySelectorAll('aside .ant-collapse-item .ant-collapse-title')];
+      const act = titles.find((t) => t.textContent.trim() === 'Aktionen');
+      const att = titles.find((t) => t.textContent.trim() === 'Anhänge');
+      if (!act || !att) return;
+      const actItem = act.closest('.ant-collapse-item'), attItem = att.closest('.ant-collapse-item');
+      const actHead = actItem.querySelector('.ant-collapse-header');
+      const actOpen = () => actItem.classList.contains('ant-collapse-item-active') || (actHead && actHead.getAttribute('aria-expanded') === 'true');
+      // 1. „Aktionen“: Standard zugeklappt, sonst letzter Zustand
+      if (actHead && !actItem.__vafAkt) {
+        actItem.__vafAkt = true;
+        if (actOpen() !== !!G.get('actions_open', false)) actHead.click();
+        actHead.addEventListener('click', () => setTimeout(() => G.set('actions_open', actOpen()), 80));
+      }
+      // 2. „Schnellzugriff“
+      const sec = asideSection('vaf-quick', 'Schnellzugriff', actItem, attItem, 'quick_open', true);
+      if (!sec) return;
+      const menuCls = (actItem.querySelector('ul.ant-menu') || {}).className || 'ant-menu ant-menu-root ant-menu-vertical ant-menu-light ant-theme';
+      const li = (html, title, fn, extraCss = '') => {
+        const e = document.createElement('li');
+        e.className = 'ant-menu-item'; e.setAttribute('role', 'menuitem'); e.tabIndex = -1; e.title = title || '';
+        e.innerHTML = `<span class="ant-menu-title-content" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${extraCss}">${html}</span>`;
+        if (fn) e.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(e); }); else e.style.cursor = 'default';
+        return e;
+      };
+      // Original-Menüpunkt auslösen (ist „Aktionen“ zu, kurz auf- und wieder zuklappen)
+      const original = async (text) => {
+        const find = () => [...actItem.querySelectorAll('li, [role="menuitem"]')].find((x) => x.textContent.trim() === text);
+        let el = find(), zu = false;
+        if (!el && actHead) { zu = !actOpen(); actHead.click(); el = await waitFor(find, 3000); }
+        if (!el) { toast(`„${esc(text)}“ nicht gefunden.`); return; }
+        el.click();
+        if (zu && actOpen() && actHead.isConnected) setTimeout(() => { if (actOpen()) actHead.click(); }, 400);
+      };
+      const render = async () => {
+        const ul = document.createElement('ul');
+        ul.className = menuCls; ul.setAttribute('role', 'menu');
+        sec.body.innerHTML = ''; sec.body.appendChild(ul);
+        for (const t of AKT_KOPIEN) ul.appendChild(li(esc(t), `wie unter „Aktionen“`, () => original(t)));
+        const p = secretPartner;
+        const row = li('', 'Meine geheimen Fotos für diese Person freigeben', null);
+        ul.appendChild(row);
+        const box = row.firstElementChild;
+        box.style.whiteSpace = 'normal';
+        if (!p || !p.uid) { box.innerHTML = '<span style="opacity:.6">Meine geheimen Fotos: Gesprächspartner noch nicht erkannt</span>'; return; }
+        const m = await Members.get(p.uid).catch(() => null);
+        const st = m && m.secret;
+        const aktiv = secretAktiv(st);
+        const btn = (txt, accept, an) => `<button type="button" data-acc="${accept}" data-an="${an ? 1 : 0}" style="flex:1;padding:2px 6px;border-radius:12px;border:1px solid ${an ? '#52c41a' : '#888'};background:${an ? '#52c41a' : 'transparent'};color:${an ? '#fff' : 'inherit'};font:12px system-ui;cursor:pointer">${txt}</button>`;
+        box.innerHTML = `<div style="font-size:12px;opacity:.8;margin-bottom:3px">Meine geheimen Fotos</div>`
+          + `<div style="display:flex;gap:6px">${btn('Für 30 Minuten', 2, aktiv && st.art === '30min')}${btn('Für immer', 1, aktiv && st.art === 'immer')}</div>`
+          + `<div class="vaf-sec-info" style="font-size:11px;opacity:.75;margin-top:3px">${esc(secretText(st) || 'nicht freigegeben (laut Aufzeichnung)')}</div>`;
+        for (const b of box.querySelectorAll('button[data-acc]')) {
+          b.addEventListener('click', async (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            const acc = +b.dataset.acc;
+            const istAn = b.dataset.an === '1';
+            b.disabled = true;
+            try { await secretSetzen(p.uid, p.nick, istAn ? 0 : acc); toast(istAn ? 'Freigabe entzogen.' : acc === 2 ? 'Für 30 Minuten freigegeben.' : 'Für immer freigegeben.'); }
+            catch (e) { toast(`Freigabe fehlgeschlagen: ${esc(e.message || e)}`); }
+            render();
+          });
+        }
+      };
+      sec.head.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const open = !sec.isOpen();
+        G.set('quick_open', open); sec.setOpen(open);
+        if (open) render();
+      });
+      sec.setOpen(sec.open0);
+      if (sec.open0) render();
+      // Gesprächspartner kommt evtl. erst nach dem Aufbau: einmal nachziehen
+      let last = secretPartner && secretPartner.uid;
+      const iv = setInterval(() => {
+        if (!sec.item.isConnected) { clearInterval(iv); return; }
+        const u = secretPartner && secretPartner.uid;
+        if (u !== last) { last = u; if (sec.isOpen()) render(); }
+      }, 1000);
+    }
+    // „Mit Zugriff“ (/secret/approved/…): Freigabezeit und Alter an jedem Eintrag
+    let secretUiAt = 0;
+    async function secretApprovedUi() {
+      if (!/^\/secret\/approved\b/.test(location.pathname) || now() - secretUiAt < 2500) return;
+      secretUiAt = now();
+      const links = [...document.querySelectorAll('main a[href^="/p/"], a[href^="/p/"]')];
+      const seen = new Set();
+      for (const a of links) {
+        const nick = decodeURIComponent((a.getAttribute('href').match(/^\/p\/([^/?#]+)/) || [])[1] || '');
+        if (!nick || seen.has(nick)) continue;
+        seen.add(nick);
+        const card = a.closest('li, [class*="item"], [class*="card"]') || a.parentElement;
+        if (!card || card.querySelector('.vaf-sec-age')) continue;
+        const m = await Members.byNick(nick).catch(() => null);
+        if (!m || !m.uid) continue;
+        if (!secretAktiv(m.secret)) await secretMerk(m.uid, nick, 1, { alt: true });
+        const m2 = await Members.get(m.uid).catch(() => null);
+        const t = secretText(m2 && m2.secret);
+        if (!t) continue;
+        const span = document.createElement('div');
+        span.className = 'vaf-sec-age';
+        span.style.cssText = 'font-size:11px;opacity:.8;margin-top:2px';
+        span.textContent = t;
+        (card.querySelector('time, [class*="time"], [class*="date"]') || a).after(span);
+      }
     }
 
     // =====================================================================================
@@ -11272,14 +11485,16 @@
     // Start
     // =====================================================================================
     loadSettings();
-    if (BK_MODE === 'poppen') { installPassiveHooks(); installMsgHooks(); }
+    if (BK_MODE === 'poppen') { installPassiveHooks(); installMsgHooks(); installSecretHooks(); }
 
     function ensureUi() {
       try { settingsMenu(); } catch (e) { warn('Menü', e); }
       try { routeSettings(); } catch (e) { warn('Einstellungen', e); }
       try { ignoreListUi(); } catch (e) { warn('Blockierliste', e); }
       try { profileMenu(); } catch (e) { warn('Profil-Menü', e); }
+      try { messengerAktionen(); } catch (e) { warn('Schnellzugriff', e); }
       try { messengerTerms(); } catch (e) { warn('Termine', e); }
+      secretApprovedUi().catch((e) => warn('Mit Zugriff', e));
       try { templateUi(); } catch (e) { warn('Textvorlagen', e); }
       try { privacyBlockersUi(); } catch (e) { warn('Blockierende Popsters', e); }
       try { grEditorUi(); } catch (e) { warn('Regel-Editor', e); }
