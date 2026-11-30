@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.5
+// @version      0.8.6
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -15731,11 +15731,13 @@
           if (/^\/clubmail/.test(path)) {
             // 0.8.4: „Freigaben“ als eigener Knopf in der Werkzeugleiste direkt neben dem Bilder-Knopf (Schloss-Symbol).
             // Ein Eintrag im Bilder-Menü (j-context-menu) ließ das Menü bzw. die Leiste von selbst aufklappen.
-            const imgBtn = document.querySelector('[data-e2e="button-image"]');
-            const host = imgBtn && (imgBtn.closest('j-context-menu') || imgBtn).parentElement;
-            if (host && !host.parentElement.querySelector('.jaf-gr-btn')) {
+            // 0.8.6: nicht mehr in der Eingabe-Werkzeugleiste (jede fremde Ergänzung dort ließ JOYclubs Leiste
+            // „joy-input-wonder--expanded“ aufklappen), sondern im Kopf der Unterhaltung neben dem Namen
+            const host = document.querySelector('a.cm-conversation-header');
+            if (host && host.parentElement && !host.parentElement.querySelector('.jaf-gr-btn')) {
               const w = document.createElement('div');
               w.className = 'jaf-gr-btn';
+              w.style.cssText = 'display:inline-flex;align-items:center;margin-left:4px';
               const b = document.createElement('j-control-button');
               b.setAttribute('type', 'button'); b.setAttribute('icon-only', 'true'); b.setAttribute('variant', 'transparent');
               b.setAttribute('aria-label', 'Freigaben'); b.setAttribute('title', 'Freigaben (Alben und Videos für dieses Mitglied)');

@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.6 (30.11.2026)
+- JOYclub ClubMail: der Knopf „Freigaben“ (Schloss) sitzt jetzt im Kopf der Unterhaltung neben dem Namen. In der
+  Eingabe-Werkzeugleiste ließ jede Ergänzung die Leiste von selbst aufklappen
+
 0.8.5 (30.11.2026)
 - poppen.de geheime Fotos: Freigeben ging an die falsche ID (die Gesprächs-ID des Messengers statt der uid) und
   scheiterte mit HTTP 500. Die uid kommt jetzt aus dem Profil (user/info), ebenso der Stand der Freigabe
