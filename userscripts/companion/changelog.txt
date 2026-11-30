@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.8 (30.11.2026)
+- JOYclub Fickliste: Steht eine Person bisher nur mit einem Profil einer anderen Plattform drin (extern) und öffnest
+  Du ein JOYclub-Profil mit genau demselben Nick, bietet das Skript unten rechts „Ja, zusammenführen“ an. Danach ist
+  das JOYclub-Profil das Hauptprofil, das andere bleibt unter „Auch auf“. „Nein“ wird je Paar gemerkt
+
 0.8.7 (30.11.2026)
 - JOYclub Fickliste, „Profil verknüpfen“: Links auf Unterseiten eines Profils (z. B. /profile/friends/<id>.<nick>.html)
   werden erkannt

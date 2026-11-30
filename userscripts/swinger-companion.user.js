@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.7
+// @version      0.8.8
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13351,6 +13351,30 @@
           }
         }
       }
+      // Externer Fickliste-Eintrag mit gleichem Nick wie das gerade offene JOYclub-Profil: Hinweis mit „Zusammenführen“
+      // (nicht automatisch – gleicher Nick auf zwei Plattformen ist nicht sicher dieselbe Person). „Nein“ wird je Paar gemerkt.
+      function flAdoptOffer(pid, nick, path) {
+        const nm = norm(nick);
+        const no = GM_getValue('jaf_adopt_no', {}) || {};
+        const q = Object.values(getFl()).find((x) => flIsExt(x.id) && !x.wasJoy && !no[`${x.id}|${pid}`] &&
+          [x.nick, x.main && (x.main.nick || x.main.name)].some((n) => n && norm(n) === nm));
+        if (!q || document.getElementById('jaf-adopt-offer')) return;
+        const pf = (q.main && q.main.pf) || 'other';
+        const box = flEl('div', 'position:fixed;right:16px;bottom:16px;z-index:2147483646;max-width:380px;background:#20242c;color:#fff;border-left:4px solid #c8102e;border-radius:8px;padding:12px 14px;font:14px system-ui;box-shadow:0 6px 18px rgba(0,0,0,.5)');
+        box.id = 'jaf-adopt-offer';
+        const t = flEl('div', 'margin-bottom:8px'); t.textContent = `Fickliste: „${q.nick}“ steht bisher nur als ${flPfLabel(pf)}-Profil drin. Ist das dieselbe Person wie dieses JOYclub-Profil?`;
+        const bar = flEl('div', 'display:flex;gap:8px;flex-wrap:wrap');
+        const bt = (txt, fn, prim) => { const b = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;color:#fff;background:${prim ? '#c8102e' : '#3a404c'}`); b.type = 'button'; b.textContent = txt; b.onclick = fn; bar.appendChild(b); };
+        bt('Ja, zusammenführen', () => {
+          try { flAdoptJoy(q.id, pid, nick, path); flToast(`${nick}: jetzt mit JOYclub-Profil in der Fickliste.`); try { flRefreshAll(); } catch (e) { /* egal */ } }
+          catch (e) { flToast(`Zusammenführen fehlgeschlagen: ${e.message || e}`, 5000); }
+          box.remove();
+        }, true);
+        bt('Nein', () => { no[`${q.id}|${pid}`] = Date.now(); GM_setValue('jaf_adopt_no', no); box.remove(); });
+        bt('Später', () => box.remove());
+        box.append(t, bar);
+        document.body.appendChild(box);
+      }
       // Person „from“ in Person „into“ einfügen (z. B. importierter poppen-Eintrag ist dieselbe Person)
       function flMergePersons(fromId, intoId) {
         const a = flGet(fromId), b = flGet(intoId);
@@ -15458,7 +15482,12 @@
           const pid = idOf(location.pathname);
           if (pid && !flGet(pid) && window.__jafAdopt !== pid && profileAges().length) {
             window.__jafAdopt = pid;
-            try { const nk = ((document.querySelector('.profile-base-info__user-name') || {}).textContent || '').trim() || ((parseProfileDoc(document) || {}).name || ''); flAdoptScan(pid, nk, cleanPath(location.pathname)); } catch (e) { /* egal */ }
+            try {
+              const nk = ((document.querySelector('.profile-base-info__user-name') || {}).textContent || '').trim() || ((parseProfileDoc(document) || {}).name || '');
+              flAdoptScan(pid, nk, cleanPath(location.pathname));
+              // 0.8.8: Eintrag nur von einer anderen Plattform (extern) mit genau diesem Nick → Zusammenführen anbieten
+              if (!flGet(pid) && nk) flAdoptOffer(pid, nk, cleanPath(location.pathname));
+            } catch (e) { /* egal */ }
           }
           if (flArchivParam()) {
             // Archivstände werden auf dem eigenen Profil im JOYclub-Design gezeigt
