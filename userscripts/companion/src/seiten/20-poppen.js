@@ -7344,26 +7344,47 @@
         const ul = document.createElement('ul');
         ul.className = menuCls; ul.setAttribute('role', 'menu');
         sec.body.innerHTML = ''; sec.body.appendChild(ul);
-        for (const t of AKT_KOPIEN) ul.appendChild(li(esc(t), `wie unter „Aktionen“`, () => original(t)));
+        // Kopien der Original-Menüpunkte (mit Symbol und Schrift von poppen); ist „Aktionen“ zu und nicht gerendert,
+        // die zuletzt gesehene Kopie aus dem Speicher
+        const findOrig = (t) => [...actItem.querySelectorAll('li.ant-menu-item, li[role="menuitem"]')].find((x) => x.textContent.trim() === t);
+        for (const t of AKT_KOPIEN) {
+          const o = findOrig(t);
+          let html = o ? o.outerHTML : G.get('quick_tpl_' + t, '');
+          if (o) G.set('quick_tpl_' + t, html);
+          let e;
+          if (html) {
+            const tmp = document.createElement('ul'); tmp.innerHTML = html; e = tmp.firstElementChild;
+            e.removeAttribute('id'); e.removeAttribute('data-menu-id'); e.removeAttribute('aria-controls');
+            e.classList.remove('ant-menu-item-selected', 'ant-menu-item-active');
+            e.title = 'wie unter „Aktionen“';
+            e.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); original(t); });
+          } else e = li(esc(t), 'wie unter „Aktionen“', () => original(t));
+          ul.appendChild(e);
+        }
         const p = secretPartner;
         const row = li('', 'Meine geheimen Fotos für diese Person freigeben', null);
+        row.style.cssText += ';height:auto;line-height:1.4;padding-top:8px;padding-bottom:8px;cursor:default';
         ul.appendChild(row);
         const box = row.firstElementChild;
-        box.style.whiteSpace = 'normal';
-        if (!p || !p.uid) { box.innerHTML = '<span style="opacity:.6">Meine geheimen Fotos: Gesprächspartner noch nicht erkannt</span>'; return; }
+        box.style.whiteSpace = 'normal'; box.style.overflow = 'visible';
+        if (!p || !p.uid) { box.innerHTML = '<div>Meine geheimen Fotos</div><div style="font-size:12px;opacity:.6">Gesprächspartner noch nicht erkannt</div>'; return; }
         const m = await Members.get(p.uid).catch(() => null);
         const st = m && m.secret;
         const aktiv = secretAktiv(st);
-        const btn = (txt, accept, an) => `<button type="button" data-acc="${accept}" data-an="${an ? 1 : 0}" style="flex:1;padding:2px 6px;border-radius:12px;border:1px solid ${an ? '#52c41a' : '#888'};background:${an ? '#52c41a' : 'transparent'};color:${an ? '#fff' : 'inherit'};font:12px system-ui;cursor:pointer">${txt}</button>`;
-        box.innerHTML = `<div style="font-size:12px;opacity:.8;margin-bottom:3px">Meine geheimen Fotos</div>`
-          + `<div style="display:flex;gap:6px">${btn('Für 30 Minuten', 2, aktiv && st.art === '30min')}${btn('Für immer', 1, aktiv && st.art === 'immer')}</div>`
-          + `<div class="vaf-sec-info" style="font-size:11px;opacity:.75;margin-top:3px">${esc(secretText(st) || 'nicht freigegeben (laut Aufzeichnung)')}</div>`;
+        // Schalter im Stil von poppen (ant-switch wie „Benachrichtigungen stummschalten“)
+        const sw = (txt, accept, an) => `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap">`
+          + `<button type="button" role="switch" aria-checked="${an}" data-acc="${accept}" data-an="${an ? 1 : 0}" class="ant-switch ant-switch-small${an ? ' ant-switch-checked' : ''}">`
+          + `<div class="ant-switch-handle"></div><span class="ant-switch-inner"><span class="ant-switch-inner-checked"></span><span class="ant-switch-inner-unchecked"></span></span></button>${txt}</label>`;
+        box.innerHTML = `<div>Meine geheimen Fotos</div>`
+          + `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px">${sw('Für 30 Minuten', 2, aktiv && st.art === '30min')}${sw('Für immer', 1, aktiv && st.art === 'immer')}</div>`
+          + `<div class="vaf-sec-info" style="font-size:12px;opacity:.7;margin-top:4px">${esc(secretText(st) || 'nicht freigegeben (laut Aufzeichnung)')}</div>`;
         for (const b of box.querySelectorAll('button[data-acc]')) {
-          b.addEventListener('click', async (ev) => {
+          b.closest('label').addEventListener('click', async (ev) => {
             ev.preventDefault(); ev.stopPropagation();
+            if (b.disabled) return;
             const acc = +b.dataset.acc;
             const istAn = b.dataset.an === '1';
-            b.disabled = true;
+            b.disabled = true; b.classList.add('ant-switch-loading');
             try { await secretSetzen(p.uid, p.nick, istAn ? 0 : acc); toast(istAn ? 'Freigabe entzogen.' : acc === 2 ? 'Für 30 Minuten freigegeben.' : 'Für immer freigegeben.'); }
             catch (e) { toast(`Freigabe fehlgeschlagen: ${esc(e.message || e)}`); }
             render();
