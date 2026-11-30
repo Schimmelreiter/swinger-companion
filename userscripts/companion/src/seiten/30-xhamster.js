@@ -907,14 +907,38 @@
       r.g = p.gender; b[p.id] = r; gs(BYME_K, b);
       if (!classify(p, 'suche').ignore && mainOn()) blockUser(p.id, false).then((x) => { if (x.ok) { const l = gm(K.lists, {}) || {}; l.blocked = (l.blocked || []).filter((i) => i !== p.id); gs(K.lists, l); delete b[p.id]; gs(BYME_K, b); uiLog(`Typwechsel: ${p.nick} entsperrt (${r.g} → ${p.gender})`); } }).catch(() => {});
     }
+    // 0.8.0: gelöschte Konten heißen bei xHamster nur noch „User deleted“, behalten aber ihre ID.
+    // Deshalb merkt sich das Skript zu jeder gesehenen ID den Nick (xh_nicks) und zeigt bei gelöschten den früheren an.
+    const DELETED_RE = /^\s*user deleted\s*$/i;
+    const NICK_K = 'xh_nicks';   // { <ID>: { n: Nick, t: zuletzt gesehen } }
+    let nickBuf = null, nickT = 0;
+    function nickMerk(id, nick) {
+      if (!id || !nick) return;
+      (nickBuf = nickBuf || {})[id] = nick;
+      if (!nickT) nickT = setTimeout(() => {
+        nickT = 0; const buf = nickBuf; nickBuf = null; if (!buf) return;
+        const m = gm(NICK_K, {}) || {}; let ch = false;
+        for (const [i, n] of Object.entries(buf)) if (!m[i] || m[i].n !== n || now() - (m[i].t || 0) > 30 * 86400000) { m[i] = { n, t: now() }; ch = true; }
+        const ks = Object.keys(m);
+        if (ks.length > 40000) { ks.sort((a, b) => (m[a].t || 0) - (m[b].t || 0)).slice(0, ks.length - 40000).forEach((k) => delete m[k]); ch = true; }
+        if (ch) gs(NICK_K, m);
+      }, 3000);
+    }
+    function oldNickOf(id) {
+      id = String(id || ''); if (!id) return '';
+      const cands = [((gm(NICK_K, {}) || {})[id] || {}).n, ((gm('xh_blockinfo', {}) || {})[id] || {}).nick, ((gm('xh_byme', {}) || {})[id] || {}).nick];
+      return cands.find((n) => n && !DELETED_RE.test(n)) || '';
+    }
     function peopleAdd(u) {
       const p = personOf(u);
       if (!p || !p.id || !p.nick) return;
       const old = People.byId.get(p.id);
       // ein vollständigeres älteres Bild (mit Alter) nicht durch ein ärmeres ersetzen
       if (old && old.age != null && p.age == null) { p.age = old.age; p.gender = p.gender || old.gender; }
+      if (p.retired && DELETED_RE.test(p.nick)) { const on = oldNickOf(p.id); if (on) p.oldNick = on; }
+      else if (!p.retired) nickMerk(p.id, p.nick);
       People.byId.set(p.id, p);
-      People.byNick.set(p.nick.toLowerCase(), p);
+      if (!DELETED_RE.test(p.nick)) People.byNick.set(p.nick.toLowerCase(), p);
       if (p.gender) try { xhTypeCheck(p); } catch (e) { /* egal */ }
       if (p.url) People.byUrl.set(urlKey(p.url), p);
     }
@@ -1047,7 +1071,7 @@
     const opa = () => Object.assign({ hide: false }, gm(K.opa, {}) || {});
     function badgeHtml(p, c) {
       const bits = [];
-      if (p.retired) bits.push('<b style="color:#ff7875">gelöscht</b>');
+      if (p.retired) bits.push('<b style="color:#ff7875">gelöscht</b>' + (p.oldNick ? ` · früher ${esc(p.oldNick)}` : ''));
       if (c && c.label && (c.visual || c.ignore)) bits.push(`<b style="color:${c.ignore ? '#e53935' : STAGE_COL[c.stage] || '#ccc'}">${esc(c.label)}</b>`);
       if (p.age != null) bits.push(`${p.age} J.`);
       if (p.city) bits.push(esc(p.city));
@@ -1095,7 +1119,7 @@
         const un = it.matches('.conversation-list-item') ? it.querySelector('.username') : null;
         let p = null;
         if (a) p = People.byUrl.get(urlKey(a.href)) || null;
-        if (!p && r) p = People.byNick.get(r.textContent.trim().toLowerCase()) || null;
+        if (!p && r && !DELETED_RE.test(r.textContent || '') && (r.textContent || '').trim()) p = People.byNick.get(r.textContent.trim().toLowerCase()) || null;
         if (!p && un) p = People.byNick.get(un.textContent.trim().toLowerCase()) || null;
         if (!p) continue;
         // nur die kleinste passende Karte schmücken
@@ -1179,6 +1203,22 @@
       const gender = /\bcouple\b/i.test(iam) ? (/male and female couple/i.test(iam) || /^\s*[^,]*,\s*\d+ years old, couple\b/i.test(iam) ? 'couple' : 'other_couple') : /\bfemale\b/i.test(iam) ? 'female' : /\bmale\b/i.test(iam) ? 'male' : '';
       return { id: String(dm.id), nick: dm.name || '', url: dm.pageURL || location.href.split(/[?#]/)[0], thumb: dm.thumbURL || '', retired: !!dm.retired, relation: dm.currentUserRelation || '', age: age ? +age : null, gender, city: info.From || '', info };
     }
+    // Nachrichten-Erlaubnis je Profil merken (xh_msgok) und „blockiert mich“ (xh_blocks_me) – xHamster nennt den Grund als Text:
+    // „This user was blocked by you…“ = eigene Sperre; anderer Text mit „block“ = die Person blockiert mich.
+    function xhMsgState(p, dm) {
+      const v = dm.canReceiveMessage;
+      const why = typeof v === 'string' ? v : '';
+      const mine = /blocked by you/i.test(why) || p.relation === 'blocked';
+      const blocksMe = !!why && !mine && /\bblock/i.test(why);
+      const ok = v === true ? true : why ? false : null;
+      const friendsOnly = [...document.querySelectorAll('.userpage-status .status-text')].some((x) => /visible to friends only/i.test(x.textContent || ''));
+      const m = gm('xh_msgok', {}) || {};
+      if (ok !== null) { m[p.id] = { ok, why: why.slice(0, 200), at: now() }; gs('xh_msgok', m); }
+      const b = gm('xh_blocks_me', {}) || {};
+      if (blocksMe && !b[p.id]) { b[p.id] = { nick: p.nick, at: now() }; gs('xh_blocks_me', b); }
+      else if (!blocksMe && ok === true && b[p.id]) { delete b[p.id]; gs('xh_blocks_me', b); }
+      return { ok, why, mine, blocksMe, friendsOnly };
+    }
     function profileBox() {
       if (!/^\/users\/(profiles\/)?[^/]+\/?$/.test(location.pathname) || document.getElementById('xhsc-prof')) return;
       const h = document.querySelector('.user-name');
@@ -1192,6 +1232,13 @@
       if (p.age != null) bits.push(p.age + ' J.');
       if (p.city) bits.push(esc(p.city));
       if (p.relation && p.relation !== 'none') bits.push(esc(p.relation));
+      // 0.8.0: anschreibbar? (displayUserModel.canReceiveMessage: true oder ein Grund als Text), „blockiert mich“, nur für Freunde sichtbar
+      try {
+        const st = xhMsgState(p, ini.displayUserModel || {});
+        if (st.blocksMe) bits.push('<b style="color:#ff7875">blockiert Dich</b>');
+        else if (st.ok === false && !st.mine) bits.push(`<span style="color:#ffb74d" title="${esc(st.why)}">nicht anschreibbar</span>`);
+        if (st.friendsOnly) bits.push('<span style="color:#aaa">nur für Freunde sichtbar</span>');
+      } catch (e) { /* egal */ }
       if (cl.near) bits.push('<span style="color:#ef6c00">bald über der Grenze – vorgemerkt</span>');
       if (cl.white && cl.white !== 'ich') bits.push(`<span style="color:#9ec5ff">${esc(cl.white)}</span>`);
       p.bday = ((((ini.displayUserModel || {}).personalInfo) || {}).birthday);
@@ -3647,6 +3694,24 @@
     }
 
     // Fehler 503 (Server überlastet): mit steigendem Abstand neu laden, das fängt sich von selbst
+    // 0.8.0: Profil-Link mit Fehler 404 (Konto deaktiviert oder gelöscht): in der Fickliste als gelöscht, von der Warteliste
+    async function xhGone404() {
+      const m = decodeURIComponent(location.pathname).match(/^\/users\/(?:profiles\/)?([^/]+)\/?$/);
+      if (!m) return;
+      let st = 0;
+      try { const n = performance.getEntriesByType('navigation')[0]; st = (n && n.responseStatus) || 0; } catch (e) { st = 0; }
+      const txt = (document.title || '') + ' ' + ((document.body && document.body.innerText) || '').slice(0, 300);
+      if (!(st === 404 || st === 410 || (!st && !initials()?.displayUserModel && /\b404\b|not found/i.test(txt)))) return;
+      const nick = m[1];
+      const k = nick.toLowerCase();
+      const nm = gm(NICK_K, {}) || {};
+      const id = Object.keys(nm).find((i) => String(nm[i].n || '').toLowerCase() === k) || '';
+      const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k && (!id || x.id !== id));
+      if (r.length !== q.length) gs(QUEUE_K, r);
+      const p = { id, nick, url: location.origin + '/users/' + encodeURIComponent(nick), retired: true };
+      try { const all = await fickAll(); const cur = fickFind(all, p); if (cur) { await flMarkGone(p, cur); uiToast(`${esc(nick)}: Profil nicht mehr erreichbar (404) – in der Fickliste als gelöscht markiert.`); } } catch (e) { /* egal */ }
+      recEvent('Profil 404 (deaktiviert oder gelöscht)', { info: nick });
+    }
     function is503() {
       let st = 0;
       try { const n = performance.getEntriesByType('navigation')[0]; st = (n && n.responseStatus) || 0; } catch (e) { st = 0; }
@@ -3740,6 +3805,7 @@
     const retSeen = new Set();
     function xhRetiredUi() {
       for (const el of document.querySelectorAll('[data-tooltip="User is retired"]')) {
+        if (el.closest('.entity-author-container__name, .controls-info')) continue;   // Video-Autor: xhVideoAuthorUi
         const row = el.closest('.notifications-row, .item.friend, .conversation-list-item, li') || el.parentElement;
         if (!row || row.__xhRet) continue;
         const nameEl = row.querySelector('.event-user, .username, .info-line .retired, span.retired:not(.xh-avatar)') ||
@@ -3747,6 +3813,7 @@
         const nick = ((nameEl && nameEl.textContent) || '').trim();
         if (!nick) continue;
         row.__xhRet = true;
+        if (DELETED_RE.test(nick)) continue;   // ohne Namen: xhDeletedUi ordnet über die Seitendaten zu
         if (!row.querySelector('.xhsc-ret')) {
           const b = document.createElement('span');
           b.className = 'xhsc-ret';
@@ -3763,6 +3830,56 @@
         const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k);
         if (r.length !== q.length) gs(QUEUE_K, r);
         if (p && p.id) fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(Object.assign({}, p, { retired: true }), cur); }).catch(() => {});
+      }
+    }
+    // Listen (/my/friends, subscribers, subscriptions, friend-requests, blocked-users): Einträge in derselben Reihenfolge wie
+    // initials[<contentType>UsersCollection] – so bekommt auch „User deleted“ seine ID und den früheren Nick.
+    function xhDeletedUi() {
+      const ini = initials() || {};
+      const coll = ini.contentType && ini[ini.contentType + 'UsersCollection'];
+      if (!Array.isArray(coll) || !coll.length) return;
+      const items = [...document.querySelectorAll('.item.friend')];
+      if (items.length !== coll.length) return;
+      items.forEach((it, i) => {
+        const u = coll[i];
+        if (!u || !u.retired || !DELETED_RE.test(u.name || '') || it.__xhDel) return;
+        it.__xhDel = true;
+        const id = String(u.id || '');
+        const on = oldNickOf(id);
+        const r = it.querySelector('.info-line .retired') || it.querySelector('.info-line') || it;
+        const b = document.createElement('span');
+        b.className = 'xhsc-ret';
+        b.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ff7875';
+        b.textContent = on ? `gelöscht · früher ${on}` : `gelöscht · #${id}`;
+        b.title = on ? `xHamster-ID ${id}` : `xHamster-ID ${id} – der frühere Name ist dem Skript nicht bekannt`;
+        r.after(b);
+        Q.remove(id);
+        const p = { id, nick: on || '', url: '', retired: true };
+        fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(p, cur); }).catch(() => {});
+      });
+    }
+    // Video-Seiten: Autor entfernt („User is retired“) oder gelöscht (Name „##deleted_<ID>“) – früheren Nick aus dem
+    // eigenen Gedächtnis anzeigen, sonst ein Link zur Websuche (Idee aus „XHamster Retired User Search“, sleazyfork 506253)
+    function xhVideoAuthorUi() {
+      if (!/^\/(videos|movies)\//.test(location.pathname)) return;
+      for (const el of document.querySelectorAll('.controls-info span.entity-author-container__name[data-tooltip="User is retired"], .entity-author-container__name[data-tooltip="User is retired"]')) {
+        if (el.__xhAut) continue;
+        el.__xhAut = true;
+        const raw = (el.textContent || '').trim();
+        const id = (raw.match(/##deleted_(\d+)/) || [])[1] || '';
+        const on = id ? oldNickOf(id) : '';
+        const q = id ? (on || id) : raw;
+        const b = document.createElement('span');
+        b.className = 'xhsc-ret';
+        b.style.cssText = 'margin-left:6px;font:600 11px/1.3 system-ui,sans-serif;color:#ff7875';
+        b.textContent = id ? (on ? `gelöscht · früher ${on}` : `gelöscht · #${id}`) : 'entfernt';
+        const a = document.createElement('a');
+        a.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(`${q} site:xhamster.com`) + '&ia=web';
+        a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.textContent = 'suchen';
+        a.title = 'Websuche nach dem Namen bzw. der ID (öffnet DuckDuckGo in neuem Tab)';
+        a.style.cssText = 'margin-left:6px;font:11px system-ui,sans-serif;color:#9ec5ff';
+        el.after(b, a);
       }
     }
     function xhFriendsUi() {
@@ -3803,11 +3920,12 @@
       }
       ageWithMe();
       bodyLearn();
+      setTimeout(() => xhGone404().catch(() => {}), 1500);
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
       if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
-      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
+      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); xhDeletedUi(); xhVideoAuthorUi(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
       recPage();
       collect();
       peopleWalk(initials());
