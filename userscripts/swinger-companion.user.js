@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.7.14
+// @version      0.8.0
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -197,14 +197,78 @@
       const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const keys = (() => { try { return GM_listValues(); } catch (e) { return []; } })();
       return kinds.map((kind) => {
-        const st = keys.filter((k) => k.startsWith(`sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean)
-          .sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
+        // 0.8.0: die Fickliste ist gemeinsam – es zählt der letzte Versuch von irgendeiner Plattform (auch der JOYclub-Teil)
+        const fremd = kind === 'fick';
+        const kand = keys.filter((k) => k.startsWith(fremd ? 'sc_ha_meld_' : `sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean);
+        if (fremd) {
+          const j = gm('jaf_ha_stat', null);
+          if (j && (j.at || j.errAt)) kand.push({ at: j.at, versuch: Math.max(j.at || 0, j.errAt || 0), fehler: j.err, fehlerAt: j.errAt, von: 'JOYclub' });
+          const f = gm('sc_ha_fick', null);
+          for (const x of kand) if (!x.von && f && f.at === x.at && f.by) x.von = { joyclub: 'JOYclub', poppen: 'poppen.de', xhamster: 'xHamster' }[f.by] || f.by;
+        }
+        const st = kand.sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
         const g = gm(`sc_ha_grund_${platform}_${kind}`, null);
+        if (st && st.von && st.at && !(st.fehler && (st.fehlerAt || 0) >= (st.at || 0))) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)} (gesendet von ${st.von})` };
         if (!st) return { kind, art: 'warn', text: 'noch nie versucht' + (g ? ` – ${g.grund} (${de(g.at)})` : '') };
         if (st.fehler && (st.fehlerAt || 0) >= (st.at || 0)) return { kind, art: 'err', text: `Fehler: ${st.fehler} (${de(st.fehlerAt || st.versuch)})${st.at ? ` · zuletzt angenommen ${de(st.at)}` : ''}` };
         if (st.at) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)}` + (g && g.at > st.at && g.grund !== 'gesendet' ? ` · seitdem: ${g.grund}` : '') };
         return { kind, art: 'warn', text: `versucht ${de(st.versuch)}, ${st.wartet || 'ohne Antwort'}` };
       });
+    }
+    // 0.8.0: eine Home-Assistant-Adresse für alle Plattformen (bisher je Modul: sc_ha_url, jaf_ha_url, xh_ha_url)
+    const HA_KEYS = ['sc_ha_url', 'jaf_ha_url', 'xh_ha_url'];
+    const haUrl = () => { for (const k of HA_KEYS) { const v = gm(k, ''); if (haAdresse(v)) return v; } return ''; };
+    function haUrlSet(v) { v = String(v || '').trim(); for (const k of HA_KEYS) gs(k, v); }
+    try { const v = haUrl(); if (v && HA_KEYS.some((k) => gm(k, '') !== v)) haUrlSet(v); } catch (e) { /* egal */ }
+    // 0.8.0: Fickliste an Home Assistant von jeder Plattform – gemeinsames Format, nur einmal (gemeinsamer Stand sc_ha_fick).
+    // Hat der JOYclub-Teil in den letzten 6 Stunden gesendet (mit Bildern), übernimmt er das weiter.
+    let fickBusy = false;
+    async function haFickliste(platform, account, { force = false } = {}) {
+      if (fickBusy || window.top !== window) return null;
+      const adr = haUrl();
+      if (!haAdresse(adr)) { haGrund(platform, 'fick', 'keine Home-Assistant-Adresse'); return null; }
+      if (!account || !(account.uid || account.nick)) { haGrund(platform, 'fick', 'eigenes Konto nicht erkannt'); return null; }
+      const joy = gm('jaf_ha_stat', null);
+      if (!force && platform !== 'joyclub' && joy && joy.at && now() - joy.at < 6 * 3600000 && !joy.err) { haGrund(platform, 'fick', 'sendet der JOYclub-Teil'); return null; }
+      const recs = Object.values(tabelle('fick')).filter((r) => r && !r.deleted && r.id);
+      const sig = String(recs.length) + '|' + recs.reduce((m, r) => Math.max(m, r.updatedAt || 0), 0);
+      const st = gm('sc_ha_fick', null) || {};
+      const ack = gm('sc_ha_fick_ack', []) || [];
+      if (!force && !ack.length && st.sig === sig && now() - (st.at || 0) < 6 * 3600000) return null;
+      const lk = gm('sc_ha_fick_lock', 0) || 0;
+      if (now() - lk < 90000) return null;
+      gs('sc_ha_fick_lock', now()); fickBusy = true;
+      const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_fick`;
+      const alt = gm(k, null) || {};
+      gs(k, Object.assign({}, alt, { versuch: now() }));
+      try {
+        const persons = recs.map((r) => { const x = clone(r); delete x.rev; delete x.updatedBy; return x; });
+        const r = await haFrage(adr, { platform, account, persons, thumbKeys: {}, thumbs: {}, ack, dropPics: [] });
+        if (!r || !r.ok) throw new Error((r && r.error) || 'keine Bestätigung');
+        if (ack.length) gs('sc_ha_fick_ack', (gm('sc_ha_fick_ack', []) || []).filter((a) => !ack.some((b) => b.id === a.id && b.rev === a.rev)));
+        // Änderungen aus Home Assistant (Status, eigener Name, Anmerkung, Treffen) in die gemeinsame Fickliste
+        const acks = gm('sc_ha_fick_ack', []) || [];
+        for (const c of r.changes || []) {
+          const cur = clone(tabelle('fick')[String(c.id)]);
+          if (cur && !cur.deleted) {
+            let ch = false;
+            if ('status' in c && (cur.status || null) !== (c.status || null)) { cur.status = c.status || null; cur.statusAt = c.statusAt || now(); ch = true; }
+            if ('alias' in c && (cur.alias || '') !== String(c.alias || '')) { cur.alias = String(c.alias || '').slice(0, 60); cur.aliasAt = c.aliasAt || now(); ch = true; }
+            if ('notes' in c && (cur.notes || '') !== String(c.notes || '')) { cur.notes = String(c.notes || '').slice(0, 8000); cur.notesAt = c.notesAt || now(); cur.notesBy = { pf: 'ha', acc: 'Home Assistant' }; ch = true; }
+            for (const m of c.meets || []) if (!(cur.meets || []).some((y) => y.id === m.id)) { (cur.meets = cur.meets || []).push(clone(m)); ch = true; }
+            if (ch) await op('put', { s: 'fick', v: cur, expect: cur.rev, by: { pf: platform, ver: VER } });
+          }
+          if (!acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev });
+        }
+        gs('sc_ha_fick_ack', acks);
+        gs('sc_ha_fick', { sig, at: now(), by: platform });
+        gs(k, { sig, at: now(), versuch: now(), antwort: { count: r.count } });
+        haGrund(platform, 'fick', 'gesendet');
+        return r;
+      } catch (e) {
+        gs(k, Object.assign({}, alt, { versuch: now(), fehler: String(e && e.message || e), fehlerAt: now() }));
+        return null;
+      } finally { fickBusy = false; gs('sc_ha_fick_lock', 0); }
     }
     async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
       if (!haAdresse(adresse)) { haGrund(platform, kind, 'keine Home-Assistant-Adresse'); return null; }
@@ -283,7 +347,186 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+  })();
+
+  // =====================================================================
+  // Kern: globale Regeln (0.8.0)
+  // =====================================================================
+  // Eine Einstellung für alle Plattformen: Gruppen, Altersgrenzen je Quelle, Paare, Bezeichnungen, Warnalter,
+  // Moppel-Liebhaber, AWO-Faktor, Automatik, Hauptschalter. Abgelegt wie bisher beim poppen-Teil unter
+  // „vaf2_settings“ (nur Abweichungen vom Quelltext: { pfad: { v, src } }), damit bestehende Werte bleiben.
+  // JOYclub kann wegen der 1000er-Grenze eigene Grenzen und Blockiereinstellungen haben (Schalter „jaf_own“);
+  // Bezeichnungen, Moppel-Liebhaber, „Grenzen altern mit mir“ und AWO-Faktor kommen auch dann von hier.
+  SC.Regeln = (() => {
+    const K = 'vaf2_settings';
+    const SRC_KEYS = ['interaktionen', 'besucher', 'party', 'gruppen', 'suche'];
+    const LIM_KEYS = ['global', ...SRC_KEYS];
+    const GROUP_KEYS = ['m', 'w', 'p'];
+    const AGE_MIN = 18, AGE_MAX = 99, AGE_AUS = 100;   // 99 = offenes Ende, 100 = „aus“ (nie)
+    const ages3 = (a, b, c) => Object.fromEntries(LIM_KEYS.map((k) => [k, [a, b, c]]));
+    const DEFAULTS = {
+      groups: {
+        m: { visual: true, ignore: false, ageVisual: false, ageIgnore: false, types: ['m'], src: ages3(29, 48, 50),
+          labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'] },
+        w: { visual: true, ignore: false, ageVisual: false, ageIgnore: false, types: ['w'], src: ages3(29, 48, 50),
+          labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'] },
+        p: { visual: true, ignore: false, ageVisual: false, ageIgnore: false, types: ['p'], separate: false, coupleMode: 'any',
+          src: ages3(29, 48, 50), srcW: ages3(29, 48, 50), srcM: ages3(29, 48, 50),
+          sugarDaddy: { on: true, gap: 18 }, sugarMom: { on: true, gap: 18 },
+          labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'] },
+      },
+      awo: { quota: { m: [33, 66, 95], w: [95, 95, 95], p: [90, 90, 90] }, weight: [67, 0, 33] },
+      moppel: { on: false, bmi: [25, 40, 45], labels: ['Kurvig', 'Kurvige', 'Üppig', 'Üppige', 'XXL', 'XXL'], radius: 100, types: ['m', 'w'] },
+      warnYears: 1,
+      watch: true,
+      on: true,                     // Hauptschalter „Opa-Schutz aktiv“ (alle Plattformen)
+      auto: { besucher: true, suche: true, interaktionen: true, party: true },
+      expert: { sharedLimits: true, rank: ['interaktionen', 'besucher', 'party', 'gruppen', 'suche', 'sync'], dryRun: false },
+    };
+    const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+    // tiefes Zusammenführen (Objekte rekursiv, Listen und Werte ersetzen)
+    function merge(a, b) {
+      const out = clone(a) || {};
+      for (const [k, v] of Object.entries(b || {})) {
+        out[k] = v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k]) ? merge(out[k], v) : clone(v);
+      }
+      return out;
+    }
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    function flatten(o, pre = '', out = {}) {
+      for (const [k, v] of Object.entries(o)) {
+        const p = pre ? pre + '.' + k : k;
+        if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, p, out); else out[p] = v;
+      }
+      return out;
+    }
+    const getPath = (o, p) => p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
+    function setPath(o, p, v) {
+      const ks = p.split('.'); let x = o;
+      for (let i = 0; i < ks.length - 1; i++) { if (x[ks[i]] == null || typeof x[ks[i]] !== 'object') x[ks[i]] = {}; x = x[ks[i]]; }
+      x[ks[ks.length - 1]] = v;
+    }
+    const clampAge = (x) => Math.max(AGE_MIN, Math.min(AGE_AUS, Number(x) || AGE_MIN));
+    // Werte, die ein Modul selbst ablegt, aber nicht global sind (poppen: Whitelist, Gruppen-Scan …), bleiben erhalten:
+    // load() liefert sie mit, save() schreibt sie unverändert zurück.
+    function load(extraDefaults = {}) {
+      const def = merge(DEFAULTS, extraDefaults);
+      const stored = SC.gm(K, {}) || {};
+      const s = clone(def), flatDef = flatten(def);
+      for (const gk of GROUP_KEYS) for (const key of ['src', 'srcW', 'srcM']) {
+        const pre = `groups.${gk}.${key}`;
+        if (!(pre + '.global' in stored) && stored[pre + '.interaktionen']) stored[pre + '.global'] = Object.assign({}, stored[pre + '.interaktionen']);
+      }
+      for (const [p, e] of Object.entries(stored)) {
+        if (!e || typeof e !== 'object' || !('v' in e)) continue;
+        const d = p in flatDef ? flatDef[p] : getPath(def, p);
+        // 0.8.0: geänderte Werkswerte (visual/ignore/Sugar) – vorher gespeicherte Abweichungen gelten weiter, unveränderte alte Werkswerte
+        // werden zu den neuen; dafür vergleicht load() den gespeicherten src nur, wenn er einem früheren Werkswert entspricht
+        if (d !== undefined && !same(d, e.src) && !OLD_SRC_OK(p, e.src)) continue;
+        setPath(s, p, clone(e.v));
+      }
+      return normalize(s);
+    }
+    // frühere Werkswerte (bis 0.7.x), deren gespeicherte Abweichungen weiter gelten sollen
+    const OLD_DEF = {
+      'groups.m.visual': true, 'groups.m.ignore': true, 'groups.w.visual': false, 'groups.w.ignore': false, 'groups.p.visual': false, 'groups.p.ignore': false,
+      'groups.p.sugarDaddy.on': false, 'groups.p.sugarDaddy.gap': 15, 'groups.p.sugarMom.on': false, 'groups.p.sugarMom.gap': 15,
+    };
+    const OLD_SRC_OK = (p, src) => p in OLD_DEF && same(OLD_DEF[p], src);
+    function normalize(s) {
+      for (const gk of GROUP_KEYS) {
+        const g = s.groups[gk]; if (!g) continue;
+        for (const key of ['src', 'srcW', 'srcM']) {
+          if (!g[key]) continue;
+          for (const k of LIM_KEYS) {
+            if (!Array.isArray(g[key][k])) g[key][k] = [...(g[key].interaktionen || DEFAULTS.groups[gk].src.interaktionen)];
+            g[key][k] = g[key][k].map(clampAge);
+          }
+        }
+      }
+      return s;
+    }
+    function save(s, extraDefaults = {}) {
+      const def = merge(DEFAULTS, extraDefaults);
+      s = normalize(clone(s));
+      const flat = flatten(s), flatDef = flatten(def), out = {};
+      for (const p of new Set([...Object.keys(flat), ...Object.keys(flatDef)])) {
+        const v = p in flat ? flat[p] : getPath(s, p);
+        const d = p in flatDef ? flatDef[p] : getPath(def, p);
+        if (!same(v, d)) out[p] = { v: clone(v), src: clone(d) };
+      }
+      SC.gs(K, out);
+      return s;
+    }
+    // Teil-Änderung (z. B. aus JOYclub): Pfade setzen, Rest unverändert lassen
+    function patch(changes, extraDefaults = {}) {
+      const s = load(extraDefaults);
+      for (const [p, v] of Object.entries(changes)) setPath(s, p, clone(v));
+      return save(s, extraDefaults);
+    }
+    // Obergrenzen: 99 = offenes Ende (Stufen), „Ignorieren ab“ 100 = aus
+    const openTop = (x) => (x >= AGE_MAX ? Infinity : x);
+    const ignTop = (x) => (x >= AGE_AUS ? Infinity : x);
+    const isOn = () => load().on !== false;
+    const setOn = (v) => patch({ on: !!v });
+    const onChange = (fn) => { try { GM_addValueChangeListener(K, () => fn(load())); } catch (e) { /* egal */ } };
+    // ---------- „Grenzen altern mit mir“ (global, genau einmal je neuem Lebensjahr) ----------
+    // Jede Plattform meldet das eigene Alter, sobald sie es kennt; angehoben wird nur bei einem neuen Lebensjahr
+    // gegenüber dem zuletzt global gemerkten. Entsperrt wird dadurch niemand (nur aktiv verschobene Grenzen geben frei).
+    function shift(s, diff) {
+      const out = [];
+      for (const gk of GROUP_KEYS) {
+        const g = s.groups[gk];
+        if (!g || (!g.ageVisual && !g.ageIgnore)) continue;
+        for (const key of ['src', 'srcW', 'srcM']) for (const k of LIM_KEYS) {
+          const v = g[key] && g[key][k];
+          if (!Array.isArray(v)) continue;
+          if (g.ageVisual) { v[0] = Math.min(AGE_MAX, v[0] + diff); v[1] = Math.min(AGE_MAX, v[1] + diff); }
+          if (g.ageIgnore && v[2] < AGE_AUS) v[2] = Math.min(AGE_MAX, v[2] + diff);
+        }
+        out.push(gk);
+      }
+      return out;
+    }
+    function altern(alter) {
+      const a = Number(alter) || 0;
+      if (a < 18 || a > 110) return false;
+      const last = SC.gm('sc_regeln_alter', 0);
+      if (!last || a < last) { SC.gs('sc_regeln_alter', a); return false; }
+      if (a === last) return false;
+      SC.gs('sc_regeln_alter', a);
+      const s = load();
+      const g = shift(s, a - last);
+      if (!g.length) return false;
+      save(s);
+      return g;
+    }
+    // ---------- Umzug auf 0.8.0 (einmalig) ----------
+    // Bestehende Installationen behalten ihr Verhalten: wer poppen.de schon benutzt hat, behält die alten Werkswerte
+    // (Männer ignorieren an usw.) als eigene Werte; wer JOYclub benutzt hat, bekommt dort „Eigene Einstellungen“ an
+    // und die JOYclub-Figur-Stufen als globale Moppel-Werte.
+    function umzug080() {
+      if (SC.gm('sc_regeln_080', 0)) return false;
+      const stored = SC.gm(K, {}) || {};
+      const hatPoppen = SC.gm('vaf2_me', null) != null || Object.keys(stored).length > 0;
+      const hatJoy = SC.gm('jaf_settings', null) != null || SC.gm('jaf_owner', null) != null;
+      const flatDef = flatten(DEFAULTS);
+      if (hatPoppen) for (const [p, old] of Object.entries(OLD_DEF)) if (!(p in stored) && !same(old, flatDef[p])) stored[p] = { v: old, src: clone(flatDef[p]) };
+      if (SC.gm('vaf2_on', true) === false && !('on' in stored)) stored.on = { v: false, src: true };
+      if (hatJoy) {
+        const mop = { 'moppel.on': true, 'moppel.labels': ['Mollig', 'Mollige', 'Mastschwein', 'Mastschweine', 'Qualle', 'Quallen'], 'moppel.bmi': [30, 35, 40] };
+        for (const [p, v] of Object.entries(mop)) if (!(p in stored)) stored[p] = { v, src: clone(getPath(DEFAULTS, p)) };
+        if (SC.gm('jaf_own', null) == null) SC.gs('jaf_own', true);
+      }
+      SC.gs(K, stored);
+      const alt = Math.max(SC.gm('vaf2_my_age_last', 0) || 0, SC.gm('xh_my_age_last', 0) || 0);
+      if (alt && !SC.gm('sc_regeln_alter', 0)) SC.gs('sc_regeln_alter', alt);
+      SC.gs('sc_regeln_080', Date.now());
+      return true;
+    }
+    try { umzug080(); } catch (e) { console.warn('[Swinger Companion] Umzug Regeln 0.8.0', e); }
+    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
   })();
 
   // =====================================================================
@@ -1745,6 +1988,9 @@
           ],
         },
 
+        // 0.8.0: gemeinsame Grenzen für alle Quellen und Warnalter (eigene JOYclub-Werte; ohne „eigene“ global)
+        SHARED: false,
+        WARN: { years: 1, watch: true },
         TEST_MAX_PROFILES: 3,   // im Testmodus höchstens so viele Profile, dann zurück zur Suche
         DEBUG_PAUSE_MS: 1200,
 
@@ -1848,7 +2094,7 @@
       // dieser (auch wenn vorher auf der Seite „Opa-Schutz“ etwas anderes gespeichert war). Solange der Quelltext-Wert
       // unverändert bleibt, gilt der gespeicherte Wert. Listen werden als Ganzes verglichen.
       // WRITE_NOTE / NOTE_REQUIRED sind seit 1.88 fest an (nicht mehr einstellbar; alte gespeicherte Werte gelten nicht mehr)
-      const SETTING_KEYS = ['DRY_RUN', 'DEBUG', 'IGNORE_LIMIT', 'MYJOY_FIRST_MAX', 'GROUPS', 'AWO', 'WHITELIST', 'SOURCE_RANK'];
+      const SETTING_KEYS = ['DRY_RUN', 'DEBUG', 'IGNORE_LIMIT', 'MYJOY_FIRST_MAX', 'GROUPS', 'AWO', 'WHITELIST', 'SOURCE_RANK', 'SHARED', 'WARN'];
       // Einstellungen bis 1.73 (werden einmalig in GROUPS übernommen und dann entfernt)
       const OLD_RULE_KEYS = ['SEARCH_IGNORE', 'MAX_AGE', 'WARN_AGE', 'ONLY_TYPES', 'COUPLE_MODE', 'COUPLE_AGE_GAP', 'COUPLE_BOTH_MIN_AGE'];
       const K_SETTINGS = 'jaf_settings'; // { KEY: { value, src } }
@@ -1918,6 +2164,85 @@
         for (const k of ['jaf_pauses', 'jaf_ms_protocol', 'jaf_ms_would']) if (gmGet(k, null) != null) GM_deleteValue(k);
         if (ch) gmSet(K_SETTINGS, st);
       })();
+      // ---------- 0.8.0: globale Regeln (Kern, SC.Regeln) ----------
+      // Bezeichnungen, „Grenzen altern mit mir“ und AWO-Faktor kommen immer aus den globalen Regeln. Grenzen und
+      // Blockiereinstellungen auch – außer der Schalter „Eigene Grenzen und Blockiereinstellungen“ (jaf_own) ist an
+      // (JOYclub behält nur 1000 Sperren, darum oft strengere Grenzen als auf anderen Plattformen).
+      const cJ = (x) => JSON.parse(JSON.stringify(x));
+      const K_OWN = 'jaf_own';
+      const jafOwn = () => GM_getValue(K_OWN, false) === true;
+      const GKEY = { m: 'm', f: 'w', p: 'p' };
+      const QKEY = { Likes: 'interaktionen', Besucher: 'besucher', Party: 'party', Gruppen: 'gruppen', Suche: 'suche' };
+      const RANK_J2G = { Likes: 'interaktionen', Besucher: 'besucher', Party: 'party', Gruppen: 'gruppen', Suche: 'suche', Sync: 'sync' };
+      const RANK_G2J = Object.fromEntries(Object.entries(RANK_J2G).map(([a, b]) => [b, a]));
+      // globale Werte → JOYclub-Format (types bleiben die von JOYclub)
+      function globalToJoy(G, own = jafOwn(), s = SC.Regeln.load()) {
+        G = cJ(G);
+        for (const g of GROUP_KEYS) {
+          const gs = s.groups[GKEY[g]], x = G[g];
+          if (!gs || !x) continue;
+          const l = gs.labels || [];
+          if (l.length === 6) x.names = { one: [l[0], l[2], l[4]], many: [l[1], l[3], l[5]] };
+          x.ageVisual = !!gs.ageVisual; x.ageIgnore = !!gs.ageIgnore;
+          if (own) continue;
+          x.visual = !!gs.visual; x.ignore = !!gs.ignore;
+          const lim = (set, q) => [...((s.expert.sharedLimits ? set.global : set[QKEY[q]]) || set.interaktionen)];
+          for (const q of SCAN_SOURCES) {
+            if (g === 'p') x.src[q] = { f: lim(gs.separate ? gs.srcW : gs.src, q), m: lim(gs.separate ? gs.srcM : gs.src, q) };
+            else x.src[q] = lim(gs.src, q);
+          }
+          if (g === 'p') {
+            x.split = !!gs.separate; x.coupleMode = gs.coupleMode === 'all' ? 'all' : 'any';
+            x.sd = { on: !!gs.sugarDaddy.on, gap: gs.sugarDaddy.gap }; x.sm = { on: !!gs.sugarMom.on, gap: gs.sugarMom.gap };
+          }
+        }
+        return G;
+      }
+      // JOYclub-Entwurf → Änderungen an den globalen Regeln (Bezeichnungen/Altern/AWO immer, Rest nur ohne „eigene“)
+      function joyToGlobal(d, own = jafOwn()) {
+        const ch = {}, s = SC.Regeln.load();
+        const G = isRuhr() ? ruhrNames(cJ(d.GROUPS), true) : d.GROUPS;
+        for (const g of GROUP_KEYS) {
+          const gk = GKEY[g], x = G[g];
+          if (!x) continue;
+          if (x.names) ch[`groups.${gk}.labels`] = [x.names.one[0], x.names.many[0], x.names.one[1], x.names.many[1], x.names.one[2], x.names.many[2]];
+          ch[`groups.${gk}.ageVisual`] = !!x.ageVisual; ch[`groups.${gk}.ageIgnore`] = !!x.ageIgnore;
+          if (own) continue;
+          ch[`groups.${gk}.visual`] = !!x.visual; ch[`groups.${gk}.ignore`] = !!x.ignore;
+          for (const q of SCAN_SOURCES) {
+            const v = x.src[q]; if (!v) continue;
+            const k = QKEY[q];
+            if (g === 'p') { ch[`groups.p.srcW.${k}`] = [...v.f]; ch[`groups.p.srcM.${k}`] = [...v.m]; ch[`groups.p.src.${k}`] = [...v.f]; }
+            else ch[`groups.${gk}.src.${k}`] = [...v];
+          }
+          // gemeinsame Grenzen: die erste Zeile (Interaktionen) gilt als „Global“
+          const f = x.src.Likes;
+          if (f) { if (g === 'p') { ch['groups.p.srcW.global'] = [...f.f]; ch['groups.p.srcM.global'] = [...f.m]; ch['groups.p.src.global'] = [...f.f]; } else ch[`groups.${gk}.src.global`] = [...f]; }
+          if (g === 'p') {
+            ch['groups.p.separate'] = !!x.split; ch['groups.p.coupleMode'] = x.coupleMode === 'all' ? 'all' : 'any';
+            ch['groups.p.sugarDaddy'] = { on: !!x.sd.on, gap: x.sd.gap }; ch['groups.p.sugarMom'] = { on: !!x.sm.on, gap: x.sm.gap };
+          }
+        }
+        if (d.AWO) { ch['awo.quota'] = { m: d.AWO.quota.m, w: d.AWO.quota.f, p: d.AWO.quota.p }; ch['awo.weight'] = [d.AWO.weight.m, d.AWO.weight.f, d.AWO.weight.p]; }
+        if (!own && Array.isArray(d.SOURCE_RANK)) ch['expert.rank'] = d.SOURCE_RANK.map((q) => RANK_J2G[q] || q);
+        if (!own && 'SHARED' in d) ch['expert.sharedLimits'] = !!d.SHARED;
+        if (!own && 'WARN' in d) { ch.warnYears = d.WARN.years; ch.watch = !!d.WARN.watch; }
+        return ch;
+      }
+      // beim Start: globale Werte über CONFIG legen
+      function applyGlobal() {
+        const s = SC.Regeln.load(), own = jafOwn();
+        CONFIG.GROUPS = globalToJoy(CONFIG.GROUPS, own, s);
+        CONFIG.AWO = { quota: { m: [...s.awo.quota.m], f: [...s.awo.quota.w], p: [...s.awo.quota.p] }, weight: { m: s.awo.weight[0], f: s.awo.weight[1], p: s.awo.weight[2] } };
+        if (!own) {
+          CONFIG.SOURCE_RANK = (s.expert.rank || []).map((k) => RANK_G2J[k] || k).filter((q) => SOURCE_DEFAULTS.SOURCE_RANK.includes(q));
+          for (const q of SOURCE_DEFAULTS.SOURCE_RANK) if (!CONFIG.SOURCE_RANK.includes(q)) CONFIG.SOURCE_RANK.push(q);
+          CONFIG.SHARED = !!s.expert.sharedLimits;
+          CONFIG.WARN = { years: s.warnYears, watch: s.watch !== false };
+        }
+        CONFIG.ON = s.on !== false;   // Hauptschalter „Opa-Schutz aktiv“ (global)
+      }
+      applyGlobal();
       // ---------- Region des eigenen Profils: im Ruhrgebiet heißt es „Oppa“ und „Omma“ ----------
       // Feste Listen (Kreise/kreisfreie Städte, wie JOYclub sie als Ort anzeigt). Rheinland dient vorerst nur der Einordnung.
       const K_REGION = 'jaf_region'; // { <eigene ID>: { region: 'ruhr' | 'rheinland' | 'anderswo' | 'unbekannt', place, ts } }
@@ -2457,8 +2782,10 @@
         return ranked[ranked.length - 1] || 'Suche';
       }
       const vals = (g, src, who, cfg = CONFIG) => {
-        const v = cfg.GROUPS[g].src[srcKey(src, cfg)];
-        return g === 'p' ? v[who || 'm'] : v;
+        // 0.8.0: gemeinsame Grenzen → erste Zeile (Interaktionen) für alle Quellen; „Ignorieren ab“ 100 = aus
+        const row = cfg.GROUPS[g].src[cfg.SHARED ? 'Likes' : srcKey(src, cfg)] || cfg.GROUPS[g].src[srcKey(src, cfg)];
+        const v = g === 'p' ? row[who || 'm'] : row;
+        return [v[0], v[1], SC.Regeln.ignTop(v[2])];
       };
       const stageOf = (age, v) => (age == null ? null : age <= v[0] ? 1 : age <= v[1] ? 2 : 3);
       // Einordnung eines Mitglieds { type, ages } für eine Quelle:
@@ -3500,7 +3827,7 @@
       }
       setInterval(() => { try { recordVisibleAccounts(); } catch (e) { console.warn('[Alter-Filter] Geburtsjahr', e); } }, 5000);
 
-      // ---------- Vormerkliste: genau 1 Jahr unter der Schwelle (je Gruppe und Quelle; nur Einzelpersonen) ----------
+      // ---------- Vormerkliste: bis zu „Warnalter“ Jahre unter der Schwelle (je Gruppe und Quelle; nur Einzelpersonen) ----------
       // { path: { name, url, type, ages, persons: [{lo,hi}], added } }
       const K_WATCH = 'jaf_watch';
       const getWatch = () => gmGet(K_WATCH, {});
@@ -3513,7 +3840,9 @@
         for (const c of cards) {
           const g = groupOfType(c.type);
           const single = g && g !== 'p' && !isCoupleType(c.type) && c.ages.length === 1;
-          const eligible = single && CONFIG.GROUPS[g].ignore && c.ages[0] === vals(g, source || 'Suche')[2] - 1 && !white.includes(norm(c.name)) && !isBlocked(c.path, log_, ign);
+          // 0.8.0: Warnalter einstellbar (CONFIG.WARN.years Jahre vor „Ignorieren ab“), Vormerken abschaltbar
+          const thr = vals(g, source || 'Suche')[2], wy = Math.max(0, Number((CONFIG.WARN || {}).years) || 0);
+          const eligible = single && (CONFIG.WARN || {}).watch !== false && wy > 0 && thr !== Infinity && CONFIG.GROUPS[g].ignore && c.ages[0] < thr && c.ages[0] >= thr - wy && !white.includes(norm(c.name)) && !isBlocked(c.path, log_, ign);
           if (eligible) {
             const persons = ((acc[c.path] || {}).persons) || c.ages.map((x) => birthRange(x));
             const prev = w[c.path];
@@ -3728,7 +4057,7 @@
       }
       // ---------- Gedächtnis sichern: Wissen über andere Mitglieder + Fickliste + Textvorlagen ----------
       const MEM_KEYS = ['jaf_accounts', 'jaf_checked', 'jaf_gender_map', 'jaf_other_types'];
-      async function downloadMemory() {
+      async function downloadMemory(withImages = false) {
         const nick = ownNick();
         const all = fullBackup().data;
         const b = { format: 'opa-scan-gedaechtnis', version: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '', ts: Date.now(),
@@ -3737,7 +4066,13 @@
         const notes = [];
         try { if (Object.keys(getFl()).length) b.fl = await flExportFile(); } catch (e) { notes.push(`Fickliste nicht gesichert: ${e.message || e}`); }
         try { b.tpl = (await tplExportFile()).file; } catch (e) { notes.push(`Textvorlagen nicht gesichert: ${e.message || e}`); }
-        downloadJson('opa-scan-gedaechtnis', b);
+        // 0.8.0: wahlweise mit den Bildern der Fickliste (wie auf poppen.de „mit Bildern“)
+        if (withImages) {
+          b.images = {};
+          for (const k of GM_listValues()) if (k.startsWith(K_FLI)) { const v = GM_getValue(k, ''); if (v) b.images[k.slice(K_FLI.length)] = v; }
+          notes.push(`${Object.keys(b.images).length} Bilder`);
+        }
+        downloadJson(withImages ? 'opa-scan-gedaechtnis-mit-bildern' : 'opa-scan-gedaechtnis', b);
         flToast(`Gedächtnis gesichert${notes.length ? ' · ' + notes.join(' · ') : ''}`, notes.length ? 7000 : 3000);
       }
       function importForeignBackup() {
@@ -3816,6 +4151,11 @@
             for (const [, how] of r.rep) { const k = String(how).replace(/ \(.*$/, ''); cnt[k] = (cnt[k] || 0) + 1; }
             lines.push(`Textvorlagen: ${Object.entries(cnt).map(([k, v]) => `${v} ${k}`).join(' · ') || 'nichts zu tun'}`);
           } catch (e) { lines.push(`Textvorlagen: ${e.message || e}`); }
+        }
+        if (b.images && typeof b.images === 'object') {
+          let n = 0;
+          for (const [k, v] of Object.entries(b.images)) if (typeof v === 'string' && v && !GM_getValue(K_FLI + k, '')) { GM_setValue(K_FLI + k, v); n++; }
+          lines.push(`Bilder: ${n} neu`);
         }
         alert(`Gedächtnis importiert.\n\n${lines.join('\n')}`);
       }
@@ -4020,6 +4360,11 @@
       }
 
       // ---- Schritt 1: „Alle meine Gruppen“ aufklappen und Gruppen einsammeln ----
+      // 0.8.0: Gruppenwahl (wie poppen.de): einzelne Gruppen beim Opa-Scan auslassen; bekannte Gruppen werden gemerkt
+      const K_GROUP_SCAN = 'jaf_group_scan';   // { key: false } = auslassen
+      const K_GROUP_KNOWN = 'jaf_groups_known'; // { key: name }
+      const groupScanOn = (key) => (gmGet(K_GROUP_SCAN, {}) || {})[key] !== false;
+      function rememberGroups(list) { const k = gmGet(K_GROUP_KNOWN, {}) || {}; let ch = false; for (const g of list || []) if (g && g.key && k[g.key] !== g.name) { k[g.key] = g.name; ch = true; } if (ch) gmSet(K_GROUP_KNOWN, k); }
       function readMyGroups() {
         const sec = document.querySelector('section[aria-labelledby="my-groups-heading"]') || document;
         return [...sec.querySelectorAll('j-card-group[data-key]')].map((c) => {
@@ -4176,7 +4521,8 @@
           await expandMyGroups();
           // Reihenfolge: am längsten nicht komplett bearbeitet zuerst (ohne Datum = ganz vorne)
           const doneMap = getGroupDone();
-          const groups = readMyGroups()
+          rememberGroups(readMyGroups());
+          const groups = readMyGroups().filter((g) => groupScanOn(g.key))
             .map((g, i) => ({ g, i, ts: (doneMap[g.key] || {}).ts || 0 }))
             .sort((a, b) => a.ts - b.ts || a.i - b.i)
             .map((x) => x.g);
@@ -5866,7 +6212,9 @@
       async function scanEventList(onProgress) {
         if (isRegistrationsPage()) {
           if (onProgress) onProgress(readRegistrations().length);
-          return loadAllRegistrations(onProgress);
+          const all = await loadAllRegistrations(onProgress);
+          jcKalenderMerken(all, true);
+          return all;
         }
         return readAppointments();
       }
@@ -6677,6 +7025,7 @@
             await waitFor(() => document.querySelector('button.button_past_events'), 10000);
             insertRegOpaButton(); insertPartySyncButton();
             saveEventsFromList(readRegistrations());
+            jcKalenderMerken(readRegistrations(), false);
           } else {
             if (!isOwnAppointments()) return false;
             await waitFor(eventsHeadline, 10000);
@@ -7738,7 +8087,7 @@
       }
       async function recToHa(manual = false) {
         if (!recGate() || IN_FRAME) return;
-        const a = haParse(GM_getValue(K_HA_URL, ''));
+        const a = haParse(SC.haUrl());
         if (!a) { if (manual) alert('Zuerst in den Einstellungen die Home-Assistant-Adresse eintragen.'); return; }
         if (!manual && Date.now() - (GM_getValue('jaf_rec_ha_at', 0) || 0) < 25 * 60000) return;
         GM_setValue('jaf_api_flushreq', Date.now());
@@ -8834,8 +9183,19 @@
       }
 
       // ---- Figur: drei zusätzliche Auswahlwerte (JOYclub-Suche bekommt „Eher etwas mehr“) ----
-      const FIG_MODES = { mollig: { label: 'Mollig', min: 30, hide: 0 }, mastschwein: { label: 'Mastschwein', min: 35, hide: 35 }, qualle: { label: 'Qualle', min: 40, hide: 40 } };
-      const FIG_BANDS = [[40, 'Qualle'], [35, 'Mastschwein'], [30, 'Mollig']];
+      // 0.8.0: Bezeichnungen und BMI-Stufen kommen aus den globalen Moppel-Einstellungen (alle Plattformen)
+      function figCfg() {
+        const mo = (SC.Regeln.load() || {}).moppel || {};
+        const b = Array.isArray(mo.bmi) && mo.bmi.length === 3 ? mo.bmi.map(Number) : [30, 35, 40];
+        const l = Array.isArray(mo.labels) && mo.labels.length >= 5 ? mo.labels : ['Mollig', 'Mollige', 'Mastschwein', 'Mastschweine', 'Qualle', 'Quallen'];
+        return { on: mo.on !== false, b, l: [l[0], l[2], l[4]] };
+      }
+      const FIG_MODES = new Proxy({}, {
+        get(_, k) { const c = figCfg(); const m = { mollig: { label: c.l[0], min: c.b[0], hide: 0 }, mastschwein: { label: c.l[1], min: c.b[1], hide: c.b[1] }, qualle: { label: c.l[2], min: c.b[2], hide: c.b[2] } }; return m[k]; },
+        ownKeys() { return ['mollig', 'mastschwein', 'qualle']; },
+        getOwnPropertyDescriptor(_, k) { return ['mollig', 'mastschwein', 'qualle'].includes(k) ? { enumerable: true, configurable: true, value: FIG_MODES[k] } : undefined; },
+      });
+      const figBands = () => { const c = figCfg(); return [[c.b[2], c.l[2]], [c.b[1], c.l[1]], [c.b[0], c.l[0]]]; };
       const ssGet = (k) => { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } };
       const ssSet = (k, v) => { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch (e) { /* egal */ } };
       const figMode = () => { const m = ssGet('jaf_fig'); return FIG_MODES[m] && isMemberSearchPage() && /[?&]user_bmi=3(&|$)/.test(location.search) ? m : ''; };
@@ -8844,7 +9204,7 @@
         for (const sel of figSelects()) {
           let items = [];
           try { items = JSON.parse(sel.getAttribute('items') || '[]'); } catch (e) { continue; }
-          if (!items.some((x) => String(x.value) === '3') || items.some((x) => x.label === 'Mollig')) continue;
+          if (!items.some((x) => String(x.value) === '3') || items.some((x) => x.label === FIG_MODES.mollig.label) || !figCfg().on) continue;
           items = items.concat(Object.values(FIG_MODES).map((m) => ({ label: m.label, value: '3' })));
           sel.setAttribute('items', JSON.stringify(items));
         }
@@ -8862,7 +9222,7 @@
       if (!IN_FRAME) document.addEventListener('click', (ev) => {
         const path = ev.composedPath ? ev.composedPath() : [];
         if (!path.some((e) => e && e.tagName === 'J-SETTING-SELECT' && /^figur$/i.test(e.getAttribute('label') || ''))) return;
-        const el = path.find((e) => e && e.nodeType === 1 && /^(Eher schlank|Normale Figur|Eher etwas mehr|Mollig|Mastschwein|Qualle)$/.test((e.textContent || '').trim()));
+        const el = path.find((e) => e && e.nodeType === 1 && (/^(Eher schlank|Normale Figur|Eher etwas mehr)$/.test((e.textContent || '').trim()) || figCfg().l.includes((e.textContent || '').trim())));
         if (!el) return;
         const t = el.textContent.trim();
         const k = Object.keys(FIG_MODES).find((x) => FIG_MODES[x].label === t);
@@ -8956,7 +9316,7 @@
           let txt = '';
           if (r.done) {
             if (r.bmi == null) txt = `${M.label}? · BMI ?`;
-            else if (r.bmi >= Math.max(30, M.min)) txt = `${(FIG_BANDS.find(([t]) => r.bmi >= t) || [])[1]} · BMI ${r.bmi.toFixed(1).replace('.', ',')}`;
+            else if (r.bmi >= Math.max(figCfg().b[0], M.min)) txt = `${(figBands().find(([t]) => r.bmi >= t) || [])[1]} · BMI ${r.bmi.toFixed(1).replace('.', ',')}`;
           }
           if (!txt) { if (el) el.remove(); continue; }
           if (!el) {
@@ -9945,7 +10305,8 @@
           bgUi('Gruppen', 'Lade „Alle meine Gruppen“ …', 0, stats());
           const data = await bgFrameG(location.origin + CONFIG.GROUPS_PATH + '/', 'jaf-bg-grp', null, 5 * 60000);
           const doneMap = getGroupDone();
-          const groups = (data.groups || []).map((g, i) => ({ g, i, ts: (doneMap[g.key] || {}).ts || 0 })).sort((a, b) => a.ts - b.ts || a.i - b.i).map((x) => x.g);
+          rememberGroups(data.groups);
+          const groups = (data.groups || []).filter((g) => groupScanOn(g.key)).map((g, i) => ({ g, i, ts: (doneMap[g.key] || {}).ts || 0 })).sort((a, b) => a.ts - b.ts || a.i - b.i).map((x) => x.g);
           let former = [];
           for (let gi = 0; gi < groups.length && !bgScan.stop; gi++) {
             const g = groups[gi];
@@ -10204,6 +10565,13 @@
             const scan = menu.querySelector('.jaf-menu-scan');
             if (scan) scan.before(li); else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
+          if (!menu.querySelector('.jaf-menu-on')) {
+            // 0.8.0: Hauptschalter „Opa-Schutz aktiv“ (global, wie im Profil-Menü auf poppen.de)
+            const on = SC.Regeln.load().on !== false;
+            const li = menuLi('jaf-menu-on', opaIconSvg(18), opaT(on ? 'Opa-Schutz aktiv ✓' : 'Opa-Schutz aus'), '#', () => { SC.Regeln.setOn(!on); CONFIG.ON = !on; menu.querySelector('.jaf-menu-on')?.remove(); insertMenuEntries(); closeMainMenu(); flToast(opaT(!on ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt'), 3000); });
+            const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
+            if (inv) inv.closest('li').before(li); else menu.appendChild(li);
+          }
           if (!menu.querySelector('.jaf-menu-schutz')) {
             const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
             const li = menuLi('jaf-menu-schutz', opaIconSvg(18), opaT('Opa-Schutz'), settingsUrl(), null);
@@ -10230,6 +10598,7 @@
       function topStatus() {
         if (scanActive() || lockedByOther()) return 'Scan läuft';
         if (CONFIG.DRY_RUN) return 'Testlauf';
+        if (SC.Regeln.load().on === false) return 'aus';
         const n = ignCount();
         if (n >= CONFIG.IGNORE_LIMIT * 0.95) return `${n.toLocaleString('de-DE')}/${CONFIG.IGNORE_LIMIT.toLocaleString('de-DE')}`;
         return 'aktiv';
@@ -10357,6 +10726,9 @@
         if (IN_FRAME) return;
         const a = myAgeNow();
         if (!a) return;
+        // 0.8.0: globale Grenzen altern im Kern (einmal je Geburtstag für alle Plattformen)
+        try { if (SC.Regeln.altern(a)) { applyGlobal(); try { flToast('Alles Gute! Die Altersgrenzen sind mit Dir um ein Jahr gealtert.', 8000); } catch (e) { /* egal */ } } } catch (e) { /* egal */ }
+        if (!jafOwn()) { GM_setValue(K_MY_AGE_LAST, a); return; }
         const last = GM_getValue(K_MY_AGE_LAST, 0);
         if (!last || a < last) { GM_setValue(K_MY_AGE_LAST, a); return; }
         if (a === last) return;
@@ -10615,8 +10987,12 @@
         const d = settingsDraft;
         const vals = {};
         for (const k of SETTING_KEYS) vals[k] = d[k];
+        // 0.8.0: Bezeichnungen/Altern/AWO immer global, ohne „eigene“ auch Grenzen und Blockiereinstellungen
+        try { SC.Regeln.patch(joyToGlobal(d, 'OWN' in d ? !!d.OWN : jafOwn())); } catch (e) { console.warn('[Swinger Companion] globale Regeln', e); }
+        if ('OWN' in d) GM_setValue(K_OWN, !!d.OWN);
         saveSettings(vals);
         for (const k of SETTING_KEYS) CONFIG[k] = cloneJ(d[k]);
+        applyGlobal();
         rememberNoteLabels();
         try { shMirrorSettings(true); } catch (e) { /* egal */ }
         // automatische Whitelist: gelöschte Einträge und solche, die jetzt auf der eigenen Whitelist stehen, entfernen
@@ -10704,7 +11080,7 @@
           const p = v.map(pos);
           const cuts = [0].concat(p, [100]);
           segs.forEach((s, i) => { s.style.left = cuts[i] + '%'; s.style.width = Math.max(0, cuts[i + 1] - cuts[i]) + '%'; });
-          knobs.forEach((k, i) => { k.style.left = p[i] + '%'; if (k.firstChild) k.firstChild.textContent = v[i]; k.setAttribute('aria-valuenow', v[i]); });
+          knobs.forEach((k, i) => { k.style.left = p[i] + '%'; if (k.firstChild) k.firstChild.textContent = kind === 'ign' && v[i] >= 100 ? 'aus' : v[i]; k.setAttribute('aria-valuenow', v[i]); });
           tip();
         };
         const setI = (i, x) => { const n = clampI(i, x); if (n === v[i]) return; v[i] = n; render(); onInput(v.slice(), i); };
@@ -10815,11 +11191,12 @@
           hd.children[1].title = 'Visuell = Farben, Umbenennen, eigene Reiter. Unter dem ersten Griff Stufe 1, dazwischen Stufe 2, darüber Stufe 3.';
           hd.children[2].title = 'Ignorieren = Sperren mit Notiz, rotes X.';
           t.appendChild(hd);
-          for (const q of SCAN_SOURCES) {
+          // 0.8.0: gemeinsame Grenzen → nur eine Zeile „Alle Quellen“ (gilt für jede Quelle)
+          for (const q of d.SHARED ? [SCAN_SOURCES[0]] : SCAN_SOURCES) {
             for (const who of g === 'p' ? ['f', 'm'] : [null]) {
               const tr = document.createElement('tr');
               tr.innerHTML = '<td></td><td class="v"></td><td class="i"></td>';
-              tr.children[0].textContent = who === 'm' ? '' : SOURCE_LABELS[q] || q;
+              tr.children[0].textContent = who === 'm' ? '' : d.SHARED ? 'Alle Quellen' : SOURCE_LABELS[q] || q;
               tr.children[0].title = SOURCE_TIPS[q] || '';
               if (who) { const w = document.createElement('span'); w.className = 'jaf-who'; w.textContent = who === 'f' ? 'Frau' : 'Mann'; tr.children[0].appendChild(w); }
               const key = `${q}|${who || ''}`;
@@ -10837,8 +11214,9 @@
                   const os = sliders[g][`${q}|${ow}`];
                   if (os) { os.vis.set([o[0], o[1]]); os.ign.set([o[2]]); }
                 }
+                if (d.SHARED) for (const q2 of SCAN_SOURCES.slice(1)) G.src[q2] = cloneJ(G.src[q]);
                 settingsDirty = true;
-                if (q === 'Party') updAwo();
+                if (q === 'Party' || d.SHARED) updAwo();
                 refresh();
               };
               const v = draftVals(d, g, q, who);
@@ -10865,7 +11243,7 @@
             changed();
           });
           cpr.children[1].appendChild(cp);
-          t.appendChild(cpr);
+          if (!d.SHARED) t.appendChild(cpr);
           if (g === 'p') {
             const sel = document.createElement('select');
             sel.className = 'f_select';
@@ -11004,6 +11382,7 @@
           settingsDraft = {};
           for (const k of SETTING_KEYS) settingsDraft[k] = cloneJ(CONFIG[k]);
           settingsDraft.autoDel = [];
+          settingsDraft.OWN = jafOwn();
         }
         document.title = opaT('Opa-Schutz - JOYclub');
         const tb = document.querySelector('.navigation_title_bar_title');
@@ -11043,6 +11422,82 @@
         const changed = () => { settingsDirty = true; renderSettingsPage(); };
         ensureSetCss();
         const refreshInfo = renderSetInfo(c, d);
+        // ---- 0.8.0: eigene Grenzen für JOYclub oder globale Werte ----
+        {
+          const h = document.createElement('div'); h.className = 'h2'; h.innerHTML = '<h2 class="m0">Grenzen und Blockieren</h2>'; c.appendChild(h);
+          const t = document.createElement('table'); t.className = 'table_row_xs'; t.innerHTML = '<tbody></tbody>'; c.appendChild(t);
+          const tb = t.querySelector('tbody');
+          const r = (label, desc, ...els) => {
+            const tr = document.createElement('tr'); const th = document.createElement('th'); th.className = 'td_fh top'; th.textContent = label;
+            if (desc) { const sp = document.createElement('span'); sp.className = 'jaf-desc'; sp.textContent = desc; th.appendChild(sp); }
+            const td = document.createElement('td'); td.className = 'td_fc'; const w = document.createElement('div'); w.className = 'jaf-row2'; els.forEach((e) => w.append(e)); td.appendChild(w);
+            tr.append(th, td); tb.appendChild(tr);
+          };
+          r('Eigene Grenzen und Blockiereinstellungen', d.OWN ? 'Gilt nur für JOYclub (wegen der 1000er-Grenze von JOYclub oft strenger)' : 'Aus: es gelten die globalen Werte – dieselben wie auf poppen.de und xHamster',
+            mkToggle(!!d.OWN, d.OWN ? 'eigene Werte für JOYclub' : 'globale Werte', (on) => {
+              d.OWN = on;
+              if (!on) {
+                const gs = SC.Regeln.load();
+                d.GROUPS = globalToJoy(d.GROUPS, false, gs);
+                d.SHARED = !!gs.expert.sharedLimits;
+                d.WARN = { years: gs.warnYears, watch: gs.watch !== false };
+                d.SOURCE_RANK = (gs.expert.rank || []).map((k) => RANK_G2J[k] || k).filter((q) => SOURCE_DEFAULTS.SOURCE_RANK.includes(q));
+                for (const q of SOURCE_DEFAULTS.SOURCE_RANK) if (!d.SOURCE_RANK.includes(q)) d.SOURCE_RANK.push(q);
+              }
+              changed();
+            }));
+          r('Gemeinsame Grenzen für alle Quellen', d.OWN ? 'nur JOYclub' : 'global', mkToggle(!!d.SHARED, 'eine Zeile „Alle Quellen“', (on) => {
+            d.SHARED = on;
+            if (on) for (const g of GROUP_KEYS) for (const q of SCAN_SOURCES.slice(1)) d.GROUPS[g].src[q] = cloneJ(d.GROUPS[g].src[SCAN_SOURCES[0]]);
+            changed();
+          }));
+          const wy = document.createElement('input'); wy.type = 'number'; wy.min = '0'; wy.max = '10'; wy.className = 'form-control'; wy.style.cssText = 'display:inline-block;width:80px';
+          wy.value = (d.WARN || {}).years != null ? d.WARN.years : 1;
+          wy.addEventListener('change', () => { const v = Math.max(0, Math.min(10, Math.round(+wy.value) || 0)); d.WARN = Object.assign({}, d.WARN, { years: v }); changed(); });
+          const yl = document.createElement('span'); yl.textContent = 'Jahr(e) vor „Ignorieren ab“';
+          r('Warnalter', 'kurz vor der Grenze vormerken und später automatisch sperren', wy, yl,
+            mkToggle((d.WARN || {}).watch !== false, 'vormerken', (on) => { d.WARN = Object.assign({}, d.WARN, { watch: on }); changed(); }));
+          // global, sofort wirksam (ohne „Speichern“)
+          const gl = SC.Regeln.load();
+          r('Opa-Schutz aktiv', 'global: aus = nichts wird automatisch gesperrt', mkToggle(gl.on !== false, gl.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.setOn(on); CONFIG.ON = on; renderSettingsPage(); }));
+          const au = gl.auto || {};
+          const at = (k, lab) => mkToggle(!!au[k], lab, (on) => { SC.Regeln.patch({ ['auto.' + k]: on }); renderSettingsPage(); });
+          r('Automatik', 'global: beim Öffnen der Liste prüfen und Treffer auf die Warteliste', at('besucher', 'Profilbesuche'), at('interaktionen', '„Mögen mich“ und ClubMail'), at('suche', 'Mitgliedersuche'), at('party', 'Partygäste'));
+          const btn = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-default btn-xs'; b.style.cssText = 'border-radius:14px;padding:3px 12px;margin-right:6px'; b.textContent = t; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }); return b; };
+          {
+            const known = gmGet(K_GROUP_KNOWN, {}) || {}, sel = gmGet(K_GROUP_SCAN, {}) || {};
+            const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:3px;max-height:220px;overflow:auto';
+            for (const [key, name] of Object.entries(known).sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'de'))) {
+              const l = document.createElement('label'); l.style.cssText = 'font-weight:normal;display:flex;gap:6px;align-items:center';
+              const ch = document.createElement('input'); ch.type = 'checkbox'; ch.checked = sel[key] !== false;
+              ch.addEventListener('change', () => { const m = gmGet(K_GROUP_SCAN, {}) || {}; if (ch.checked) delete m[key]; else m[key] = false; gmSet(K_GROUP_SCAN, m); });
+              l.append(ch, document.createTextNode(name)); box.appendChild(l);
+            }
+            if (!box.children.length) box.textContent = 'Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder /groups/ öffnen.';
+            r('Beim Gruppen-Scan prüfen', 'Haken weg = Gruppe auslassen (sofort wirksam)', box);
+          }
+          {
+            // 0.8.0: Moppel-Liebhaber global (alle Plattformen): Bezeichnungen und BMI-Stufen, sofort wirksam
+            const mo = gl.moppel || {};
+            const lb = Array.isArray(mo.labels) ? mo.labels.slice() : [];
+            const bm = Array.isArray(mo.bmi) ? mo.bmi.slice() : [30, 35, 40];
+            const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+            const save = () => { SC.Regeln.patch({ 'moppel.labels': lb.slice(), 'moppel.bmi': bm.slice() }); };
+            for (let i = 0; i < 3; i++) {
+              const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+              const mk = (v, w, fn, type = 'text') => { const x = document.createElement('input'); x.type = type; x.className = 'form-control'; x.style.cssText = `display:inline-block;width:${w}px`; x.value = v == null ? '' : v; x.addEventListener('change', () => { fn(x.value); save(); }); return x; };
+              const t1 = document.createElement('span'); t1.textContent = 'ab BMI';
+              row.append(t1, mk(bm[i], 70, (v) => { const n = Math.max(20, Math.min(80, +v || bm[i])); bm[i] = n; }, 'number'),
+                mk(lb[i * 2], 140, (v) => { lb[i * 2] = v.trim().slice(0, 30) || lb[i * 2]; }), mk(lb[i * 2 + 1], 140, (v) => { lb[i * 2 + 1] = v.trim().slice(0, 30) || lb[i * 2 + 1]; }));
+              box.appendChild(row);
+            }
+            r('Moppel-Liebhaber', 'global (alle Plattformen): Stufen für Figur-Suche und Einstufung – Einzahl / Mehrzahl', mkToggle(mo.on !== false, mo.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.patch({ 'moppel.on': on }); renderSettingsPage(); }), box);
+          }
+          const qn = document.createElement('span'); qn.textContent = `${Queue.all().length} Mitglieder`;
+          r('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Ignorieren)', qn, btn('Anzeigen', queuePopup),
+            btn(qBusy ? 'Anhalten' : 'Jetzt abarbeiten', () => { if (qBusy) { qStop = true; } else queueRun(true).then(() => renderSettingsPage()); }),
+            btn('Leeren', () => { Queue.clear(); renderSettingsPage(); }));
+        }
         const deviates = (k) => JSON.stringify(d[k]) !== JSON.stringify(SOURCE_DEFAULTS[k]);
         const section = (title, extraBtn) => {
           const h = document.createElement('div');
@@ -11144,26 +11599,29 @@
           // Home Assistant (Integration „Swinger Companion“): Adresse samt Schlüssel nach „#“
           const inp = document.createElement('input');
           inp.type = 'password'; inp.className = 'form-control'; inp.autocomplete = 'off'; inp.spellcheck = false;
-          inp.placeholder = 'https://…/api/webhook/…#…'; inp.value = GM_getValue(K_HA_URL, '') || '';
+          inp.placeholder = 'https://…/api/webhook/…#…'; inp.value = SC.haUrl() || '';
           inp.style.cssText = 'width:100%;min-width:260px;padding:8px;border-radius:8px;background:#24272a;color:#eee;border:1px solid #3a3e42;font:14px system-ui';
           const st = txt(haStatusText(), 'jaf-st');
           const save = async () => {
             const v = inp.value.trim();
             if (v && !haParse(v)) { st.textContent = 'Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'; return; }
-            GM_setValue(K_HA_URL, v); GM_setValue(K_HA_STAT, {});
+            SC.haUrlSet(v); GM_setValue(K_HA_STAT, {});
             if (!v) { st.textContent = haStatusText(); return; }
             st.textContent = 'Sende …';
             await haSend(true);
             st.textContent = haStatusText();
           };
-          row2(tb2, 'Home Assistant', 'Fickliste an die Integration „Swinger Companion“ senden', inp, jb('Speichern und senden', save), st);
+          const st2 = txt('', 'jaf-st');
+          const st2f = () => { st2.textContent = SC.haStatus('joyclub', ['msg', 'cal']).map((x) => ({ msg: 'ClubMail-Zähler', cal: 'Eigene Partys' }[x.kind] + ': ' + x.text)).join(' · '); };
+          st2f(); setInterval(st2f, 30000);
+          row2(tb2, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen; Fickliste, ClubMail-Zähler und eigene Partys', inp, jb('Speichern und senden', save), st, st2);
         }
         // ---- AWO-Faktor ----
         renderAwoSettings(d, section, row, grpRefs);
         // ---- Sicherung (immer offen, direkt vor den Experten-Einstellungen) ----
         tb2 = section('Sicherung');
         row2(tb2, 'Alle Daten sichern', 'Einstellungen, Listen, Notizen, Textvorlagen', txt('Sicherung herunterladen', 'jaf-val'), jb('Sichern', () => downloadBackup()));
-        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Sichern', () => downloadMemory()));
+        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Ohne Bilder', () => downloadMemory(false)), jb('Mit Bildern', () => downloadMemory(true)));
         row2(tb2, 'Wiederherstellen', 'Ersetzt alle Daten durch die Sicherung', txt('Eigene Sicherung', 'jaf-val'), jb('Datei wählen …', () => restoreBackup()));
         row2(tb2, 'Fremde Datensicherung importieren', 'Ergänzt das Wissen über andere Mitglieder', txt('Sicherung eines anderen Kontos', 'jaf-val'), jb('Datei wählen …', () => importForeignBackup()));
         row2(tb2, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', txt((() => { const x = GM_getValue('jaf_selftest_last', null); return x ? `zuletzt ${fmtTs(x.at)}: ${x.err} Fehler, ${x.warn} Hinweise` : 'noch nie'; })(), 'jaf-val'), jb('Prüfen', () => { selfTest().then(() => renderSettingsPage()).catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); }));
@@ -14679,6 +15137,15 @@
           const p = flByNick((head.getAttribute('data-jaf-nick') || head.textContent).trim());
           if (p && p.live !== 'dead') flSetLive(p, 'dead', 'laut ClubMail');
           if (p) flDeletedDecor(document.querySelector('.cm-conversation-header j-avatar-image, .cm-conversation-header__avatar'), head, p);
+          // 0.8.0: auch ohne Fickliste – merken (nicht anschreibbar, gelöscht), von der Warteliste, Name durchstreichen
+          const nick = (head.getAttribute('data-jaf-nick') || head.textContent || '').trim();
+          if (nick && !head.__jafGone) {
+            head.__jafGone = true;
+            const g = GM_getValue('jaf_gone', {}) || {};
+            if (!g[norm(nick)]) { g[norm(nick)] = { nick, at: Date.now(), why: 'ClubMail: Empfänger existiert nicht oder wurde gelöscht' }; GM_setValue('jaf_gone', g); }
+            try { const q = Queue.all(), r = q.filter((x) => norm(x.name || '') !== norm(nick)); if (r.length !== q.length) Queue.set(r); } catch (e) { /* egal */ }
+            if (!p && !head.getAttribute('data-jaf-del')) { head.style.textDecoration = 'line-through'; head.style.opacity = '.75'; head.title = 'Gelöscht oder nicht mehr vorhanden – nicht anschreibbar'; }
+          }
         }
         // JOY-Team-Meldung „Dein Kontakt … hat sich gelöscht“: Zusatz in der Sprechblase
         for (const bub of document.querySelectorAll('.cm-message-bubble__content')) {
@@ -15033,6 +15500,356 @@
       }
       if (!IN_FRAME) setInterval(() => { try { flTick(); } catch (e) { console.warn('[Alter-Filter] Fickliste', e); } }, 1500);
 
+      // ---------- 0.8.0: Hauptschalter, Automatik und sichtbare Warteliste (wie poppen.de) ----------
+      // Hauptschalter „Opa-Schutz aktiv“ und Automatik-Schalter sind global (SC.Regeln: on, auto.*). Beim Öffnen
+      // einer Liste (Profilbesuche, „Mögen mich“, ClubMail, Mitgliedersuche) kommen Treffer auf die Warteliste;
+      // ein Tab arbeitet sie im Hintergrund ab (Notiz + Ignorieren über die Schnittstelle, Limit/Verdrängung wie im Scan).
+      const K_QUEUE = 'jaf_queue';      // [{ path, url, name, type, ages, source, added }]
+      const AUTO_KEY = { Besucher: 'besucher', Likes: 'interaktionen', ClubMail: 'interaktionen', Suche: 'suche', Party: 'party' };
+      const Queue = {
+        all: () => gmGet(K_QUEUE, []) || [],
+        set: (l) => gmSet(K_QUEUE, l),
+        add(list, source) {
+          const q = Queue.all(), have = new Set(q.map((x) => x.path));
+          let n = 0;
+          for (const c of list) {
+            if (!c || !c.path || have.has(c.path)) continue;
+            q.push({ path: c.path, url: c.url || location.origin + c.path, name: c.name || '', type: c.type || '', ages: c.ages || [], source, added: Date.now() });
+            have.add(c.path); n++;
+          }
+          if (n) Queue.set(q);
+          return n;
+        },
+        remove(path) { const q = Queue.all(); const r = q.filter((x) => x.path !== path); if (r.length !== q.length) Queue.set(r); },
+        clear() { Queue.set([]); },
+      };
+      const autoOn = (src) => { const s = SC.Regeln.load(); return s.on !== false && !!(s.auto || {})[AUTO_KEY[src] || '']; };
+      // Treffer einer Liste auf die Warteliste (nur ohne laufenden Scan, nur oberstes Fenster)
+      function autoQueue(cards, src) {
+        if (IN_FRAME || !cards || !cards.length || !autoOn(src)) return 0;
+        const log_ = getLog(), ign = getIgnored(), white = whiteList();
+        const hits = cards.filter((c) => c.path && c.ages && c.ages.length && !isBlocked(c.path, log_, ign) && !isWhiteMember(c, white) && judge(c, src).active);
+        return Queue.add(hits, src);
+      }
+      let qBusy = false, qStop = false;
+      async function queueRun(manual = false) {
+        if (qBusy || IN_FRAME) return;
+        if (!manual && (SC.Regeln.load().on === false || scanActive())) return;
+        if (!Queue.all().length) return;
+        if (!(await acquireLock('Warteliste'))) return;
+        qBusy = true; qStop = false;
+        const cnt = {};
+        let done = 0;
+        try {
+          while (!qStop) {
+            const q = Queue.all();
+            if (!q.length) break;
+            if (!manual && SC.Regeln.load().on === false) break;
+            const cur = q[0];
+            gmSet(K_LOCK, { owner: TAB_ID, ts: Date.now(), what: 'Warteliste', url: location.href });
+            const j = judge({ name: cur.name, path: cur.path, type: cur.type, ages: cur.ages }, cur.source);
+            if (!j.active || isWhiteMember(cur) || isBlocked(cur.path, getLog(), getIgnored())) { Queue.remove(cur.path); continue; }
+            let r = null;
+            try { r = await blockItem(Object.assign({}, cur, { kind: j.kind }), cur.source, cnt); } catch (e) { if (e && e.fatal) break; r = { result: 'failed', msg: (e && e.message) || String(e) }; }
+            Queue.remove(cur.path);
+            if (r && r.result === 'limit') break;
+            if (r && r.result === 'ignored') done++;
+            await sleep(CONFIG.DELAY_MIN_MS + Math.random() * (CONFIG.DELAY_MAX_MS - CONFIG.DELAY_MIN_MS));
+          }
+        } finally { qBusy = false; releaseLock(); }
+        if (manual || done) flToast(`Warteliste: ${done} ignoriert${cnt.limitHit ? ` · Limit erreicht (${cnt.limitHit})` : ''}${Queue.all().length ? ` · ${Queue.all().length} warten noch` : ''}`, 6000);
+        return done;
+      }
+      // Listen-Seiten: Treffer einsammeln (alle 5 s, nur bei Änderung der Liste)
+      let autoSig = '';
+      function autoTick() {
+        try {
+          if (IN_FRAME || window.top !== window) return;
+          const pg = myJoyPage();
+          let cards = null, src = '';
+          if (pg) { cards = readMyJoyCards(); src = pg.key === 'ClubMail' ? 'Likes' : pg.src; }
+          else if (isMemberSearchPage()) { cards = readCards(); src = 'Suche'; }
+          if (!cards || !cards.length) return;
+          const sig = src + '|' + cards.length + '|' + (cards[0] && cards[0].path);
+          if (sig === autoSig) return;
+          autoSig = sig;
+          if (autoQueue(cards, src)) setTimeout(() => queueRun(false), 3000);
+        } catch (e) { /* nächstes Mal */ }
+      }
+      function queuePopup() {
+        const q = Queue.all();
+        document.getElementById('jaf-queue-pop')?.remove();
+        const box = flEl('div', 'position:fixed;left:50%;top:80px;transform:translateX(-50%);z-index:2147483647;background:#20242c;color:#fff;border-radius:8px;padding:12px 16px;font:14px system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.5);max-width:min(640px,92vw)');
+        box.id = 'jaf-queue-pop';
+        const h = flEl('div', 'font-weight:bold;margin-bottom:6px'); h.textContent = `Warteliste: ${q.length}`; box.appendChild(h);
+        const ul = flEl('ul', 'max-height:50vh;overflow:auto;margin:0;padding-left:18px');
+        for (const x of q.slice(0, 300)) { const li = document.createElement('li'); li.textContent = `${x.name || x.path} · ${x.type || ''} ${(x.ages || []).join('/')} · ${SOURCE_LABELS[x.source] || x.source || ''} · seit ${fmtTs(x.added)}`; ul.appendChild(li); }
+        if (q.length) box.appendChild(ul);
+        const close = flEl('button', 'margin-top:8px;border:0;border-radius:6px;padding:4px 12px;cursor:pointer'); close.type = 'button'; close.textContent = 'Schließen'; close.onclick = () => box.remove();
+        box.appendChild(close);
+        document.body.appendChild(box);
+      }
+      if (!IN_FRAME && window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) {
+        setInterval(autoTick, 5000);
+        setInterval(() => queueRun(false), 60000);
+      }
+      // ---------- 0.8.0: Freigaben privater Alben/Videos (Zeitpunkt merken, Popup in ClubMail, Datum auf /edit/zugriff/) ----------
+      // Seite je Mitglied: /profile/zugriff/<id>.<nick>.html, Formular mit access_request=bof_save, access_user_id, cache_killer und
+      // Haken access_page_access_list[<typ>][<id>]=1 (nur angehakte werden geschickt; keiner = alles entzogen).
+      // Gemerkt: jaf_grants = { m: { <uid>: { nick, seen, items: { '<typ>|<id>': { at, alt } } } } }. Altbestand (erster Blick) = alt.
+      const K_GRANTS = 'jaf_grants';
+      const grGet = () => { const g = GM_getValue(K_GRANTS, null); return g && g.m ? g : { m: {} }; };
+      const grSet = (g) => GM_setValue(K_GRANTS, g);
+      const GR_RE = /^access_page_access_list\[([a-z_]+)\]\[(\d+)\]$/;
+      function grAlter(at) {
+        const t = Math.floor((Date.now() - at) / 86400000);
+        return `freigegeben am ${fmtTs(at)} · ${t === 0 ? 'seit heute' : t === 1 ? 'seit 1 Tag' : `seit ${t} Tagen`}`;
+      }
+      // Stand je Mitglied abgleichen: angehakt + unbekannt = neu (beim allerersten Blick: Altbestand), nicht angehakt = entzogen
+      function grSync(uid, nick, items, { erst } = {}) {
+        uid = String(uid || ''); if (!/^\d+$/.test(uid)) return null;
+        const g = grGet();
+        const rec = g.m[uid] || { items: {} };
+        const first = erst != null ? erst : !g.m[uid];
+        for (const it of items) {
+          if (it.checked && !rec.items[it.key]) rec.items[it.key] = { at: Date.now(), alt: !!first };
+          if (!it.checked) delete rec.items[it.key];
+        }
+        rec.nick = nick || rec.nick || ''; rec.seen = Date.now();
+        g.m[uid] = rec; grSet(g);
+        return rec;
+      }
+      // je Inhalt: wer hat Zugriff (Inhalt-Seite oder Abgleich); fehlende Mitglieder = Altbestand, nicht mehr gelistete = entzogen
+      function grSyncItem(key, uids) {
+        const g = grGet(), set = new Set(uids.map(String));
+        for (const u of set) { const r = g.m[u] || (g.m[u] = { items: {}, nick: '' }); if (!r.items[key]) r.items[key] = { at: Date.now(), alt: true }; }
+        for (const [u, r] of Object.entries(g.m)) if (r.items && r.items[key] && !set.has(u)) delete r.items[key];
+        grSet(g);
+      }
+      function grLatest(rec) { let at = 0; for (const v of Object.values((rec && rec.items) || {})) at = Math.max(at, v.at || 0); return at; }
+      function grItemLatest(key) {
+        let at = 0, n = 0;
+        for (const r of Object.values(grGet().m)) { const v = r.items && r.items[key]; if (v) { n++; at = Math.max(at, v.at || 0); } }
+        return { at, n };
+      }
+      function grParse(doc) {
+        const form = doc.querySelector('form[name="f_access_bof_save"], form#f_access_bof_save') ||
+          [...doc.querySelectorAll('form')].find((f) => f.querySelector('input[name="access_request"][value="bof_save"]'));
+        if (!form) return null;
+        const items = [];
+        for (const cb of form.querySelectorAll('input[type="checkbox"]')) {
+          const m = (cb.getAttribute('name') || '').match(GR_RE);
+          if (!m) continue;
+          const row = cb.closest('label, tr, li, .access_page_access_list_item, div') || cb.parentElement;
+          items.push({ key: `${m[1]}|${m[2]}`, name: cb.getAttribute('name'), typ: m[1], checked: cb.checked || cb.hasAttribute('checked'),
+            label: ((row && row.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
+        }
+        const hidden = [...form.querySelectorAll('input[type="hidden"]')].map((i) => [i.getAttribute('name'), i.getAttribute('value') || '']).filter((x) => x[0]);
+        const uidIn = form.querySelector('input[name="access_user_id"]');
+        return { form, items, hidden, uid: uidIn ? uidIn.getAttribute('value') : '', action: form.getAttribute('action') || '' };
+      }
+      async function grLoad(url) {
+        const r = await fetch(url, { credentials: 'include' });
+        if (r.status && (r.status < 200 || r.status >= 300)) throw new Error(`HTTP ${r.status}`);
+        const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+        const p = grParse(doc);
+        if (!p) throw new Error('Freigabe-Formular nicht gefunden');
+        return p;
+      }
+      async function grSave(url, wanted) {
+        const p = await grLoad(url);          // frischer cache_killer
+        const fd = new FormData();
+        for (const [k, v] of p.hidden) fd.append(k, v);
+        for (const it of p.items) if (wanted.has(it.key)) fd.append(it.name, '1');
+        const r = await fetch(new URL(p.action || url, location.origin).href, { method: 'POST', body: fd, credentials: 'include' });
+        if (r.status && (r.status < 200 || r.status >= 400)) throw new Error(`HTTP ${r.status}`);
+        const n = await grLoad(url);
+        const ok = n.items.every((it) => it.checked === wanted.has(it.key));
+        return { ok, after: n };
+      }
+      // Popup mit dem nackten Freigabe-Formular eines Mitglieds
+      async function grPopup(uid, nick, slug) {
+        document.getElementById('jaf-grant-pop')?.remove();
+        const box = flEl('div', 'position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:2147483647;background:#20242c;color:#fff;border-radius:10px;padding:14px 18px;font:14px system-ui;max-width:560px;width:92vw;box-shadow:0 6px 30px rgba(0,0,0,.5)');
+        box.id = 'jaf-grant-pop';
+        const h = flEl('div', 'font-weight:bold;margin-bottom:8px'); h.textContent = `Freigaben für ${nick || uid}`; box.appendChild(h);
+        const body = flEl('div', 'max-height:55vh;overflow:auto'); body.textContent = 'Lade …'; box.appendChild(body);
+        const st = flEl('div', 'font-size:12px;opacity:.8;margin-top:8px'); box.appendChild(st);
+        const bar = flEl('div', 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap'); box.appendChild(bar);
+        const b = (t, fn, prim) => { const x = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;${prim ? 'background:#c8102e;color:#fff' : ''}`); x.type = 'button'; x.textContent = t; x.onclick = fn; bar.appendChild(x); return x; };
+        document.body.appendChild(box);
+        const url = `${location.origin}/profile/zugriff/${uid}.${slug || encodeURIComponent(String(nick || '').toLowerCase())}.html`;
+        let p;
+        try { p = await grLoad(url); } catch (e) { body.textContent = `Freigabeseite nicht lesbar: ${e.message || e}`; b('Schließen', () => box.remove()); return; }
+        const rec = grSync(uid, nick, p.items);
+        const draw = (rc) => {
+          body.innerHTML = '';
+          if (!p.items.length) { body.textContent = 'Keine privaten Alben oder Videos.'; return; }
+          for (const it of p.items) {
+            const row = flEl('label', 'display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px solid #333;cursor:pointer');
+            const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = it.checked; cb.dataset.key = it.key;
+            const tx = flEl('div', 'flex:1');
+            const t1 = flEl('div'); t1.textContent = `${it.typ === 'video' ? 'Video' : it.typ === 'gallery_folder' ? 'Album' : it.typ}: ${it.label}`;
+            const v = rc && rc.items[it.key];
+            const t2 = flEl('div', 'font-size:11px;opacity:.7'); t2.textContent = v ? grAlter(v.at) : '';
+            tx.append(t1, t2); row.append(cb, tx); body.appendChild(row);
+          }
+        };
+        draw(rec);
+        st.textContent = grLatest(rec) ? `zuletzt ${grAlter(grLatest(rec))}` : 'nichts freigegeben';
+        b('Alle Einträge auswählen', () => body.querySelectorAll('input[type=checkbox]').forEach((c) => { c.checked = true; }));
+        b('Zugriffsrechte speichern', async (ev) => {
+          const btn = ev.currentTarget; btn.disabled = true; st.textContent = 'Speichere …';
+          const wanted = new Set([...body.querySelectorAll('input[type=checkbox]')].filter((c) => c.checked).map((c) => c.dataset.key));
+          try {
+            const r = await grSave(url, wanted);
+            p = r.after;
+            const rc = grSync(uid, nick, p.items, { erst: false });
+            draw(rc);
+            st.textContent = r.ok ? 'Gespeichert.' : 'Gespeichert, aber JOYclub zeigt einen anderen Stand – bitte prüfen.';
+          } catch (e) { st.textContent = `Speichern fehlgeschlagen: ${e.message || e}`; }
+          btn.disabled = false;
+        }, true);
+        b('Schließen', () => box.remove());
+      }
+      // geöffnete ClubMail-Unterhaltung: Gesprächspartner aus dem Kopf
+      function cmPartner() {
+        // Der Kopf selbst ist der Link aufs Profil: a.cm-conversation-header[href=".../profile/<id>.<nick>.html"]
+        const a = document.querySelector('a.cm-conversation-header[href*="/profile/"], .cm-conversation-header a[href*="/profile/"], .cm-conversation-header [href*="/profile/"]');
+        const href = a && a.getAttribute('href');
+        const m = String(href || '').match(/\/profile\/(\d+)\.([^/.]+)\.html/);
+        if (!m) return null;
+        const nm = document.querySelector('.cm-conversation-header__name');
+        return { uid: m[1], nick: ((nm && nm.textContent) || '').trim() || decodeURIComponent(m[2]), slug: m[2] };
+      }
+      function grTick() {
+        if (IN_FRAME) return;
+        const path = location.pathname;
+        try {
+          if (/^\/clubmail/.test(path)) {
+            // dritter Eintrag im Anhang-Menü
+            const up = document.querySelector('[data-e2e="menu-upload"]');
+            if (up && !up.parentElement.querySelector('[data-e2e="menu-sc-freigaben"]')) {
+              const it = up.cloneNode(true);
+              it.setAttribute('data-e2e', 'menu-sc-freigaben');
+              const lab = [...it.querySelectorAll('*')].reverse().find((e) => !e.children.length && (e.textContent || '').trim()) || it;
+              lab.textContent = 'Freigaben';
+              it.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const p = cmPartner();
+                if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
+                grPopup(p.uid, p.nick, p.slug).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
+              }, true);
+              up.after(it);
+            }
+            // 0.8.0 anschreibbar: fehlt die Eingabezeile, nennt eine (wegklickbare) Fehlermeldung darüber den Grund
+            // (Filter, gelöscht …). Gemerkt je Mitglied in jaf_msgok { <uid|nick>: { ok, why, at } }.
+            try {
+              const box = document.querySelector('.cm-conversation__input');
+              const pp = cmPartner();
+              const nmEl = document.querySelector('.cm-conversation-header__name, .cm-conversation-header__name-readonly');
+              const key = (pp && pp.uid) || (nmEl ? 'n:' + norm(nmEl.textContent || '') : '');
+              if (box && key && key !== 'n:') {
+                const ta = box.querySelector('textarea, [contenteditable="true"]');
+                const gr = box.querySelector('j-growl[variant="error"]');
+                const why = gr ? String(gr.textContent || '').trim() || String(gr.getAttribute('aria-label') || '').replace(/^.*?Fehler:\s*/, '') : '';
+                const mo = GM_getValue('jaf_msgok', {}) || {}, cur = mo[key];
+                if (ta && (!cur || !cur.ok)) { mo[key] = { ok: true, at: Date.now() }; GM_setValue('jaf_msgok', mo); }
+                else if (!ta && why && (!cur || cur.ok || cur.why !== why)) { mo[key] = { ok: false, why: why.slice(0, 200), at: Date.now() }; GM_setValue('jaf_msgok', mo); }
+                const st = mo[key];
+                let w = document.querySelector('.jaf-msg-info');
+                if (st && st.ok === false && !ta) {
+                  const hd2 = document.querySelector('.cm-conversation-header__info') || document.querySelector('.cm-conversation-header');
+                  if (hd2 && !w) { w = flEl('div', 'font-size:11px;color:#ffb74d;margin-top:2px'); w.className = 'jaf-msg-info'; hd2.appendChild(w); }
+                  const t = `nicht anschreibbar: ${st.why} (seit ${fmtTs(st.at)})`;
+                  if (w && w.textContent !== t) w.textContent = t;
+                } else if (w) w.remove();
+              }
+            } catch (e) { /* nächstes Mal */ }
+            // Freigabe-Zeit im Kopf der Unterhaltung
+            const p = cmPartner(), hd = document.querySelector('.cm-conversation-header__info') || document.querySelector('.cm-conversation-header');
+            if (hd) {
+              let inf = hd.querySelector('.jaf-grant-info');
+              const rec = p && grGet().m[p.uid];
+              const at = grLatest(rec), n = rec ? Object.keys(rec.items || {}).length : 0;
+              const t = at ? `${grAlter(at)} (${n} ${n === 1 ? 'Inhalt' : 'Inhalte'})` : '';
+              if (!t) { if (inf) inf.remove(); }
+              else {
+                if (!inf) { inf = flEl('div', 'font-size:11px;opacity:.75;margin-top:2px'); inf.className = 'jaf-grant-info'; hd.appendChild(inf); }
+                if (inf.textContent !== t) inf.textContent = t;
+              }
+            }
+          }
+          if (/^\/profile\/zugriff\/\d+\./.test(path) && !document.__jafGrSeen) {
+            // eigene Seite je Mitglied: Stand übernehmen (nach dem Speichern lädt JOYclub die Seite neu)
+            const p = grParse(document);
+            if (p && p.uid) {
+              document.__jafGrSeen = true;
+              const nick = (path.match(/\/profile\/zugriff\/\d+\.([^/.]+)\.html/) || [])[1] || '';
+              const rec = grSync(p.uid, decodeURIComponent(nick), p.items);
+              for (const cb of p.form.querySelectorAll('input[type="checkbox"]')) {
+                const m = (cb.getAttribute('name') || '').match(GR_RE); if (!m) continue;
+                const v = rec && rec.items[`${m[1]}|${m[2]}`];
+                if (!v) continue;
+                const s = flEl('span', 'font-size:11px;opacity:.7;margin-left:6px'); s.className = 'jaf-grant-age'; s.textContent = grAlter(v.at);
+                (cb.closest('label') || cb.parentElement).appendChild(s);
+              }
+            }
+          }
+          if (/^\/edit\/zugriff\/?$/.test(path)) grOverview();
+        } catch (e) { console.warn('[Swinger Companion] Freigaben', e); }
+      }
+      // /edit/zugriff/: hinter jedem Inhalt die letzte noch bestehende Freigabe; Inhalt-Seite: Datum je Mitglied
+      let grRecon = 0;
+      function grOverview() {
+        // Inhalt-Seite (nach Klick auf einen Inhalt): Zeilen je Mitglied
+        const sof = [...document.querySelectorAll('form')].find((f) => f.querySelector('input[name="access_user_id_list[]"]'));
+        const typeId = sof && sof.querySelector('input[name="access_page_type_id"]');
+        if (sof && typeId && !sof.__jafGr) {
+          sof.__jafGr = true;
+          const key = typeId.getAttribute('value') || '';
+          const uids = [...sof.querySelectorAll('input[name="access_user_id_list[]"]')].map((c) => c.getAttribute('value')).filter((v) => /^\d+$/.test(v || ''));
+          if (key) {
+            grSyncItem(key, uids);
+            const g = grGet();
+            for (const cb of sof.querySelectorAll('input[name="access_user_id_list[]"]')) {
+              const v = g.m[cb.getAttribute('value')] && g.m[cb.getAttribute('value')].items[key];
+              if (!v) continue;
+              const row = cb.closest('.access_site_selection_row') || cb.parentElement;
+              const s = flEl('div', 'font-size:11px;opacity:.7'); s.className = 'jaf-grant-age'; s.textContent = grAlter(v.at);
+              (row.querySelector('.user_info') || row).appendChild(s);
+            }
+          }
+        }
+        // Übersicht: je Inhalt ein Formular f_access_sof_menu_<typ>_<id>
+        for (const f of document.querySelectorAll('form[name^="f_access_sof_menu_"], form[id^="f_access_sof_menu_"]')) {
+          const m = (f.getAttribute('name') || f.id || '').match(/^f_access_sof_menu_(.+)_(\d+)$/);
+          if (!m) continue;
+          const key = `${m[1]}|${m[2]}`;
+          const nTxt = ((f.textContent || '').match(/(\d+)\s+Einzelfreigabe/) || [])[1];
+          const soll = nTxt != null ? +nTxt : null;
+          const { at, n } = grItemLatest(key);
+          let s = f.querySelector('.jaf-grant-age');
+          const t = at ? `letzte Freigabe am ${fmtTs(at)}` : '';
+          if (t) { if (!s) { s = flEl('div', 'font-size:11px;opacity:.75'); s.className = 'jaf-grant-age'; f.appendChild(s); } if (s.textContent !== t) s.textContent = t; }
+          else if (s) s.remove();
+          // weicht die Zahl ab (außerhalb geändert), Inhalt-Seite im Hintergrund lesen – höchstens 3 je Aufruf, je Inhalt alle 6 Stunden
+          const ck = `jaf_gr_rc_${key}`;
+          if (soll != null && soll !== n && grRecon < 3 && Date.now() - (GM_getValue(ck, 0) || 0) > 6 * 3600000) {
+            grRecon++; GM_setValue(ck, Date.now());
+            const fd = new FormData(f);
+            setTimeout(async () => {
+              try {
+                const r = await fetch(new URL(f.getAttribute('action') || location.pathname, location.origin).href, { method: 'POST', body: fd, credentials: 'include' });
+                const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+                const uids = [...doc.querySelectorAll('input[name="access_user_id_list[]"]')].map((c) => c.getAttribute('value')).filter((v) => /^\d+$/.test(v || ''));
+                if (uids.length || soll === 0) grSyncItem(key, uids);
+              } catch (e) { console.warn('[Swinger Companion] Freigaben abgleichen', e); }
+            }, 1500 * grRecon);
+          }
+        }
+      }
+      if (!IN_FRAME && /(^|\.)joyclub\.de$/.test(location.hostname)) setInterval(grTick, 1500);
       // ---------- Start ----------
       // eigene Region: auf dem eigenen Profil lesen, sonst höchstens einmal täglich im Hintergrund
       async function regionInit() {
@@ -15248,7 +16065,7 @@
       try {
         GM_registerMenuCommand('Swinger Companion: Rekorder exportieren', () => { apiRecDownload(); });
         GM_registerMenuCommand('Swinger Companion: Rekorder leeren', () => { if (confirm('Alle Rekorder-Daten löschen (auch Fehlschläge und Typen-Info)?')) apiRecClear(); });
-        GM_registerMenuCommand('Swinger Companion: Prüflauf', () => { selfTest().catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); });
+        // 0.8.0: Prüflauf steht in den Einstellungen (Tampermonkey-Menü nur noch für Fehlersuche)
       } catch (e) { /* ältere Tampermonkey-Version */ }
 
       // Sperre erneuern, solange dieser Tab arbeitet; sonst freigeben
@@ -16426,7 +17243,7 @@
         return m ? { url: m[1], key: m[2] } : null;
       }
       function haStatusText() {
-        const a = haParse(GM_getValue(K_HA_URL, ''));
+        const a = haParse(SC.haUrl());
         if (!a) return 'Nicht eingerichtet – die Adresse steht in Home Assistant unter Swinger Companion › Konfigurieren.';
         const s = GM_getValue(K_HA_STAT, {}) || {};
         if (s.errAt && (!s.at || s.errAt > s.at)) return `Fehler um ${fmtTs(s.errAt)}: ${s.err}`;
@@ -16436,7 +17253,7 @@
       }
       let haTimer = 0;
       function haSoon() {
-        if (window.top !== window || !haParse(GM_getValue(K_HA_URL, ''))) return;
+        if (window.top !== window || !haParse(SC.haUrl())) return;
         GM_setValue(K_HA_DIRTY, Date.now());
         clearTimeout(haTimer); haTimer = setTimeout(() => haSend(false), 10000);
       }
@@ -16570,7 +17387,7 @@
       }
       let haBusy = false, haNeedLeft = 0;
       async function haSend(force) {
-        const a = haParse(GM_getValue(K_HA_URL, ''));
+        const a = haParse(SC.haUrl());
         if (!a || haBusy || window.top !== window) return;
         const s0 = GM_getValue(K_HA_STAT, {}) || {}, dirty = GM_getValue(K_HA_DIRTY, 0) || 0;
         // 2.21: wartet Home Assistant noch auf Bilder/Videos, alle 15 Minuten erneut
@@ -16637,10 +17454,75 @@
           if (!Object.keys(counts).length) return;
           const uid = String(tplMe() || ''), nick = ownNick() || '';
           if (!uid && !nick) return;
-          SC.haMelden(GM_getValue(K_HA_URL, ''), 'joyclub', { uid, nick }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
+          SC.haMelden(SC.haUrl(), 'joyclub', { uid, nick }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
         } catch (e) { /* nächstes Mal */ }
       }
       if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(jcClubmail, 20000); setInterval(jcClubmail, 3 * 60000); }
+
+      // 0.8.0: eigene Partys (angemeldet, gemerkt) an Home Assistant, wie auf poppen.de (kind 'cal').
+      // Quelle ist die Seite „Meine Anmeldungen“; vollständig nur nach dem kompletten Nachladen der Liste.
+      // Beginn und Ende stehen nur auf der Party-Seite: fehlen sie, holt das Skript die Seite im Hintergrund.
+      const K_CAL = 'jaf_cal'; // { at, ids: [{id, st}], complete }
+      function jcKalenderMerken(list, complete) {
+        try {
+          const heute = new Date(); heute.setHours(0, 0, 0, 0);
+          const ids = (list || []).filter((e) => e && e.id && (e.status === 'A' || e.status === 'M') && (!e.dayTs || e.dayTs >= heute.getTime()))
+            .map((e) => ({ id: String(e.id), st: e.status === 'M' ? 'bookmarked' : 'registered' }));
+          const alt = gmGet(K_CAL, {}) || {};
+          // unvollständige Liste: bekannte Einträge behalten, neue ergänzen
+          if (!complete && Array.isArray(alt.ids)) for (const x of alt.ids) if (!ids.some((y) => y.id === x.id)) ids.push(x);
+          gmSet(K_CAL, { at: Date.now(), ids, complete: !!complete || (!!alt.complete && Date.now() - (alt.at || 0) < 24 * 3600000 && ids.length === (alt.ids || []).length) });
+          setTimeout(() => jcKalender().catch((e) => console.warn('[Swinger Companion] Partys an HA', e)), 1500);
+        } catch (e) { console.warn('[Swinger Companion] Partys merken', e); }
+      }
+      async function jcPartyZeit(id, url) {
+        const r = await fetch(url || `https://www.joyclub.de/event/${id}.html`, { credentials: 'include' });
+        if (r.status && (r.status < 200 || r.status >= 300)) return null;
+        const t = await r.text();
+        const st = (t.match(/"startDate"\s*:\s*"([^"]+)"/) || [])[1] || '';
+        const en = (t.match(/"endDate"\s*:\s*"([^"]+)"/) || [])[1] || '';
+        const nm = (t.match(/"@type"\s*:\s*"Event"[\s\S]{0,400}?"name"\s*:\s*"([^"]+)"/) || [])[1] || '';
+        return st ? { start: st, end: en, name: nm } : null;
+      }
+      let jcKalLauf = false;
+      async function jcKalender() {
+        if (window.top !== window || jcKalLauf) return;
+        const c = gmGet(K_CAL, null);
+        if (!c || !Array.isArray(c.ids)) return;
+        const uid = String(tplMe() || ''), nick = ownNick() || '';
+        if (!uid && !nick) { SC.haGrund('joyclub', 'cal', 'eigenes Konto nicht erkannt'); return; }
+        if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('joyclub', 'cal', 'keine Home-Assistant-Adresse'); return; }
+        jcKalLauf = true;
+        try {
+          let m = getEvents(), geholt = 0, fehlt = 0;
+          for (const x of c.ids) {
+            const e = m[x.id] || {};
+            if (e.start || geholt >= 8) continue;
+            geholt++;
+            try {
+              const z = await jcPartyZeit(x.id, e.url);
+              if (z) { m = getEvents(); m[x.id] = Object.assign(m[x.id] || {}, { start: z.start, end: z.end || (m[x.id] || {}).end, name: (m[x.id] || {}).name || z.name }); gmSet(K_EVENTS, m); }
+            } catch (err) { /* nächstes Mal */ }
+            await sleep(700);
+          }
+          m = getEvents();
+          const events = [];
+          for (const x of c.ids) {
+            const e = m[x.id] || {};
+            const start = e.start ? new Date(Date.parse(e.start)) : null;
+            if (!start || isNaN(start)) { fehlt++; continue; }
+            if (start.getTime() < Date.now() - 36 * 3600000) continue;   // vorbei
+            const o = { id: x.id, url: e.url || `https://www.joyclub.de/event/${x.id}.html`, status: x.st, title: e.name || '', start: start.toISOString(), location: e.location || '' };
+            const end = e.end ? new Date(Date.parse(e.end)) : null;
+            if (end && !isNaN(end) && end > start) o.end = end.toISOString();
+            events.push(o);
+          }
+          await SC.haMelden(SC.haUrl(), 'joyclub', { uid, nick }, 'cal',
+            { complete: !!c.complete && !fehlt, events, diag: { gefunden: events.length, ohne_beginn: fehlt, liste_vollstaendig: !!c.complete } },
+            { min: 0, max: 6 * 3600000 });
+        } finally { jcKalLauf = false; }
+      }
+      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => jcKalender().catch(() => {}), 40000); setInterval(() => jcKalender().catch(() => {}), 60 * 60000); }
 
       // ---- Termin-Datei (meta.termine_file): eine Datei für alle, neuere gewinnt, Text immer roh ----
       // h = Datei-Griff (oder null), picked = gerade neu gewählt → { text, note } oder null
@@ -17006,10 +17888,12 @@
     // Einstellungen (Quelltext-Werte). Auf der Seite „Opa-Schutz“ änderbar; dort geänderte Werte
     // gelten, solange der Quelltext-Wert unverändert bleibt.
     // =====================================================================================
-    const SRC_KEYS = ['interaktionen', 'besucher', 'party', 'gruppen', 'suche'];
+    // 0.8.0: Regeln sind global (Kern, SC.Regeln) – dieselben Werte gelten auf allen Plattformen
+    const R = SC.Regeln;
+    const SRC_KEYS = R.SRC_KEYS;
     // „Global“: gemeinsame Grenzen für alle Quellen (Experten-Schalter „Gemeinsame Grenzen für alle Quellen“)
-    const LIM_KEYS = ['global', ...SRC_KEYS];
-    const AGE_MAX = 99;           // Schieberegler 18–99; 99 = offenes Ende (schließt auch Ältere ein)
+    const LIM_KEYS = R.LIM_KEYS;
+    const AGE_MAX = R.AGE_MAX;    // 99 = offenes Ende; Regler „Ignorieren ab“ bis 100 = aus
     const SOURCES = {
       interaktionen: { label: 'Interaktionen', avail: true, tip: 'Mitglieder, die dir ein Like, einen Sticker oder eine Nachricht geschickt haben' },
       besucher: { label: 'Profilbesucher', avail: true, tip: 'Mitglieder, die dein Profil besucht haben' },
@@ -17023,43 +17907,21 @@
       Besucher: 'besucher', Profilbesucher: 'besucher', Gruppen: 'gruppen', Suche: 'suche', Mitgliedersuche: 'suche',
       Vorgemerkt: 'suche', Sync: 'sync', Events: 'party', Partygäste: 'party', Profil: 'besucher', Warteliste: 'suche',
     };
-    const ages3 = (a, b, c) => ({ global: [a, b, c], interaktionen: [a, b, c], besucher: [a, b, c], party: [a, b, c], gruppen: [a, b, c], suche: [a, b, c] });
-
-    const DEFAULTS = {
-      groups: {
-        m: { visual: true, ignore: true, ageVisual: false, ageIgnore: false, types: ['m'], src: ages3(29, 48, 50),
-          labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'] },
-        w: { visual: false, ignore: false, ageVisual: false, ageIgnore: false, types: ['w'], src: ages3(29, 48, 50),
-          labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'] },
-        p: { visual: false, ignore: false, ageVisual: false, ageIgnore: false, types: ['p'], separate: false, coupleMode: 'any',
-          src: ages3(29, 48, 50), srcW: ages3(29, 48, 50), srcM: ages3(29, 48, 50),
-          sugarDaddy: { on: false, gap: 15 }, sugarMom: { on: false, gap: 15 },
-          labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'] },
-      },
-      // Moppel-Liebhaber: Figur-Stufen nach BMI (Griffe = Beginn Stufe 1/2/3; darunter Stufe 0 „Plus-Size“)
-      // AWO-Faktor der Events (gemeinsame Formel mit dem JOYclub-Skript): Anwesenheitsquote je Gruppe und Stufe, Gewichtung m/w/p
-      awo: { quota: { m: [33, 66, 95], w: [95, 95, 95], p: [90, 90, 90] }, weight: [67, 0, 33] },
-      moppel: { on: false, bmi: [25, 40, 45], labels: ['Kurvig', 'Kurvige', 'Üppig', 'Üppige', 'XXL', 'XXL'], radius: 100, types: ['m', 'w'] },
-      warnYears: 1,                 // so viele Jahre vor „Ignorieren ab“: dunkelorange + vormerken
-      watch: true,
+    // nur poppen.de: Whitelist (Namen, Präfixe), Gruppen, Wartung, Experten-Werte (globale Werte: SC.Regeln.DEFAULTS)
+    const POP_EXTRA = {
       whitelist: {
         names: [],                  // Beispiel: [{ n: 'Nick_1', g: 'Freunde' }]
         groups: [],
         prefixes: ['Pop-MOD-'],
       },
-      auto: { besucher: true, suche: true, interaktionen: true },   // auf der Seite automatisch auf die Warteliste
-      autoLogin: true,
-      autoLoginPauseMin: 30,
+      autoLoginPauseMin: 30,        // 0.8.0: Anmelden fest an (wie JOYclub), höchstens alle 30 Minuten
       maintenanceMin: 15,
       groupScan: {},                // cms_id → false = beim Gruppen-Scan auslassen (Standard: alle)
       managedWhitelist: {},         // cms_id → false = Mitglieder NICHT whitelisten (Standard: whitelisten)
       expert: {
-        sharedLimits: true,           // „Gemeinsame Grenzen für alle Quellen“: nur die Zeile „Global“ gilt
         debug: false,
-        dryRun: false,
         firstScanMax: 1000,
         limit: 10000000,
-        rank: ['interaktionen', 'besucher', 'party', 'gruppen', 'suche', 'sync'],
         writeNote: true,              // fest (nicht mehr einstellbar)
         noteRequired: true,           // fest: ohne Notiz keine Sperre (nicht mehr einstellbar)
         noteText: '{bezeichnung} ({quelle}) geblockt am {datum} um {uhrzeit}',
@@ -17072,99 +17934,47 @@
         evil: [],                     // „Besonders böse Popsters“: User-IDs oder Nicknames, je Zeile einer
       },
     };
+    const DEFAULTS = R.merge(R.DEFAULTS, POP_EXTRA);
 
-    // ---------- flach ↔ verschachtelt ----------
-    function flatten(o, pre = '', out = {}) {
-      for (const [k, v] of Object.entries(o)) {
-        const p = pre ? pre + '.' + k : k;
-        if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, p, out);
-        else out[p] = v;
-      }
-      return out;
-    }
-    function getPath(o, p) { return p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o); }
-    function setPath(o, p, v) {
-      const ks = p.split('.'); let x = o;
-      for (let i = 0; i < ks.length - 1; i++) { if (x[ks[i]] == null || typeof x[ks[i]] !== 'object') x[ks[i]] = {}; x = x[ks[i]]; }
-      x[ks[ks.length - 1]] = v;
-    }
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-    const K_SETTINGS = 'vaf2_settings';      // { path: { v, src } }  nur Abweichungen vom Quelltext
+    const { flatten, getPath, setPath, same } = R;
+    const K_SETTINGS = R.K;      // { path: { v, src } }  nur Abweichungen vom Quelltext
     let SETTINGS = null;
 
     function loadSettings() {
       const stored = GM_getValue(K_SETTINGS, {}) || {};
-      const s = clone(DEFAULTS);
-      const flatDef = flatten(DEFAULTS);
-      // 2.29: neue Quelle „Global“ übernimmt anfangs die Werte von „Interaktionen“
-      for (const gk of Object.keys(DEFAULTS.groups)) for (const key of ['src', 'srcW', 'srcM']) {
-        const pre = `groups.${gk}.${key}`;
-        if (!(pre + '.global' in stored) && stored[pre + '.interaktionen']) stored[pre + '.global'] = { ...stored[pre + '.interaktionen'] };
-      }
-      for (const [p, e] of Object.entries(stored)) {
-        if (!e || typeof e !== 'object' || !('v' in e)) continue;
-        if (p.startsWith('groupReq.')) continue;   // 2.29: Einstellung „Gruppenanfragen: Gruppen“ entfernt
-        const def = p in flatDef ? flatDef[p] : getPath(DEFAULTS, p);
-        // Quelltext geändert → der neue Quelltext-Wert gilt
-        // 2.1: Pop-MOD-Klarsinn aus dem Quelltext entfernt (über das Präfix „Pop-MOD-“ abgedeckt) – eigene Namen bleiben
-        if (p === 'whitelist.names' && Array.isArray(e.v) && Array.isArray(e.src)) {
-          const drop = (a) => a.filter((x) => (x && x.n) !== 'Pop-MOD-Klarsinn');
-          if (same(def, drop(e.src))) { setPath(s, p, clone(drop(e.v))); continue; }
-          // 2.47: im Quelltext stehen keine echten Nicks mehr – eigene Namen bleiben trotzdem erhalten
-          setPath(s, p, clone(drop(e.v))); continue;
-        }
-        if (def !== undefined && !same(def, e.src)) continue;
-        setPath(s, p, clone(e.v));
-      }
+      const s = R.load(POP_EXTRA);
+      // eigene Whitelist-Namen gelten immer (2.47: im Quelltext stehen keine echten Nicks mehr)
+      const wn = stored['whitelist.names'];
+      if (wn && Array.isArray(wn.v)) s.whitelist.names = clone(wn.v.filter((x) => (x && x.n) !== 'Pop-MOD-Klarsinn'));
       normalizeSettings(s);
       // 2.38: nur noch im Quelltext (in der Oberfläche nicht mehr änderbar) – gespeicherte Werte gelten nicht mehr
       for (const k of ['pauseMin', 'pauseMax', 'bodyValidDays', 'bodyUnknownDays', 'groupGraceDays']) s.expert[k] = DEFAULTS.expert[k];
       SETTINGS = s;
       return s;
     }
-    // Feste Werte und Kopplungen, die auf der Seite nicht (mehr) einstellbar sind
+    // Feste Werte, die auf der Seite nicht (mehr) einstellbar sind
     function normalizeSettings(s) {
-      // Notiz: immer schreiben, Pflicht, fester Text
       s.expert.writeNote = true;
       s.expert.noteRequired = true;
       s.expert.noteText = DEFAULTS.expert.noteText;
-      // Partygäste (gibt es auf poppen.de nicht, ausgeblendet) = Profilbesucher
-      for (const k of Object.keys(s.groups || {})) {
-        const g = s.groups[k];
-        for (const key of ['src', 'srcW', 'srcM']) {
-          if (!g[key]) continue;
-          if (g[key].besucher) g[key].party = [...g[key].besucher];
-          for (const k of LIM_KEYS) if (Array.isArray(g[key][k])) g[key][k] = g[key][k].map((x) => Math.max(18, Math.min(AGE_MAX, Number(x) || 18)));
-        }
-      }
-      return s;
+      return R.normalize(s);
     }
     // Ganze Einstellungen speichern: nur Abweichungen vom Quelltext werden abgelegt
     function saveSettings(s) {
       s = normalizeSettings(clone(s));
-      const flat = flatten(s);
-      const flatDef = flatten(DEFAULTS);
-      const out = {};
-      const paths = new Set([...Object.keys(flat), ...Object.keys(flatDef)]);
-      // Container ohne Unterschlüssel (z. B. groupScan = {}) als Ganzes vergleichen
-      for (const p of paths) {
-        const v = p in flat ? flat[p] : getPath(s, p);
-        const def = p in flatDef ? flatDef[p] : getPath(DEFAULTS, p);
-        if (!same(v, def)) out[p] = { v: clone(v), src: clone(def) };
-      }
-      GM_setValue(K_SETTINGS, out);
+      R.save(s, POP_EXTRA);
       SETTINGS = clone(s);
       Bus.emit('settings', SETTINGS);
     }
     const S = () => SETTINGS || loadSettings();
+    // andere Tabs/Plattformen ändern die globalen Regeln → neu laden
+    R.onChange(() => { SETTINGS = null; Bus.emit('settings', S()); });
     // Weicht ein Wert vom Quelltext ab?
     const deviates = (path, s = S()) => !same(getPath(s, path), getPath(DEFAULTS, path));
 
     // Schalter „Opa-Schutz“ im Profil-Menü (Automatik an/aus)
-    const K_ON = 'vaf2_on';
-    const isOn = () => GM_getValue(K_ON, true) !== false;
-    const setOn = (v) => { GM_setValue(K_ON, !!v); Bus.emit('on', !!v); };
+    const isOn = () => S().on !== false;
+    const setOn = (v) => { const s = clone(S()); s.on = !!v; saveSettings(s); Bus.emit('on', !!v); };
     const dry = () => !!S().expert.dryRun;
 
     // =====================================================================================
@@ -17658,7 +18468,7 @@
           const v = W.prompt('Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel:', '');
           if (v == null) return;
           if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
-          GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
+          SC.haUrlSet(v.trim()); toast('Gespeichert.');
         });
       } catch (e) { warn('Rekorder-Menü', e); }
     }
@@ -17666,24 +18476,7 @@
     let scHaMenuDone = false;
     function scHaMenu() {
       if (scHaMenuDone || window.top !== window) return; scHaMenuDone = true;
-      try {
-        GM_registerMenuCommand('Swinger Companion: Home-Assistant-Adresse (poppen.de)', () => {
-          const da = !!scHaParse(GM_getValue(K_SC_HA, ''));
-          const v = W.prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
-          if (v == null) return;
-          if (!v.trim()) { if (da && W.confirm('Home-Assistant-Adresse löschen?')) { GM_setValue(K_SC_HA, ''); toast('Gelöscht.'); } return; }
-          if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
-          GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
-        });
-        // 0.7.10: was zuletzt an Home Assistant ging bzw. warum nicht
-        GM_registerMenuCommand('Swinger Companion: Stand der Meldungen an Home Assistant (poppen.de)', () => {
-          const n = { msg: 'Nachrichten-Zähler', cal: 'Eigene Events' };
-          const z = (G.get('sc_counter', null) || {}).at;
-          W.alert(SC.haStatus('poppen').map((x) => `${n[x.kind]}: ${x.text}`).join('\n')
-            + `\n\nZähler von poppen.de zuletzt gesehen: ${z ? new Date(z).toLocaleString('de-DE') : 'noch nie'}`
-            + `\nEigenes Konto erkannt: ${scKonto() ? 'ja' : 'nein'}`);
-        });
-      } catch (e) { warn('Menü Home Assistant', e); }
+      // 0.8.0: Tampermonkey-Menü nur noch für Fehlersuche – Adresse und Stand stehen in den Einstellungen (Sicherung) und im Prüflauf
     }
     function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
     function scHaPost(url, body) {
@@ -17693,7 +18486,7 @@
     // an HA: höchstens alle 25 Minuten, nur bei Änderungen (außer von Hand)
     async function recToHa(manual = false) {
       if (!recGate()) return;
-      const a = scHaParse(GM_getValue(K_SC_HA, ''));
+      const a = scHaParse(SC.haUrl());
       if (!a) { if (manual) W.alert('Zuerst im Menü die Home-Assistant-Adresse eintragen.'); return; }
       if (!manual && now() - G.get('rec_ha_at', 0) < 25 * 60000) return;
       const exp = await Recorder.export();
@@ -17988,7 +18781,8 @@
       const per = ages.map((a, i) => {
         const lim = limitsOf(r.gk, sk, ages.length > 1 ? i : -1, s);
         const stage = a <= openTop(lim[0]) ? 1 : a <= openTop(lim[1]) ? 2 : 3;
-        return { a, lim, stage, over: a >= lim[2], near: a < lim[2] && a + (s.warnYears || 0) >= lim[2] };
+        const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
+        return { a, lim, stage, over: a >= ig, near: a < ig && a + (s.warnYears || 0) >= ig };
       });
       const pick = (f) => (mode === 'all' ? per.every(f) : per.some(f));
       r.stage = mode === 'all' ? Math.min(...per.map((p) => p.stage)) : Math.max(...per.map((p) => p.stage));
@@ -18102,6 +18896,22 @@
     const avatarExpiry = (u) => { const x = String(u || '').match(/,(\d{9,11})\//); return x ? +x[1] * 1000 : 0; };
     const avatarExpired = (u) => { const t = avatarExpiry(u); return !!t && t < now() + 3600000; };
     // Gesehenes Mitglied verbuchen. src = „Likes“, „Sticker“, „Nachrichten“, „Besucher“, „Gruppen“, „Suche“, „Profil“, „Blockierliste“ …
+    // 0.8.0: Typwechsel: Vom Skript Gesperrte neu beurteilen – passt die Regel nicht mehr, entsperren; sonst Notiz anpassen.
+    // Fickliste: Archiv-Vermerk „Typ geändert: A → B“. Von Hand Gesperrte bleiben unberührt.
+    async function typeChangeHandle(m) {
+      const tc = m.typeChanged; if (!tc) return;
+      const name = (g) => (g || []).map((c) => TYPE_NAMES[c] || c).join(' + ');
+      log(`Typwechsel: ${m.nick} ${name(tc.from)} → ${name(tc.to)}`);
+      try {
+        const f = await Fick.get(Fick.idOf(m.uid));
+        if (f && !f.deleted) { f.notes = ((f.notes ? f.notes + '\n' : '') + `Typ geändert am ${deDate(new Date(tc.at))}: ${name(tc.from)} → ${name(tc.to)}`).slice(0, 8000); await Fick.put(f); }
+      } catch (e) { /* Fickliste später */ }
+      if (m.blk && m.blk.opa && !m.unblk) {
+        const c = classify(Object.assign({}, m, { g: tc.to }), m.blk.src || 'suche');
+        if (!c.ignore && !dry()) { try { await unblockOne(m); log(`Typwechsel: ${m.nick} entsperrt (Regel passt nicht mehr)`); } catch (e) { warn('Typwechsel entsperren', e); } }
+      }
+      await Members.update(m.uid, (x) => { delete x.typeChanged; });
+    }
     async function seen(u, src, { images = true } = {}) {
       const x = u && u.uid && u.g ? u : normUser(u);
       if (!x) return null;
@@ -18109,6 +18919,12 @@
       const m = await Members.update(x.uid, (m) => {
         if (x.nick && m.nick && m.nick !== x.nick) { m.nicks = uniq([...(m.nicks || []), m.nick]).slice(-10); }
         if (x.nick) m.nick = x.nick;
+        // 0.8.0: Typwechsel (z. B. Mann → Paar) festhalten und danach neu beurteilen (wie JOYclub)
+        if (x.g && x.g.length && m.g && m.g.length && typeCode(m.g) && typeCode(x.g) && typeCode(m.g) !== typeCode(x.g)) {
+          m.typeHist = [...(m.typeHist || []), { from: m.g, to: x.g, at: now() }].slice(-10);
+          m.typeChanged = { from: m.g, to: x.g, at: now() };
+          delete m.birth;   // andere Personen → Geburtszeiträume neu
+        }
         if (x.g && x.g.length) m.g = x.g;
         if (x.ages && x.ages.length) {
           // Geburtszeiträume eingrenzen (Paare: gleiche Reihenfolge, sonst neu)
@@ -18146,6 +18962,7 @@
         if (src) m.seen[src] = now();
       });
       if (legacy && !m.legacyDone) { await legacyApply(m); m.legacyDone = 1; Members.put(m); }
+      if (m.typeChanged) typeChangeHandle(m).catch((e) => warn('Typwechsel', e));
       if (images && IMG_SOURCES.has(src) && m.avatar && (m.avatarNew || !m.img)) Images.want(m.uid, m.avatar);
       return m;
     }
@@ -18325,16 +19142,13 @@
       if (!a) return;
       if (!(await Lock.take('agewithme', 'Grenzen altern'))) return;
       try {
-        const last = G.get('my_age_last', 0);
-        if (!last || a < last) { G.set('my_age_last', a); return; }
-        if (a === last) return;
-        G.set('my_age_last', a);
-        const s = clone(S());
-        const names = shiftLimits(s, a - last);
-        if (!names.length) return;
-        saveSettings(s);
-        log(`Grenzen altern mit: ${a - last} Jahr(e) älter → ${names.join(', ')}`);
-        toast(`Alles Gute! Die Altersgrenzen (${names.join(', ')}) sind mit dir um ${a - last === 1 ? 'ein Jahr' : (a - last) + ' Jahre'} gealtert.`);
+        // 0.8.0: global im Kern (einmal je Geburtstag für alle Plattformen)
+        const g = R.altern(a);
+        if (!g || !g.length) return;
+        SETTINGS = null;
+        const names = g.map((gk) => GROUP_NAMES[gk] || gk);
+        log(`Grenzen altern mit → ${names.join(', ')}`);
+        toast(`Alles Gute! Die Altersgrenzen (${names.join(', ')}) sind mit dir um ein Jahr gealtert.`);
       } finally { Lock.release('agewithme'); }
     }
     // Zweitwohnsitz: aus der Einstellungsseite (Zeile „Zweitwohnsitz“), höchstens einmal täglich
@@ -18648,7 +19462,7 @@
             const busy = Prio.busy();
             if (busy) { this.setState('pause'); await sleep(2000); continue; }
             const s = S();
-            if ((G.get('blocked_count', 0) || 0) >= s.expert.limit) { st.limit = true; break; }
+            // 0.8.0: keine Höchstzahl auf poppen.de (nur JOYclub hat eine von der Seite vorgegebene)
             const q = (await Queue.list()).find((x) => !done.has(x.uid));
             if (!q) break;
             done.add(q.uid);
@@ -20312,7 +21126,7 @@
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         const v = await confirmUnblock(nick);
         if (!v) return;
-        if (v === 'white') addToWhitelist(nick);
+        if (v === 'white') addToWhitelist(nick, '', 'entsperrt in der Blockierliste');
         if (m) await Members.update(m.uid, (x) => { x.unblk = now(); x.blk = null; });
         trashBypass = true;
         try { btn.click(); } finally { setTimeout(() => { trashBypass = false; }, 500); }
@@ -20325,9 +21139,12 @@
         { label: 'Abbrechen', value: null, focus: true, primary: true, cancel: true },
       ]);
     }
-    function addToWhitelist(nick, group = '') {
+    // 0.8.0: Notiz beim Whitelisten (wie JOYclub) – poppen hat für nicht Blockierte keine Notiz, darum im Skript-Speicher am Eintrag
+    function addToWhitelist(nick, group = '', why = '') {
       const s = clone(S());
-      if (!s.whitelist.names.some((x) => norm(x.n) === norm(nick))) s.whitelist.names.push({ n: nick, g: group });
+      const note = `Whitelist: ${why || 'von Hand'} am ${deDate(new Date())} um ${deTime(new Date())}`.slice(0, 500);
+      const e = s.whitelist.names.find((x) => norm(x.n) === norm(nick));
+      if (e) { e.note = e.note || note; e.at = e.at || now(); } else s.whitelist.names.push({ n: nick, g: group, note, at: now() });
       saveSettings(s);
     }
 
@@ -20359,7 +21176,7 @@
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         const v = await confirmUnblock(realNick);
         if (!v) return;
-        if (v === 'white') addToWhitelist(realNick);
+        if (v === 'white') addToWhitelist(realNick, '', 'entsperrt auf dem Profil');
         await Members.update(m.uid, (x) => { x.unblk = now(); x.blk = null; });
         trashBypass = true; unb.click(); setTimeout(() => { trashBypass = false; }, 500);
       }, true);
@@ -20379,7 +21196,7 @@
       const v = await ask(`${nick} nicht mehr ignorieren`, `<p>${esc(nick)} wird dauerhaft entsperrt.</p>`, [
         { label: 'Entsperren', value: 'yes' }, { label: 'Entsperren & Whitelist', value: 'white' }, { label: 'Abbrechen', value: null, focus: true, primary: true, cancel: true }]);
       if (!v) return;
-      if (v === 'white') addToWhitelist(nick);
+      if (v === 'white') addToWhitelist(nick, '', 'dauerhaft entsperrt');
       if (m && m.uid) { const r = await unblockOne(m); if (r !== 'ok' && r !== 'Test') { toast('Fehler: ' + esc(r)); return; } }
       location.reload();
     }
@@ -20813,7 +21630,7 @@
       const draw = () => {
         const b = [min, ...cur, max];
         segs.forEach((sg, i) => { sg.style.cssText = `position:absolute;top:22px;height:4px;border-radius:2px;background:${colors[i]};left:${pos(b[i])};width:calc((100% - 16px) * ${(b[i + 1] - b[i]) / (max - min)})`; });
-        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.style.borderColor = '#fff'; h.querySelector('.v').textContent = cur[i]; });
+        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.style.borderColor = '#fff'; h.querySelector('.v').textContent = cur[i] >= R.AGE_AUS ? 'aus' : cur[i]; });
       };
       hs.forEach((h, i) => h.addEventListener('pointerdown', (e) => {
         e.preventDefault(); h.setPointerCapture(e.pointerId);
@@ -20838,7 +21655,7 @@
       const cur = [...vals];
       const pos = (v) => `calc(8px + (100% - 16px) * ${(v - min) / (max - min)})`;
       const draw = () => {
-        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.querySelector('.v').textContent = cur[i]; });
+        hs.forEach((h, i) => { h.style.left = pos(cur[i]); h.querySelector('.v').textContent = cur[i] >= R.AGE_AUS ? 'aus' : cur[i]; });
         if (cur.length === 2) { f.style.left = pos(cur[0]); f.style.width = `calc((100% - 16px) * ${(cur[1] - cur[0]) / (max - min)})`; }
         else { f.style.left = pos(cur[0]); f.style.width = `calc((100% - 16px) * ${(max - cur[0]) / (max - min)})`; }
       };
@@ -20885,7 +21702,22 @@
       const body = el.querySelector('#vaf-set-body');
       const touch = () => { settingsDirty = true; projectLater(); };
       const lab = (text, path) => `<span data-path="${path}">${text}</span>`;
-      const rerender = () => { const y = W.scrollY; body.innerHTML = ''; build(); W.scrollTo(0, y); };
+      const rerender = () => { const y = W.scrollY; body.innerHTML = ''; build(); markDev(); W.scrollTo(0, y); };
+      // 0.8.0: „Quelltext-Wert“ an jeder Einstellung, die vom Werkswert abweicht (wie auf JOYclub)
+      function markDev() {
+        for (const sp of body.querySelectorAll('[data-path]')) {
+          const p = sp.dataset.path;
+          if (!p || sp.nextElementSibling && sp.nextElementSibling.classList.contains('vaf-src-reset')) continue;
+          const def = getPath(DEFAULTS, p);
+          if (def === undefined || same(getPath(draft, p), def)) continue;
+          const a = document.createElement('a');
+          a.href = '#'; a.className = 'vaf-src-reset'; a.textContent = 'Quelltext-Wert';
+          a.title = 'Auf den Wert aus dem Quelltext zurücksetzen: ' + JSON.stringify(def).slice(0, 200);
+          a.style.cssText = 'margin-left:8px;font-size:11px;font-weight:normal;opacity:.8';
+          a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setPath(draft, p, clone(def)); rerender(); touch(); });
+          sp.after(a);
+        }
+      }
 
       function build() {
         // ---- Gruppen ----
@@ -20949,9 +21781,9 @@
               if (!g[key][sk]) g[key][sk] = [...g[key].interaktionen];
               const v = g[key][sk];
               const s1 = slider(18, AGE_MAX, [v[0], v[1]], (x) => { v[0] = x[0]; v[1] = x[1]; touch(); });
-              const s2 = slider(18, AGE_MAX, [v[2]], (x) => { v[2] = x[0]; touch(); });
+              const s2 = slider(18, R.AGE_AUS, [v[2]], (x) => { v[2] = x[0]; touch(); });
               dep(s1, 'v', true); dep(s2, 'i', true);
-              if (shared) { s1.title = s2.title = 'Gilt für alle Quellen · 99 = offenes Ende'; grid.append(s1, s2); continue; }
+              if (shared) { s1.title = 'Gilt für alle Quellen · 99 = offenes Ende'; s2.title = 'Gilt für alle Quellen · ganz rechts = aus (nie ignorieren)'; grid.append(s1, s2); continue; }
               const name = document.createElement('div');
               name.innerHTML = lab(esc(SOURCES[sk].label), `groups.${gk}.${key}.${sk}`); name.title = SOURCES[sk].tip;
               grid.append(name, s1, s2);
@@ -21037,7 +21869,7 @@
         row(cu, lab('Besucherliste', 'auto.besucher'), '', sw(draft.auto.besucher, (v) => { draft.auto.besucher = v; touch(); }), 'beim Öffnen automatisch prüfen');
         row(cu, lab('Mitgliedersuche (Seite)', 'auto.suche'), '', sw(draft.auto.suche, (v) => { draft.auto.suche = v; touch(); }), 'beim Öffnen automatisch prüfen');
         row(cu, lab('Interaktionen (Seiten)', 'auto.interaktionen'), 'Likes, Sticker, Posteingang', sw(draft.auto.interaktionen, (v) => { draft.auto.interaktionen = v; touch(); }), 'beim Öffnen automatisch prüfen');
-        row(cu, lab('Automatisch anmelden', 'autoLogin'), 'nur mit vom Browser ausgefüllten Daten', sw(draft.autoLogin, (v) => { draft.autoLogin = v; touch(); }), 'Pause zwischen Versuchen', numIn(draft.autoLoginPauseMin, (x) => { draft.autoLoginPauseMin = x; touch(); }, 1, 1440), 'Min.');
+        // 0.8.0: „Automatisch anmelden“ ist fest an (wie JOYclub), höchstens alle 30 Minuten
         row(cu, lab('Wartungsseite', 'maintenanceMin'), '', 'neuer Versuch nach', numIn(draft.maintenanceMin, (x) => { draft.maintenanceMin = x; touch(); }, 1, 1440), 'Min.');
 
         // ---- Moppel-Liebhaber ----
@@ -21107,6 +21939,16 @@
         const cs = card(body, 'Sicherung');
         row(cs, 'Alle Daten', 'Einstellungen, Gedächtnis, Warteliste, Fickliste (verschlüsselt) …', btnS('Alle Daten sichern', () => backupAll()), btnS('Alle Daten wiederherstellen', () => restoreAll()));
         {
+          // 0.8.0: Home-Assistant-Adresse unter den Sicherungs-Knöpfen (eine Adresse für alle Plattformen)
+          const inp = document.createElement('input'); inp.type = 'password'; inp.autocomplete = 'off'; inp.className = 'vaf-txt'; inp.placeholder = scHaParse(SC.haUrl()) ? 'eingetragen – neue Adresse einfügen zum Ändern' : 'https://…/api/webhook/…#…';
+          inp.style.cssText = 'min-width:260px;flex:1';
+          const hst = document.createElement('span'); hst.className = 'vaf-mini';
+          const info = () => { hst.textContent = SC.haStatus('poppen', ['msg', 'cal', 'fick']).map((x) => ({ msg: 'Zähler', cal: 'Events', fick: 'Fickliste' }[x.kind] + ': ' + x.text)).join(' · '); };
+          info();
+          inp.addEventListener('change', () => { const v = inp.value.trim(); if (!v) return; if (!scHaParse(v)) { toast('Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'); return; } SC.haUrlSet(v); inp.value = ''; toast('Home-Assistant-Adresse gespeichert (gilt für alle Plattformen).'); SC.haFickliste('poppen', scKonto(), { force: true }).then(info); });
+          row(cs, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen', inp, hst);
+        }
+        {
           const mst = document.createElement('span'); mst.className = 'vaf-mini';
           const mi = () => { const mm = G.get('mir_meta', null); mst.textContent = mm && mm.at ? `Stand ${deDateTime(mm.at)} · ${fmtN(mm.n || 0)} Mitglieder · Fickliste ${fmtN(mm.fick || 0)} · ${(Math.round((mm.size || 0) / 1024 / 102.4) / 10).toLocaleString('de-DE')} MB` : 'noch nicht angelegt'; };
           mi();
@@ -21115,6 +21957,8 @@
             btnS('Aus Rettungsanker wiederherstellen', async () => { if (W.confirm('Daten aus dem Rettungsanker wiederherstellen? Neuere vorhandene Einträge bleiben erhalten.')) await mirrorRestore(false); }));
         }
         row(cs, 'Gedächtnis', 'Wissen über andere Mitglieder, Fickliste & Textvorlagen', btnS('Exportieren ohne Bilder', () => exportMemory(false)), btnS('mit Bildern', () => exportMemory(true)), btnS('Importieren (mischen)', () => importMemory()));
+        { const t0 = G.get('selftest_last', null); row(cs, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', `<span class="vaf-mini">${t0 ? `zuletzt ${deDateTime(t0.at)}: ${t0.err} Fehler, ${t0.warn} Hinweise` : 'noch nie'}</span>`, btnS('Prüflauf starten', () => selfTest().then(() => rerender()))); }
+        row(cs, 'Lauf zurücksetzen', 'Bricht laufende Vorgänge ab und gibt die Tab-Sperre frei; Listen bleiben', btnS('Zurücksetzen', async () => { const v = await ask('Lauf zurücksetzen', '<p>Alle laufenden Vorgänge und die Tab-Sperre zurücksetzen? Listen bleiben erhalten.</p>', [{ label: 'Zurücksetzen', value: 'yes', primary: true }, { label: 'Abbrechen', value: null, cancel: true }]); if (v === 'yes') resetRuns(); }));
 
         // ---- Experten ----
         const exp = document.createElement('div'); exp.className = 'vaf-exp'; exp.textContent = '▸ Experten-Einstellungen';
@@ -21171,8 +22015,6 @@
         row(ce, lab('Debug-Ausgaben', 'expert.debug'), 'zusätzliche Ausgaben in der Konsole (F12)', sw(x.debug, (v) => { x.debug = v; touch(); }));
         row(ce, lab('Testlauf', 'expert.dryRun'), 'nichts wird verändert, nur protokolliert', sw(x.dryRun, (v) => { x.dryRun = v; touch(); }));
         row(ce, lab('Obergrenze erster Scan', 'expert.firstScanMax'), 'Profilbesucher / Interaktionen', numIn(x.firstScanMax, (v) => { x.firstScanMax = v; touch(); }, 10, 1000000));
-        const lim = row(ce, lab('Höchstzahl der Einträge auf der Blockierliste', 'expert.limit'), '', numIn(x.limit, (v) => { x.limit = v; touch(); }, 1, 1e9));
-        lim.querySelector('.vaf-num').style.width = '120px';
 
         // ---- Fuß ----
         const foot = document.createElement('div'); foot.className = 'vaf-foot';
@@ -21182,6 +22024,7 @@
         body.appendChild(foot);
       }
       build();
+      markDev();
       updateCounts();
       projectLater();
       const iv = setInterval(() => { if (!el.isConnected) clearInterval(iv); else updateCounts(); }, 5000);
@@ -21189,9 +22032,9 @@
     async function updateCounts() {
       // „Derzeit blockiert: Summe (blockiert + Warteliste) / Höchstzahl“
       const e1 = document.getElementById('vaf-cur-n');
-      const b = G.get('blocked_count', null), lim = S().expert.limit;
+      const b = G.get('blocked_count', null);
       const q = await Queue.count();
-      if (e1) e1.innerHTML = b == null ? `<b>?</b> (${fmtN(q)} auf der Warteliste) / ${fmtN(lim)}` : `<b>${fmtN(b + q)}</b> (${fmtN(b)} + ${fmtN(q)} auf der Warteliste) / ${fmtN(lim)}`;
+      if (e1) e1.innerHTML = b == null ? `<b>?</b> (${fmtN(q)} auf der Warteliste)` : `<b>${fmtN(b + q)}</b> (${fmtN(b)} + ${fmtN(q)} auf der Warteliste)`;
     }
     // „Nach Anwenden der neuen Einstellungen“: aus dem Gedächtnis aller bekannten Mitglieder
     let projT = null;
@@ -21210,12 +22053,10 @@
         return;
       }
       const p = await projection(S(), draft);
-      const lim = draft.expert.limit;
       // Basis ist die ganze Blockierliste (auch von Hand Blockierte); verändert wird nur, was die neuen Regeln wegnehmen oder hinzufügen
       const cur = G.get('blocked_count', null);
       const after = cur == null ? p.keep + p.add : Math.max(0, cur - p.drop + p.add);
-      e.textContent = `${fmtN(after)} / ${fmtN(lim)}`;
-      e.style.color = after > lim ? '#ff7875' : lim - after < 50 ? '#ffa940' : '';
+      e.textContent = fmtN(after);
       e.title = `bleiben ${fmtN(p.keep)}, fallen weg ${fmtN(p.drop)}, kommen dazu ${fmtN(p.add)}`;
     }, 600); }
 
@@ -22730,9 +23571,34 @@
       goHash('extern=' + encodeURIComponent(p.id));
     }
 
+    // ---------- 0.8.0: Lebendprüfung (wie JOYclub): poppen-Profile der Fickliste, je Profil höchstens 1× am Tag ----------
+    // über user/info (kein Profilaufruf, keine Besucherspur); nicht gefunden → Profil als gelöscht (dead) markieren, wieder da → Vermerk weg
+    let liveBusy = false;
+    async function flLiveCheck(max = 25) {
+      if (liveBusy || !isOn()) return 0;
+      liveBusy = true;
+      let n = 0;
+      try {
+        const chk = G.get('live_chk', {}) || {};
+        const due = (await Fick.all()).filter((p) => p && !p.deleted && pm(p) && pm(p).nick && now() - (chk[pm(p).uid || pm(p).nick] || 0) > DAY).slice(0, max);
+        for (const p of due) {
+          const x = pm(p), key = x.uid || x.nick;
+          let state = '';
+          try { const d = await apiGet('user/info/' + encodeURIComponent(x.nick), { _version: 2 }); state = d && (d.userInfo || d.user_trait) ? 'ok' : 'dead'; }
+          catch (e) { state = e && (e.status === 404 || /not.?found|nicht gefunden|gelöscht|deleted|existiert nicht/i.test(String(e.message))) ? 'dead' : ''; }
+          chk[key] = now();
+          if (state === 'dead' && !isDead(x)) { x.dead = true; x.deadAt = now(); await Fick.put(p); n++; }
+          else if (state === 'ok' && isDead(x)) { delete x.dead; delete x.deleted; delete x.gone; await Fick.put(p); n++; }
+          await sleep(800 + Math.random() * 1200);
+        }
+        G.set('live_chk', chk);
+      } finally { liveBusy = false; }
+      return n;
+    }
     // ---------- Meine Fickliste ----------
     async function renderFickList(el) {
       ensureStyle();
+      setTimeout(() => flLiveCheck().then((n) => { if (n) toast(`Lebendprüfung: ${n} Profile geändert (gelöscht/wieder da)`); }).catch(() => {}), 3000);
       const persons = await Fick.all();
       const st = { sort: 'date', dir: -1, member: '', where: '', club: '', from: '', to: '', pfs: [], status: '' };
       try { Object.assign(st, JSON.parse(sessionStorage.getItem('vaf_fl') || '{}')); } catch {}
@@ -23599,7 +24465,7 @@
         return;
       }
       const lastTry = G.get('login_try', 0);
-      if (S().autoLogin && Date.now() - lastTry > S().autoLoginPauseMin * 60000) {
+      if (Date.now() - lastTry > S().autoLoginPauseMin * 60000) {
         G.set('login_try', Date.now());
         specialPanel('Login', 'Melde mich an …');
         const b = submit();
@@ -24018,7 +24884,9 @@
       const attItem = att.closest('.ant-collapse-item');
       const actItem = act.closest('.ant-collapse-item');
       let item = document.getElementById('vaf-terms');
-      if (item && item.nextElementSibling === attItem) return;
+      const quick = document.getElementById('vaf-quick');
+      const vor = quick && quick.previousElementSibling === actItem ? quick : actItem;
+      if (item && item.nextElementSibling === attItem && item.previousElementSibling === vor) return;
       if (item) item.remove();
       // Aufbau wie die vorhandenen Abschnitte
       item = attItem.cloneNode(false);
@@ -24032,7 +24900,7 @@
       body.className = 'ant-collapse-body';
       panel.appendChild(body);
       item.append(head, panel);
-      actItem.after(item);
+      vor.after(item);
       const menuCls = (actItem.querySelector('ul.ant-menu') || {}).className || 'ant-menu ant-menu-root ant-menu-vertical ant-menu-light ant-theme';
       const icon = actItem.querySelector('.ant-collapse-expand-icon');
       const setOpen = (open) => {
@@ -24083,6 +24951,221 @@
       setOpen(open);
       if (open) render(false);
       void icon;
+    }
+
+    // =====================================================================================
+    // 0.8.0 Messenger: „Aktionen“ zugeklappt (letzten Zustand merken), Abschnitt „Schnellzugriff“ zwischen „Aktionen“
+    // und „Termine“ (Kopien von „Als ungelesen markieren“, „Ausblenden“, „Ignorieren“ + „Meine geheimen Fotos“).
+    // Geheime Fotos: POST secret/grant {uid, accept: 0 entziehen | 1 für immer | 2 für 30 Minuten}; liegt eine Anfrage des
+    // Gesprächspartners vor (GET secret/pending), wird sie über secret/pending/operate {id, accept, ignore: 0} beantwortet.
+    // Freigabe-Zeitpunkt je Mitglied im Gedächtnis: m.secret = { at, art: 'immer'|'30min', bis, aktiv, alt }, egal wo freigegeben.
+    // =====================================================================================
+    const SECRET_ART = { 1: 'immer', 2: '30min' };
+    let secretPartner = null;          // { uid, nick } aus messenger/p2p/permission
+    const secretPending = new Map();   // Anfrage-id → { uid, nick }
+    const secretApproved = new Map();  // Eintrag-id → { uid, nick }
+    const secretListe = new Map();     // uid → Eintrag der zuletzt gelesenen Seite „Mit Zugriff“ (GET secret/approved, list[].sender + access)
+    async function secretMerk(uid, nick, accept, { alt = false } = {}) {
+      uid = String(uid || '');
+      if (!/^\d+$/.test(uid)) return;
+      accept = +accept;
+      await Members.update(uid, (x) => {
+        if (nick && !x.nick) x.nick = nick;
+        const o = x.secret || {};
+        if (alt) { if (!o.at || o.aktiv === false) x.secret = { at: now(), art: 'immer', aktiv: true, alt: true }; return; }
+        if (accept === 0) x.secret = Object.assign({}, o, { aktiv: false, entzogen: now() });
+        else if (SECRET_ART[accept]) x.secret = { at: now(), art: SECRET_ART[accept], bis: accept === 2 ? now() + 30 * 60000 : undefined, aktiv: true };
+      });
+    }
+    const secretAktiv = (sec) => !!(sec && sec.aktiv && sec.at && (!sec.bis || sec.bis > now()));
+    function secretText(sec) {
+      if (!secretAktiv(sec)) return '';
+      const tage = Math.floor((now() - sec.at) / DAY);
+      return `freigegeben am ${deDateTime(sec.at)}${sec.art === '30min' ? ` (bis ${deTime(new Date(sec.bis))})` : ''} · ${tage === 0 ? 'seit heute' : tage === 1 ? 'seit 1 Tag' : `seit ${tage} Tagen`}`;
+    }
+    // Listen der Seite (Anfragen an mich, „Mit Zugriff“): Einträge mit Mitglied und Eintrag-id
+    function secretEintraege(d) {
+      const l = (d && (Array.isArray(d) ? d : d.list || d.items || d.data)) || [];
+      const out = [];
+      for (const it of Array.isArray(l) ? l : []) {
+        if (!it || typeof it !== 'object') continue;
+        const u = it.sender || it.receiver || it.user || it.member || it.profile || it;
+        const uid = u && (u.uid || u.user_id || u.id);
+        if (!uid || !/^\d+$/.test(String(uid))) continue;
+        out.push({ id: String((it.request && it.request.id) || (it.access && it.access.id) || (u !== it && it.id) || ''), uid: String(uid), nick: u.nickname || u.nick || '', desc: (it.access && it.access.desc) || '' });
+      }
+      return out;
+    }
+    function installSecretHooks() {
+      onApi(/^messenger\/p2p\/permission$/, (d, info) => { const b = info.body || {}; if (b.group_id) secretPartner = { uid: String(b.group_id), nick: b.nickname || '' }; });
+      onApi(/^secret\/grant$/, (d, info) => { const b = info.body || {}; if (b.uid != null) secretMerk(b.uid, '', b.accept).catch((e) => warn('Freigabe merken', e)); });
+      onApi(/^secret\/pending$/, (d) => { for (const e of secretEintraege(d)) if (e.id) secretPending.set(e.id, e); });
+      onApi(/^secret\/pending\/operate$/, (d, info) => {
+        const b = info.body || {}, e = secretPending.get(String(b.id));
+        if (e && +b.accept) secretMerk(e.uid, e.nick, b.accept).catch((x) => warn('Freigabe merken', x));
+      });
+      onApi(/^secret\/approved\/operate$/, (d, info) => {
+        const b = info.body || {}, e = secretApproved.get(String(b.id));
+        if (e && !+b.accept) secretMerk(e.uid, e.nick, 0).catch((x) => warn('Entzug merken', x));
+      });
+      // „Mit Zugriff“: Altbestand ohne eigene Aufzeichnung = Zeitpunkt des ersten Aufrufs
+      onApi(/^secret\/approved(\/list)?$/, (d) => {
+        for (const e of secretEintraege(d)) {
+          if (e.id) secretApproved.set(e.id, e);
+          secretListe.set(e.uid, e);
+          Members.get(e.uid).then((m) => { if (!secretAktiv(m && m.secret)) return secretMerk(e.uid, e.nick, 1, { alt: true }); }).catch(() => {});
+        }
+        setTimeout(() => secretApprovedUi().catch(() => {}), 300);
+      });
+    }
+    // eigene Freigabe aus dem Messenger: liegt eine Anfrage vor, diese beantworten, sonst direkt freigeben
+    async function secretSetzen(uid, nick, accept) {
+      let anfrage = null;
+      if (+accept) {
+        try {
+          const d = await apiGet('secret/pending');
+          for (const e of secretEintraege(d)) { if (e.id) secretPending.set(e.id, e); if (e.uid === String(uid)) anfrage = e; }
+        } catch (e) { warn('Anfragen lesen', e); }
+      }
+      // Rekorder: Anfragen werden mit accept 1 (annehmen) oder 0 (ablehnen) beantwortet; 30 Minuten gibt es nur über secret/grant
+      if (anfrage && anfrage.id && +accept === 1) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: 1, ignore: 0 });
+      else await apiPost('secret/grant', { uid: Number(uid) || uid, accept: +accept });
+      await secretMerk(uid, nick, accept);
+      try { await apiGet('secret/pending'); } catch (e) { /* nur zur Kontrolle */ }
+    }
+    // Abschnitt-Gerüst in der rechten Spalte (wie „Termine“)
+    function asideSection(id, title, after, attItem, openKey, def) {
+      let item = document.getElementById(id);
+      if (item && item.previousElementSibling === after) return null;
+      if (item) item.remove();
+      item = attItem.cloneNode(false);
+      item.id = id;
+      item.className = attItem.className.replace(/\bant-collapse-item-active\b/g, '').trim();
+      const head = attItem.querySelector('.ant-collapse-header').cloneNode(true);
+      head.querySelector('.ant-collapse-title').textContent = title;
+      const panel = document.createElement('div');
+      const body = document.createElement('div');
+      body.className = 'ant-collapse-body';
+      panel.appendChild(body);
+      item.append(head, panel);
+      after.after(item);
+      const setOpen = (open) => {
+        item.classList.toggle('ant-collapse-item-active', open);
+        head.setAttribute('aria-expanded', String(open));
+        panel.className = 'ant-collapse-panel ' + (open ? 'ant-collapse-panel-active' : 'ant-collapse-panel-inactive ant-collapse-panel-hidden');
+        panel.style.display = open ? '' : 'none';
+        const svg = head.querySelector('.ant-collapse-expand-icon svg');
+        if (svg) svg.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+      };
+      return { item, head, body, setOpen, isOpen: () => item.classList.contains('ant-collapse-item-active'), open0: !!G.get(openKey, def) };
+    }
+    const AKT_KOPIEN = ['Als ungelesen markieren', 'Ausblenden', 'Ignorieren'];
+    function messengerAktionen() {
+      const titles = [...document.querySelectorAll('aside .ant-collapse-item .ant-collapse-title')];
+      const act = titles.find((t) => t.textContent.trim() === 'Aktionen');
+      const att = titles.find((t) => t.textContent.trim() === 'Anhänge');
+      if (!act || !att) return;
+      const actItem = act.closest('.ant-collapse-item'), attItem = att.closest('.ant-collapse-item');
+      const actHead = actItem.querySelector('.ant-collapse-header');
+      const actOpen = () => actItem.classList.contains('ant-collapse-item-active') || (actHead && actHead.getAttribute('aria-expanded') === 'true');
+      // 1. „Aktionen“: Standard zugeklappt, sonst letzter Zustand
+      if (actHead && !actItem.__vafAkt) {
+        actItem.__vafAkt = true;
+        if (actOpen() !== !!G.get('actions_open', false)) actHead.click();
+        actHead.addEventListener('click', () => setTimeout(() => G.set('actions_open', actOpen()), 80));
+      }
+      // 2. „Schnellzugriff“
+      const sec = asideSection('vaf-quick', 'Schnellzugriff', actItem, attItem, 'quick_open', true);
+      if (!sec) return;
+      const menuCls = (actItem.querySelector('ul.ant-menu') || {}).className || 'ant-menu ant-menu-root ant-menu-vertical ant-menu-light ant-theme';
+      const li = (html, title, fn, extraCss = '') => {
+        const e = document.createElement('li');
+        e.className = 'ant-menu-item'; e.setAttribute('role', 'menuitem'); e.tabIndex = -1; e.title = title || '';
+        e.innerHTML = `<span class="ant-menu-title-content" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${extraCss}">${html}</span>`;
+        if (fn) e.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(e); }); else e.style.cursor = 'default';
+        return e;
+      };
+      // Original-Menüpunkt auslösen (ist „Aktionen“ zu, kurz auf- und wieder zuklappen)
+      const original = async (text) => {
+        const find = () => [...actItem.querySelectorAll('li, [role="menuitem"]')].find((x) => x.textContent.trim() === text);
+        let el = find(), zu = false;
+        if (!el && actHead) { zu = !actOpen(); actHead.click(); el = await waitFor(find, 3000); }
+        if (!el) { toast(`„${esc(text)}“ nicht gefunden.`); return; }
+        el.click();
+        if (zu && actOpen() && actHead.isConnected) setTimeout(() => { if (actOpen()) actHead.click(); }, 400);
+      };
+      const render = async () => {
+        const ul = document.createElement('ul');
+        ul.className = menuCls; ul.setAttribute('role', 'menu');
+        sec.body.innerHTML = ''; sec.body.appendChild(ul);
+        for (const t of AKT_KOPIEN) ul.appendChild(li(esc(t), `wie unter „Aktionen“`, () => original(t)));
+        const p = secretPartner;
+        const row = li('', 'Meine geheimen Fotos für diese Person freigeben', null);
+        ul.appendChild(row);
+        const box = row.firstElementChild;
+        box.style.whiteSpace = 'normal';
+        if (!p || !p.uid) { box.innerHTML = '<span style="opacity:.6">Meine geheimen Fotos: Gesprächspartner noch nicht erkannt</span>'; return; }
+        const m = await Members.get(p.uid).catch(() => null);
+        const st = m && m.secret;
+        const aktiv = secretAktiv(st);
+        const btn = (txt, accept, an) => `<button type="button" data-acc="${accept}" data-an="${an ? 1 : 0}" style="flex:1;padding:2px 6px;border-radius:12px;border:1px solid ${an ? '#52c41a' : '#888'};background:${an ? '#52c41a' : 'transparent'};color:${an ? '#fff' : 'inherit'};font:12px system-ui;cursor:pointer">${txt}</button>`;
+        box.innerHTML = `<div style="font-size:12px;opacity:.8;margin-bottom:3px">Meine geheimen Fotos</div>`
+          + `<div style="display:flex;gap:6px">${btn('Für 30 Minuten', 2, aktiv && st.art === '30min')}${btn('Für immer', 1, aktiv && st.art === 'immer')}</div>`
+          + `<div class="vaf-sec-info" style="font-size:11px;opacity:.75;margin-top:3px">${esc(secretText(st) || 'nicht freigegeben (laut Aufzeichnung)')}</div>`;
+        for (const b of box.querySelectorAll('button[data-acc]')) {
+          b.addEventListener('click', async (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            const acc = +b.dataset.acc;
+            const istAn = b.dataset.an === '1';
+            b.disabled = true;
+            try { await secretSetzen(p.uid, p.nick, istAn ? 0 : acc); toast(istAn ? 'Freigabe entzogen.' : acc === 2 ? 'Für 30 Minuten freigegeben.' : 'Für immer freigegeben.'); }
+            catch (e) { toast(`Freigabe fehlgeschlagen: ${esc(e.message || e)}`); }
+            render();
+          });
+        }
+      };
+      sec.head.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const open = !sec.isOpen();
+        G.set('quick_open', open); sec.setOpen(open);
+        if (open) render();
+      });
+      sec.setOpen(sec.open0);
+      if (sec.open0) render();
+      // Gesprächspartner kommt evtl. erst nach dem Aufbau: einmal nachziehen
+      let last = secretPartner && secretPartner.uid;
+      const iv = setInterval(() => {
+        if (!sec.item.isConnected) { clearInterval(iv); return; }
+        const u = secretPartner && secretPartner.uid;
+        if (u !== last) { last = u; if (sec.isOpen()) render(); }
+      }, 1000);
+    }
+    // „Mit Zugriff“ (/secret/approved/…): Freigabezeit und Alter an jedem Eintrag
+    let secretUiAt = 0;
+    // Die Liste ist ohne Profil-Links aufgebaut: Einträge über den Nicknamen aus GET secret/approved finden,
+    // Zusatz hinter poppens eigene Zeitangabe (access.desc) bzw. hinter den Namen setzen.
+    async function secretApprovedUi() {
+      if (!/^\/secret\/approved\b/.test(location.pathname) || now() - secretUiAt < 2000 || !secretListe.size) return;
+      secretUiAt = now();
+      const root = document.querySelector('main') || document.body;
+      const leaves = [...root.querySelectorAll('span, div, p, a, b, strong, h3, h4, h5')].filter((e) => !e.children.length);
+      for (const e of secretListe.values()) {
+        const nameEl = leaves.find((x) => x.textContent.trim() === e.nick);
+        if (!nameEl) continue;
+        let box = nameEl.parentElement;
+        for (let i = 0; i < 6 && box && box !== root; i++) { if (e.desc && box.textContent.includes(e.desc)) break; box = box.parentElement; }
+        if (!box || box === root) box = nameEl.parentElement;
+        if (box.querySelector('.vaf-sec-age')) continue;
+        const m = await Members.get(e.uid).catch(() => null);
+        const t = secretText(m && m.secret);
+        if (!t) continue;
+        const span = document.createElement('div');
+        span.className = 'vaf-sec-age';
+        span.style.cssText = 'font-size:11px;opacity:.8;margin-top:2px';
+        span.textContent = t;
+        const descEl = e.desc ? [...box.querySelectorAll('*')].find((x) => !x.children.length && x.textContent.trim() === e.desc) : null;
+        (descEl || nameEl).after(span);
+      }
     }
 
     // =====================================================================================
@@ -27904,7 +28987,7 @@
     // Event-Suche nennt aber je Event attendee_status (guest = nicht angemeldet). Im Hintergrund alle 6 Stunden und wenn
     // sich die Zahl angemeldeter/gemerkter Events ändert, alle Seiten der Suche (weltweit) durchgehen. Passt die Zahl nicht
     // zum Zähler, geht die Übertragung als unvollständig an Home Assistant (dort sichtbar), im Browser kein Hinweis.
-    const scHaAdr = () => GM_getValue(K_SC_HA, '');
+    const scHaAdr = () => SC.haUrl();   // 0.8.0: eine Adresse für alle Plattformen
     const scKonto = () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick || '' } : null; };
     const COUNT_KEYS = ['inbox', 'chat', 'system', 'visitor', 'rate', 'poke', 'friend_request', 'event_attended', 'event_bookmarked'];
     function scCounter(d) {
@@ -27914,7 +28997,7 @@
       if (typeof counts.inbox !== 'number') return;
       G.set('sc_counter', { at: now(), att: counts.event_attended, bm: counts.event_bookmarked });
       const k = scKonto();
-      if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      if (k) SC.haMelden(scHaAdr(), 'poppen', k, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
       else SC.haGrund('poppen', 'msg', 'eigenes Konto nicht erkannt');
       scKalenderFaellig();
     }
@@ -28096,17 +29179,59 @@
     }
 
     // =====================================================================================
+    // 0.8.0: Prüflauf (wie JOYclub/xHamster) – geht die wichtigen Funktionen durch, ändert nichts
+    // =====================================================================================
+    async function selfTest() {
+      const rows = [];
+      const add = (bereich, was, art, text) => rows.push({ bereich, was, art, text: String(text || '') });
+      const tt = toast('Prüflauf läuft …', 0);
+      try {
+        const me = Me.get();
+        add('Konto', 'Eigenes Profil', me && me.uid ? 'ok' : 'err', me ? `${me.nick} (${me.uid})` : 'unbekannt – einmal neu laden');
+        const o = (typeof Owner !== 'undefined') ? Owner.get() : null;
+        add('Konto', 'Kontobindung', o ? 'ok' : 'warn', o ? `gebunden an ${o.nick}` : 'noch nicht gebunden');
+        try { const d = await apiGet('user/session/info'); add('poppen.de', 'Schnittstelle erreichbar', d ? 'ok' : 'warn', d ? 'session/info antwortet' : 'keine Antwort'); } catch (e) { add('poppen.de', 'Schnittstelle erreichbar', 'err', e.message); }
+        const s = S();
+        const ign = GROUP_KEYS.filter((gk) => s.groups[gk].ignore).map((gk) => GROUP_NAMES[gk]);
+        add('Regeln', 'Globale Regeln', 'ok', `${ign.length ? 'ignoriert: ' + ign.join(', ') : 'niemand wird ignoriert'} · ${s.expert.sharedLimits ? 'gemeinsame Grenzen' : 'Grenzen je Quelle'}`);
+        add('Regeln', 'Hauptschalter', isOn() ? 'ok' : 'warn', isOn() ? 'aktiv' : 'aus – nichts wird automatisch gesperrt');
+        try { add('Gedächtnis', 'Mitglieder', 'ok', `${fmtN(await Members.count())} gemerkt`); } catch (e) { add('Gedächtnis', 'Mitglieder', 'err', e.message); }
+        try { add('Blockieren', 'Warteliste', 'ok', `${fmtN(await Queue.count())} warten`); } catch (e) { add('Blockieren', 'Warteliste', 'err', e.message); }
+        add('Blockieren', 'Blockierliste', G.get('blocked_count', null) == null ? 'warn' : 'ok', G.get('blocked_count', null) == null ? 'noch nicht gezählt' : `${fmtN(G.get('blocked_count', 0))} Einträge`);
+        try { const l = await Fick.all(); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.filter((x) => !x.deleted).length} Einträge`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
+        try { const r = await SC.SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Ablage', 'Gemeinsame Ablage', r ? 'ok' : 'warn', r ? 'Format ' + r.schema : 'leer'); } catch (e) { add('Ablage', 'Gemeinsame Ablage', 'err', e.message); }
+        for (const x of SC.haStatus('poppen', ['msg', 'cal', 'fick'])) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' }[x.kind] || x.kind, x.art, x.text);
+        add('Rekorder', 'API-Rekorder', 'ok', s.expert.recorder ? 'läuft' : 'aus');
+      } finally { tt.remove && tt.remove(); }
+      const err = rows.filter((r) => r.art === 'err').length, wrn = rows.filter((r) => r.art === 'warn').length;
+      G.set('selftest_last', { at: now(), err, warn: wrn, ver: VERSION });
+      const col = { ok: '#43a047', warn: '#ffb020', err: '#e53935' };
+      await ask(`Prüflauf: ${err} Fehler, ${wrn} Hinweise`, `<table style="border-collapse:collapse;width:100%">${rows.map((r) => `<tr><td style="padding:3px 8px;color:${col[r.art] || '#ccc'}">●</td><td style="padding:3px 8px;opacity:.7">${esc(r.bereich)}</td><td style="padding:3px 8px">${esc(r.was)}</td><td style="padding:3px 8px">${esc(r.text)}</td></tr>`).join('')}</table>`,
+        [{ label: 'Schließen', value: null, primary: true, cancel: true }]);
+      return { err, warn: wrn, rows };
+    }
+    // 0.8.0: „Lauf zurücksetzen“ – bricht laufende Vorgänge ab und gibt Tab-Sperren frei (Listen bleiben)
+    function resetRuns() {
+      try { if (typeof Etappe !== 'undefined') Etappe.running = false; } catch {}
+      for (const k of GM_listValues()) if (/^vaf2_(lock|tablock|scan_state|bgscan|prio)/.test(k)) GM_deleteValue(k);
+      G.set('scan', null);
+      toast('Laufende Vorgänge zurückgesetzt. Die Seite lädt neu.');
+      setTimeout(() => location.reload(), 800);
+    }
+    // =====================================================================================
     // Start
     // =====================================================================================
     loadSettings();
-    if (BK_MODE === 'poppen') { installPassiveHooks(); installMsgHooks(); }
+    if (BK_MODE === 'poppen') { installPassiveHooks(); installMsgHooks(); installSecretHooks(); }
 
     function ensureUi() {
       try { settingsMenu(); } catch (e) { warn('Menü', e); }
       try { routeSettings(); } catch (e) { warn('Einstellungen', e); }
       try { ignoreListUi(); } catch (e) { warn('Blockierliste', e); }
       try { profileMenu(); } catch (e) { warn('Profil-Menü', e); }
+      try { messengerAktionen(); } catch (e) { warn('Schnellzugriff', e); }
       try { messengerTerms(); } catch (e) { warn('Termine', e); }
+      secretApprovedUi().catch((e) => warn('Mit Zugriff', e));
       try { templateUi(); } catch (e) { warn('Textvorlagen', e); }
       try { privacyBlockersUi(); } catch (e) { warn('Blockierende Popsters', e); }
       try { grEditorUi(); } catch (e) { warn('Regel-Editor', e); }
@@ -28146,6 +29271,8 @@
       initXxl();
       initEvents();
       scHaMenu();
+      // 0.8.0: Fickliste an Home Assistant auch von poppen.de (einmal für alle Plattformen)
+      if (window.top === window) { setTimeout(() => SC.haFickliste('poppen', scKonto()).catch(() => {}), 25000); setInterval(() => SC.haFickliste('poppen', scKonto()).catch(() => {}), 15 * 60000); }
       onApi(/^global\/counter$/, (d) => scCounter(d));
       setTimeout(() => scKalenderFaellig(), 90000);
       setInterval(() => scKalenderFaellig(), 30 * 60000);
@@ -29006,7 +30133,7 @@
         onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
     }
     async function recToHa(auto = false) {
-      const a = haParse(gm(K.ha, ''));
+      const a = haParse(SC.haUrl());
       if (!a) { if (!auto) haSetup(); return; }
       const r = gm(K.rec, null);
       if (!r) { if (!auto) alert('Der Rekorder hat noch nichts gesammelt.'); return; }
@@ -29032,63 +30159,30 @@
       } catch (e) { if (!auto) alert('Senden fehlgeschlagen: ' + (e && e.message || e)); else console.warn('[xHamster-SC] Rekorder an HA', e); }
     }
     function haSetup() {
-      const da = !!haParse(gm(K.ha, ''));
+      const da = !!haParse(SC.haUrl());
       const v = prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
       if (v == null) return;
-      if (!v.trim()) { if (da && confirm('Home-Assistant-Adresse löschen?')) { gs(K.ha, ''); alert('Gelöscht.'); } return; }
+      if (!v.trim()) { if (da && confirm('Home-Assistant-Adresse löschen?')) { SC.haUrlSet(''); alert('Gelöscht.'); } return; }
       if (!haParse(v)) { alert('Das ist keine gültige Adresse.'); return; }
-      gs(K.ha, v.trim());
+      SC.haUrlSet(v.trim());
       alert('Gespeichert.');
     }
 
     // =====================================================================
-    // Regeln von poppen.de (ab 0.2.0): Altersgrenzen, Bezeichnungen, Whitelist aus der Einstellungs-Kopie des
-    // poppen-Skripts im Briefkasten (meta.poppen_gm). Ohne Kopie gelten die Vorgaben des poppen-Skripts.
+    // Regeln (0.8.0): global für alle Plattformen (Kern, SC.Regeln) – dieselben Werte wie auf poppen.de.
+    // Whitelist-Namen von poppen.de gelten mit; Präfixe gibt es nur auf poppen.de.
     // =====================================================================
-    const POP_SRC = ['global', 'interaktionen', 'besucher', 'party', 'gruppen', 'suche'];
-    const ages3 = (a, b, c) => Object.fromEntries(POP_SRC.map((k) => [k, [a, b, c]]));
-    const POP_DEFAULTS = {
-      groups: {
-        m: { visual: true, ignore: true, types: ['m'], src: ages3(29, 48, 50), labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'] },
-        w: { visual: false, ignore: false, types: ['w'], src: ages3(29, 48, 50), labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'] },
-        p: { visual: false, ignore: false, types: ['p'], separate: false, coupleMode: 'any', src: ages3(29, 48, 50), srcW: ages3(29, 48, 50), srcM: ages3(29, 48, 50),
-          sugarDaddy: { on: false, gap: 15 }, sugarMom: { on: false, gap: 15 }, labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'] },
-      },
-      warnYears: 1,
-      watch: true,
-      whitelist: { names: [], prefixes: ['Pop-MOD-'] },
-      expert: { sharedLimits: true },
-      // Moppel-Liebhaber (nur an/aus, Bezeichnungen, gesuchte Typen)
-      moppel: { on: false, labels: ['Kurvig', 'Kurvige', 'Üppig', 'Üppige', 'XXL', 'XXL'], types: ['m', 'w'] },
-    };
-    const AGE_MAX = 99;
-    const openTop = (x) => (x >= AGE_MAX ? Infinity : x);
+    const R = SC.Regeln;
+    const POP_SRC = R.LIM_KEYS;
+    const POP_DEFAULTS = R.DEFAULTS;
+    const AGE_MAX = R.AGE_MAX;
+    const openTop = R.openTop;
     const clone = (o) => JSON.parse(JSON.stringify(o));
-    const getPath = (o, p) => p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
-    function setPath(o, p, v) { const ks = p.split('.'); let x = o; for (let i = 0; i < ks.length - 1; i++) { if (x[ks[i]] == null || typeof x[ks[i]] !== 'object') x[ks[i]] = {}; x = x[ks[i]]; } x[ks[ks.length - 1]] = v; }
-    function flatten(o, pre = '', out = {}) { for (const [k, v] of Object.entries(o)) { const p = pre ? pre + '.' + k : k; if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, p, out); else out[p] = v; } return out; }
-    // gespeicherte poppen-Einstellungen ({ Pfad: { v, src } }, nur Abweichungen) auf die Vorgaben legen – wie loadSettings()
-    // im poppen-Skript: Hat sich der Quelltext-Wert seitdem geändert, gilt der neue Quelltext-Wert
-    function popRules(stored) {
-      const s = clone(POP_DEFAULTS);
-      const st = Object.assign({}, stored || {});
-      const flatDef = flatten(POP_DEFAULTS);
-      for (const gk of Object.keys(POP_DEFAULTS.groups)) for (const key of ['src', 'srcW', 'srcM']) {
-        const pre = `groups.${gk}.${key}`;
-        if (!(pre + '.global' in st) && st[pre + '.interaktionen']) st[pre + '.global'] = Object.assign({}, st[pre + '.interaktionen']);
-      }
-      for (const [p, e] of Object.entries(st)) {
-        if (!e || typeof e !== 'object' || !('v' in e)) continue;
-        if (!/^(groups\.|warnYears$|watch$|whitelist\.(names|prefixes)$|expert\.sharedLimits$|moppel\.(on|labels|types)$)/.test(p)) continue;
-        if (p === 'whitelist.names') { if (Array.isArray(e.v)) setPath(s, p, clone(e.v)); continue; }
-        const def = p in flatDef ? flatDef[p] : getPath(POP_DEFAULTS, p);
-        if (def !== undefined && stable(def) !== stable(e.src)) continue;
-        setPath(s, p, clone(e.v));
-      }
-      for (const g of Object.values(s.groups)) for (const key of ['src', 'srcW', 'srcM']) {
-        if (!g[key]) continue;
-        for (const k of POP_SRC) if (Array.isArray(g[key][k])) g[key][k] = g[key][k].map((x) => Math.max(18, Math.min(AGE_MAX, Number(x) || 18)));
-      }
+    function popRules() {
+      const s = R.load();
+      const st = gm(R.K, {}) || {};
+      const wn = st['whitelist.names'];
+      s.whitelist = { names: wn && Array.isArray(wn.v) ? clone(wn.v) : [], prefixes: [] };
       return s;
     }
     // Ruhrgebiet: „Oppa“ statt „Opa“ (wie im poppen-Skript; Wohnorte aus dessen eigenem Profil)
@@ -29100,46 +30194,24 @@
     const REGIONAL = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
     const norm = (s) => String(s || '').trim().toLowerCase();
     const ruhrOf = (cities) => (cities || []).some((c) => RUHR.includes(norm(c).replace(/\s*\(.*\)$/, '')));
-    // Stand: { at, src: 'poppen'|'vorgabe', stored, ruhr }
-    const POPK = 'xh_poprules';
-    const OWNK = 'xh_own_rules';
+    const POPK = 'xh_poprules';   // bis 0.7.x: Kopie der poppen-Regeln (nur noch für „ruhr“ alter Stände)
+    const OWNK = 'xh_own_rules';  // bis 0.7.x: eigene Werte für xHamster (0.8.0: unbenutzt, alles global)
     let rulesCache = null;
+    R.onChange(() => { rulesCache = null; });
     function rules() {
       if (rulesCache) return rulesCache;
-      const r = gm(POPK, null) || {};
-      rulesCache = popRules(r.stored);
-      rulesCache.ruhr = !!r.ruhr;
-      rulesCache.popG = r.popG || [];
-      rulesCache.sextype = r.sextype || [];
-      rulesCache.from = r.src === 'poppen' ? `poppen.de (Stand ${new Date(r.popAt || r.at || 0).toLocaleString('de-DE')})` : 'Vorgaben des poppen-Skripts';
-      // 0.3.0: eigene Werte je Gruppe (Einstellungsseite) gehen den poppen-Werten vor: { m: { lim: [a, b, c], visual, ignore } }
+      rulesCache = popRules();
+      const pm = gm('vaf2_me', null) || {};
+      rulesCache.ruhr = ruhrOf(pm.cities || []) || (!pm.cities && !!(gm(POPK, null) || {}).ruhr);
+      rulesCache.popG = pm.g || [];
+      rulesCache.sextype = gm('vaf2_my_sextype', null) || [];
+      rulesCache.from = 'global (alle Plattformen)';
       rulesCache.own = {};
-      const own = gm(OWNK, {}) || {};
-      for (const gk of ['m', 'w', 'p']) {
-        const o = own[gk];
-        if (!o || typeof o !== 'object') continue;
-        const g = rulesCache.groups[gk];
-        if (Array.isArray(o.lim) && o.lim.length === 3) { const l = o.lim.map((x) => Math.max(18, Math.min(AGE_MAX, Number(x) || 18))); for (const k of POP_SRC) { g.src[k] = [...l]; if (g.srcW) g.srcW[k] = [...l]; if (g.srcM) g.srcM[k] = [...l]; } }
-        if ('visual' in o) g.visual = !!o.visual;
-        if ('ignore' in o) g.ignore = !!o.ignore;
-        if (Array.isArray(o.labels) && o.labels.length === 6 && o.labels.every((x) => typeof x === 'string' && x.trim())) { g.labels = o.labels.map((x) => x.trim()); rulesCache.ownLabels = Object.assign(rulesCache.ownLabels || {}, { [gk]: true }); }
-        if (Array.isArray(o.lim) || 'visual' in o || 'ignore' in o) rulesCache.own[gk] = true;
-      }
       return rulesCache;
     }
-    async function rulesRefresh(force = false) {
-      const cur = gm(POPK, null);
-      if (!force && cur && now() - (cur.at || 0) < 30 * 60000) return false;
-      let r = null;
-      try { r = await SH.call('get', { s: 'meta', k: 'poppen_gm' }, 20000); } catch (e) { recEvent('Briefkasten nicht erreichbar', { info: String(e && e.message || e) }); gs(POPK, Object.assign({}, cur || {}, { at: now() })); return false; }
-      const data = (r && r.data) || null;
-      const next = data && data.vaf2_settings !== undefined
-        ? { at: now(), src: 'poppen', popAt: r.at || 0, popVer: r.ver || '', stored: data.vaf2_settings || {}, ruhr: ruhrOf(((data.vaf2_me || {}).cities) || []), popG: ((data.vaf2_me || {}).g) || [], sextype: data.vaf2_my_sextype || [] }
-        : { at: now(), src: 'vorgabe', stored: {}, ruhr: false };
-      const changed = !cur || stable(cur.stored || {}) !== stable(next.stored) || cur.ruhr !== next.ruhr || stable(cur.popG || []) !== stable(next.popG || []);
-      gs(POPK, next); rulesCache = null;
-      return changed;
-    }
+    async function rulesRefresh() { rulesCache = null; return false; }
+    // 0.8.0: Änderungen auf der xHamster-Einstellungsseite gelten global
+    function rulesPatch(changes) { R.patch(changes); rulesCache = null; }
     function labelsOf(gk, s = rules()) {
       const l = [...(s.groups[gk].labels || POP_DEFAULTS.groups[gk].labels)];
       if (s.ruhr && !(s.ownLabels || {})[gk]) for (const i of [4, 5]) if (REGIONAL[l[i]]) l[i] = REGIONAL[l[i]];
@@ -29154,7 +30226,6 @@
       if (n && (s.whitelist.prefixes || []).some((x) => x && n.startsWith(norm(x)))) return 'Whitelist (Präfix)';
       const ow = gm('xh_white', null);
       if (ow && n && (ow.names || []).some((x) => norm(x) === n)) return 'Whitelist (xHamster)';
-      if (ow && n && (ow.prefixes || []).some((x) => x && n.startsWith(norm(x)))) return 'Whitelist (xHamster, Präfix)';
       const lists = gm(K.lists, {}) || {};
       if (p.id && (lists.subs || []).includes(p.id)) return 'Abo';
       if (p.relation === 'friend' || (lists.friends || []).includes(p.id)) return 'Freund';
@@ -29175,8 +30246,9 @@
       const lim = (s.expert.sharedLimits ? set.global : set[src]) || set.interaktionen;
       r.lim = lim;
       r.stage = p.age <= openTop(lim[0]) ? 1 : p.age <= openTop(lim[1]) ? 2 : 3;
-      const over = p.age >= lim[2];
-      r.near = !over && p.age + (s.warnYears || 0) >= lim[2] && !!s.watch;
+      const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
+      const over = p.age >= ig;
+      r.near = !over && p.age + (s.warnYears || 0) >= ig && !!s.watch;
       r.label = labelsOf(r.gk, s)[(r.stage - 1) * 2];
       r.ignore = !!grp.ignore && over && !r.white;
       if (r.ignore) r.reason = `über der Grenze (${p.age} ≥ ${lim[2]})`;
@@ -29187,7 +30259,7 @@
     const STAGE_COL = { 1: '#43a047', 2: '#ffb74d', 3: '#ef6c00' };
     // Wort wie im poppen-Skript: Männer schützen sich vor „Omas“, alle anderen vor „Opas“; Ruhrgebiet „Omma“/„Oppa“
     // (Geschlecht aus dem eigenen xHamster-Profil)
-    function OW() { const male = gm('xh_me_gender', '') === 'male'; const ruhr = !!(gm(POPK, null) || {}).ruhr; return male ? (ruhr ? 'Omma' : 'Oma') : (ruhr ? 'Oppa' : 'Opa'); }
+    function OW() { const male = gm('xh_me_gender', '') === 'male'; const ruhr = !!rules().ruhr; return male ? (ruhr ? 'Omma' : 'Oma') : (ruhr ? 'Oppa' : 'Opa'); }
     const OWs = () => OW() + 's';
     // 0.3.2: Opa-/Oma-Figur wie im JOYclub- und poppen-Skript (eigener Mann → Oma, sonst Opa)
     const OPA_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
@@ -29199,14 +30271,51 @@
     // =====================================================================
     const People = { byId: new Map(), byNick: new Map(), byUrl: new Map() };
     const urlKey = (u) => String(u || '').toLowerCase().split(/[?#]/)[0].replace(/\/users\/profiles\//, '/users/').replace(/\/+$/, '');
+    // 0.8.0: Typwechsel (Geschlecht/Profiltyp geändert): vom Skript Blockierte neu beurteilen, passt die Regel nicht mehr → entsperren
+    const TYPEH_K = 'xh_type_hist';
+    function xhTypeCheck(p) {
+      const b = gm(BYME_K, {}) || {};
+      const r = b[p.id];
+      if (!r || !r.g || r.g === p.gender) return;
+      const h = gm(TYPEH_K, {}) || {};
+      (h[p.id] = h[p.id] || []).push({ from: r.g, to: p.gender, at: now() });
+      gs(TYPEH_K, h);
+      r.g = p.gender; b[p.id] = r; gs(BYME_K, b);
+      if (!classify(p, 'suche').ignore && mainOn()) blockUser(p.id, false).then((x) => { if (x.ok) { const l = gm(K.lists, {}) || {}; l.blocked = (l.blocked || []).filter((i) => i !== p.id); gs(K.lists, l); delete b[p.id]; gs(BYME_K, b); uiLog(`Typwechsel: ${p.nick} entsperrt (${r.g} → ${p.gender})`); } }).catch(() => {});
+    }
+    // 0.8.0: gelöschte Konten heißen bei xHamster nur noch „User deleted“, behalten aber ihre ID.
+    // Deshalb merkt sich das Skript zu jeder gesehenen ID den Nick (xh_nicks) und zeigt bei gelöschten den früheren an.
+    const DELETED_RE = /^\s*user deleted\s*$/i;
+    const NICK_K = 'xh_nicks';   // { <ID>: { n: Nick, t: zuletzt gesehen } }
+    let nickBuf = null, nickT = 0;
+    function nickMerk(id, nick) {
+      if (!id || !nick) return;
+      (nickBuf = nickBuf || {})[id] = nick;
+      if (!nickT) nickT = setTimeout(() => {
+        nickT = 0; const buf = nickBuf; nickBuf = null; if (!buf) return;
+        const m = gm(NICK_K, {}) || {}; let ch = false;
+        for (const [i, n] of Object.entries(buf)) if (!m[i] || m[i].n !== n || now() - (m[i].t || 0) > 30 * 86400000) { m[i] = { n, t: now() }; ch = true; }
+        const ks = Object.keys(m);
+        if (ks.length > 40000) { ks.sort((a, b) => (m[a].t || 0) - (m[b].t || 0)).slice(0, ks.length - 40000).forEach((k) => delete m[k]); ch = true; }
+        if (ch) gs(NICK_K, m);
+      }, 3000);
+    }
+    function oldNickOf(id) {
+      id = String(id || ''); if (!id) return '';
+      const cands = [((gm(NICK_K, {}) || {})[id] || {}).n, ((gm('xh_blockinfo', {}) || {})[id] || {}).nick, ((gm('xh_byme', {}) || {})[id] || {}).nick];
+      return cands.find((n) => n && !DELETED_RE.test(n)) || '';
+    }
     function peopleAdd(u) {
       const p = personOf(u);
       if (!p || !p.id || !p.nick) return;
       const old = People.byId.get(p.id);
       // ein vollständigeres älteres Bild (mit Alter) nicht durch ein ärmeres ersetzen
       if (old && old.age != null && p.age == null) { p.age = old.age; p.gender = p.gender || old.gender; }
+      if (p.retired && DELETED_RE.test(p.nick)) { const on = oldNickOf(p.id); if (on) p.oldNick = on; }
+      else if (!p.retired) nickMerk(p.id, p.nick);
       People.byId.set(p.id, p);
-      People.byNick.set(p.nick.toLowerCase(), p);
+      if (!DELETED_RE.test(p.nick)) People.byNick.set(p.nick.toLowerCase(), p);
+      if (p.gender) try { xhTypeCheck(p); } catch (e) { /* egal */ }
       if (p.url) People.byUrl.set(urlKey(p.url), p);
     }
     // 0.7.12: mit Merkliste und Obergrenze – die Seitendaten neuer xHamster-Seiten (Short Videos) enthalten Kreisbezüge,
@@ -29338,7 +30447,7 @@
     const opa = () => Object.assign({ hide: false }, gm(K.opa, {}) || {});
     function badgeHtml(p, c) {
       const bits = [];
-      if (p.retired) bits.push('<b style="color:#ff7875">gelöscht</b>');
+      if (p.retired) bits.push('<b style="color:#ff7875">gelöscht</b>' + (p.oldNick ? ` · früher ${esc(p.oldNick)}` : ''));
       if (c && c.label && (c.visual || c.ignore)) bits.push(`<b style="color:${c.ignore ? '#e53935' : STAGE_COL[c.stage] || '#ccc'}">${esc(c.label)}</b>`);
       if (p.age != null) bits.push(`${p.age} J.`);
       if (p.city) bits.push(esc(p.city));
@@ -29386,7 +30495,7 @@
         const un = it.matches('.conversation-list-item') ? it.querySelector('.username') : null;
         let p = null;
         if (a) p = People.byUrl.get(urlKey(a.href)) || null;
-        if (!p && r) p = People.byNick.get(r.textContent.trim().toLowerCase()) || null;
+        if (!p && r && !DELETED_RE.test(r.textContent || '') && (r.textContent || '').trim()) p = People.byNick.get(r.textContent.trim().toLowerCase()) || null;
         if (!p && un) p = People.byNick.get(un.textContent.trim().toLowerCase()) || null;
         if (!p) continue;
         // nur die kleinste passende Karte schmücken
@@ -29470,6 +30579,22 @@
       const gender = /\bcouple\b/i.test(iam) ? (/male and female couple/i.test(iam) || /^\s*[^,]*,\s*\d+ years old, couple\b/i.test(iam) ? 'couple' : 'other_couple') : /\bfemale\b/i.test(iam) ? 'female' : /\bmale\b/i.test(iam) ? 'male' : '';
       return { id: String(dm.id), nick: dm.name || '', url: dm.pageURL || location.href.split(/[?#]/)[0], thumb: dm.thumbURL || '', retired: !!dm.retired, relation: dm.currentUserRelation || '', age: age ? +age : null, gender, city: info.From || '', info };
     }
+    // Nachrichten-Erlaubnis je Profil merken (xh_msgok) und „blockiert mich“ (xh_blocks_me) – xHamster nennt den Grund als Text:
+    // „This user was blocked by you…“ = eigene Sperre; anderer Text mit „block“ = die Person blockiert mich.
+    function xhMsgState(p, dm) {
+      const v = dm.canReceiveMessage;
+      const why = typeof v === 'string' ? v : '';
+      const mine = /blocked by you/i.test(why) || p.relation === 'blocked';
+      const blocksMe = !!why && !mine && /\bblock/i.test(why);
+      const ok = v === true ? true : why ? false : null;
+      const friendsOnly = [...document.querySelectorAll('.userpage-status .status-text')].some((x) => /visible to friends only/i.test(x.textContent || ''));
+      const m = gm('xh_msgok', {}) || {};
+      if (ok !== null) { m[p.id] = { ok, why: why.slice(0, 200), at: now() }; gs('xh_msgok', m); }
+      const b = gm('xh_blocks_me', {}) || {};
+      if (blocksMe && !b[p.id]) { b[p.id] = { nick: p.nick, at: now() }; gs('xh_blocks_me', b); }
+      else if (!blocksMe && ok === true && b[p.id]) { delete b[p.id]; gs('xh_blocks_me', b); }
+      return { ok, why, mine, blocksMe, friendsOnly };
+    }
     function profileBox() {
       if (!/^\/users\/(profiles\/)?[^/]+\/?$/.test(location.pathname) || document.getElementById('xhsc-prof')) return;
       const h = document.querySelector('.user-name');
@@ -29483,6 +30608,13 @@
       if (p.age != null) bits.push(p.age + ' J.');
       if (p.city) bits.push(esc(p.city));
       if (p.relation && p.relation !== 'none') bits.push(esc(p.relation));
+      // 0.8.0: anschreibbar? (displayUserModel.canReceiveMessage: true oder ein Grund als Text), „blockiert mich“, nur für Freunde sichtbar
+      try {
+        const st = xhMsgState(p, ini.displayUserModel || {});
+        if (st.blocksMe) bits.push('<b style="color:#ff7875">blockiert Dich</b>');
+        else if (st.ok === false && !st.mine) bits.push(`<span style="color:#ffb74d" title="${esc(st.why)}">nicht anschreibbar</span>`);
+        if (st.friendsOnly) bits.push('<span style="color:#aaa">nur für Freunde sichtbar</span>');
+      } catch (e) { /* egal */ }
       if (cl.near) bits.push('<span style="color:#ef6c00">bald über der Grenze – vorgemerkt</span>');
       if (cl.white && cl.white !== 'ich') bits.push(`<span style="color:#9ec5ff">${esc(cl.white)}</span>`);
       p.bday = ((((ini.displayUserModel || {}).personalInfo) || {}).birthday);
@@ -29731,7 +30863,37 @@
       return true;
     }
     // Übersicht öffnen: in „Friends“ an Ort und Stelle, sonst dorthin wechseln
+    // 0.8.0: Lebendprüfung (wie JOYclub): xHamster-Profile der Fickliste, je Profil höchstens 1× am Tag (xHamster hat keine Besucherliste)
+    let xLiveBusy = false;
+    async function xhLiveCheck(max = 20) {
+      if (xLiveBusy || window.top !== window) return 0;
+      xLiveBusy = true; let n = 0;
+      try {
+        const chk = gm('xh_live_chk', {}) || {};
+        const list = await fickAll(true);
+        for (const r of list) {
+          if (n >= max) break;
+          for (const pr of [r.main, ...(r.profiles || [])]) {
+            if (!pr || pr.pf !== 'xhamster' || !(pr.url || pr.nick)) continue;
+            const key = String(pr.uid || pr.nick);
+            if (now() - (chk[key] || 0) < 86400000) continue;
+            chk[key] = now();
+            const url = pr.url || `https://xhamster.com/users/${encodeURIComponent(String(pr.nick).toLowerCase())}`;
+            let st = 0; try { st = (await W.fetch(url, { credentials: 'include', method: 'GET' })).status; } catch (e) { st = 0; }
+            const dead = st === 404 || st === 410;
+            if (dead !== !!pr.dead && st) {
+              if (dead) { pr.dead = true; pr.deadAt = now(); } else { delete pr.dead; delete pr.deleted; delete pr.gone; }
+              try { await fickPut(r, r.rev); n++; } catch (e) { /* nächstes Mal */ }
+            }
+            await sleep(1000 + Math.random() * 1500);
+          }
+        }
+        gs('xh_live_chk', chk);
+      } finally { xLiveBusy = false; }
+      return n;
+    }
     function flOpen() {
+      setTimeout(() => xhLiveCheck().then((n) => { if (n) uiToast(`Lebendprüfung: ${n} Profile geändert`); }).catch(() => {}), 3000);
       if (/^\/my\/friends\/?$/.test(location.pathname) && flPage()) { if (location.hash !== FL_HASH) try { history.replaceState(null, '', location.pathname + location.search + FL_HASH); } catch (e) { /* egal */ } return; }
       location.assign(flUrl());
     }
@@ -30379,33 +31541,40 @@
     const effLim = (g, s) => [...((s.expert.sharedLimits ? g.src.global : g.src.suche) || g.src.interaktionen)];
     function grpHtml(gk, s) {
       const g = s.groups[gk]; const l = labelsOf(gk, s); const x = effLim(g, s);
-      const own = !!s.own[gk];
+      const own = false;   // 0.8.0: keine eigenen xHamster-Werte mehr, alles global
       const sw = (k, on, lab) => `<span><input type="checkbox" class="switcher" id="xhsc-g-${gk}-${k}" data-g="${gk}" data-sw="${k}" ${on ? 'checked' : ''}><label for="xhsc-g-${gk}-${k}" class="switcher-visible"></label>${lab}</span>`;
       return `<div class="xs-grp" data-g="${gk}">
-        <div class="xs-gh"><b>${GROUP_NAME[gk]}</b><span class="xs-src${own ? ' own' : ''}">${own ? 'eigene Werte für xHamster' : 'wie poppen.de'}</span>${own ? `<button type="button" class="xs-mini" data-reset="${gk}">Wieder wie poppen.de</button>` : ''}</div>
+        <div class="xs-gh"><b>${GROUP_NAME[gk]}</b><span class="xs-src">gilt auf allen Plattformen</span></div>
         <div class="xs-slider" data-g="${gk}"><div class="xs-track"><div class="xs-seg" data-s="1" style="background:${STAGE_COL[1]}"></div><div class="xs-seg" data-s="2" style="background:${STAGE_COL[2]}"></div><div class="xs-seg" data-s="3" style="background:${STAGE_COL[3]}"></div><div class="xs-seg" data-s="4" style="background:#e53935"></div></div>
-        ${x.map((v, i) => `<input type="range" min="18" max="${AGE_MAX}" step="1" value="${v}" data-i="${i}" aria-label="${['Stufe 1 bis', 'Stufe 2 bis', 'Ignorieren ab'][i]}">`).join('')}</div>
+        ${x.map((v, i) => `<input type="range" min="18" max="${R.AGE_AUS}" step="1" value="${v}" data-i="${i}" aria-label="${['Stufe 1 bis', 'Stufe 2 bis', 'Ignorieren ab (ganz rechts = aus)'][i]}">`).join('')}</div>
         <div class="xs-vals" data-g="${gk}" data-l="${esc(JSON.stringify([l[0], l[2], l[4]]))}"></div>
-        <div class="xs-sw">${sw('visual', g.visual, 'markieren')}${sw('ignore', g.ignore, 'ignorieren')}${own ? sw('age', !!((gm(OWNK, {}) || {})[gk] || {}).age, 'Grenzen altern mit mir') : ''}</div></div>`;
+        <div class="xs-sw">${sw('visual', g.visual, 'markieren')}${sw('ignore', g.ignore, 'ignorieren')}${sw('age', !!(g.ageVisual || g.ageIgnore), 'Grenzen altern mit mir')}</div></div>`;
     }
     // Segmente und Text eines Reglers nach den aktuellen Werten
     function sliderPaint(box, gk) {
       const sl = box.querySelector(`.xs-slider[data-g="${gk}"]`);
       const v = [...sl.querySelectorAll('input')].map((i) => +i.value);
-      const pct = (a) => ((a - 18) / (AGE_MAX - 18)) * 100;
+      const pct = (a) => ((a - 18) / (R.AGE_AUS - 18)) * 100;
       const seg = (n, a, b) => { const e = sl.querySelector(`.xs-seg[data-s="${n}"]`); e.style.left = pct(a) + '%'; e.style.width = Math.max(0, pct(b) - pct(a)) + '%'; };
-      seg(1, 18, v[0]); seg(2, v[0], v[1]); seg(3, v[1], v[2]); seg(4, v[2], AGE_MAX);
+      seg(1, 18, v[0]); seg(2, v[0], v[1]); seg(3, v[1], v[2]); seg(4, v[2], R.AGE_AUS);
       const vals = box.querySelector(`.xs-vals[data-g="${gk}"]`);
       const l = JSON.parse(vals.dataset.l);
       const top = (a) => (a >= AGE_MAX ? 'offen' : a);
-      vals.innerHTML = `${esc(l[0])} bis <b>${top(v[0])}</b> · ${esc(l[1])} bis <b>${top(v[1])}</b> · ${esc(l[2])} ab <b>${v[2] >= AGE_MAX ? '–' : v[2]}</b>`;
+      vals.innerHTML = `${esc(l[0])} bis <b>${top(v[0])}</b> · ${esc(l[1])} bis <b>${top(v[1])}</b> · ${esc(l[2])} ab <b>${v[2] >= R.AGE_AUS ? 'aus' : v[2]}</b>`;
     }
+    // 0.8.0: Änderungen gelten global (alle Plattformen); lim setzt alle Quellen der Gruppe
     function ownSet(gk, patch) {
-      const own = gm(OWNK, {}) || {};
-      const s = rules();
-      const cur = own[gk] || { lim: effLim(s.groups[gk], s), visual: !!s.groups[gk].visual, ignore: !!s.groups[gk].ignore };
-      own[gk] = Object.assign(cur, patch);
-      gs(OWNK, own); rulesCache = null;
+      const ch = {};
+      if (Array.isArray(patch.lim)) {
+        const l = patch.lim.map((x) => Math.max(18, Math.min(R.AGE_AUS, Number(x) || 18)));
+        const g = rules().groups[gk];
+        for (const key of ['src', 'srcW', 'srcM']) if (g[key]) for (const k of POP_SRC) ch[`groups.${gk}.${key}.${k}`] = [...l];
+      }
+      if ('visual' in patch) ch[`groups.${gk}.visual`] = !!patch.visual;
+      if ('ignore' in patch) ch[`groups.${gk}.ignore`] = !!patch.ignore;
+      if ('age' in patch) { ch[`groups.${gk}.ageVisual`] = !!patch.age; ch[`groups.${gk}.ageIgnore`] = !!patch.age; }
+      if (Array.isArray(patch.labels)) ch[`groups.${gk}.labels`] = patch.labels;
+      rulesPatch(ch);
     }
     function setPanelHtml() {
       const s = rules();
@@ -30414,24 +31583,23 @@
       const sw = (id, on) => `<input type="checkbox" class="switcher" id="${id}" ${on ? 'checked' : ''}><label for="${id}" class="switcher-visible"></label>`;
       const lastTxt = last ? `${last.mode === 'dry' ? 'Probelauf' : 'Blockieren'} am ${esc(new Date(last.at).toLocaleString('de-DE'))}: ${esc(last.why)} · ${last.seen} gesehen · ${last.hits} Treffer · ${last.done} blockiert${last.fail ? ` · ${last.fail} Fehler` : ''}` : '<span style="opacity:.6">noch keiner</span>';
       const fromPoppen = (gm(POPK, null) || {}).src === 'poppen';
-      const ha = haParse(gm(K.ha, ''));
+      const ha = haParse(SC.haUrl());
       const ms = mediaStats();
       return `<style>${SET_CSS}${SLIDER_CSS}</style>
         <section><h3>Altersgrenzen</h3>
-        <p class="xs-note">Vorgabe sind die Werte von poppen.de. Was Du hier verschiebst, gilt nur für xHamster.</p>
+        <p class="xs-note">Diese Werte gelten auf allen Plattformen (auf JOYclub nur, solange dort keine eigenen Grenzen eingestellt sind).</p>
         ${['m', 'w', 'p'].map((gk) => grpHtml(gk, s)).join('')}</section>
         <section><h3>Von poppen.de</h3><div class="xs-grid">
         ${setRow('Stand', fromPoppen ? esc(s.from) : '<span class="xs-warn">Vorgaben des poppen-Skripts – keine Einstellungs-Kopie von poppen.de gefunden</span>', fromPoppen ? '' : 'poppen.de einmal mit installiertem xHamster-Skript öffnen, dann „Regeln neu laden“')}
-        ${setRow('Bezeichnungen und Whitelist', `${(s.whitelist.names || []).length} Namen · Präfixe: ${esc((s.whitelist.prefixes || []).join(', ') || '–')}`, 'dazu immer: Freunde, Fickliste, Du selbst')}
+        ${setRow('Bezeichnungen und Whitelist', `${(s.whitelist.names || []).length} Namen · Präfixe: ${esc((s.whitelist.prefixes || []).join(', ') || '–')}`, 'dazu immer: Freunde, Fickliste, Du selbst; Präfixe gibt es nur auf poppen.de')}
         ${setRow('Moppel-Liebhaber', s.moppel.on ? `an – Link „${esc((s.moppel.labels || [])[5] || 'XXL')}“ in der Kopfzeile` : 'aus')}
         ${s.moppel.on ? setRow(`Länder für „${(s.moppel.labels || [])[5] || 'XXL'}“`, `<input class="xs-in" data-k="mopcty" value="${esc(gm('xh_mop_cty', 'de'))}">`, 'Kürzel, durch Komma getrennt; mehrere = Aufklappmenü') : ''}
         </div>
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="reload">Regeln neu laden</button></div></section>
         <section><h3>Bezeichnungen und Whitelist für xHamster</h3>
-        <p class="xs-note">Leer = wie poppen.de. Je Stufe Einzahl und Mehrzahl.</p><div class="xs-grid">
-        ${['m', 'w', 'p'].map((gk) => { const l = labelsOf(gk, s); const ownL = ((gm(OWNK, {}) || {})[gk] || {}).labels; return setRow(GROUP_NAME[gk], [0, 1, 2, 3, 4, 5].map((i) => `<input class="xs-in" data-lab="${gk}" value="${esc(ownL ? ownL[i] : '')}" placeholder="${esc(l[i])}" style="max-width:130px;margin:0 4px 4px 0">`).join(''), ownL ? 'eigene Bezeichnungen' : ''); }).join('')}
+        <p class="xs-note">Gelten auf allen Plattformen. Je Stufe Einzahl und Mehrzahl.</p><div class="xs-grid">
+        ${['m', 'w', 'p'].map((gk) => { const l = labelsOf(gk, s); const ownL = s.groups[gk].labels; return setRow(GROUP_NAME[gk], [0, 1, 2, 3, 4, 5].map((i) => `<input class="xs-in" data-lab="${gk}" value="${esc(ownL ? ownL[i] : '')}" placeholder="${esc(l[i])}" style="max-width:130px;margin:0 4px 4px 0">`).join(''), ownL ? 'eigene Bezeichnungen' : ''); }).join('')}
         ${setRow('Whitelist: Namen', `<textarea class="xs-in" data-white="names" rows="3" style="max-width:360px;width:100%">${esc(ownWhite().names.join('\n'))}</textarea>`, 'ein Nick je Zeile – zusätzlich zur Whitelist von poppen.de')}
-        ${setRow('Whitelist: Präfixe', `<textarea class="xs-in" data-white="prefixes" rows="2" style="max-width:360px;width:100%">${esc(ownWhite().prefixes.join('\n'))}</textarea>`, 'Nicks, die so anfangen')}
         ${setRow('Immer ausgenommen', 'Freunde, Abos (Subscriptions), Fickliste, Du selbst')}
         </div></section>
         <section><h3>Anzeige</h3><div class="xs-grid">
@@ -30444,6 +31612,13 @@
         ${setRow('Letzter Lauf', lastTxt)}
         </div>
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="dry">Probelauf (zählt nur)</button><button type="button" class="xh-button red" data-a="block">${OWs()} blockieren</button></div></section>
+        <section><h3>${OW()}-Schutz und Automatik</h3><div class="xs-grid">
+        ${setRow(`${OW()}-Schutz aktiv`, sw('xhsc-set-on', s.on !== false), 'global (alle Plattformen): aus = nichts wird automatisch blockiert')}
+        ${setRow('Automatik: Dating-Suche', sw('xhsc-set-asuche', !!(s.auto || {}).suche), 'global: Treffer beim Ansehen auf die Warteliste')}
+        ${setRow('Automatik: Interaktionen', sw('xhsc-set-aint', !!(s.auto || {}).interaktionen), 'Benachrichtigungen, Nachrichten, Freundschaftsanfragen')}
+        ${setRow('Warteliste', `${Q.all().length} warten`, 'wird im Hintergrund blockiert')}
+        </div>
+        <div class="xs-btns"><button type="button" class="xh-button black" data-a="qshow">Warteliste anzeigen</button><button type="button" class="xh-button black" data-a="qrun">Jetzt abarbeiten</button><button type="button" class="xh-button black" data-a="qclear">Leeren</button></div></section>
         <section><h3>Blockierliste und Interaktionen</h3><div class="xs-grid">
         ${setRow('Blockiert', `${((gm(K.lists, {}) || {}).blocked || []).length} · davon ${Object.keys(gm(BYME_K, {}) || {}).length} vom Skript · abgeglichen ${gm('xh_blocksync_at', 0) ? esc(new Date(gm('xh_blocksync_at', 0)).toLocaleString('de-DE')) : 'noch nie'}`, 'Abgleichen liest alle Seiten von „Blocked users“; danach Rückfrage, falls nach den Regeln jemand entsperrt werden kann')}
         ${setRow('Vorgemerkt', `${Object.keys(gm(VORM_K, {}) || {}).length} kurz vor der Grenze · ${vmDue().length} inzwischen drüber`, `werden beim nächsten „${OWs()} blockieren“ zuerst gesperrt`)}
@@ -30458,16 +31633,22 @@
         ${setRow('Konto', (() => { const ow = gm(OWNER_K, null); return ow ? `gebunden an ${esc(ow.nick)} seit ${esc(new Date(ow.seit).toLocaleDateString('de-DE'))}${(ow.also || []).length ? ` · auch: ${esc(ow.also.map((y) => y.nick).join(', '))}` : ''}` : 'noch nicht gebunden'; })(), 'bei einem anderen angemeldeten Konto bleibt das Skript aus')}
         ${(() => { const t = gm('xh_selftest_last', null); return setRow('Letzter Prüflauf', t ? `${esc(new Date(t.at).toLocaleString('de-DE'))} (${esc(t.ver)}): ${t.bad} Fehler · ${t.warn} Hinweise` : '<span style="opacity:.6">noch keiner</span>', 'geht alle Funktionen durch und ändert nichts'); })()}
         </div>
-        <div class="xs-btns"><button type="button" class="xh-button black" data-a="test">Prüflauf starten</button><button type="button" class="xh-button black" data-a="bexp">Sicherung exportieren</button><button type="button" class="xh-button black" data-a="bimp">Sicherung einspielen</button></div></section>`;
+        <div class="xs-btns"><button type="button" class="xh-button black" data-a="test">Prüflauf starten</button><button type="button" class="xh-button black" data-a="bexp">Sicherung ohne Bilder</button><button type="button" class="xh-button black" data-a="bexpi">Sicherung mit Bildern</button><button type="button" class="xh-button black" data-a="bimp">Sicherung einspielen</button></div></section>`;
     }
     function setBind(box) {
       const q = (sel) => box.querySelector(sel);
       q('[data-a=reload]').onclick = async () => { await rulesRefresh(true); setFill(box); uiToast('Regeln neu geladen.'); relaxCheck(); };
       q('#xhsc-set-hide').onchange = (e) => { const o = opa(); o.hide = !!e.target.checked; gs(K.opa, o); };
+      q('#xhsc-set-on').onchange = (e) => { R.setOn(!!e.target.checked); rulesCache = null; };
+      q('#xhsc-set-asuche').onchange = (e) => rulesPatch({ 'auto.suche': !!e.target.checked });
+      q('#xhsc-set-aint').onchange = (e) => rulesPatch({ 'auto.interaktionen': !!e.target.checked });
+      q('[data-a=qshow]').onclick = xhQueueShow;
+      q('[data-a=qrun]').onclick = () => { if (xqBusy) xqStop = true; else xhQueueRun(true).then(() => setFill(box)); };
+      q('[data-a=qclear]').onclick = () => { Q.clear(); setFill(box); };
       q('[data-k=cty]').onchange = (e) => gs('xh_oscan_cty', e.target.value.trim());
       q('[data-k=max]').onchange = (e) => gs('xh_oscan_max', Math.max(1, parseInt(e.target.value, 10) || 200));
       const mc = q('[data-k=mopcty]'); if (mc) mc.onchange = (e) => gs('xh_mop_cty', e.target.value.trim());
-      q('[data-k=ha]').onchange = (e) => { const v = e.target.value.trim(); if (!v) return; if (!haParse(v)) { uiToast('Das ist keine gültige Adresse.'); return; } gs(K.ha, v); setFill(box); uiToast('Home-Assistant-Adresse gespeichert.'); };
+      q('[data-k=ha]').onchange = (e) => { const v = e.target.value.trim(); if (!v) return; if (!haParse(v)) { uiToast('Das ist keine gültige Adresse.'); return; } SC.haUrlSet(v); setFill(box); uiToast('Home-Assistant-Adresse gespeichert.'); };
       // Start mit den Werten dieser Seite (ohne Rückfragen nach Land und Höchstzahl)
       q('[data-a=dry]').onclick = () => oscanStart('dry', true);
       q('[data-a=block]').onclick = () => oscanStart('block', true);
@@ -30487,25 +31668,22 @@
         sliderPaint(box, gk);
       }
       for (const c of box.querySelectorAll('input[data-sw]')) c.onchange = () => { ownSet(c.dataset.g, { [c.dataset.sw]: !!c.checked }); if (c.dataset.sw === 'age') gs('xh_my_age_last', ageOf(gm('xh_me_bday', null)) || 0); setFill(box); if (c.dataset.sw === 'ignore') relaxCheck(); };
-      for (const b of box.querySelectorAll('[data-reset]')) b.onclick = () => { const own = gm(OWNK, {}) || {}; const lab = (own[b.dataset.reset] || {}).labels; if (lab) own[b.dataset.reset] = { labels: lab }; else delete own[b.dataset.reset]; gs(OWNK, own); rulesCache = null; setFill(box); relaxCheck(); };
       // 0.5.0: eigene Bezeichnungen, eigene Whitelist, Blockierliste, Interaktionen, Sicherung, Prüflauf
       for (const gk of ['m', 'w', 'p']) {
         const ins = [...box.querySelectorAll(`input[data-lab="${gk}"]`)];
         ins.forEach((inp) => { inp.onchange = () => {
-          const own = gm(OWNK, {}) || {};
           const v = ins.map((i) => i.value.trim());
-          own[gk] = Object.assign({}, own[gk] || {});
-          if (v.every(Boolean)) own[gk].labels = v; else delete own[gk].labels;
-          if (!Object.keys(own[gk]).length) delete own[gk];
-          gs(OWNK, own); rulesCache = null; setFill(box);
+          if (v.every(Boolean)) ownSet(gk, { labels: v });
+          setFill(box);
         }; });
       }
-      for (const t of box.querySelectorAll('textarea[data-white]')) t.onchange = () => { const w = ownWhite(); w[t.dataset.white] = t.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000); gs(WHITE_K, w); rulesCache = null; relaxCheck(); };
+      for (const t of box.querySelectorAll('textarea[data-white]')) t.onchange = () => { const w = ownWhite(); const old = new Set(w[t.dataset.white] || []); w[t.dataset.white] = t.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000); w.notes = w.notes || {}; for (const n of w[t.dataset.white]) if (!old.has(n) && !w.notes[n]) w.notes[n] = `Whitelist: von Hand am ${new Date().toLocaleDateString('de-DE')}`.slice(0, 500); gs(WHITE_K, w); rulesCache = null; relaxCheck(); };
       const bt = (a, f) => { const e = q(`[data-a=${a}]`); if (e) e.onclick = f; };
       bt('bsync', async () => { try { await blockSync(); setFill(box); relaxCheck(); } catch (e) { uiToast(esc(e.message)); } });
       bt('idry', () => iscanStart('dry'));
       bt('iblock', () => iscanStart('block'));
-      bt('bexp', backupExport);
+      bt('bexp', () => backupExport(false));
+      bt('bexpi', () => backupExport(true));
       bt('bimp', backupImport);
       bt('test', () => selfTest());
       const ms2 = q('#xhsc-set-mopsort'); if (ms2) ms2.onchange = (e) => gs('xh_mop_sort', !!e.target.checked);
@@ -30838,7 +32016,7 @@
 
     // ---------- an Home Assistant ----------
     async function haAsk(obj) {
-      const a = haParse(gm(K.ha, ''));
+      const a = haParse(SC.haUrl());
       if (!a) throw new Error('Home-Assistant-Adresse fehlt');
       const key = await crypto.subtle.importKey('raw', b64url(a.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -30941,7 +32119,7 @@
     let mediaBusy = false;
     const mediaLockMine = () => { const l = gm('xh_media_lock', null); return !l || l.tab === TAB_ID || now() - l.at > 120000; };
     async function mediaUpload() {
-      if (mediaBusy || !haParse(gm(K.ha, '')) || !mediaLockMine()) return;
+      if (mediaBusy || !haParse(SC.haUrl()) || !mediaLockMine()) return;
       mediaBusy = true;
       const t0 = now();
       if (gm('xh_media_ver', '') !== VER) { gs(WAIT_K, {}); gs('xh_media_ver', VER); }
@@ -31051,24 +32229,9 @@
     const ownWhite = () => Object.assign({ names: [], prefixes: [] }, gm(WHITE_K, {}) || {});
     // eigenes Alter (Geburtstag aus dem eigenen Profil, Kopfzeile) → Grenzen der eigenen Werte mit „altern mit mir“ anheben
     function ageWithMe() {
+      // 0.8.0: „Grenzen altern mit mir“ ist global und wird im Kern genau einmal je Geburtstag angewandt
       const a = ageOf(gm('xh_me_bday', null));
-      if (!a) return;
-      const last = gm('xh_my_age_last', 0);
-      if (!last || a < last) { gs('xh_my_age_last', a); return; }
-      if (a === last) return;
-      gs('xh_my_age_last', a);
-      const own = gm(OWNK, {}) || {};
-      const names = [];
-      for (const gk of ['m', 'w', 'p']) {
-        const o = own[gk];
-        if (!o || !o.age || !Array.isArray(o.lim)) continue;
-        o.lim = o.lim.map((x) => Math.min(AGE_MAX, x + (a - last)));
-        names.push(GROUP_NAME[gk]);
-      }
-      if (!names.length) return;
-      gs(OWNK, own); rulesCache = null;
-      gs('xh_aged_at', now());          // kein „Regeln gelockert“ wegen des Alterns
-      uiToast(`Alles Gute! Die eigenen Altersgrenzen (${esc(names.join(', '))}) sind mit Dir um ${a - last === 1 ? 'ein Jahr' : (a - last) + ' Jahre'} gealtert.`);
+      if (a && R.altern(a)) { rulesCache = null; gs('xh_aged_at', now()); uiToast('Alles Gute! Die Altersgrenzen mit „Grenzen altern mit mir“ sind um ein Jahr gealtert.'); }
     }
     // Vormerken: kurz vor der Grenze (Warnalter) merken und sperren, sobald die Person drüber ist
     function vmAdd(p, c) {
@@ -31096,9 +32259,12 @@
       if (ch) gs(VORM_K, v);
       return out;
     }
-    function bymeAdd(p) {
+    // 0.8.0: Notiz zur Sperre im Skript-Speicher (xHamster hat keine Notizen; bis 500 Zeichen)
+    function bymeAdd(p, src = 'suche') {
       const b = gm(BYME_K, {}) || {};
-      b[p.id] = { nick: p.nick, bday: p.bday != null ? p.bday : null, g: p.gender || '', at: now() };
+      const c = classify(p, src); const d = new Date();
+      const note = `${c.label || OW()} (${src === 'interaktionen' ? 'Interaktionen' : 'Suche'}) blockiert am ${d.toLocaleDateString('de-DE')} um ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`.slice(0, 500);
+      b[p.id] = { nick: p.nick, bday: p.bday != null ? p.bday : null, g: p.gender || '', at: now(), note };
       gs(BYME_K, b);
     }
     // ganze Blockierliste lesen (/my/blocked-users, alle Seiten) → lists.blocked, Angaben je Person
@@ -31359,16 +32525,18 @@
 
     // ---------- Sicherung: eigener Tampermonkey-Speicher als Datei ----------
     const BACKUP_SKIP = /^xh_(rpc[qra]_|bkm_|rec$|ha_url$|tab_|oscan_lock$|media_lock$|pinfo$)/;
-    function backupExport() {
+    // 0.8.0: wahlweise ohne Bilder (Profil-Archiv xh_arch ohne Vorschaubilder) oder mit
+    function backupExport(withImages = true) {
       let keys = [];
       try { keys = GM_listValues(); } catch (e) { uiToast('Sicherung: Tampermonkey erlaubt das Auflisten nicht.'); return; }
       const data = {};
       for (const k of keys) if (/^xh_/.test(k) && !BACKUP_SKIP.test(k)) data[k] = gm(k, null);
+      if (!withImages && data[ARCH_K]) data[ARCH_K] = Object.fromEntries(Object.entries(data[ARCH_K]).map(([id, l]) => [id, (l || []).map((x) => { const y = Object.assign({}, x); delete y.img; return y; })]));
       const m = me();
       const blob = new Blob([JSON.stringify({ format: 'swinger-companion-xhamster', v: 1, script: VER, at: now(), account: m ? { id: m.id, nick: m.nick } : null, data })], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `swinger-companion-xhamster-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `swinger-companion-xhamster-${withImages ? 'mit-bildern-' : ''}${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       uiToast(`Sicherung gespeichert (${Object.keys(data).length} Einträge, ohne Home-Assistant-Adresse und Rekorder).`);
@@ -31386,6 +32554,11 @@
         const other = j.account && m && String(j.account.id) !== String(m.id);
         if (!confirm(`Sicherung vom ${new Date(j.at).toLocaleString()} (${Object.keys(j.data).length} Einträge${j.account ? ', Konto ' + j.account.nick : ''}) einspielen?${other ? '\n\nACHTUNG: Die Sicherung stammt von einem anderen Konto.' : ''}\n\nVorhandene Werte mit gleichem Namen werden ersetzt.`)) return;
         let n = 0;
+        // Sicherung ohne Bilder: vorhandene Vorschaubilder im Profil-Archiv behalten
+        if (j.data[ARCH_K]) {
+          const cur = gm(ARCH_K, {}) || {};
+          for (const [id, l] of Object.entries(j.data[ARCH_K])) for (const x of l || []) if (!x.img) { const o = (cur[id] || []).find((y) => y.h === x.h && y.img); if (o) x.img = o.img; }
+        }
         for (const [k, v] of Object.entries(j.data)) if (/^xh_/.test(k) && !BACKUP_SKIP.test(k) && k !== OWNER_K) { gs(k, v); n++; }
         rulesCache = null;
         uiToast(`${n} Einträge eingespielt – Seite wird neu geladen.`);
@@ -31445,7 +32618,7 @@
       add('Regeln', 'Regeln von poppen.de', pr.src === 'poppen' ? (now() - (pr.popAt || 0) < 14 * 86400000 ? 'ok' : 'warn') : 'warn', pr.src === 'poppen' ? `Stand ${new Date(pr.popAt || 0).toLocaleString()}` : 'nur Vorgaben – poppen.de einmal öffnen');
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
-      for (const x of SC.haStatus('xhamster', ['msg'])) add('Home Assistant', 'Nachrichten und Benachrichtigungen', x.art, x.text);
+      for (const x of SC.haStatus('xhamster', ['msg', 'fick'])) add('Home Assistant', x.kind === 'fick' ? 'Fickliste' : 'Nachrichten und Benachrichtigungen', x.art, x.text);
       try { const l = await fickAll(true); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.length} Einträge · ${(gm('xh_fick_ids', []) || []).length} mit xHamster-Profil`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
       try { const l = await tplAll(); add('Messenger', 'Textvorlagen lesbar', l.length ? 'ok' : 'warn', `${l.length} Vorlagen`); } catch (e) { add('Messenger', 'Textvorlagen lesbar', 'err', e.message); }
       try { const t = await termUpcoming(); add('Messenger', 'Termin-Datei', t.length ? 'ok' : 'warn', t.length ? `${t.length} kommende Termine` : 'keine kommenden Termine oder keine Datei'); } catch (e) { add('Messenger', 'Termin-Datei', 'err', e.message); }
@@ -31470,7 +32643,7 @@
       add('Scan', 'Blockierliste bekannt', (ls.blocked || []).length ? 'ok' : 'warn', `${(ls.blocked || []).length} blockiert · ${Object.keys(gm(BYME_K, {}) || {}).length} vom Skript · abgeglichen ${gm('xh_blocksync_at', 0) ? new Date(gm('xh_blocksync_at', 0)).toLocaleDateString() : 'nie'}`);
       add('Scan', 'Vormerkliste', 'ok', `${Object.keys(gm(VORM_K, {}) || {}).length} vorgemerkt · ${vmDue().length} fällig`);
       // Medien und Home Assistant
-      const ha = haParse(gm(K.ha, ''));
+      const ha = haParse(SC.haUrl());
       add('Home Assistant', 'Adresse eingetragen', ha ? 'ok' : 'warn', ha ? 'eingetragen' : 'fehlt');
       const ms = mediaStats();
       add('Home Assistant', 'Bilder und Videos', 'ok', `${ms.pics} Bilder · ${ms.shorts} Shorts · ${ms.videosOn}/${ms.videos} Videos · ${ms.sent} geschickt${ms.waiting ? ` · ${ms.waiting} warten` : ''}`);
@@ -31741,17 +32914,95 @@
     const running = () => !!(gm(K.scan, null) || gm(K.act, null) || gm(K.oscan, null) || gm(ISCAN_K, null));
     const stopAll = () => { gs(K.scan, null); gs(K.act, null); gs(K.oscan, null); gs(ISCAN_K, null); gs('xh_oscan_lock', null); gs('xh_accept', 0); uiStatus('Angehalten.'); recEvent('Von Hand angehalten'); };
     const toggleHide = () => { const o = opa(); o.hide = !o.hide; gs(K.opa, o); alert(o.hide ? `${OWs()} werden in der Dating-Suche ausgeblendet (ab dem nächsten Laden).` : `${OWs()} werden nur abgedunkelt (ab dem nächsten Laden).`); };
+    // =====================================================================
+    // 0.8.0: Hauptschalter, Automatik und sichtbare Warteliste (wie poppen.de; Schalter global)
+    // Dating-Suche und Interaktions-Seiten: Treffer beim Ansehen auf die Warteliste, ein Tab blockiert im Hintergrund.
+    // =====================================================================
+    const QUEUE_K = 'xh_queue';
+    const Q = {
+      all: () => gm(QUEUE_K, []) || [],
+      add(list, source) {
+        const q = Q.all(), have = new Set(q.map((x) => x.id)); let n = 0;
+        for (const p of list) { if (!p || !p.id || have.has(p.id)) continue; q.push({ id: p.id, nick: p.nick || '', age: p.age, gender: p.gender || '', bday: p.bday != null ? p.bday : null, source, added: now() }); have.add(p.id); n++; }
+        if (n) gs(QUEUE_K, q);
+        return n;
+      },
+      remove(id) { const q = Q.all(); const r = q.filter((x) => x.id !== id); if (r.length !== q.length) gs(QUEUE_K, r); },
+      clear() { gs(QUEUE_K, []); },
+    };
+    const mainOn = () => rules().on !== false;
+    const autoOnXh = (src) => mainOn() && !!(rules().auto || {})[src];
+    function xhAutoQueue() {
+      const path = location.pathname;
+      const src = /^\/dating(\/|$)/.test(path) ? 'suche' : /^\/my\/(notifications|messages|friends)/.test(path) ? 'interaktionen' : '';
+      if (!src || !autoOnXh(src)) return 0;
+      const blocked = new Set(((gm(K.lists, {}) || {}).blocked) || []);
+      const hits = [...People.byId.values()].filter((p) => p && p.id && !blocked.has(p.id) && classify(p, src).ignore);
+      return Q.add(hits, src);
+    }
+    let xqBusy = false, xqStop = false;
+    async function xhQueueRun(manual = false) {
+      if (xqBusy || window.top !== window) return 0;
+      if (!manual && !mainOn()) return 0;
+      if (!Q.all().length) return 0;
+      const lk = gm('xh_queue_lock', null);
+      if (lk && lk.tab !== TAB_ID && now() - lk.ts < 30000) return 0;
+      xqBusy = true; xqStop = false;
+      let done = 0;
+      try {
+        while (!xqStop) {
+          const q = Q.all(); if (!q.length) break;
+          if (!manual && !mainOn()) break;
+          gs('xh_queue_lock', { tab: TAB_ID, ts: now() });
+          const cur = q[0];
+          const lists = gm(K.lists, {}) || {};
+          const blocked = new Set(lists.blocked || []);
+          const c = classify(cur, cur.source || 'suche');
+          if (blocked.has(cur.id) || !c.ignore) { Q.remove(cur.id); continue; }
+          let r;
+          try { r = await blockUser(cur.id, true); } catch (e) { r = { ok: false, msg: e.message }; }
+          Q.remove(cur.id);
+          if (r.ok) {
+            done++; blocked.add(cur.id); lists.blocked = [...blocked]; gs(K.lists, lists);
+            bymeAdd(cur, cur.source || 'suche');
+            uiLog(`Warteliste: blockiert ${cur.nick} (${cur.age})`);
+          } else uiLog(`Warteliste: ${cur.nick} nicht blockiert (${r.msg || r.status || '?'})`);
+          await sleep(1500 + Math.random() * 2500);
+        }
+      } finally { xqBusy = false; gs('xh_queue_lock', null); }
+      if (manual || done) uiToast(`Warteliste: ${done} blockiert${Q.all().length ? ` · ${Q.all().length} warten noch` : ''}`);
+      return done;
+    }
+    let xqSig = '';
+    function xhAutoTick() {
+      try {
+        if (window.top !== window) return;
+        const sig = location.pathname + '|' + People.byId.size;
+        if (sig === xqSig) return;
+        xqSig = sig;
+        if (xhAutoQueue()) setTimeout(() => xhQueueRun(false), 3000);
+      } catch (e) { /* nächstes Mal */ }
+    }
+    function xhQueueShow() {
+      const q = Q.all();
+      uiToast(`<b>Warteliste: ${q.length}</b>${q.length ? '<br>' + q.slice(0, 40).map((x) => `${esc(x.nick)} (${x.age ?? '?'}) · ${x.source === 'suche' ? 'Suche' : 'Interaktionen'}`).join('<br>') + (q.length > 40 ? '<br>…' : '') : ''}`);
+    }
+    if (window.top === window) { setInterval(xhAutoTick, 5000); setInterval(() => xhQueueRun(false), 60000); }
+    // 0.8.0: Fickliste an Home Assistant auch von xHamster (einmal für alle Plattformen)
+    const xhKonto = () => { const m = me(); return m && m.id ? { uid: String(m.id), nick: m.nick || '' } : null; };
+    if (window.top === window) { setTimeout(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 30000); setInterval(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 15 * 60000); }
     const ACTIONS = [
       { g: 'fl', icon: 'fick', label: () => 'Fickliste', fn: flOpen },
       { g: 'fl', icon: 'figur', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
+      { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, fn: () => oscanStart('block') },
       { g: 'opa', icon: 'scan', label: () => 'Interaktionen prüfen: Probelauf (Benachrichtigungen)', fn: () => iscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `Interaktionen prüfen: ${OWs()} blockieren`, fn: () => iscanStart('block') },
       { g: 'opa', icon: 'reload', label: () => 'Blockierliste abgleichen', fn: () => blockSync().then(relaxCheck).catch((e) => uiStatus('Blockierliste: ' + e.message)) },
       { g: 'opa', icon: 'rules', label: () => 'Prüflauf (alle Funktionen ansehen)', fn: () => selfTest() },
-      { g: 'opa', icon: 'rules', label: () => 'Sicherung exportieren', fn: backupExport },
+      { g: 'opa', icon: 'rules', label: () => 'Sicherung exportieren', fn: () => backupExport(true) },
       { g: 'opa', icon: 'rules', label: () => 'Sicherung einspielen', fn: backupImport },
       { g: 'opa', icon: 'rules', label: () => 'Regeln von poppen.de anzeigen', fn: rulesInfo },
       { g: 'opa', icon: 'reload', label: () => 'Regeln von poppen.de neu laden', fn: async () => { await rulesRefresh(true); rulesInfo(); } },
@@ -31765,9 +33016,10 @@
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder: Vorgabe wiederherstellen (nur Testkonten)', fn: () => { GM_deleteValue(K.recOn); alert('Rekorder läuft jetzt nur für die Testkonten.'); } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder leeren', fn: () => { if (confirm('Alles Gesammelte löschen?')) { recBuf = null; GM_deleteValue(K.rec); } } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Partnerkonto eintragen', fn: () => { const v = prompt('Nick des Partnerkontos (leer = Vorgabe):', gm(K.partner, '') || partner()); if (v != null) gs(K.partner, v.trim()); } },
-      { g: 'rec', icon: 'send', label: () => `Home-Assistant-Adresse (${haParse(gm(K.ha, '')) ? 'eingetragen' : 'noch nicht eingetragen'})`, fn: haSetup },
+      { g: 'rec', icon: 'send', label: () => `Home-Assistant-Adresse (${haParse(SC.haUrl()) ? 'eingetragen' : 'noch nicht eingetragen'})`, fn: haSetup },
     ];
-    for (const x of ACTIONS) if ((!x.gate || recGate()) && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
+    // 0.8.0: im Tampermonkey-Menü nur noch die Rekorder-/Testeinträge (Fehlersuche); alles andere steht im Menü auf der Seite
+    for (const x of ACTIONS) if (x.g === 'rec' && x.gate && recGate() && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
     // Symbole (20 × 20, Stil wie die xHamster-Menüsymbole)
     // 0.3.2: Fickliste und Opa-/Oma-Schutz mit denselben Zeichnungen wie in den anderen Skripten
     const ICON_VB = { fick: '-4 -4 264 217', figur: '0 0 640 1280' };
@@ -31826,6 +33078,24 @@
     }
 
     // Fehler 503 (Server überlastet): mit steigendem Abstand neu laden, das fängt sich von selbst
+    // 0.8.0: Profil-Link mit Fehler 404 (Konto deaktiviert oder gelöscht): in der Fickliste als gelöscht, von der Warteliste
+    async function xhGone404() {
+      const m = decodeURIComponent(location.pathname).match(/^\/users\/(?:profiles\/)?([^/]+)\/?$/);
+      if (!m) return;
+      let st = 0;
+      try { const n = performance.getEntriesByType('navigation')[0]; st = (n && n.responseStatus) || 0; } catch (e) { st = 0; }
+      const txt = (document.title || '') + ' ' + ((document.body && document.body.innerText) || '').slice(0, 300);
+      if (!(st === 404 || st === 410 || (!st && !initials()?.displayUserModel && /\b404\b|not found/i.test(txt)))) return;
+      const nick = m[1];
+      const k = nick.toLowerCase();
+      const nm = gm(NICK_K, {}) || {};
+      const id = Object.keys(nm).find((i) => String(nm[i].n || '').toLowerCase() === k) || '';
+      const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k && (!id || x.id !== id));
+      if (r.length !== q.length) gs(QUEUE_K, r);
+      const p = { id, nick, url: location.origin + '/users/' + encodeURIComponent(nick), retired: true };
+      try { const all = await fickAll(); const cur = fickFind(all, p); if (cur) { await flMarkGone(p, cur); uiToast(`${esc(nick)}: Profil nicht mehr erreichbar (404) – in der Fickliste als gelöscht markiert.`); } } catch (e) { /* egal */ }
+      recEvent('Profil 404 (deaktiviert oder gelöscht)', { info: nick });
+    }
     function is503() {
       let st = 0;
       try { const n = performance.getEntriesByType('navigation')[0]; st = (n && n.responseStatus) || 0; } catch (e) { st = 0; }
@@ -31847,19 +33117,19 @@
     function zaehlerMelden(d) {
       const m = me();
       if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
-      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
+      if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
       const counts = { nachrichten: zahl(d && d.messages), notifications: zahl(d && d.notifications), friends: zahl(d && d.friends), gifts: zahl(d && d.gifts) };
       if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
       zaehlerAt = now();
       if (window.top !== window) return;
-      SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      SC.haMelden(SC.haUrl(), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
     }
     async function xhZaehler() {
-      if (now() - zaehlerAt < 6 * 60000) return;   // die Seite hat die Zähler gerade selbst geholt
+      if (now() - zaehlerAt < 3 * 60000) return;   // die Seite hat die Zähler gerade selbst geholt
       const m = me();
       if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
-      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
+      if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       try {
         // 0.7.11: mit den Kopfzeilen, die xHamster für eigene Abfragen erwartet (ohne kam 403)
         const r = await W.fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: Object.assign({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, apiHdr || {}) });
@@ -31867,6 +33137,205 @@
         zaehlerMelden(JSON.parse(await r.text()));
       } catch (e) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage: ${String((e && e.message) || e).slice(0, 80)}`); }
     }
+    // =====================================================================
+    // 0.8.0: Symbol in der Kopfzeile (rechts neben dem Briefsymbol) und Freundschaft = Freigabe-Zeitpunkt
+    // =====================================================================
+    const OPA_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="11" cy="4.2" r="2.3"/><path d="M9.2 7.5h3.4c.9 0 1.6.6 1.8 1.5l.9 4.6-1.9.4-.6-2.9-.6 3.4 1.6 7.5h-2.1l-1.3-5.9-1.4 5.9H6.9l2-8.6.3-2.7-1.6 2.6-1.8-.9 2-3.6c.3-.8 1-1.3 1.4-1.3z"/><path d="M17.2 9.6h1.3v12.4h-1.3z"/><path d="M16.4 9.4c0-1.4 1.1-2.3 2.4-2.3v1.3c-.6 0-1.1.4-1.1 1z"/></svg>';
+    function xhHeadIcon() {
+      const msg = document.querySelector('.user-section-row a.item.messages');
+      if (!msg) return;
+      let a = msg.parentElement.querySelector('a.xhsc-head');
+      if (!a) {
+        a = document.createElement('a');
+        a.className = msg.className.replace(/\bmessages\b/, '').trim() + ' xhsc-head';
+        a.href = '#'; a.style.cssText = 'position:relative;display:inline-flex;align-items:center;justify-content:center';
+        a.innerHTML = OPA_SVG + '<span class="red-round value xhsc-head-n" style="position:absolute;top:-2px;right:-6px"></span>';
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setOpen(); });
+        msg.after(a);
+      }
+      const on = R.isOn();
+      const blocked = ((gm(K.lists, {}) || {}).blocked || []).length;
+      const scan = !!gm(K.scan, null), q = Q.all().length, dry = !!(rules().expert || {}).dryRun;
+      const title = `${OW()}-Schutz: ${on ? (scan ? 'Scan läuft' : dry ? 'Testlauf (blockiert nicht)' : 'aktiv') : 'aus'} · ${blocked} blockiert${q ? ` · ${q} auf der Warteliste` : ''}`;
+      if (a.title !== title) a.title = title;
+      a.style.opacity = on ? '' : '.45';
+      const n = a.querySelector('.xhsc-head-n');
+      const t = blocked ? (blocked > 999 ? '999+' : String(blocked)) : '';
+      if (n.textContent !== t) n.textContent = t;
+      n.style.display = t ? '' : 'none';
+    }
+    // Freundschaft: Zeitpunkt der Annahme (eigene Annahme auf /my/friend-requests); Altbestand = erster Blick in die Freundesliste
+    const FRIEND_K = 'xh_friend_since';   // { nick(klein): { at, alt } }
+    function friendMerk(nick, alt) {
+      const k = String(nick || '').trim().toLowerCase(); if (!k) return;
+      const f = gm(FRIEND_K, {}) || {};
+      if (f[k] && alt) return;
+      f[k] = { at: now(), alt: !!alt }; gs(FRIEND_K, f);
+    }
+    function friendText(nick) {
+      const v = (gm(FRIEND_K, {}) || {})[String(nick || '').trim().toLowerCase()];
+      if (!v) return '';
+      const t = Math.floor((now() - v.at) / 86400000);
+      return `befreundet am ${new Date(v.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${t === 0 ? 'seit heute' : t === 1 ? 'seit 1 Tag' : `seit ${t} Tagen`}`;
+    }
+    document.addEventListener('click', (e) => {
+      const b = e.target && e.target.closest && e.target.closest('.item.friend.request button.accept');
+      if (!b) return;
+      const nick = itemNick(b.closest('.item.friend.request'));
+      if (nick) friendMerk(nick, false);
+    }, true);
+    // 0.8.0: von xHamster entfernte/gelöschte Profile (lassen sich nicht mehr aufrufen) in Listen markieren:
+    // Kennzeichen data-tooltip="User is retired" (Avatar, Name). Nicht mehr blockieren (Warteliste), in der Fickliste als gelöscht.
+    const retSeen = new Set();
+    function xhRetiredUi() {
+      for (const el of document.querySelectorAll('[data-tooltip="User is retired"]')) {
+        if (el.closest('.entity-author-container__name, .controls-info')) continue;   // Video-Autor: xhVideoAuthorUi
+        const row = el.closest('.notifications-row, .item.friend, .conversation-list-item, li') || el.parentElement;
+        if (!row || row.__xhRet) continue;
+        const nameEl = row.querySelector('.event-user, .username, .info-line .retired, span.retired:not(.xh-avatar)') ||
+          [...row.querySelectorAll('[data-tooltip="User is retired"]')].find((x) => !x.classList.contains('xh-avatar') && (x.textContent || '').trim());
+        const nick = ((nameEl && nameEl.textContent) || '').trim();
+        if (!nick) continue;
+        row.__xhRet = true;
+        if (DELETED_RE.test(nick)) continue;   // ohne Namen: xhDeletedUi ordnet über die Seitendaten zu
+        if (!row.querySelector('.xhsc-ret')) {
+          const b = document.createElement('span');
+          b.className = 'xhsc-ret';
+          b.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ff7875';
+          b.textContent = 'entfernt';
+          b.title = 'Von xHamster entfernt oder gelöscht – Profil lässt sich nicht mehr aufrufen';
+          nameEl.after(b);
+        }
+        const k = nick.toLowerCase();
+        if (retSeen.has(k)) continue;
+        retSeen.add(k);
+        const p = People.byNick.get(k);
+        if (p) { p.retired = true; Q.remove(p.id); }
+        const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k);
+        if (r.length !== q.length) gs(QUEUE_K, r);
+        if (p && p.id) fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(Object.assign({}, p, { retired: true }), cur); }).catch(() => {});
+      }
+    }
+    // Listen (/my/friends, subscribers, subscriptions, friend-requests, blocked-users): Einträge in derselben Reihenfolge wie
+    // initials[<contentType>UsersCollection] – so bekommt auch „User deleted“ seine ID und den früheren Nick.
+    function xhDeletedUi() {
+      const ini = initials() || {};
+      const coll = ini.contentType && ini[ini.contentType + 'UsersCollection'];
+      if (!Array.isArray(coll) || !coll.length) return;
+      const items = [...document.querySelectorAll('.item.friend')];
+      if (items.length !== coll.length) return;
+      items.forEach((it, i) => {
+        const u = coll[i];
+        if (!u || !u.retired || !DELETED_RE.test(u.name || '') || it.__xhDel) return;
+        it.__xhDel = true;
+        const id = String(u.id || '');
+        const on = oldNickOf(id);
+        const r = it.querySelector('.info-line .retired') || it.querySelector('.info-line') || it;
+        const b = document.createElement('span');
+        b.className = 'xhsc-ret';
+        b.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ff7875';
+        b.textContent = on ? `gelöscht · früher ${on}` : `gelöscht · #${id}`;
+        b.title = on ? `xHamster-ID ${id}` : `xHamster-ID ${id} – der frühere Name ist dem Skript nicht bekannt`;
+        r.after(b);
+        Q.remove(id);
+        const p = { id, nick: on || '', url: '', retired: true };
+        fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(p, cur); }).catch(() => {});
+      });
+    }
+    // Video-Seiten: Autor entfernt („User is retired“) oder gelöscht (Name „##deleted_<ID>“) – früheren Nick aus dem
+    // eigenen Gedächtnis anzeigen, sonst ein Link zur Websuche (Idee aus „XHamster Retired User Search“, sleazyfork 506253)
+    function xhVideoAuthorUi() {
+      if (!/^\/(videos|movies)\//.test(location.pathname)) return;
+      for (const el of document.querySelectorAll('.controls-info span.entity-author-container__name[data-tooltip="User is retired"], .entity-author-container__name[data-tooltip="User is retired"]')) {
+        if (el.__xhAut) continue;
+        el.__xhAut = true;
+        const raw = (el.textContent || '').trim();
+        const id = (raw.match(/##deleted_(\d+)/) || [])[1] || '';
+        const on = id ? oldNickOf(id) : '';
+        const q = id ? (on || id) : raw;
+        const b = document.createElement('span');
+        b.className = 'xhsc-ret';
+        b.style.cssText = 'margin-left:6px;font:600 11px/1.3 system-ui,sans-serif;color:#ff7875';
+        b.textContent = id ? (on ? `gelöscht · früher ${on}` : `gelöscht · #${id}`) : 'entfernt';
+        const a = document.createElement('a');
+        a.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(`${q} site:xhamster.com`) + '&ia=web';
+        a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.textContent = 'suchen';
+        a.title = 'Websuche nach dem Namen bzw. der ID (öffnet DuckDuckGo in neuem Tab)';
+        a.style.cssText = 'margin-left:6px;font:11px system-ui,sans-serif;color:#9ec5ff';
+        el.after(b, a);
+      }
+    }
+    // Nachrichten: Creator mit FapHouse-Fanclub lassen sich nur noch über FapHouse (kostenpflichtig) anschreiben
+    // (initials.conversationCollection[].partner.isCreator + hasFapHouseFanClub). Markiert in der Liste und im offenen Chat.
+    function xhChatFlags() {
+      if (!/^\/my\/messages/.test(location.pathname)) return;
+      const cc = ((initials() || {}).conversationCollection) || [];
+      if (!cc.length) return;
+      const by = new Map(cc.filter((c) => c && c.partner && c.partner.name).map((c) => [String(c.partner.name).toLowerCase(), c]));
+      const fh = (c) => !!(c && c.partner && c.partner.isCreator && c.partner.hasFapHouseFanClub);
+      const mo = gm('xh_msgok', {}) || {}; let ch = false;
+      for (const c of cc) if (fh(c) && c.partner.id != null && !(mo[c.partner.id] && mo[c.partner.id].fh)) { mo[c.partner.id] = { ok: false, fh: true, why: 'nur über FapHouse (Fanclub, kostenpflichtig)', at: now() }; ch = true; }
+      if (ch) gs('xh_msgok', mo);
+      for (const it of document.querySelectorAll('.conversation-list-item')) {
+        if (it.querySelector('.xhsc-fh')) continue;
+        const un = it.querySelector('.username');
+        const c = un && by.get(un.textContent.trim().toLowerCase());
+        if (c && c.partner.retired && !it.querySelector('.xhsc-ret')) {
+          const r = document.createElement('span'); r.className = 'xhsc-ret'; r.textContent = 'entfernt';
+          r.title = 'Von xHamster entfernt oder gelöscht – Profil lässt sich nicht mehr aufrufen';
+          r.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ff7875';
+          un.after(r);
+        }
+        if (!fh(c)) continue;
+        const b = document.createElement('span');
+        b.className = 'xhsc-fh'; b.textContent = 'FapHouse';
+        b.title = 'Creator mit FapHouse-Fanclub: anschreiben nur noch über FapHouse (kostenpflichtig)';
+        b.style.cssText = 'margin-left:6px;font:600 10.5px/1.3 system-ui,sans-serif;color:#ffb74d';
+        un.after(b);
+      }
+      const m = decodeURIComponent(location.pathname).match(/^\/my\/messages\/[^/]+\/([^/?#]+)/);
+      const c = m && by.get(m[1].toLowerCase());
+      let w = document.getElementById('xhsc-chat-fh');
+      if (c && c.partner.retired && !document.getElementById('xhsc-chat-ret')) {
+        const inp0 = document.querySelector('[data-role="message-input-component"]') || document.querySelector('.message-input-container');
+        if (inp0) { const r = document.createElement('div'); r.id = 'xhsc-chat-ret'; r.style.cssText = 'font:12px/1.4 system-ui,sans-serif;color:#ff7875;margin:4px 8px'; r.textContent = 'Konto von xHamster entfernt oder gelöscht – Nachrichten erreichen es vermutlich nicht mehr.'; inp0.before(r); }
+      }
+      if (!fh(c)) { if (w) w.remove(); return; }
+      if (w) return;
+      const inp = document.querySelector('[data-role="message-input-component"]') || document.querySelector('.message-input-container');
+      if (!inp) return;
+      w = document.createElement('div'); w.id = 'xhsc-chat-fh';
+      w.style.cssText = 'font:12px/1.4 system-ui,sans-serif;color:#ffb74d;margin:4px 8px';
+      w.textContent = 'Nicht anschreibbar über xHamster: Creator mit FapHouse-Fanclub – Nachrichten nur über FapHouse (kostenpflichtig).';
+      inp.before(w);
+    }
+    function xhFriendsUi() {
+      if (/^\/my\/friends\/?$/.test(location.pathname)) {
+        for (const it of document.querySelectorAll('.item.friend:not(.request)')) {
+          const nick = itemNick(it); if (!nick) continue;
+          friendMerk(nick, true);
+          if (it.querySelector('.xhsc-since')) continue;
+          const t = friendText(nick); if (!t) continue;
+          const d = document.createElement('div'); d.className = 'xhsc-since';
+          d.style.cssText = 'font:11px/1.3 system-ui,sans-serif;color:#aaa;margin-top:2px'; d.textContent = t;
+          (it.querySelector('.info, .info-line') || it).appendChild(d);
+        }
+      }
+      // Chat: /my/messages/<nick>… – Zeile über dem Verlauf
+      const m = decodeURIComponent(location.pathname).match(/^\/my\/messages\/([^/?#]+)/);
+      const old = document.getElementById('xhsc-chat-since');
+      const t = m ? friendText(m[1]) : '';
+      if (!t) { if (old) old.remove(); return; }
+      if (old && old.dataset.nick === m[1] && old.textContent === t) return;
+      const a = [...document.querySelectorAll('a[href*="/users/"]')].find((x) => !x.closest('.conversation-list-item, header, #xhsc-box') && sameNick((x.textContent || '').trim(), m[1]));
+      if (!a) return;
+      const d = old || document.createElement('div');
+      d.id = 'xhsc-chat-since'; d.dataset.nick = m[1];
+      d.style.cssText = 'font:11px/1.3 system-ui,sans-serif;color:#aaa;margin-top:2px'; d.textContent = t;
+      if (!old) a.after(d);
+    }
+
     function onReady() {
       if (retry503()) return;
       me();
@@ -31879,10 +33348,12 @@
       }
       ageWithMe();
       bodyLearn();
+      setTimeout(() => xhGone404().catch(() => {}), 1500);
       setTimeout(() => recToHa(true).catch(() => {}), 120000);
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
-      if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 5 * 60000); }
+      if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
+      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); xhDeletedUi(); xhVideoAuthorUi(); xhChatFlags(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
       recPage();
       collect();
       peopleWalk(initials());

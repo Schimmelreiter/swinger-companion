@@ -1,6 +1,51 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.0 (30.11.2026)
+Gleiche Regeln und Funktionen auf allen Plattformen
+- Globale Einstellungen: Altersgrenzen, Bezeichnungen, Paar-Regel, Sugar Daddy/Mom, Moppel, Warnalter und Automatik
+  gelten für poppen.de, JOYclub und xHamster gemeinsam. JOYclub hat zusätzlich den Schalter „Eigene Grenzen und
+  Blockiereinstellungen“ (wegen der 1000er-Grenze); bestehende JOYclub-Installationen behalten so ihre Werte.
+  xHamster liest die globalen Regeln direkt. Bestehende poppen.de-Einstellungen bleiben unverändert
+- Neue Werkswerte: visuelle Einstufung für alle Gruppen an, Ignorieren aus; Sugar Daddy/Mom an, Abstand 18 Jahre
+- Alters-Regler bis „aus“ ganz rechts (nie ignorieren); Partys sind eine eigene Quelle
+- Grenzen altern einmal je Lebensjahr global mit
+- Moppel global: JOYclub nimmt Bezeichnungen und BMI-Stufen aus den globalen Werten (neue Zeile in den Einstellungen)
+- Hauptschalter, Automatik beim Öffnen von Listen und sichtbare Warteliste jetzt auch auf JOYclub und xHamster
+- Warnalter, gemeinsame Grenzen für alle Quellen, Gruppenwahl beim Gruppen-Scan (JOYclub)
+- Prüflauf und „Lauf zurücksetzen“ jetzt auch auf poppen.de; Typwechsel (z. B. Mann → Paar) und Lebendprüfung der
+  Fickliste auf poppen.de und xHamster; Notiz beim Whitelisten (poppen.de, xHamster im Skript-Speicher)
+- Keine Höchstzahl der Sperren mehr auf poppen.de (nur JOYclub gibt eine vor)
+- Tampermonkey-Menü nur noch für die Fehlersuche; alles andere steht in den Einstellungen
+- Sicherung mit und ohne Bilder auf allen Plattformen
+
+Home Assistant
+- Eine Adresse für alle Plattformen (Einstellungen › Sicherung)
+- Die Fickliste geht von jeder Plattform an Home Assistant, aber nur einmal (gemeinsamer Stand, auch im Prüflauf)
+- JOYclub schickt die eigenen Partys (angemeldet, gemerkt); Beginn und Ende holt das Skript bei Bedarf von der Party-Seite
+- Nachrichten-Zähler auf poppen.de und xHamster in kürzeren Abständen (höchstens alle 2 Minuten)
+
+poppen.de
+- Messenger: „Aktionen“ standardmäßig zugeklappt (letzter Zustand wird gemerkt); neuer Abschnitt „Schnellzugriff“
+  mit „Als ungelesen markieren“, „Ausblenden“, „Ignorieren“ und „Meine geheimen Fotos“ (Für 30 Minuten / Für immer)
+- Freigabe-Zeitpunkt der geheimen Fotos wird gemerkt, egal wo freigegeben; „freigegeben am … · seit N Tagen“ im
+  Messenger und auf „Mit Zugriff“ (ältere Freigaben: Zeitpunkt des ersten Aufrufs)
+
+JOYclub
+- ClubMail: im Anhang-Menü dritter Eintrag „Freigaben“ – Popup mit den Freigaben des Gesprächspartners (Alben,
+  Videos), speichern direkt dort; Freigabe-Zeitpunkt je Inhalt und Mitglied, im Kopf der Unterhaltung angezeigt
+- /edit/zugriff/: hinter jedem Album/Video die letzte noch bestehende Freigabe; Abgleich, wenn die Zahl abweicht
+- Nicht anschreibbar (Filter, gelöscht …): Grund aus der Meldung der Seite gemerkt und im Kopf angezeigt;
+  gelöschte Empfänger kommen von der Warteliste
+
+xHamster
+- Symbol in der Kopfzeile rechts neben dem Briefsymbol: Zahl der Blockierten, Status, Klick öffnet die Einstellungen
+- „befreundet am … · seit N Tagen“ in der Freundesliste und im Chat
+- Entfernte und gelöschte Konten werden markiert („User deleted“ mit früherem Namen, sofern bekannt), kommen von der
+  Warteliste und gelten in der Fickliste als gelöscht; ebenso Profil-Links mit Fehler 404
+- Profil: „nicht anschreibbar“, „blockiert Dich“, „nur für Freunde sichtbar“; Creator mit FapHouse-Fanclub in den
+  Nachrichten gekennzeichnet; Video-Seiten: entfernter/gelöschter Autor mit Websuche
+
 0.7.14 (29.11.2026)
 - xHamster: Nachrichten-, Benachrichtigungs-, Freundschafts- und Geschenk-Zähler gehen gleich beim Laden jeder normalen
   Seite an Home Assistant (sie stehen in den Seitendaten); Abfragen der Seite und eigene Abfrage bleiben als Ergänzung

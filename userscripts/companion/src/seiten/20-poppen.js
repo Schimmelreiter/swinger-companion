@@ -7273,7 +7273,8 @@
           for (const e of secretEintraege(d)) { if (e.id) secretPending.set(e.id, e); if (e.uid === String(uid)) anfrage = e; }
         } catch (e) { warn('Anfragen lesen', e); }
       }
-      if (anfrage && anfrage.id) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: +accept, ignore: 0 });
+      // Rekorder: Anfragen werden mit accept 1 (annehmen) oder 0 (ablehnen) beantwortet; 30 Minuten gibt es nur über secret/grant
+      if (anfrage && anfrage.id && +accept === 1) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: 1, ignore: 0 });
       else await apiPost('secret/grant', { uid: Number(uid) || uid, accept: +accept });
       await secretMerk(uid, nick, accept);
       try { await apiGet('secret/pending'); } catch (e) { /* nur zur Kontrolle */ }
