@@ -2257,7 +2257,7 @@
         ${setRow('Konto', (() => { const ow = gm(OWNER_K, null); return ow ? `gebunden an ${esc(ow.nick)} seit ${esc(new Date(ow.seit).toLocaleDateString('de-DE'))}${(ow.also || []).length ? ` · auch: ${esc(ow.also.map((y) => y.nick).join(', '))}` : ''}` : 'noch nicht gebunden'; })(), 'bei einem anderen angemeldeten Konto bleibt das Skript aus')}
         ${(() => { const t = gm('xh_selftest_last', null); return setRow('Letzter Prüflauf', t ? `${esc(new Date(t.at).toLocaleString('de-DE'))} (${esc(t.ver)}): ${t.bad} Fehler · ${t.warn} Hinweise` : '<span style="opacity:.6">noch keiner</span>', 'geht alle Funktionen durch und ändert nichts'); })()}
         </div>
-        <div class="xs-btns"><button type="button" class="xh-button black" data-a="test">Prüflauf starten</button><button type="button" class="xh-button black" data-a="bexp">Sicherung exportieren</button><button type="button" class="xh-button black" data-a="bimp">Sicherung einspielen</button></div></section>`;
+        <div class="xs-btns"><button type="button" class="xh-button black" data-a="test">Prüflauf starten</button><button type="button" class="xh-button black" data-a="bexp">Sicherung ohne Bilder</button><button type="button" class="xh-button black" data-a="bexpi">Sicherung mit Bildern</button><button type="button" class="xh-button black" data-a="bimp">Sicherung einspielen</button></div></section>`;
     }
     function setBind(box) {
       const q = (sel) => box.querySelector(sel);
@@ -2306,7 +2306,8 @@
       bt('bsync', async () => { try { await blockSync(); setFill(box); relaxCheck(); } catch (e) { uiToast(esc(e.message)); } });
       bt('idry', () => iscanStart('dry'));
       bt('iblock', () => iscanStart('block'));
-      bt('bexp', backupExport);
+      bt('bexp', () => backupExport(false));
+      bt('bexpi', () => backupExport(true));
       bt('bimp', backupImport);
       bt('test', () => selfTest());
       const ms2 = q('#xhsc-set-mopsort'); if (ms2) ms2.onchange = (e) => gs('xh_mop_sort', !!e.target.checked);
@@ -3148,16 +3149,18 @@
 
     // ---------- Sicherung: eigener Tampermonkey-Speicher als Datei ----------
     const BACKUP_SKIP = /^xh_(rpc[qra]_|bkm_|rec$|ha_url$|tab_|oscan_lock$|media_lock$|pinfo$)/;
-    function backupExport() {
+    // 0.8.0: wahlweise ohne Bilder (Profil-Archiv xh_arch ohne Vorschaubilder) oder mit
+    function backupExport(withImages = true) {
       let keys = [];
       try { keys = GM_listValues(); } catch (e) { uiToast('Sicherung: Tampermonkey erlaubt das Auflisten nicht.'); return; }
       const data = {};
       for (const k of keys) if (/^xh_/.test(k) && !BACKUP_SKIP.test(k)) data[k] = gm(k, null);
+      if (!withImages && data[ARCH_K]) data[ARCH_K] = Object.fromEntries(Object.entries(data[ARCH_K]).map(([id, l]) => [id, (l || []).map((x) => { const y = Object.assign({}, x); delete y.img; return y; })]));
       const m = me();
       const blob = new Blob([JSON.stringify({ format: 'swinger-companion-xhamster', v: 1, script: VER, at: now(), account: m ? { id: m.id, nick: m.nick } : null, data })], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `swinger-companion-xhamster-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `swinger-companion-xhamster-${withImages ? 'mit-bildern-' : ''}${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       uiToast(`Sicherung gespeichert (${Object.keys(data).length} Einträge, ohne Home-Assistant-Adresse und Rekorder).`);
@@ -3175,6 +3178,11 @@
         const other = j.account && m && String(j.account.id) !== String(m.id);
         if (!confirm(`Sicherung vom ${new Date(j.at).toLocaleString()} (${Object.keys(j.data).length} Einträge${j.account ? ', Konto ' + j.account.nick : ''}) einspielen?${other ? '\n\nACHTUNG: Die Sicherung stammt von einem anderen Konto.' : ''}\n\nVorhandene Werte mit gleichem Namen werden ersetzt.`)) return;
         let n = 0;
+        // Sicherung ohne Bilder: vorhandene Vorschaubilder im Profil-Archiv behalten
+        if (j.data[ARCH_K]) {
+          const cur = gm(ARCH_K, {}) || {};
+          for (const [id, l] of Object.entries(j.data[ARCH_K])) for (const x of l || []) if (!x.img) { const o = (cur[id] || []).find((y) => y.h === x.h && y.img); if (o) x.img = o.img; }
+        }
         for (const [k, v] of Object.entries(j.data)) if (/^xh_/.test(k) && !BACKUP_SKIP.test(k) && k !== OWNER_K) { gs(k, v); n++; }
         rulesCache = null;
         uiToast(`${n} Einträge eingespielt – Seite wird neu geladen.`);
@@ -3618,7 +3626,7 @@
       { g: 'opa', icon: 'block', label: () => `Interaktionen prüfen: ${OWs()} blockieren`, fn: () => iscanStart('block') },
       { g: 'opa', icon: 'reload', label: () => 'Blockierliste abgleichen', fn: () => blockSync().then(relaxCheck).catch((e) => uiStatus('Blockierliste: ' + e.message)) },
       { g: 'opa', icon: 'rules', label: () => 'Prüflauf (alle Funktionen ansehen)', fn: () => selfTest() },
-      { g: 'opa', icon: 'rules', label: () => 'Sicherung exportieren', fn: backupExport },
+      { g: 'opa', icon: 'rules', label: () => 'Sicherung exportieren', fn: () => backupExport(true) },
       { g: 'opa', icon: 'rules', label: () => 'Sicherung einspielen', fn: backupImport },
       { g: 'opa', icon: 'rules', label: () => 'Regeln von poppen.de anzeigen', fn: rulesInfo },
       { g: 'opa', icon: 'reload', label: () => 'Regeln von poppen.de neu laden', fn: async () => { await rulesRefresh(true); rulesInfo(); } },

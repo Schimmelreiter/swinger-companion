@@ -3404,7 +3404,7 @@
       }
       // ---------- Gedächtnis sichern: Wissen über andere Mitglieder + Fickliste + Textvorlagen ----------
       const MEM_KEYS = ['jaf_accounts', 'jaf_checked', 'jaf_gender_map', 'jaf_other_types'];
-      async function downloadMemory() {
+      async function downloadMemory(withImages = false) {
         const nick = ownNick();
         const all = fullBackup().data;
         const b = { format: 'opa-scan-gedaechtnis', version: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '', ts: Date.now(),
@@ -3413,7 +3413,13 @@
         const notes = [];
         try { if (Object.keys(getFl()).length) b.fl = await flExportFile(); } catch (e) { notes.push(`Fickliste nicht gesichert: ${e.message || e}`); }
         try { b.tpl = (await tplExportFile()).file; } catch (e) { notes.push(`Textvorlagen nicht gesichert: ${e.message || e}`); }
-        downloadJson('opa-scan-gedaechtnis', b);
+        // 0.8.0: wahlweise mit den Bildern der Fickliste (wie auf poppen.de „mit Bildern“)
+        if (withImages) {
+          b.images = {};
+          for (const k of GM_listValues()) if (k.startsWith(K_FLI)) { const v = GM_getValue(k, ''); if (v) b.images[k.slice(K_FLI.length)] = v; }
+          notes.push(`${Object.keys(b.images).length} Bilder`);
+        }
+        downloadJson(withImages ? 'opa-scan-gedaechtnis-mit-bildern' : 'opa-scan-gedaechtnis', b);
         flToast(`Gedächtnis gesichert${notes.length ? ' · ' + notes.join(' · ') : ''}`, notes.length ? 7000 : 3000);
       }
       function importForeignBackup() {
@@ -3492,6 +3498,11 @@
             for (const [, how] of r.rep) { const k = String(how).replace(/ \(.*$/, ''); cnt[k] = (cnt[k] || 0) + 1; }
             lines.push(`Textvorlagen: ${Object.entries(cnt).map(([k, v]) => `${v} ${k}`).join(' · ') || 'nichts zu tun'}`);
           } catch (e) { lines.push(`Textvorlagen: ${e.message || e}`); }
+        }
+        if (b.images && typeof b.images === 'object') {
+          let n = 0;
+          for (const [k, v] of Object.entries(b.images)) if (typeof v === 'string' && v && !GM_getValue(K_FLI + k, '')) { GM_setValue(K_FLI + k, v); n++; }
+          lines.push(`Bilder: ${n} neu`);
         }
         alert(`Gedächtnis importiert.\n\n${lines.join('\n')}`);
       }
@@ -10957,7 +10968,7 @@
         // ---- Sicherung (immer offen, direkt vor den Experten-Einstellungen) ----
         tb2 = section('Sicherung');
         row2(tb2, 'Alle Daten sichern', 'Einstellungen, Listen, Notizen, Textvorlagen', txt('Sicherung herunterladen', 'jaf-val'), jb('Sichern', () => downloadBackup()));
-        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Sichern', () => downloadMemory()));
+        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Ohne Bilder', () => downloadMemory(false)), jb('Mit Bildern', () => downloadMemory(true)));
         row2(tb2, 'Wiederherstellen', 'Ersetzt alle Daten durch die Sicherung', txt('Eigene Sicherung', 'jaf-val'), jb('Datei wählen …', () => restoreBackup()));
         row2(tb2, 'Fremde Datensicherung importieren', 'Ergänzt das Wissen über andere Mitglieder', txt('Sicherung eines anderen Kontos', 'jaf-val'), jb('Datei wählen …', () => importForeignBackup()));
         row2(tb2, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', txt((() => { const x = GM_getValue('jaf_selftest_last', null); return x ? `zuletzt ${fmtTs(x.at)}: ${x.err} Fehler, ${x.warn} Hinweise` : 'noch nie'; })(), 'jaf-val'), jb('Prüfen', () => { selfTest().then(() => renderSettingsPage()).catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); }));
