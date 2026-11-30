@@ -9880,6 +9880,13 @@
             const scan = menu.querySelector('.jaf-menu-scan');
             if (scan) scan.before(li); else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
+          if (!menu.querySelector('.jaf-menu-on')) {
+            // 0.8.0: Hauptschalter „Opa-Schutz aktiv“ (global, wie im Profil-Menü auf poppen.de)
+            const on = SC.Regeln.load().on !== false;
+            const li = menuLi('jaf-menu-on', opaIconSvg(18), opaT(on ? 'Opa-Schutz aktiv ✓' : 'Opa-Schutz aus'), '#', () => { SC.Regeln.setOn(!on); CONFIG.ON = !on; menu.querySelector('.jaf-menu-on')?.remove(); insertMenuEntries(); closeMainMenu(); flToast(opaT(!on ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt'), 3000); });
+            const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
+            if (inv) inv.closest('li').before(li); else menu.appendChild(li);
+          }
           if (!menu.querySelector('.jaf-menu-schutz')) {
             const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
             const li = menuLi('jaf-menu-schutz', opaIconSvg(18), opaT('Opa-Schutz'), settingsUrl(), null);
@@ -9906,6 +9913,7 @@
       function topStatus() {
         if (scanActive() || lockedByOther()) return 'Scan läuft';
         if (CONFIG.DRY_RUN) return 'Testlauf';
+        if (SC.Regeln.load().on === false) return 'aus';
         const n = ignCount();
         if (n >= CONFIG.IGNORE_LIMIT * 0.95) return `${n.toLocaleString('de-DE')}/${CONFIG.IGNORE_LIMIT.toLocaleString('de-DE')}`;
         return 'aktiv';
@@ -10764,6 +10772,17 @@
           const yl = document.createElement('span'); yl.textContent = 'Jahr(e) vor „Ignorieren ab“';
           r('Warnalter', 'kurz vor der Grenze vormerken und später automatisch sperren', wy, yl,
             mkToggle((d.WARN || {}).watch !== false, 'vormerken', (on) => { d.WARN = Object.assign({}, d.WARN, { watch: on }); changed(); }));
+          // global, sofort wirksam (ohne „Speichern“)
+          const gl = SC.Regeln.load();
+          r('Opa-Schutz aktiv', 'global: aus = nichts wird automatisch gesperrt', mkToggle(gl.on !== false, gl.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.setOn(on); CONFIG.ON = on; renderSettingsPage(); }));
+          const au = gl.auto || {};
+          const at = (k, lab) => mkToggle(!!au[k], lab, (on) => { SC.Regeln.patch({ ['auto.' + k]: on }); renderSettingsPage(); });
+          r('Automatik', 'global: beim Öffnen der Liste prüfen und Treffer auf die Warteliste', at('besucher', 'Profilbesuche'), at('interaktionen', '„Mögen mich“ und ClubMail'), at('suche', 'Mitgliedersuche'), at('party', 'Partygäste'));
+          const btn = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-default btn-xs'; b.style.cssText = 'border-radius:14px;padding:3px 12px;margin-right:6px'; b.textContent = t; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }); return b; };
+          const qn = document.createElement('span'); qn.textContent = `${Queue.all().length} Mitglieder`;
+          r('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Ignorieren)', qn, btn('Anzeigen', queuePopup),
+            btn(qBusy ? 'Anhalten' : 'Jetzt abarbeiten', () => { if (qBusy) { qStop = true; } else queueRun(true).then(() => renderSettingsPage()); }),
+            btn('Leeren', () => { Queue.clear(); renderSettingsPage(); }));
         }
         const deviates = (k) => JSON.stringify(d[k]) !== JSON.stringify(SOURCE_DEFAULTS[k]);
         const section = (title, extraBtn) => {
@@ -14755,6 +14774,99 @@
       }
       if (!IN_FRAME) setInterval(() => { try { flTick(); } catch (e) { console.warn('[Alter-Filter] Fickliste', e); } }, 1500);
 
+      // ---------- 0.8.0: Hauptschalter, Automatik und sichtbare Warteliste (wie poppen.de) ----------
+      // Hauptschalter „Opa-Schutz aktiv“ und Automatik-Schalter sind global (SC.Regeln: on, auto.*). Beim Öffnen
+      // einer Liste (Profilbesuche, „Mögen mich“, ClubMail, Mitgliedersuche) kommen Treffer auf die Warteliste;
+      // ein Tab arbeitet sie im Hintergrund ab (Notiz + Ignorieren über die Schnittstelle, Limit/Verdrängung wie im Scan).
+      const K_QUEUE = 'jaf_queue';      // [{ path, url, name, type, ages, source, added }]
+      const AUTO_KEY = { Besucher: 'besucher', Likes: 'interaktionen', ClubMail: 'interaktionen', Suche: 'suche', Party: 'party' };
+      const Queue = {
+        all: () => gmGet(K_QUEUE, []) || [],
+        set: (l) => gmSet(K_QUEUE, l),
+        add(list, source) {
+          const q = Queue.all(), have = new Set(q.map((x) => x.path));
+          let n = 0;
+          for (const c of list) {
+            if (!c || !c.path || have.has(c.path)) continue;
+            q.push({ path: c.path, url: c.url || location.origin + c.path, name: c.name || '', type: c.type || '', ages: c.ages || [], source, added: Date.now() });
+            have.add(c.path); n++;
+          }
+          if (n) Queue.set(q);
+          return n;
+        },
+        remove(path) { const q = Queue.all(); const r = q.filter((x) => x.path !== path); if (r.length !== q.length) Queue.set(r); },
+        clear() { Queue.set([]); },
+      };
+      const autoOn = (src) => { const s = SC.Regeln.load(); return s.on !== false && !!(s.auto || {})[AUTO_KEY[src] || '']; };
+      // Treffer einer Liste auf die Warteliste (nur ohne laufenden Scan, nur oberstes Fenster)
+      function autoQueue(cards, src) {
+        if (IN_FRAME || !cards || !cards.length || !autoOn(src)) return 0;
+        const log_ = getLog(), ign = getIgnored(), white = whiteList();
+        const hits = cards.filter((c) => c.path && c.ages && c.ages.length && !isBlocked(c.path, log_, ign) && !isWhiteMember(c, white) && judge(c, src).active);
+        return Queue.add(hits, src);
+      }
+      let qBusy = false, qStop = false;
+      async function queueRun(manual = false) {
+        if (qBusy || IN_FRAME) return;
+        if (!manual && (SC.Regeln.load().on === false || scanActive())) return;
+        if (!Queue.all().length) return;
+        if (!(await acquireLock('Warteliste'))) return;
+        qBusy = true; qStop = false;
+        const cnt = {};
+        let done = 0;
+        try {
+          while (!qStop) {
+            const q = Queue.all();
+            if (!q.length) break;
+            if (!manual && SC.Regeln.load().on === false) break;
+            const cur = q[0];
+            gmSet(K_LOCK, { owner: TAB_ID, ts: Date.now(), what: 'Warteliste', url: location.href });
+            const j = judge({ name: cur.name, path: cur.path, type: cur.type, ages: cur.ages }, cur.source);
+            if (!j.active || isWhiteMember(cur) || isBlocked(cur.path, getLog(), getIgnored())) { Queue.remove(cur.path); continue; }
+            let r = null;
+            try { r = await blockItem(Object.assign({}, cur, { kind: j.kind }), cur.source, cnt); } catch (e) { if (e && e.fatal) break; r = { result: 'failed', msg: (e && e.message) || String(e) }; }
+            Queue.remove(cur.path);
+            if (r && r.result === 'limit') break;
+            if (r && r.result === 'ignored') done++;
+            await sleep(CONFIG.DELAY_MIN_MS + Math.random() * (CONFIG.DELAY_MAX_MS - CONFIG.DELAY_MIN_MS));
+          }
+        } finally { qBusy = false; releaseLock(); }
+        if (manual || done) flToast(`Warteliste: ${done} ignoriert${cnt.limitHit ? ` · Limit erreicht (${cnt.limitHit})` : ''}${Queue.all().length ? ` · ${Queue.all().length} warten noch` : ''}`, 6000);
+        return done;
+      }
+      // Listen-Seiten: Treffer einsammeln (alle 5 s, nur bei Änderung der Liste)
+      let autoSig = '';
+      function autoTick() {
+        try {
+          if (IN_FRAME || window.top !== window) return;
+          const pg = myJoyPage();
+          let cards = null, src = '';
+          if (pg) { cards = readMyJoyCards(); src = pg.key === 'ClubMail' ? 'Likes' : pg.src; }
+          else if (isMemberSearchPage()) { cards = readCards(); src = 'Suche'; }
+          if (!cards || !cards.length) return;
+          const sig = src + '|' + cards.length + '|' + (cards[0] && cards[0].path);
+          if (sig === autoSig) return;
+          autoSig = sig;
+          if (autoQueue(cards, src)) setTimeout(() => queueRun(false), 3000);
+        } catch (e) { /* nächstes Mal */ }
+      }
+      function queuePopup() {
+        const q = Queue.all();
+        document.getElementById('jaf-queue-pop')?.remove();
+        const box = flEl('div', 'position:fixed;left:50%;top:80px;transform:translateX(-50%);z-index:2147483647;background:#20242c;color:#fff;border-radius:8px;padding:12px 16px;font:14px system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.5);max-width:min(640px,92vw)');
+        box.id = 'jaf-queue-pop';
+        const h = flEl('div', 'font-weight:bold;margin-bottom:6px'); h.textContent = `Warteliste: ${q.length}`; box.appendChild(h);
+        const ul = flEl('ul', 'max-height:50vh;overflow:auto;margin:0;padding-left:18px');
+        for (const x of q.slice(0, 300)) { const li = document.createElement('li'); li.textContent = `${x.name || x.path} · ${x.type || ''} ${(x.ages || []).join('/')} · ${SOURCE_LABELS[x.source] || x.source || ''} · seit ${fmtTs(x.added)}`; ul.appendChild(li); }
+        if (q.length) box.appendChild(ul);
+        const close = flEl('button', 'margin-top:8px;border:0;border-radius:6px;padding:4px 12px;cursor:pointer'); close.type = 'button'; close.textContent = 'Schließen'; close.onclick = () => box.remove();
+        box.appendChild(close);
+        document.body.appendChild(box);
+      }
+      if (!IN_FRAME && window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) {
+        setInterval(autoTick, 5000);
+        setInterval(() => queueRun(false), 60000);
+      }
       // ---------- Start ----------
       // eigene Region: auf dem eigenen Profil lesen, sonst höchstens einmal täglich im Hintergrund
       async function regionInit() {
