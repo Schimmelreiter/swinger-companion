@@ -14892,6 +14892,236 @@
         setInterval(autoTick, 5000);
         setInterval(() => queueRun(false), 60000);
       }
+      // ---------- 0.8.0: Freigaben privater Alben/Videos (Zeitpunkt merken, Popup in ClubMail, Datum auf /edit/zugriff/) ----------
+      // Seite je Mitglied: /profile/zugriff/<id>.<nick>.html, Formular mit access_request=bof_save, access_user_id, cache_killer und
+      // Haken access_page_access_list[<typ>][<id>]=1 (nur angehakte werden geschickt; keiner = alles entzogen).
+      // Gemerkt: jaf_grants = { m: { <uid>: { nick, seen, items: { '<typ>|<id>': { at, alt } } } } }. Altbestand (erster Blick) = alt.
+      const K_GRANTS = 'jaf_grants';
+      const grGet = () => { const g = GM_getValue(K_GRANTS, null); return g && g.m ? g : { m: {} }; };
+      const grSet = (g) => GM_setValue(K_GRANTS, g);
+      const GR_RE = /^access_page_access_list\[([a-z_]+)\]\[(\d+)\]$/;
+      function grAlter(at) {
+        const t = Math.floor((Date.now() - at) / 86400000);
+        return `freigegeben am ${fmtTs(at)} · ${t === 0 ? 'seit heute' : t === 1 ? 'seit 1 Tag' : `seit ${t} Tagen`}`;
+      }
+      // Stand je Mitglied abgleichen: angehakt + unbekannt = neu (beim allerersten Blick: Altbestand), nicht angehakt = entzogen
+      function grSync(uid, nick, items, { erst } = {}) {
+        uid = String(uid || ''); if (!/^\d+$/.test(uid)) return null;
+        const g = grGet();
+        const rec = g.m[uid] || { items: {} };
+        const first = erst != null ? erst : !g.m[uid];
+        for (const it of items) {
+          if (it.checked && !rec.items[it.key]) rec.items[it.key] = { at: Date.now(), alt: !!first };
+          if (!it.checked) delete rec.items[it.key];
+        }
+        rec.nick = nick || rec.nick || ''; rec.seen = Date.now();
+        g.m[uid] = rec; grSet(g);
+        return rec;
+      }
+      // je Inhalt: wer hat Zugriff (Inhalt-Seite oder Abgleich); fehlende Mitglieder = Altbestand, nicht mehr gelistete = entzogen
+      function grSyncItem(key, uids) {
+        const g = grGet(), set = new Set(uids.map(String));
+        for (const u of set) { const r = g.m[u] || (g.m[u] = { items: {}, nick: '' }); if (!r.items[key]) r.items[key] = { at: Date.now(), alt: true }; }
+        for (const [u, r] of Object.entries(g.m)) if (r.items && r.items[key] && !set.has(u)) delete r.items[key];
+        grSet(g);
+      }
+      function grLatest(rec) { let at = 0; for (const v of Object.values((rec && rec.items) || {})) at = Math.max(at, v.at || 0); return at; }
+      function grItemLatest(key) {
+        let at = 0, n = 0;
+        for (const r of Object.values(grGet().m)) { const v = r.items && r.items[key]; if (v) { n++; at = Math.max(at, v.at || 0); } }
+        return { at, n };
+      }
+      function grParse(doc) {
+        const form = doc.querySelector('form[name="f_access_bof_save"], form#f_access_bof_save') ||
+          [...doc.querySelectorAll('form')].find((f) => f.querySelector('input[name="access_request"][value="bof_save"]'));
+        if (!form) return null;
+        const items = [];
+        for (const cb of form.querySelectorAll('input[type="checkbox"]')) {
+          const m = (cb.getAttribute('name') || '').match(GR_RE);
+          if (!m) continue;
+          const row = cb.closest('label, tr, li, .access_page_access_list_item, div') || cb.parentElement;
+          items.push({ key: `${m[1]}|${m[2]}`, name: cb.getAttribute('name'), typ: m[1], checked: cb.checked || cb.hasAttribute('checked'),
+            label: ((row && row.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
+        }
+        const hidden = [...form.querySelectorAll('input[type="hidden"]')].map((i) => [i.getAttribute('name'), i.getAttribute('value') || '']).filter((x) => x[0]);
+        const uidIn = form.querySelector('input[name="access_user_id"]');
+        return { form, items, hidden, uid: uidIn ? uidIn.getAttribute('value') : '', action: form.getAttribute('action') || '' };
+      }
+      async function grLoad(url) {
+        const r = await fetch(url, { credentials: 'include' });
+        if (r.status && (r.status < 200 || r.status >= 300)) throw new Error(`HTTP ${r.status}`);
+        const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+        const p = grParse(doc);
+        if (!p) throw new Error('Freigabe-Formular nicht gefunden');
+        return p;
+      }
+      async function grSave(url, wanted) {
+        const p = await grLoad(url);          // frischer cache_killer
+        const fd = new FormData();
+        for (const [k, v] of p.hidden) fd.append(k, v);
+        for (const it of p.items) if (wanted.has(it.key)) fd.append(it.name, '1');
+        const r = await fetch(new URL(p.action || url, location.origin).href, { method: 'POST', body: fd, credentials: 'include' });
+        if (r.status && (r.status < 200 || r.status >= 400)) throw new Error(`HTTP ${r.status}`);
+        const n = await grLoad(url);
+        const ok = n.items.every((it) => it.checked === wanted.has(it.key));
+        return { ok, after: n };
+      }
+      // Popup mit dem nackten Freigabe-Formular eines Mitglieds
+      async function grPopup(uid, nick) {
+        document.getElementById('jaf-grant-pop')?.remove();
+        const box = flEl('div', 'position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:2147483647;background:#20242c;color:#fff;border-radius:10px;padding:14px 18px;font:14px system-ui;max-width:560px;width:92vw;box-shadow:0 6px 30px rgba(0,0,0,.5)');
+        box.id = 'jaf-grant-pop';
+        const h = flEl('div', 'font-weight:bold;margin-bottom:8px'); h.textContent = `Freigaben für ${nick || uid}`; box.appendChild(h);
+        const body = flEl('div', 'max-height:55vh;overflow:auto'); body.textContent = 'Lade …'; box.appendChild(body);
+        const st = flEl('div', 'font-size:12px;opacity:.8;margin-top:8px'); box.appendChild(st);
+        const bar = flEl('div', 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap'); box.appendChild(bar);
+        const b = (t, fn, prim) => { const x = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;${prim ? 'background:#c8102e;color:#fff' : ''}`); x.type = 'button'; x.textContent = t; x.onclick = fn; bar.appendChild(x); return x; };
+        document.body.appendChild(box);
+        const url = `${location.origin}/profile/zugriff/${uid}.${encodeURIComponent(String(nick || '').toLowerCase())}.html`;
+        let p;
+        try { p = await grLoad(url); } catch (e) { body.textContent = `Freigabeseite nicht lesbar: ${e.message || e}`; b('Schließen', () => box.remove()); return; }
+        const rec = grSync(uid, nick, p.items);
+        const draw = (rc) => {
+          body.innerHTML = '';
+          if (!p.items.length) { body.textContent = 'Keine privaten Alben oder Videos.'; return; }
+          for (const it of p.items) {
+            const row = flEl('label', 'display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px solid #333;cursor:pointer');
+            const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = it.checked; cb.dataset.key = it.key;
+            const tx = flEl('div', 'flex:1');
+            const t1 = flEl('div'); t1.textContent = `${it.typ === 'video' ? 'Video' : it.typ === 'gallery_folder' ? 'Album' : it.typ}: ${it.label}`;
+            const v = rc && rc.items[it.key];
+            const t2 = flEl('div', 'font-size:11px;opacity:.7'); t2.textContent = v ? grAlter(v.at) : '';
+            tx.append(t1, t2); row.append(cb, tx); body.appendChild(row);
+          }
+        };
+        draw(rec);
+        st.textContent = grLatest(rec) ? `zuletzt ${grAlter(grLatest(rec))}` : 'nichts freigegeben';
+        b('Alle Einträge auswählen', () => body.querySelectorAll('input[type=checkbox]').forEach((c) => { c.checked = true; }));
+        b('Zugriffsrechte speichern', async (ev) => {
+          const btn = ev.currentTarget; btn.disabled = true; st.textContent = 'Speichere …';
+          const wanted = new Set([...body.querySelectorAll('input[type=checkbox]')].filter((c) => c.checked).map((c) => c.dataset.key));
+          try {
+            const r = await grSave(url, wanted);
+            p = r.after;
+            const rc = grSync(uid, nick, p.items, { erst: false });
+            draw(rc);
+            st.textContent = r.ok ? 'Gespeichert.' : 'Gespeichert, aber JOYclub zeigt einen anderen Stand – bitte prüfen.';
+          } catch (e) { st.textContent = `Speichern fehlgeschlagen: ${e.message || e}`; }
+          btn.disabled = false;
+        }, true);
+        b('Schließen', () => box.remove());
+      }
+      // geöffnete ClubMail-Unterhaltung: Gesprächspartner aus dem Kopf
+      function cmPartner() {
+        const a = document.querySelector('.cm-conversation-header [href*="/profile/"], .cm-conversation-header a[href*="/profile/"]');
+        const href = a && a.getAttribute('href');
+        const m = String(href || '').match(/\/profile\/(\d+)\.([^/.]+)\.html/);
+        return m ? { uid: m[1], nick: decodeURIComponent(m[2]) } : null;
+      }
+      function grTick() {
+        if (IN_FRAME) return;
+        const path = location.pathname;
+        try {
+          if (/^\/clubmail/.test(path)) {
+            // dritter Eintrag im Anhang-Menü
+            const up = document.querySelector('[data-e2e="menu-upload"]');
+            if (up && !up.parentElement.querySelector('[data-e2e="menu-sc-freigaben"]')) {
+              const it = up.cloneNode(true);
+              it.setAttribute('data-e2e', 'menu-sc-freigaben');
+              const lab = [...it.querySelectorAll('*')].reverse().find((e) => !e.children.length && (e.textContent || '').trim()) || it;
+              lab.textContent = 'Freigaben';
+              it.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const p = cmPartner();
+                if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
+                grPopup(p.uid, p.nick).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
+              }, true);
+              up.after(it);
+            }
+            // Freigabe-Zeit im Kopf der Unterhaltung
+            const p = cmPartner(), hd = document.querySelector('.cm-conversation-header');
+            if (hd) {
+              let inf = hd.querySelector('.jaf-grant-info');
+              const rec = p && grGet().m[p.uid];
+              const at = grLatest(rec), n = rec ? Object.keys(rec.items || {}).length : 0;
+              const t = at ? `${grAlter(at)} (${n} ${n === 1 ? 'Inhalt' : 'Inhalte'})` : '';
+              if (!t) { if (inf) inf.remove(); }
+              else {
+                if (!inf) { inf = flEl('div', 'font-size:11px;opacity:.75;margin-top:2px'); inf.className = 'jaf-grant-info'; hd.appendChild(inf); }
+                if (inf.textContent !== t) inf.textContent = t;
+              }
+            }
+          }
+          if (/^\/profile\/zugriff\/\d+\./.test(path) && !document.__jafGrSeen) {
+            // eigene Seite je Mitglied: Stand übernehmen (nach dem Speichern lädt JOYclub die Seite neu)
+            const p = grParse(document);
+            if (p && p.uid) {
+              document.__jafGrSeen = true;
+              const nick = (path.match(/\/profile\/zugriff\/\d+\.([^/.]+)\.html/) || [])[1] || '';
+              const rec = grSync(p.uid, decodeURIComponent(nick), p.items);
+              for (const cb of p.form.querySelectorAll('input[type="checkbox"]')) {
+                const m = (cb.getAttribute('name') || '').match(GR_RE); if (!m) continue;
+                const v = rec && rec.items[`${m[1]}|${m[2]}`];
+                if (!v) continue;
+                const s = flEl('span', 'font-size:11px;opacity:.7;margin-left:6px'); s.className = 'jaf-grant-age'; s.textContent = grAlter(v.at);
+                (cb.closest('label') || cb.parentElement).appendChild(s);
+              }
+            }
+          }
+          if (/^\/edit\/zugriff\/?$/.test(path)) grOverview();
+        } catch (e) { console.warn('[Swinger Companion] Freigaben', e); }
+      }
+      // /edit/zugriff/: hinter jedem Inhalt die letzte noch bestehende Freigabe; Inhalt-Seite: Datum je Mitglied
+      let grRecon = 0;
+      function grOverview() {
+        // Inhalt-Seite (nach Klick auf einen Inhalt): Zeilen je Mitglied
+        const sof = [...document.querySelectorAll('form')].find((f) => f.querySelector('input[name="access_user_id_list[]"]'));
+        const typeId = sof && sof.querySelector('input[name="access_page_type_id"]');
+        if (sof && typeId && !sof.__jafGr) {
+          sof.__jafGr = true;
+          const key = typeId.getAttribute('value') || '';
+          const uids = [...sof.querySelectorAll('input[name="access_user_id_list[]"]')].map((c) => c.getAttribute('value')).filter((v) => /^\d+$/.test(v || ''));
+          if (key) {
+            grSyncItem(key, uids);
+            const g = grGet();
+            for (const cb of sof.querySelectorAll('input[name="access_user_id_list[]"]')) {
+              const v = g.m[cb.getAttribute('value')] && g.m[cb.getAttribute('value')].items[key];
+              if (!v) continue;
+              const row = cb.closest('.access_site_selection_row') || cb.parentElement;
+              const s = flEl('div', 'font-size:11px;opacity:.7'); s.className = 'jaf-grant-age'; s.textContent = grAlter(v.at);
+              (row.querySelector('.user_info') || row).appendChild(s);
+            }
+          }
+        }
+        // Übersicht: je Inhalt ein Formular f_access_sof_menu_<typ>_<id>
+        for (const f of document.querySelectorAll('form[name^="f_access_sof_menu_"], form[id^="f_access_sof_menu_"]')) {
+          const m = (f.getAttribute('name') || f.id || '').match(/^f_access_sof_menu_(.+)_(\d+)$/);
+          if (!m) continue;
+          const key = `${m[1]}|${m[2]}`;
+          const nTxt = ((f.textContent || '').match(/(\d+)\s+Einzelfreigabe/) || [])[1];
+          const soll = nTxt != null ? +nTxt : null;
+          const { at, n } = grItemLatest(key);
+          let s = f.querySelector('.jaf-grant-age');
+          const t = at ? `letzte Freigabe am ${fmtTs(at)}` : '';
+          if (t) { if (!s) { s = flEl('div', 'font-size:11px;opacity:.75'); s.className = 'jaf-grant-age'; f.appendChild(s); } if (s.textContent !== t) s.textContent = t; }
+          else if (s) s.remove();
+          // weicht die Zahl ab (außerhalb geändert), Inhalt-Seite im Hintergrund lesen – höchstens 3 je Aufruf, je Inhalt alle 6 Stunden
+          const ck = `jaf_gr_rc_${key}`;
+          if (soll != null && soll !== n && grRecon < 3 && Date.now() - (GM_getValue(ck, 0) || 0) > 6 * 3600000) {
+            grRecon++; GM_setValue(ck, Date.now());
+            const fd = new FormData(f);
+            setTimeout(async () => {
+              try {
+                const r = await fetch(new URL(f.getAttribute('action') || location.pathname, location.origin).href, { method: 'POST', body: fd, credentials: 'include' });
+                const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+                const uids = [...doc.querySelectorAll('input[name="access_user_id_list[]"]')].map((c) => c.getAttribute('value')).filter((v) => /^\d+$/.test(v || ''));
+                if (uids.length || soll === 0) grSyncItem(key, uids);
+              } catch (e) { console.warn('[Swinger Companion] Freigaben abgleichen', e); }
+            }, 1500 * grRecon);
+          }
+        }
+      }
+      if (!IN_FRAME && /(^|\.)joyclub\.de$/.test(location.hostname)) setInterval(grTick, 1500);
       // ---------- Start ----------
       // eigene Region: auf dem eigenen Profil lesen, sonst höchstens einmal täglich im Hintergrund
       async function regionInit() {
