@@ -3687,6 +3687,79 @@
         zaehlerMelden(JSON.parse(await r.text()));
       } catch (e) { SC.haGrund('xhamster', 'msg', `Zähler-Abfrage: ${String((e && e.message) || e).slice(0, 80)}`); }
     }
+    // =====================================================================
+    // 0.8.0: Symbol in der Kopfzeile (rechts neben dem Briefsymbol) und Freundschaft = Freigabe-Zeitpunkt
+    // =====================================================================
+    const OPA_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="11" cy="4.2" r="2.3"/><path d="M9.2 7.5h3.4c.9 0 1.6.6 1.8 1.5l.9 4.6-1.9.4-.6-2.9-.6 3.4 1.6 7.5h-2.1l-1.3-5.9-1.4 5.9H6.9l2-8.6.3-2.7-1.6 2.6-1.8-.9 2-3.6c.3-.8 1-1.3 1.4-1.3z"/><path d="M17.2 9.6h1.3v12.4h-1.3z"/><path d="M16.4 9.4c0-1.4 1.1-2.3 2.4-2.3v1.3c-.6 0-1.1.4-1.1 1z"/></svg>';
+    function xhHeadIcon() {
+      const msg = document.querySelector('.user-section-row a.item.messages');
+      if (!msg) return;
+      let a = msg.parentElement.querySelector('a.xhsc-head');
+      if (!a) {
+        a = document.createElement('a');
+        a.className = msg.className.replace(/\bmessages\b/, '').trim() + ' xhsc-head';
+        a.href = '#'; a.style.cssText = 'position:relative;display:inline-flex;align-items:center;justify-content:center';
+        a.innerHTML = OPA_SVG + '<span class="red-round value xhsc-head-n" style="position:absolute;top:-2px;right:-6px"></span>';
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setOpen(); });
+        msg.after(a);
+      }
+      const on = R.isOn();
+      const blocked = ((gm(K.lists, {}) || {}).blocked || []).length;
+      const scan = !!gm(K.scan, null), q = Q.all().length, dry = !!(rules().expert || {}).dryRun;
+      const title = `${OW()}-Schutz: ${on ? (scan ? 'Scan läuft' : dry ? 'Testlauf (blockiert nicht)' : 'aktiv') : 'aus'} · ${blocked} blockiert${q ? ` · ${q} auf der Warteliste` : ''}`;
+      if (a.title !== title) a.title = title;
+      a.style.opacity = on ? '' : '.45';
+      const n = a.querySelector('.xhsc-head-n');
+      const t = blocked ? (blocked > 999 ? '999+' : String(blocked)) : '';
+      if (n.textContent !== t) n.textContent = t;
+      n.style.display = t ? '' : 'none';
+    }
+    // Freundschaft: Zeitpunkt der Annahme (eigene Annahme auf /my/friend-requests); Altbestand = erster Blick in die Freundesliste
+    const FRIEND_K = 'xh_friend_since';   // { nick(klein): { at, alt } }
+    function friendMerk(nick, alt) {
+      const k = String(nick || '').trim().toLowerCase(); if (!k) return;
+      const f = gm(FRIEND_K, {}) || {};
+      if (f[k] && alt) return;
+      f[k] = { at: now(), alt: !!alt }; gs(FRIEND_K, f);
+    }
+    function friendText(nick) {
+      const v = (gm(FRIEND_K, {}) || {})[String(nick || '').trim().toLowerCase()];
+      if (!v) return '';
+      const t = Math.floor((now() - v.at) / 86400000);
+      return `befreundet am ${new Date(v.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${t === 0 ? 'seit heute' : t === 1 ? 'seit 1 Tag' : `seit ${t} Tagen`}`;
+    }
+    document.addEventListener('click', (e) => {
+      const b = e.target && e.target.closest && e.target.closest('.item.friend.request button.accept');
+      if (!b) return;
+      const nick = itemNick(b.closest('.item.friend.request'));
+      if (nick) friendMerk(nick, false);
+    }, true);
+    function xhFriendsUi() {
+      if (/^\/my\/friends\/?$/.test(location.pathname)) {
+        for (const it of document.querySelectorAll('.item.friend:not(.request)')) {
+          const nick = itemNick(it); if (!nick) continue;
+          friendMerk(nick, true);
+          if (it.querySelector('.xhsc-since')) continue;
+          const t = friendText(nick); if (!t) continue;
+          const d = document.createElement('div'); d.className = 'xhsc-since';
+          d.style.cssText = 'font:11px/1.3 system-ui,sans-serif;color:#aaa;margin-top:2px'; d.textContent = t;
+          (it.querySelector('.info, .info-line') || it).appendChild(d);
+        }
+      }
+      // Chat: /my/messages/<nick>… – Zeile über dem Verlauf
+      const m = decodeURIComponent(location.pathname).match(/^\/my\/messages\/([^/?#]+)/);
+      const old = document.getElementById('xhsc-chat-since');
+      const t = m ? friendText(m[1]) : '';
+      if (!t) { if (old) old.remove(); return; }
+      if (old && old.dataset.nick === m[1] && old.textContent === t) return;
+      const a = [...document.querySelectorAll('a[href*="/users/"]')].find((x) => !x.closest('.conversation-list-item, header, #xhsc-box') && sameNick((x.textContent || '').trim(), m[1]));
+      if (!a) return;
+      const d = old || document.createElement('div');
+      d.id = 'xhsc-chat-since'; d.dataset.nick = m[1];
+      d.style.cssText = 'font:11px/1.3 system-ui,sans-serif;color:#aaa;margin-top:2px'; d.textContent = t;
+      if (!old) a.after(d);
+    }
+
     function onReady() {
       if (retry503()) return;
       me();
@@ -3703,6 +3776,7 @@
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
       if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
+      setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
       recPage();
       collect();
       peopleWalk(initials());
