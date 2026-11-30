@@ -15050,6 +15050,30 @@
               }, true);
               up.after(it);
             }
+            // 0.8.0 anschreibbar: fehlt die Eingabezeile, nennt eine (wegklickbare) Fehlermeldung darüber den Grund
+            // (Filter, gelöscht …). Gemerkt je Mitglied in jaf_msgok { <uid|nick>: { ok, why, at } }.
+            try {
+              const box = document.querySelector('.cm-conversation__input');
+              const pp = cmPartner();
+              const nmEl = document.querySelector('.cm-conversation-header__name, .cm-conversation-header__name-readonly');
+              const key = (pp && pp.uid) || (nmEl ? 'n:' + norm(nmEl.textContent || '') : '');
+              if (box && key && key !== 'n:') {
+                const ta = box.querySelector('textarea, [contenteditable="true"]');
+                const gr = box.querySelector('j-growl[variant="error"]');
+                const why = gr ? String(gr.textContent || '').trim() || String(gr.getAttribute('aria-label') || '').replace(/^.*?Fehler:\s*/, '') : '';
+                const mo = GM_getValue('jaf_msgok', {}) || {}, cur = mo[key];
+                if (ta && (!cur || !cur.ok)) { mo[key] = { ok: true, at: Date.now() }; GM_setValue('jaf_msgok', mo); }
+                else if (!ta && why && (!cur || cur.ok || cur.why !== why)) { mo[key] = { ok: false, why: why.slice(0, 200), at: Date.now() }; GM_setValue('jaf_msgok', mo); }
+                const st = mo[key];
+                let w = document.querySelector('.jaf-msg-info');
+                if (st && st.ok === false && !ta) {
+                  const hd2 = document.querySelector('.cm-conversation-header__info') || document.querySelector('.cm-conversation-header');
+                  if (hd2 && !w) { w = flEl('div', 'font-size:11px;color:#ffb74d;margin-top:2px'); w.className = 'jaf-msg-info'; hd2.appendChild(w); }
+                  const t = `nicht anschreibbar: ${st.why} (seit ${fmtTs(st.at)})`;
+                  if (w && w.textContent !== t) w.textContent = t;
+                } else if (w) w.remove();
+              }
+            } catch (e) { /* nächstes Mal */ }
             // Freigabe-Zeit im Kopf der Unterhaltung
             const p = cmPartner(), hd = document.querySelector('.cm-conversation-header__info') || document.querySelector('.cm-conversation-header');
             if (hd) {
