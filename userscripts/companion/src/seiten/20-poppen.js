@@ -7210,6 +7210,7 @@
     let secretPartner = null;          // { uid, nick } aus messenger/p2p/permission
     const secretPending = new Map();   // Anfrage-id → { uid, nick }
     const secretApproved = new Map();  // Eintrag-id → { uid, nick }
+    const secretListe = new Map();     // uid → Eintrag der zuletzt gelesenen Seite „Mit Zugriff“ (GET secret/approved, list[].sender + access)
     async function secretMerk(uid, nick, accept, { alt = false } = {}) {
       uid = String(uid || '');
       if (!/^\d+$/.test(uid)) return;
@@ -7237,7 +7238,7 @@
         const u = it.sender || it.receiver || it.user || it.member || it.profile || it;
         const uid = u && (u.uid || u.user_id || u.id);
         if (!uid || !/^\d+$/.test(String(uid))) continue;
-        out.push({ id: String((it.request && it.request.id) || (u !== it && it.id) || ''), uid: String(uid), nick: u.nickname || u.nick || '' });
+        out.push({ id: String((it.request && it.request.id) || (it.access && it.access.id) || (u !== it && it.id) || ''), uid: String(uid), nick: u.nickname || u.nick || '', desc: (it.access && it.access.desc) || '' });
       }
       return out;
     }
@@ -7257,6 +7258,7 @@
       onApi(/^secret\/approved(\/list)?$/, (d) => {
         for (const e of secretEintraege(d)) {
           if (e.id) secretApproved.set(e.id, e);
+          secretListe.set(e.uid, e);
           Members.get(e.uid).then((m) => { if (!secretAktiv(m && m.secret)) return secretMerk(e.uid, e.nick, 1, { alt: true }); }).catch(() => {});
         }
         setTimeout(() => secretApprovedUi().catch(() => {}), 300);
@@ -7385,28 +7387,29 @@
     }
     // „Mit Zugriff“ (/secret/approved/…): Freigabezeit und Alter an jedem Eintrag
     let secretUiAt = 0;
+    // Die Liste ist ohne Profil-Links aufgebaut: Einträge über den Nicknamen aus GET secret/approved finden,
+    // Zusatz hinter poppens eigene Zeitangabe (access.desc) bzw. hinter den Namen setzen.
     async function secretApprovedUi() {
-      if (!/^\/secret\/approved\b/.test(location.pathname) || now() - secretUiAt < 2500) return;
+      if (!/^\/secret\/approved\b/.test(location.pathname) || now() - secretUiAt < 2000 || !secretListe.size) return;
       secretUiAt = now();
-      const links = [...document.querySelectorAll('main a[href^="/p/"], a[href^="/p/"]')];
-      const seen = new Set();
-      for (const a of links) {
-        const nick = decodeURIComponent((a.getAttribute('href').match(/^\/p\/([^/?#]+)/) || [])[1] || '');
-        if (!nick || seen.has(nick)) continue;
-        seen.add(nick);
-        const card = a.closest('li, [class*="item"], [class*="card"]') || a.parentElement;
-        if (!card || card.querySelector('.vaf-sec-age')) continue;
-        const m = await Members.byNick(nick).catch(() => null);
-        if (!m || !m.uid) continue;
-        if (!secretAktiv(m.secret)) await secretMerk(m.uid, nick, 1, { alt: true });
-        const m2 = await Members.get(m.uid).catch(() => null);
-        const t = secretText(m2 && m2.secret);
+      const root = document.querySelector('main') || document.body;
+      const leaves = [...root.querySelectorAll('span, div, p, a, b, strong, h3, h4, h5')].filter((e) => !e.children.length);
+      for (const e of secretListe.values()) {
+        const nameEl = leaves.find((x) => x.textContent.trim() === e.nick);
+        if (!nameEl) continue;
+        let box = nameEl.parentElement;
+        for (let i = 0; i < 6 && box && box !== root; i++) { if (e.desc && box.textContent.includes(e.desc)) break; box = box.parentElement; }
+        if (!box || box === root) box = nameEl.parentElement;
+        if (box.querySelector('.vaf-sec-age')) continue;
+        const m = await Members.get(e.uid).catch(() => null);
+        const t = secretText(m && m.secret);
         if (!t) continue;
         const span = document.createElement('div');
         span.className = 'vaf-sec-age';
         span.style.cssText = 'font-size:11px;opacity:.8;margin-top:2px';
         span.textContent = t;
-        (card.querySelector('time, [class*="time"], [class*="date"]') || a).after(span);
+        const descEl = e.desc ? [...box.querySelectorAll('*')].find((x) => !x.children.length && x.textContent.trim() === e.desc) : null;
+        (descEl || nameEl).after(span);
       }
     }
 

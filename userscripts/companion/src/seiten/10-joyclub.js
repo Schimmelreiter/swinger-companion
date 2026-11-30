@@ -14967,7 +14967,7 @@
         return { ok, after: n };
       }
       // Popup mit dem nackten Freigabe-Formular eines Mitglieds
-      async function grPopup(uid, nick) {
+      async function grPopup(uid, nick, slug) {
         document.getElementById('jaf-grant-pop')?.remove();
         const box = flEl('div', 'position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:2147483647;background:#20242c;color:#fff;border-radius:10px;padding:14px 18px;font:14px system-ui;max-width:560px;width:92vw;box-shadow:0 6px 30px rgba(0,0,0,.5)');
         box.id = 'jaf-grant-pop';
@@ -14977,7 +14977,7 @@
         const bar = flEl('div', 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap'); box.appendChild(bar);
         const b = (t, fn, prim) => { const x = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;${prim ? 'background:#c8102e;color:#fff' : ''}`); x.type = 'button'; x.textContent = t; x.onclick = fn; bar.appendChild(x); return x; };
         document.body.appendChild(box);
-        const url = `${location.origin}/profile/zugriff/${uid}.${encodeURIComponent(String(nick || '').toLowerCase())}.html`;
+        const url = `${location.origin}/profile/zugriff/${uid}.${slug || encodeURIComponent(String(nick || '').toLowerCase())}.html`;
         let p;
         try { p = await grLoad(url); } catch (e) { body.textContent = `Freigabeseite nicht lesbar: ${e.message || e}`; b('Schließen', () => box.remove()); return; }
         const rec = grSync(uid, nick, p.items);
@@ -15013,10 +15013,13 @@
       }
       // geöffnete ClubMail-Unterhaltung: Gesprächspartner aus dem Kopf
       function cmPartner() {
-        const a = document.querySelector('.cm-conversation-header [href*="/profile/"], .cm-conversation-header a[href*="/profile/"]');
+        // Der Kopf selbst ist der Link aufs Profil: a.cm-conversation-header[href=".../profile/<id>.<nick>.html"]
+        const a = document.querySelector('a.cm-conversation-header[href*="/profile/"], .cm-conversation-header a[href*="/profile/"], .cm-conversation-header [href*="/profile/"]');
         const href = a && a.getAttribute('href');
         const m = String(href || '').match(/\/profile\/(\d+)\.([^/.]+)\.html/);
-        return m ? { uid: m[1], nick: decodeURIComponent(m[2]) } : null;
+        if (!m) return null;
+        const nm = document.querySelector('.cm-conversation-header__name');
+        return { uid: m[1], nick: ((nm && nm.textContent) || '').trim() || decodeURIComponent(m[2]), slug: m[2] };
       }
       function grTick() {
         if (IN_FRAME) return;
@@ -15034,12 +15037,12 @@
                 e.preventDefault(); e.stopPropagation();
                 const p = cmPartner();
                 if (!p) { alert('Gesprächspartner nicht erkannt.'); return; }
-                grPopup(p.uid, p.nick).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
+                grPopup(p.uid, p.nick, p.slug).catch((x) => console.warn('[Swinger Companion] Freigaben', x));
               }, true);
               up.after(it);
             }
             // Freigabe-Zeit im Kopf der Unterhaltung
-            const p = cmPartner(), hd = document.querySelector('.cm-conversation-header');
+            const p = cmPartner(), hd = document.querySelector('.cm-conversation-header__info') || document.querySelector('.cm-conversation-header');
             if (hd) {
               let inf = hd.querySelector('.jaf-grant-info');
               const rec = p && grGet().m[p.uid];
