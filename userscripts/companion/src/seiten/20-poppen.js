@@ -7275,7 +7275,7 @@
       }
       // Rekorder: Anfragen werden mit accept 1 (annehmen) oder 0 (ablehnen) beantwortet; 30 Minuten gibt es nur über secret/grant
       if (anfrage && anfrage.id && +accept === 1) await apiPost('secret/pending/operate', { id: Number(anfrage.id) || anfrage.id, accept: 1, ignore: 0 });
-      else await apiPost('secret/grant', { uid: Number(uid) || uid, accept: +accept });
+      else await apiPost('secret/grant', { uid: String(uid), accept: +accept });   // poppen schickt die uid als Text (Rekorder); als Zahl kam HTTP 500
       await secretMerk(uid, nick, accept);
       try { await apiGet('secret/pending'); } catch (e) { /* nur zur Kontrolle */ }
     }
@@ -7346,10 +7346,19 @@
         sec.body.innerHTML = ''; sec.body.appendChild(ul);
         // Kopien der Original-Menüpunkte (mit Symbol und Schrift von poppen); ist „Aktionen“ zu und nicht gerendert,
         // die zuletzt gesehene Kopie aus dem Speicher
+        // poppens Farben/Schrift hängen an Klassen der Umgebung: berechnete Werte als Inline-Stil in die Kopie übernehmen
+        const STY = ['color', 'fill', 'stroke', 'font-size', 'font-weight', 'font-family', 'line-height', 'height', 'padding-left', 'padding-right', 'margin-inline-end', 'margin-right', 'background-color'];
+        const withStyles = (o) => {
+          const c = o.cloneNode(true);
+          const a = [o, ...o.querySelectorAll('*')], b = [c, ...c.querySelectorAll('*')];
+          a.forEach((x, i) => { const y = b[i]; if (!y) return; let cs; try { cs = getComputedStyle(x); } catch (e) { return; }
+            for (const k of STY) { const v = cs.getPropertyValue(k); if (v && !(k === 'background-color' && /rgba\(0, 0, 0, 0\)|transparent/.test(v))) y.style.setProperty(k, v); } });
+          return c.outerHTML;
+        };
         const findOrig = (t) => [...actItem.querySelectorAll('li.ant-menu-item, li[role="menuitem"]')].find((x) => x.textContent.trim() === t);
         for (const t of AKT_KOPIEN) {
           const o = findOrig(t);
-          let html = o ? o.outerHTML : G.get('quick_tpl_' + t, '');
+          let html = o ? withStyles(o) : G.get('quick_tpl_' + t, '');
           if (o) G.set('quick_tpl_' + t, html);
           let e;
           if (html) {
@@ -7372,9 +7381,14 @@
         const st = m && m.secret;
         const aktiv = secretAktiv(st);
         // Schalter im Stil von poppen (ant-switch wie „Benachrichtigungen stummschalten“)
-        const sw = (txt, accept, an) => `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap">`
-          + `<button type="button" role="switch" aria-checked="${an}" data-acc="${accept}" data-an="${an ? 1 : 0}" class="ant-switch ant-switch-small${an ? ' ant-switch-checked' : ''}">`
-          + `<div class="ant-switch-handle"></div><span class="ant-switch-inner"><span class="ant-switch-inner-checked"></span><span class="ant-switch-inner-unchecked"></span></span></button>${txt}</label>`;
+        // eigener Schalter (poppens ant-switch braucht dessen erzeugte CSS-Klassen) – Farben wie poppen: an gelb, aus grau
+        const sw = (txt, accept, an) => `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;white-space:nowrap">`
+          + `<button type="button" role="switch" aria-checked="${an}" data-acc="${accept}" data-an="${an ? 1 : 0}" style="position:relative;flex:none;width:36px;height:20px;border:0;border-radius:10px;padding:0;cursor:pointer;background:${an ? '#fbb800' : 'rgba(255,255,255,.3)'}">`
+          + `<span style="position:absolute;top:2px;${an ? 'left:18px' : 'left:2px'};width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.4);transition:left .15s"></span></button>${txt}</label>`;
+        const ref = findOrig(AKT_KOPIEN[0]); const rt = ref && ref.querySelector('.ant-menu-title-content');
+        if (rt) { try { const cs = getComputedStyle(rt); G.set('quick_font', { s: cs.fontSize, w: cs.fontWeight, c: cs.color }); } catch (e) { /* egal */ } }
+        const qf = G.get('quick_font', null);
+        if (qf) { box.style.fontSize = qf.s; box.style.fontWeight = qf.w; box.style.color = qf.c; }
         box.innerHTML = `<div>Meine geheimen Fotos</div>`
           + `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px">${sw('Für 30 Minuten', 2, aktiv && st.art === '30min')}${sw('Für immer', 1, aktiv && st.art === 'immer')}</div>`
           + `<div class="vaf-sec-info" style="font-size:12px;opacity:.7;margin-top:4px">${esc(secretText(st) || 'nicht freigegeben (laut Aufzeichnung)')}</div>`;
@@ -7384,7 +7398,7 @@
             if (b.disabled) return;
             const acc = +b.dataset.acc;
             const istAn = b.dataset.an === '1';
-            b.disabled = true; b.classList.add('ant-switch-loading');
+            b.disabled = true; b.style.opacity = '.5';
             try { await secretSetzen(p.uid, p.nick, istAn ? 0 : acc); toast(istAn ? 'Freigabe entzogen.' : acc === 2 ? 'Für 30 Minuten freigegeben.' : 'Für immer freigegeben.'); }
             catch (e) { toast(`Freigabe fehlgeschlagen: ${esc(e.message || e)}`); }
             render();

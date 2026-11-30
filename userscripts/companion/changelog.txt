@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.3 (30.11.2026)
+- poppen.de Messenger, geheime Fotos: Freigeben schlug mit HTTP 500 fehl – die uid geht jetzt wie bei poppen als Text
+- Schnellzugriff: Symbole in poppens Farbe und gleiche Schrift wie unter „Aktionen“ (berechnete Stile werden
+  übernommen); die Schalter „Für 30 Minuten“/„Für immer“ als richtige Schalter (an gelb, aus grau)
+
 0.8.2 (30.11.2026)
 - poppen.de Messenger, Schnellzugriff: die drei Punkte sind Kopien der Originale aus „Aktionen“ (mit Symbol und
   gleicher Schrift; war „Aktionen“ noch nie offen, zunächst ohne Symbol). „Meine geheimen Fotos“ zeigt die beiden
