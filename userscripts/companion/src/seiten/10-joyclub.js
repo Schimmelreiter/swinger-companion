@@ -7420,7 +7420,7 @@
       }
       async function recToHa(manual = false) {
         if (!recGate() || IN_FRAME) return;
-        const a = haParse(GM_getValue(K_HA_URL, ''));
+        const a = haParse(SC.haUrl());
         if (!a) { if (manual) alert('Zuerst in den Einstellungen die Home-Assistant-Adresse eintragen.'); return; }
         if (!manual && Date.now() - (GM_getValue('jaf_rec_ha_at', 0) || 0) < 25 * 60000) return;
         GM_setValue('jaf_api_flushreq', Date.now());
@@ -10904,13 +10904,13 @@
           // Home Assistant (Integration „Swinger Companion“): Adresse samt Schlüssel nach „#“
           const inp = document.createElement('input');
           inp.type = 'password'; inp.className = 'form-control'; inp.autocomplete = 'off'; inp.spellcheck = false;
-          inp.placeholder = 'https://…/api/webhook/…#…'; inp.value = GM_getValue(K_HA_URL, '') || '';
+          inp.placeholder = 'https://…/api/webhook/…#…'; inp.value = SC.haUrl() || '';
           inp.style.cssText = 'width:100%;min-width:260px;padding:8px;border-radius:8px;background:#24272a;color:#eee;border:1px solid #3a3e42;font:14px system-ui';
           const st = txt(haStatusText(), 'jaf-st');
           const save = async () => {
             const v = inp.value.trim();
             if (v && !haParse(v)) { st.textContent = 'Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'; return; }
-            GM_setValue(K_HA_URL, v); GM_setValue(K_HA_STAT, {});
+            SC.haUrlSet(v); GM_setValue(K_HA_STAT, {});
             if (!v) { st.textContent = haStatusText(); return; }
             st.textContent = 'Sende …';
             await haSend(true);
@@ -16279,7 +16279,7 @@
         return m ? { url: m[1], key: m[2] } : null;
       }
       function haStatusText() {
-        const a = haParse(GM_getValue(K_HA_URL, ''));
+        const a = haParse(SC.haUrl());
         if (!a) return 'Nicht eingerichtet – die Adresse steht in Home Assistant unter Swinger Companion › Konfigurieren.';
         const s = GM_getValue(K_HA_STAT, {}) || {};
         if (s.errAt && (!s.at || s.errAt > s.at)) return `Fehler um ${fmtTs(s.errAt)}: ${s.err}`;
@@ -16289,7 +16289,7 @@
       }
       let haTimer = 0;
       function haSoon() {
-        if (window.top !== window || !haParse(GM_getValue(K_HA_URL, ''))) return;
+        if (window.top !== window || !haParse(SC.haUrl())) return;
         GM_setValue(K_HA_DIRTY, Date.now());
         clearTimeout(haTimer); haTimer = setTimeout(() => haSend(false), 10000);
       }
@@ -16423,7 +16423,7 @@
       }
       let haBusy = false, haNeedLeft = 0;
       async function haSend(force) {
-        const a = haParse(GM_getValue(K_HA_URL, ''));
+        const a = haParse(SC.haUrl());
         if (!a || haBusy || window.top !== window) return;
         const s0 = GM_getValue(K_HA_STAT, {}) || {}, dirty = GM_getValue(K_HA_DIRTY, 0) || 0;
         // 2.21: wartet Home Assistant noch auf Bilder/Videos, alle 15 Minuten erneut
@@ -16490,7 +16490,7 @@
           if (!Object.keys(counts).length) return;
           const uid = String(tplMe() || ''), nick = ownNick() || '';
           if (!uid && !nick) return;
-          SC.haMelden(GM_getValue(K_HA_URL, ''), 'joyclub', { uid, nick }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
+          SC.haMelden(SC.haUrl(), 'joyclub', { uid, nick }, 'msg', { counts }, { min: 2 * 60000 }).catch(() => {});
         } catch (e) { /* nächstes Mal */ }
       }
       if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(jcClubmail, 20000); setInterval(jcClubmail, 3 * 60000); }

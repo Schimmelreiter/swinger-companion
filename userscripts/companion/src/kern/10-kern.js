@@ -172,6 +172,61 @@
         return { kind, art: 'warn', text: `versucht ${de(st.versuch)}, ${st.wartet || 'ohne Antwort'}` };
       });
     }
+    // 0.8.0: eine Home-Assistant-Adresse für alle Plattformen (bisher je Modul: sc_ha_url, jaf_ha_url, xh_ha_url)
+    const HA_KEYS = ['sc_ha_url', 'jaf_ha_url', 'xh_ha_url'];
+    const haUrl = () => { for (const k of HA_KEYS) { const v = gm(k, ''); if (haAdresse(v)) return v; } return ''; };
+    function haUrlSet(v) { v = String(v || '').trim(); for (const k of HA_KEYS) gs(k, v); }
+    try { const v = haUrl(); if (v && HA_KEYS.some((k) => gm(k, '') !== v)) haUrlSet(v); } catch (e) { /* egal */ }
+    // 0.8.0: Fickliste an Home Assistant von jeder Plattform – gemeinsames Format, nur einmal (gemeinsamer Stand sc_ha_fick).
+    // Hat der JOYclub-Teil in den letzten 6 Stunden gesendet (mit Bildern), übernimmt er das weiter.
+    let fickBusy = false;
+    async function haFickliste(platform, account, { force = false } = {}) {
+      if (fickBusy || window.top !== window) return null;
+      const adr = haUrl();
+      if (!haAdresse(adr)) { haGrund(platform, 'fick', 'keine Home-Assistant-Adresse'); return null; }
+      if (!account || !(account.uid || account.nick)) { haGrund(platform, 'fick', 'eigenes Konto nicht erkannt'); return null; }
+      const joy = gm('jaf_ha_stat', null);
+      if (!force && platform !== 'joyclub' && joy && joy.at && now() - joy.at < 6 * 3600000 && !joy.err) { haGrund(platform, 'fick', 'sendet der JOYclub-Teil'); return null; }
+      const recs = Object.values(tabelle('fick')).filter((r) => r && !r.deleted && r.id);
+      const sig = String(recs.length) + '|' + recs.reduce((m, r) => Math.max(m, r.updatedAt || 0), 0);
+      const st = gm('sc_ha_fick', null) || {};
+      const ack = gm('sc_ha_fick_ack', []) || [];
+      if (!force && !ack.length && st.sig === sig && now() - (st.at || 0) < 6 * 3600000) return null;
+      const lk = gm('sc_ha_fick_lock', 0) || 0;
+      if (now() - lk < 90000) return null;
+      gs('sc_ha_fick_lock', now()); fickBusy = true;
+      const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_fick`;
+      const alt = gm(k, null) || {};
+      gs(k, Object.assign({}, alt, { versuch: now() }));
+      try {
+        const persons = recs.map((r) => { const x = clone(r); delete x.rev; delete x.updatedBy; return x; });
+        const r = await haFrage(adr, { platform, account, persons, thumbKeys: {}, thumbs: {}, ack, dropPics: [] });
+        if (!r || !r.ok) throw new Error((r && r.error) || 'keine Bestätigung');
+        if (ack.length) gs('sc_ha_fick_ack', (gm('sc_ha_fick_ack', []) || []).filter((a) => !ack.some((b) => b.id === a.id && b.rev === a.rev)));
+        // Änderungen aus Home Assistant (Status, eigener Name, Anmerkung, Treffen) in die gemeinsame Fickliste
+        const acks = gm('sc_ha_fick_ack', []) || [];
+        for (const c of r.changes || []) {
+          const cur = clone(tabelle('fick')[String(c.id)]);
+          if (cur && !cur.deleted) {
+            let ch = false;
+            if ('status' in c && (cur.status || null) !== (c.status || null)) { cur.status = c.status || null; cur.statusAt = c.statusAt || now(); ch = true; }
+            if ('alias' in c && (cur.alias || '') !== String(c.alias || '')) { cur.alias = String(c.alias || '').slice(0, 60); cur.aliasAt = c.aliasAt || now(); ch = true; }
+            if ('notes' in c && (cur.notes || '') !== String(c.notes || '')) { cur.notes = String(c.notes || '').slice(0, 8000); cur.notesAt = c.notesAt || now(); cur.notesBy = { pf: 'ha', acc: 'Home Assistant' }; ch = true; }
+            for (const m of c.meets || []) if (!(cur.meets || []).some((y) => y.id === m.id)) { (cur.meets = cur.meets || []).push(clone(m)); ch = true; }
+            if (ch) await op('put', { s: 'fick', v: cur, expect: cur.rev, by: { pf: platform, ver: VER } });
+          }
+          if (!acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev });
+        }
+        gs('sc_ha_fick_ack', acks);
+        gs('sc_ha_fick', { sig, at: now(), by: platform });
+        gs(k, { sig, at: now(), versuch: now(), antwort: { count: r.count } });
+        haGrund(platform, 'fick', 'gesendet');
+        return r;
+      } catch (e) {
+        gs(k, Object.assign({}, alt, { versuch: now(), fehler: String(e && e.message || e), fehlerAt: now() }));
+        return null;
+      } finally { fickBusy = false; gs('sc_ha_fick_lock', 0); }
+    }
     async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
       if (!haAdresse(adresse)) { haGrund(platform, kind, 'keine Home-Assistant-Adresse'); return null; }
       if (!account || !(account.uid || account.nick)) { haGrund(platform, kind, 'eigenes Konto nicht erkannt'); return null; }
@@ -249,5 +304,5 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();

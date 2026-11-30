@@ -757,7 +757,7 @@
         onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
     }
     async function recToHa(auto = false) {
-      const a = haParse(gm(K.ha, ''));
+      const a = haParse(SC.haUrl());
       if (!a) { if (!auto) haSetup(); return; }
       const r = gm(K.rec, null);
       if (!r) { if (!auto) alert('Der Rekorder hat noch nichts gesammelt.'); return; }
@@ -783,12 +783,12 @@
       } catch (e) { if (!auto) alert('Senden fehlgeschlagen: ' + (e && e.message || e)); else console.warn('[xHamster-SC] Rekorder an HA', e); }
     }
     function haSetup() {
-      const da = !!haParse(gm(K.ha, ''));
+      const da = !!haParse(SC.haUrl());
       const v = prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
       if (v == null) return;
-      if (!v.trim()) { if (da && confirm('Home-Assistant-Adresse löschen?')) { gs(K.ha, ''); alert('Gelöscht.'); } return; }
+      if (!v.trim()) { if (da && confirm('Home-Assistant-Adresse löschen?')) { SC.haUrlSet(''); alert('Gelöscht.'); } return; }
       if (!haParse(v)) { alert('Das ist keine gültige Adresse.'); return; }
-      gs(K.ha, v.trim());
+      SC.haUrlSet(v.trim());
       alert('Gespeichert.');
     }
 
@@ -2160,7 +2160,7 @@
       const sw = (id, on) => `<input type="checkbox" class="switcher" id="${id}" ${on ? 'checked' : ''}><label for="${id}" class="switcher-visible"></label>`;
       const lastTxt = last ? `${last.mode === 'dry' ? 'Probelauf' : 'Blockieren'} am ${esc(new Date(last.at).toLocaleString('de-DE'))}: ${esc(last.why)} · ${last.seen} gesehen · ${last.hits} Treffer · ${last.done} blockiert${last.fail ? ` · ${last.fail} Fehler` : ''}` : '<span style="opacity:.6">noch keiner</span>';
       const fromPoppen = (gm(POPK, null) || {}).src === 'poppen';
-      const ha = haParse(gm(K.ha, ''));
+      const ha = haParse(SC.haUrl());
       const ms = mediaStats();
       return `<style>${SET_CSS}${SLIDER_CSS}</style>
         <section><h3>Altersgrenzen</h3>
@@ -2225,7 +2225,7 @@
       q('[data-k=cty]').onchange = (e) => gs('xh_oscan_cty', e.target.value.trim());
       q('[data-k=max]').onchange = (e) => gs('xh_oscan_max', Math.max(1, parseInt(e.target.value, 10) || 200));
       const mc = q('[data-k=mopcty]'); if (mc) mc.onchange = (e) => gs('xh_mop_cty', e.target.value.trim());
-      q('[data-k=ha]').onchange = (e) => { const v = e.target.value.trim(); if (!v) return; if (!haParse(v)) { uiToast('Das ist keine gültige Adresse.'); return; } gs(K.ha, v); setFill(box); uiToast('Home-Assistant-Adresse gespeichert.'); };
+      q('[data-k=ha]').onchange = (e) => { const v = e.target.value.trim(); if (!v) return; if (!haParse(v)) { uiToast('Das ist keine gültige Adresse.'); return; } SC.haUrlSet(v); setFill(box); uiToast('Home-Assistant-Adresse gespeichert.'); };
       // Start mit den Werten dieser Seite (ohne Rückfragen nach Land und Höchstzahl)
       q('[data-a=dry]').onclick = () => oscanStart('dry', true);
       q('[data-a=block]').onclick = () => oscanStart('block', true);
@@ -2592,7 +2592,7 @@
 
     // ---------- an Home Assistant ----------
     async function haAsk(obj) {
-      const a = haParse(gm(K.ha, ''));
+      const a = haParse(SC.haUrl());
       if (!a) throw new Error('Home-Assistant-Adresse fehlt');
       const key = await crypto.subtle.importKey('raw', b64url(a.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -2695,7 +2695,7 @@
     let mediaBusy = false;
     const mediaLockMine = () => { const l = gm('xh_media_lock', null); return !l || l.tab === TAB_ID || now() - l.at > 120000; };
     async function mediaUpload() {
-      if (mediaBusy || !haParse(gm(K.ha, '')) || !mediaLockMine()) return;
+      if (mediaBusy || !haParse(SC.haUrl()) || !mediaLockMine()) return;
       mediaBusy = true;
       const t0 = now();
       if (gm('xh_media_ver', '') !== VER) { gs(WAIT_K, {}); gs('xh_media_ver', VER); }
@@ -3212,7 +3212,7 @@
       add('Scan', 'Blockierliste bekannt', (ls.blocked || []).length ? 'ok' : 'warn', `${(ls.blocked || []).length} blockiert · ${Object.keys(gm(BYME_K, {}) || {}).length} vom Skript · abgeglichen ${gm('xh_blocksync_at', 0) ? new Date(gm('xh_blocksync_at', 0)).toLocaleDateString() : 'nie'}`);
       add('Scan', 'Vormerkliste', 'ok', `${Object.keys(gm(VORM_K, {}) || {}).length} vorgemerkt · ${vmDue().length} fällig`);
       // Medien und Home Assistant
-      const ha = haParse(gm(K.ha, ''));
+      const ha = haParse(SC.haUrl());
       add('Home Assistant', 'Adresse eingetragen', ha ? 'ok' : 'warn', ha ? 'eingetragen' : 'fehlt');
       const ms = mediaStats();
       add('Home Assistant', 'Bilder und Videos', 'ok', `${ms.pics} Bilder · ${ms.shorts} Shorts · ${ms.videosOn}/${ms.videos} Videos · ${ms.sent} geschickt${ms.waiting ? ` · ${ms.waiting} warten` : ''}`);
@@ -3557,6 +3557,9 @@
       uiToast(`<b>Warteliste: ${q.length}</b>${q.length ? '<br>' + q.slice(0, 40).map((x) => `${esc(x.nick)} (${x.age ?? '?'}) · ${x.source === 'suche' ? 'Suche' : 'Interaktionen'}`).join('<br>') + (q.length > 40 ? '<br>…' : '') : ''}`);
     }
     if (window.top === window) { setInterval(xhAutoTick, 5000); setInterval(() => xhQueueRun(false), 60000); }
+    // 0.8.0: Fickliste an Home Assistant auch von xHamster (einmal für alle Plattformen)
+    const xhKonto = () => { const m = me(); return m && m.id ? { uid: String(m.id), nick: m.nick || '' } : null; };
+    if (window.top === window) { setTimeout(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 30000); setInterval(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 15 * 60000); }
     const ACTIONS = [
       { g: 'fl', icon: 'fick', label: () => 'Fickliste', fn: flOpen },
       { g: 'fl', icon: 'figur', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
@@ -3582,7 +3585,7 @@
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder: Vorgabe wiederherstellen (nur Testkonten)', fn: () => { GM_deleteValue(K.recOn); alert('Rekorder läuft jetzt nur für die Testkonten.'); } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Rekorder leeren', fn: () => { if (confirm('Alles Gesammelte löschen?')) { recBuf = null; GM_deleteValue(K.rec); } } },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Partnerkonto eintragen', fn: () => { const v = prompt('Nick des Partnerkontos (leer = Vorgabe):', gm(K.partner, '') || partner()); if (v != null) gs(K.partner, v.trim()); } },
-      { g: 'rec', icon: 'send', label: () => `Home-Assistant-Adresse (${haParse(gm(K.ha, '')) ? 'eingetragen' : 'noch nicht eingetragen'})`, fn: haSetup },
+      { g: 'rec', icon: 'send', label: () => `Home-Assistant-Adresse (${haParse(SC.haUrl()) ? 'eingetragen' : 'noch nicht eingetragen'})`, fn: haSetup },
     ];
     for (const x of ACTIONS) if ((!x.gate || recGate()) && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
     // Symbole (20 × 20, Stil wie die xHamster-Menüsymbole)
@@ -3664,19 +3667,19 @@
     function zaehlerMelden(d) {
       const m = me();
       if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
-      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
+      if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       const zahl = (v) => (typeof v === 'number' && isFinite(v) ? v : undefined);
       const counts = { nachrichten: zahl(d && d.messages), notifications: zahl(d && d.notifications), friends: zahl(d && d.friends), gifts: zahl(d && d.gifts) };
       if (counts.nachrichten === undefined) { SC.haGrund('xhamster', 'msg', 'Zähler-Antwort ohne Nachrichten'); return; }
       zaehlerAt = now();
       if (window.top !== window) return;
-      SC.haMelden(gm(K.ha, ''), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
+      SC.haMelden(SC.haUrl(), 'xhamster', { uid: m.id, nick: m.nick || '' }, 'msg', { counts }, { min: 4 * 60000 }).catch(() => {});
     }
     async function xhZaehler() {
       if (now() - zaehlerAt < 6 * 60000) return;   // die Seite hat die Zähler gerade selbst geholt
       const m = me();
       if (!m || !m.id) { SC.haGrund('xhamster', 'msg', 'eigenes Konto nicht erkannt'); return; }
-      if (!SC.haAdresse(gm(K.ha, ''))) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
+      if (!SC.haAdresse(SC.haUrl())) { SC.haGrund('xhamster', 'msg', 'keine Home-Assistant-Adresse'); return; }
       try {
         // 0.7.11: mit den Kopfzeilen, die xHamster für eigene Abfragen erwartet (ohne kam 403)
         const r = await W.fetch('/api/front/notifications/get-counters', { credentials: 'include', headers: Object.assign({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, apiHdr || {}) });

@@ -714,7 +714,7 @@
           const v = W.prompt('Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel:', '');
           if (v == null) return;
           if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
-          GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
+          SC.haUrlSet(v.trim()); toast('Gespeichert.');
         });
       } catch (e) { warn('Rekorder-Menü', e); }
     }
@@ -724,12 +724,12 @@
       if (scHaMenuDone || window.top !== window) return; scHaMenuDone = true;
       try {
         GM_registerMenuCommand('Swinger Companion: Home-Assistant-Adresse (poppen.de)', () => {
-          const da = !!scHaParse(GM_getValue(K_SC_HA, ''));
+          const da = !!scHaParse(SC.haUrl());
           const v = W.prompt(`Home-Assistant-Adresse (${da ? 'eingetragen' : 'noch nicht eingetragen'}). Neue Adresse aus Home Assistant (Swinger Companion › Konfigurieren), Form https://…/api/webhook/…#Schlüssel – leer lassen zum Löschen:`, '');
           if (v == null) return;
-          if (!v.trim()) { if (da && W.confirm('Home-Assistant-Adresse löschen?')) { GM_setValue(K_SC_HA, ''); toast('Gelöscht.'); } return; }
+          if (!v.trim()) { if (da && W.confirm('Home-Assistant-Adresse löschen?')) { SC.haUrlSet(''); toast('Gelöscht.'); } return; }
           if (!scHaParse(v)) { W.alert('Das ist keine gültige Adresse.'); return; }
-          GM_setValue(K_SC_HA, v.trim()); toast('Gespeichert.');
+          SC.haUrlSet(v.trim()); toast('Gespeichert.');
         });
         // 0.7.10: was zuletzt an Home Assistant ging bzw. warum nicht
         GM_registerMenuCommand('Swinger Companion: Stand der Meldungen an Home Assistant (poppen.de)', () => {
@@ -749,7 +749,7 @@
     // an HA: höchstens alle 25 Minuten, nur bei Änderungen (außer von Hand)
     async function recToHa(manual = false) {
       if (!recGate()) return;
-      const a = scHaParse(GM_getValue(K_SC_HA, ''));
+      const a = scHaParse(SC.haUrl());
       if (!a) { if (manual) W.alert('Zuerst im Menü die Home-Assistant-Adresse eintragen.'); return; }
       if (!manual && now() - G.get('rec_ha_at', 0) < 25 * 60000) return;
       const exp = await Recorder.export();
@@ -4201,6 +4201,16 @@
         const btnS = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'vaf-btn'; b.textContent = t; b.addEventListener('click', fn); return b; };
         const cs = card(body, 'Sicherung');
         row(cs, 'Alle Daten', 'Einstellungen, Gedächtnis, Warteliste, Fickliste (verschlüsselt) …', btnS('Alle Daten sichern', () => backupAll()), btnS('Alle Daten wiederherstellen', () => restoreAll()));
+        {
+          // 0.8.0: Home-Assistant-Adresse unter den Sicherungs-Knöpfen (eine Adresse für alle Plattformen)
+          const inp = document.createElement('input'); inp.type = 'password'; inp.autocomplete = 'off'; inp.className = 'vaf-txt'; inp.placeholder = scHaParse(SC.haUrl()) ? 'eingetragen – neue Adresse einfügen zum Ändern' : 'https://…/api/webhook/…#…';
+          inp.style.cssText = 'min-width:260px;flex:1';
+          const hst = document.createElement('span'); hst.className = 'vaf-mini';
+          const info = () => { hst.textContent = SC.haStatus('poppen', ['msg', 'cal', 'fick']).map((x) => ({ msg: 'Zähler', cal: 'Events', fick: 'Fickliste' }[x.kind] + ': ' + x.text)).join(' · '); };
+          info();
+          inp.addEventListener('change', () => { const v = inp.value.trim(); if (!v) return; if (!scHaParse(v)) { toast('Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'); return; } SC.haUrlSet(v); inp.value = ''; toast('Home-Assistant-Adresse gespeichert (gilt für alle Plattformen).'); SC.haFickliste('poppen', scKonto(), { force: true }).then(info); });
+          row(cs, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen', inp, hst);
+        }
         {
           const mst = document.createElement('span'); mst.className = 'vaf-mini';
           const mi = () => { const mm = G.get('mir_meta', null); mst.textContent = mm && mm.at ? `Stand ${deDateTime(mm.at)} · ${fmtN(mm.n || 0)} Mitglieder · Fickliste ${fmtN(mm.fick || 0)} · ${(Math.round((mm.size || 0) / 1024 / 102.4) / 10).toLocaleString('de-DE')} MB` : 'noch nicht angelegt'; };
@@ -11027,7 +11037,7 @@
     // Event-Suche nennt aber je Event attendee_status (guest = nicht angemeldet). Im Hintergrund alle 6 Stunden und wenn
     // sich die Zahl angemeldeter/gemerkter Events ändert, alle Seiten der Suche (weltweit) durchgehen. Passt die Zahl nicht
     // zum Zähler, geht die Übertragung als unvollständig an Home Assistant (dort sichtbar), im Browser kein Hinweis.
-    const scHaAdr = () => GM_getValue(K_SC_HA, '');
+    const scHaAdr = () => SC.haUrl();   // 0.8.0: eine Adresse für alle Plattformen
     const scKonto = () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick || '' } : null; };
     const COUNT_KEYS = ['inbox', 'chat', 'system', 'visitor', 'rate', 'poke', 'friend_request', 'event_attended', 'event_bookmarked'];
     function scCounter(d) {
@@ -11309,6 +11319,8 @@
       initXxl();
       initEvents();
       scHaMenu();
+      // 0.8.0: Fickliste an Home Assistant auch von poppen.de (einmal für alle Plattformen)
+      if (window.top === window) { setTimeout(() => SC.haFickliste('poppen', scKonto()).catch(() => {}), 25000); setInterval(() => SC.haFickliste('poppen', scKonto()).catch(() => {}), 15 * 60000); }
       onApi(/^global\/counter$/, (d) => scCounter(d));
       setTimeout(() => scKalenderFaellig(), 90000);
       setInterval(() => scKalenderFaellig(), 30 * 60000);
