@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.1.6
+// @version      0.2.0
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -17,6 +17,7 @@
 
 /*
  * Erst ein eigenes Skript, später ein Modul von Swinger Companion.
+ * 0. Navigationsleiste unter dem Banner (wie JOYclub), Brief + eigenes Bild mit Menue rechts im Banner
  * 1. Dunkles Design und Inhalt mittig (Hauptspalte #leftblock, rechte Spalte #widescreen0 daneben)
  * 2. Posteingang (pn.php): Profilbild neben dem Absender, kompakte Zeilen, Aktionen direkt in der Zeile
  * 3. Ausblenden: Du wählst selbst, was weg soll (Tampermonkey-Menü „Element ausblenden …“); zurückholen über
@@ -92,12 +93,211 @@
     #thebody .single_pn_box .pn_title > div[style*="float: right"] { order: 9; margin-left: auto !important; }
     #thebody .single_pn_box .messagepreview { flex: 1 1 260px !important; min-width: 0 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
     .ern-av { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; flex: 0 0 44px; background: #2d3036; }
+    .ern-av.ern-ersatz { object-fit: contain; background: #2a2d33; }
     .ern-acts { display: inline-flex; gap: 2px; order: 8; }
     .ern-acts a, .ern-acts span { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px;
       cursor: pointer; color: #c9cbd1 !important; font-size: 0 !important; text-decoration: none !important; }
     .ern-acts a:hover, .ern-acts span:hover { background: #33363d; color: #fff !important; }
     .ern-acts .glyphicons:before, .ern-acts [class*="glyphicons-"]:before { font-size: 16px !important; }
   `;
+  // ------------------------------------------------------------------ 1c. Navigationsleiste unter dem Banner (wie JOYclub)
+  const LEISTE = [
+    ['Mein eroNity', 'activity.php'], ['Mitglieder', 'search.php'], ['Dates', 'ads.php'], ['Events', 'calendar.php'],
+    ['Fotos', 'galleries.php'], ['Live-Cams', 'chats.php'], ['Videos', 'videos.php'], ['Gruppen', 'mygroups.php'],
+  ];
+  const MEHR = ['challenges.php', 'online.php', 'faq.php'];
+  const K_AVATAR = 'ern_avatar';
+  const LEISTE_CSS = `
+    #thebody #verticalnavigation #navigation { display: none !important; }
+    #thebody #idlogin > #button_logout, #thebody #idlogin > div:has(+ #button_logout), #thebody #idnewstext, #thebody #idnewmembers { display: none !important; }
+    #thebody .head1 .infobox_message { display: none !important; }
+    #leftblock > .head1 { position: relative !important; }
+    #leftblock > #ern-bar { grid-column: 2 !important; }
+    #thebody #ern-bar { display: flex !important; align-items: stretch !important; flex-wrap: nowrap !important; background: #1b1c20 !important;
+      border-radius: 10px !important; margin: 6px 0 0 !important; padding: 0 6px !important; font: 17px Roboto, Arial, sans-serif !important; position: relative !important; z-index: 50 !important; }
+    #thebody #ern-bar > .ern-it { position: relative !important; }
+    #thebody #ern-bar > .ern-it > a { display: block !important; padding: 12px 16px 9px !important; color: #e4e4e7 !important; text-decoration: none !important;
+      border-bottom: 3px solid transparent !important; white-space: nowrap !important; }
+    #thebody #ern-bar > .ern-it > a:hover { color: #fff !important; }
+    #thebody #ern-bar > .ern-it.ern-aktiv > a { border-bottom-color: #faa900 !important; color: #fff !important; font-weight: 700 !important; }
+    #thebody #ern-bar .ern-dd { display: none !important; position: absolute !important; top: 100% !important; left: 0 !important; min-width: 210px !important;
+      background: #24262b !important; border: 1px solid #3a3d44 !important; border-radius: 8px !important; padding: 6px 0 !important; box-shadow: 0 8px 24px rgba(0,0,0,.5) !important; }
+    #thebody #ern-bar .ern-mehr .ern-dd { left: auto !important; right: 0 !important; }
+    #thebody #ern-bar > .ern-it:hover > .ern-dd { display: block !important; }
+    #thebody #ern-bar .ern-dd a, #thebody #ern-me .ern-dd a { display: block !important; padding: 7px 16px !important; color: #e4e4e7 !important; text-decoration: none !important; white-space: nowrap !important; font-size: 15px !important; }
+    #thebody #ern-bar .ern-dd a.ern-sub, #thebody #ern-me .ern-dd a.ern-sub { padding-left: 30px !important; color: #b8bac0 !important; font-size: 14px !important; }
+    #thebody #ern-bar .ern-dd a:hover, #thebody #ern-me .ern-dd a:hover { background: #2f3238 !important; color: #fff !important; }
+    #thebody #ern-bar .ern-dd .ern-trenn, #thebody #ern-me .ern-dd .ern-trenn { height: 1px !important; margin: 5px 0 !important; background: #3a3d44 !important; }
+    #thebody #ern-home { position: absolute !important; left: 0 !important; top: 0 !important; width: 50% !important; height: 100% !important; display: block !important; }
+    #thebody #ern-me { position: absolute !important; right: 12px !important; top: 50% !important; transform: translateY(-50%) !important; display: flex !important;
+      align-items: center !important; gap: 14px !important; font: 17px Roboto, Arial, sans-serif !important; z-index: 60 !important; }
+    #thebody #ern-me .ern-brief { position: relative !important; display: flex !important; color: #fff !important; text-decoration: none !important; padding: 4px !important; }
+    #thebody #ern-me .ern-brief svg { width: 34px !important; height: 34px !important; fill: #fff !important; }
+    #thebody #ern-me .ern-badge { position: absolute !important; top: -4px !important; right: -8px !important; min-width: 20px !important; height: 20px !important; padding: 0 5px !important;
+      border-radius: 10px !important; background: #faa900 !important; color: #000 !important; font: 700 13px/20px Roboto, Arial, sans-serif !important; text-align: center !important; box-sizing: border-box !important; }
+    #thebody #ern-me .ern-ich { display: flex !important; align-items: center !important; gap: 10px !important; padding: 4px 12px 4px 4px !important; border-radius: 8px !important;
+      background: rgba(30,31,35,.88) !important; border: 1px solid #3a3d44 !important; cursor: pointer !important; color: #fff !important; font-weight: 700 !important; user-select: none !important; }
+    #thebody #ern-me .ern-ich img, #thebody #ern-me .ern-ich .ern-init { width: 54px !important; height: 54px !important; border-radius: 6px !important; object-fit: cover !important; }
+    #thebody #ern-me .ern-ich img.ern-ersatz { object-fit: contain !important; background: #2a2d33 !important; }
+    #thebody #ern-me .ern-ich .ern-init { display: flex !important; align-items: center !important; justify-content: center !important; background: #3a3d44 !important; font-size: 24px !important; }
+    #thebody #ern-me .ern-ich .ern-pfeil { transition: transform .15s !important; display: inline-block !important; }
+    #thebody #ern-me.ern-offen .ern-ich .ern-pfeil { transform: rotate(180deg) !important; }
+    #thebody #ern-me .ern-dd { display: none !important; position: absolute !important; top: calc(100% + 6px) !important; right: 0 !important; min-width: 240px !important;
+      background: #24262b !important; border: 1px solid #3a3d44 !important; border-radius: 8px !important; padding: 6px 0 !important; box-shadow: 0 8px 24px rgba(0,0,0,.5) !important; }
+    #thebody #ern-me.ern-offen .ern-dd { display: block !important; }
+  `;
+  const BRIEF_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2.4V17h16V7.4l-8 5.3-8-5.3zM5.2 7l6.8 4.5L18.8 7H5.2z"/></svg>';
+
+
+  // Ersatzbilder ohne eigenes Bild: Frauen das eroNity-Girl der Seite, Maenner/Paare/andere eigene Symbole
+  const SVG = (inner) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#2a2d33"/>' + inner + '</svg>');
+  const ERSATZ = {
+    frau: '/images/nitygirl_big.png',
+    mann: SVG('<g fill="none" stroke="#6fa8dc" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><circle cx="27" cy="37" r="13"/><path d="M36 28 50 14M38 14h12v12"/></g>'),
+    paar: SVG('<g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><g stroke="#f2a7c3"><circle cx="24" cy="27" r="11"/><path d="M24 38v16M17 47h14"/></g><g stroke="#6fa8dc"><circle cx="38" cy="33" r="11"/><path d="M46 25 55 16M47 16h8v8"/></g></g>'),
+    andere: SVG('<g fill="#8a8d96"><circle cx="32" cy="24" r="11"/><path d="M12 56c0-12 9-19 20-19s20 7 20 19z"/></g>'),
+  };
+  function geschlecht(text) {
+    const m = /\b(frau|mann|paar)\b/i.exec(text || '');
+    return m ? m[1].toLowerCase() : 'andere';
+  }
+  function ersatz(g) { return ERSATZ[g] || ERSATZ.andere; }
+
+  function navEintrag(href) {
+    const a = [...document.querySelectorAll('#navigation ul.top-level > li > a')].find((x) => x.getAttribute('href') === href);
+    if (!a) return null;
+    const li = a.parentElement;
+    return { a, li, subs: [...li.querySelectorAll(':scope > ul.sub-level > li > a')] };
+  }
+  function hier(href) {
+    const p = location.pathname.replace(/^\//, '') + location.search;
+    const datei = location.pathname.replace(/^\//, '');
+    return href === p || href.split('?')[0] === datei;
+  }
+  function link(text, href, cls) {
+    const a = document.createElement('a');
+    a.textContent = text;
+    a.href = href;
+    if (cls) a.className = cls;
+    return a;
+  }
+  function eintragAktiv(e) { return !!e && (e.li.classList.contains('navactive') || hier(e.a.getAttribute('href')) || e.subs.some((s) => hier(s.getAttribute('href')))); }
+
+  function leiste() {
+    const head1 = document.querySelector('#leftblock > .head1');
+    if (!head1 || !document.querySelector('#navigation')) return;
+    const an = gm(K_ON, true);
+    const alt = document.getElementById('ern-bar');
+    if (!an) { for (const id of ['ern-bar', 'ern-me', 'ern-home']) document.getElementById(id)?.remove(); return; }
+    if (alt) return;
+    const bar = document.createElement('nav');
+    bar.id = 'ern-bar';
+    // "Mein eroNity" ist aktiv auf allen Seiten aus "Mein EroNity"
+    const meine = [...document.querySelectorAll('#navigation ul.top-level')][1];
+    const meinAktiv = !!meine && [...meine.querySelectorAll('a')].some((x) => hier(x.getAttribute('href')) || x.parentElement.classList.contains('navactive'));
+    for (const [text, href] of LEISTE) {
+      const e = navEintrag(href);
+      const it = document.createElement('div');
+      it.className = 'ern-it';
+      it.appendChild(link(text, href));
+      if (href === 'activity.php' ? meinAktiv : eintragAktiv(e)) it.classList.add('ern-aktiv');
+      if (e && e.subs.length) {
+        const dd = document.createElement('div');
+        dd.className = 'ern-dd';
+        for (const s of e.subs) dd.appendChild(link(s.textContent.trim(), s.getAttribute('href')));
+        it.appendChild(dd);
+      }
+      bar.appendChild(it);
+    }
+    const mehr = document.createElement('div');
+    mehr.className = 'ern-it ern-mehr';
+    mehr.appendChild(link('mehr ▾', '#'));
+    mehr.firstChild.addEventListener('click', (ev) => ev.preventDefault());
+    const dd = document.createElement('div');
+    dd.className = 'ern-dd';
+    MEHR.forEach((href, i) => {
+      const e = navEintrag(href);
+      if (!e) return;
+      if (i && dd.childNodes.length) dd.appendChild(Object.assign(document.createElement('div'), { className: 'ern-trenn' }));
+      dd.appendChild(link(e.a.textContent.trim(), href));
+      for (const s of e.subs) dd.appendChild(link(s.textContent.trim(), s.getAttribute('href'), 'ern-sub'));
+      if (eintragAktiv(e)) mehr.classList.add('ern-aktiv');
+    });
+    mehr.appendChild(dd);
+    bar.appendChild(mehr);
+    head1.after(bar);
+
+    // Banner: linke Haelfte -> Startseite, rechts Brief + Avatar/Nick mit Aufklappmenue
+    head1.appendChild(Object.assign(link('', 'start.php'), { id: 'ern-home', title: 'Startseite' }));
+    const nickA = document.querySelector('#idlogin .logincheck a[href^="profil.php"]');
+    const nick = nickA ? nickA.textContent.trim() : '';
+    const zahl = (() => {
+      const m = (document.querySelector('.head1 .infobox_message a')?.textContent || '').match(/\d+/);
+      if (m) return +m[0];
+      const row = [...document.querySelectorAll('#idlogin div')].find((d) => /neue Mails/.test(d.textContent) && d.querySelector('b'));
+      return row ? +row.querySelector('b').textContent || 0 : 0;
+    })();
+    const me = document.createElement('div');
+    me.id = 'ern-me';
+    const brief = link('', 'messages.php', 'ern-brief');
+    brief.title = zahl ? `${zahl} neue Nachricht${zahl === 1 ? '' : 'en'}` : 'Postfach';
+    brief.innerHTML = BRIEF_SVG;
+    if (zahl) brief.appendChild(Object.assign(document.createElement('span'), { className: 'ern-badge', textContent: String(zahl) }));
+    me.appendChild(brief);
+    const ich = document.createElement('div');
+    ich.className = 'ern-ich';
+    const init = Object.assign(document.createElement('span'), { className: 'ern-init', textContent: (nick[0] || '?').toUpperCase() });
+    ich.append(init, Object.assign(document.createElement('span'), { textContent: nick }), Object.assign(document.createElement('span'), { className: 'ern-pfeil', textContent: '⌄' }));
+    me.appendChild(ich);
+    const menu = document.createElement('div');
+    menu.className = 'ern-dd';
+    if (meine) {
+      [...meine.querySelectorAll(':scope > li')].forEach((li) => {
+        const a = li.querySelector(':scope > a');
+        if (!a) return;
+        menu.appendChild(link(a.textContent.trim(), a.getAttribute('href')));
+        for (const s of li.querySelectorAll(':scope > ul.sub-level > li > a')) {
+          if (s.getAttribute('href') !== a.getAttribute('href') || s.textContent.trim() !== a.textContent.trim()) menu.appendChild(link(s.textContent.trim(), s.getAttribute('href'), 'ern-sub'));
+        }
+      });
+    }
+    const raus = document.querySelector('#button_logout a, a[href*="job=logout"]');
+    if (raus) {
+      menu.appendChild(Object.assign(document.createElement('div'), { className: 'ern-trenn' }));
+      menu.appendChild(link('abmelden', raus.getAttribute('href')));
+    }
+    me.appendChild(menu);
+    ich.addEventListener('click', (ev) => { ev.stopPropagation(); me.classList.toggle('ern-offen'); });
+    document.addEventListener('click', (ev) => { if (!me.contains(ev.target)) me.classList.remove('ern-offen'); });
+    head1.appendChild(me);
+    avatar(nick, init);
+  }
+
+  // eigenes Bild: eroNity zeigt es nirgends direkt an -> Titelbild der ersten eigenen Galerie (einmal am Tag nachsehen)
+  async function avatar(nick, platz) {
+    if (!nick) return;
+    let c = null;
+    try { c = GM_getValue(K_AVATAR, null); } catch (e) { /* ohne Speicher */ }
+    const zeigen = (src) => {
+      if (!src || !platz.isConnected) return;
+      const img = document.createElement('img');
+      if (!/^\/content\//.test(src)) img.className = 'ern-ersatz';
+      img.src = src;
+      img.alt = '';
+      img.onload = () => platz.replaceWith(img);
+    };
+    if (c && c.nick === nick) zeigen(c.src);
+    if (c && c.nick === nick && Date.now() - c.at < 864e5) return;
+    try {
+      const h = await fetch('profil.php?n=' + encodeURIComponent(nick), { credentials: 'same-origin' }).then((r) => r.text());
+      const d = new DOMParser().parseFromString(h, 'text/html');
+      const img = d.querySelector('.content_box img.gallerythumbnail');
+      // ohne eigene Galerie: Ersatzbild nach dem Geschlecht im Profil ("Geschlecht Frau")
+      const src = img ? img.getAttribute('src') : ersatz(geschlecht((/Geschlecht\s*(\S+)/i.exec(d.body ? d.body.textContent : '') || [])[1]));
+      try { GM_setValue(K_AVATAR, { nick, src, at: Date.now() }); } catch (e) { /* egal */ }
+      if (!c || c.src !== src) zeigen(src);
+    } catch (e) { /* kein Bild */ }
+  }
   // eigene Ausblendungen
   function hideCss() {
     const p = page();
@@ -106,7 +306,7 @@
   }
   let styleEl = null;
   function applyStyles() {
-    const css = (gm(K_ON, true) ? DESIGN : '') + '\n' + hideCss();
+    const css = (gm(K_ON, true) ? DESIGN + LEISTE_CSS : '') + '\n' + hideCss();
     const root = document.head || document.documentElement;
     if (!root) { setTimeout(applyStyles, 10); return; } // ganz am Anfang gibt es noch kein Dokument-Element
     if (!styleEl) {
@@ -141,10 +341,10 @@
       if (!title) continue;
       const sender = title.querySelector('a[data-ttip]');
       if (sender) {
-        const src = avatarOf(sender);
+        const src = avatarOf(sender) || ersatz(geschlecht(sender.className));
         if (src) {
           const img = document.createElement('img');
-          img.className = 'ern-av'; img.loading = 'lazy'; img.alt = ''; img.src = src;
+          img.className = 'ern-av' + (src.startsWith('/content/') ? '' : ' ern-ersatz'); img.loading = 'lazy'; img.alt = ''; img.src = src;
           title.insertBefore(img, title.firstChild && title.firstChild.nodeName === 'A' && !title.firstChild.href ? title.firstChild.nextSibling : title.firstChild);
         }
       }
@@ -262,7 +462,7 @@
   try {
     GM_registerMenuCommand('Element ausblenden …', pick);
     GM_registerMenuCommand('Ausgeblendete Elemente', manage);
-    GM_registerMenuCommand('Dunkles Design an/aus', () => { gs(K_ON, !gm(K_ON, true)); applyStyles(); try { spalteLinks(); } catch (e) { /* egal */ } });
+    GM_registerMenuCommand('Dunkles Design an/aus', () => { gs(K_ON, !gm(K_ON, true)); applyStyles(); try { spalteLinks(); leiste(); } catch (e) { /* egal */ } });
   } catch (e) { /* ohne Menü */ }
 
   // ------------------------------------------------------------------ 1b. Spalte links (Mitglieder online + echte Amateure)
@@ -298,6 +498,7 @@
   function run() {
     applyStyles();
     try { spalteLinks(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { leiste(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { if (document.querySelector('.single_pn_box')) inbox(); } catch (e) { console.warn('[eroNity-SC]', e); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
