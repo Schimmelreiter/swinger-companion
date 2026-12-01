@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.2.0
+// @version      0.3.0
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -61,18 +61,17 @@
     #thebody input, #thebody select, #thebody textarea { background: #26282d !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; }
     #thebody .modalbox, #thebody .jq_sub_content { background: #24262b !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; }
     #thebody .thebutton, #thebody button { background: #2d3036 !important; color: #e4e4e7 !important; border-radius: 6px !important; }
-    /* 0.1.3/0.1.4: Navigationsbox links ganz oben (wie vorher), rechts daneben Banner und darunter der Hauptbereich */
-    #leftblock { display: grid !important; grid-template-columns: 225px minmax(0, 1fr) !important; column-gap: 16px !important; align-items: start !important;
-      flex: 1 1 auto !important; max-width: 1904px !important; }
+    /* 0.2.0: die alte Navigationsspalte ist weg (Leiste unter dem Banner); Hauptbereich hoechstens so breit wie der Banner */
+    #leftblock { display: grid !important; grid-template-columns: minmax(0, 1fr) !important; align-items: start !important;
+      flex: 1 1 auto !important; max-width: 1663px !important; }
     /* Banner ganz zeigen (Bild 1663 x 90): auf die Spaltenbreite verkleinern statt abschneiden */
     #leftblock > .head1 { background-size: contain !important; background-position: left center !important; background-color: #000 !important; height: 90px !important; }
     #leftblock > .modalbox { position: fixed !important; }
     #thebody #eronitygirl { display: none !important; } /* 0.1.6: Ueberblendung mit dem eroNity-Girl weg */
     #leftblock .content_site { display: contents !important; }
-    #leftblock #verticalnavigation { grid-column: 1 !important; grid-row: 1 / span 30 !important; width: auto !important; float: none !important; margin: 0 !important;
-      background: #1b1c20 !important; border-radius: 10px !important; padding-bottom: 8px !important; }
+    #leftblock #verticalnavigation { display: none !important; }
     #leftblock > .head2, #leftblock > .head1, #leftblock #horizontalnavigation, #leftblock .content_box, #leftblock .footer_box {
-      grid-column: 2 !important; width: auto !important; float: none !important; margin-left: 0 !important; margin-right: 0 !important; }
+      grid-column: 1 !important; width: auto !important; float: none !important; margin-left: 0 !important; margin-right: 0 !important; }
     #leftblock .content_box { margin-top: 10px !important; }
     #thebody #navigation li > a { border-left: 3px solid #3a3d44 !important; border-bottom: 1px solid #26282d !important; padding-right: 10px !important; }
     #thebody #navigation li.navactive > a, #thebody #navigation li > a:hover { border-left-color: #f39c12 !important; }
@@ -103,19 +102,27 @@
   // ------------------------------------------------------------------ 1c. Navigationsleiste unter dem Banner (wie JOYclub)
   const LEISTE = [
     ['Mein eroNity', 'activity.php'], ['Mitglieder', 'search.php'], ['Dates', 'ads.php'], ['Events', 'calendar.php'],
-    ['Fotos', 'galleries.php'], ['Live-Cams', 'chats.php'], ['Videos', 'videos.php'], ['Gruppen', 'mygroups.php'],
+    ['Fotos', 'galleries.php'], ['Videos', 'videos.php'], ['Live-Cams', 'chats.php'], ['Gruppen', 'mygroups.php'],
   ];
   const MEHR = ['challenges.php', 'online.php', 'faq.php'];
   const K_AVATAR = 'ern_avatar';
   const LEISTE_CSS = `
-    #thebody #verticalnavigation #navigation { display: none !important; }
-    #thebody #idlogin > #button_logout, #thebody #idlogin > div:has(+ #button_logout), #thebody #idnewstext, #thebody #idnewmembers { display: none !important; }
     #thebody .head1 .infobox_message { display: none !important; }
     #leftblock > .head1 { position: relative !important; }
-    #leftblock > #ern-bar { grid-column: 2 !important; }
+    #leftblock > #ern-bar { grid-column: 1 !important; }
+    #thebody #ern-status { display: inline-grid !important; grid-template-columns: auto auto !important; column-gap: 18px !important; row-gap: 2px !important;
+      margin: 4px 0 0 40px !important; padding: 8px 14px !important; background: #24262b !important; border: 1px solid #3a3d44 !important;
+      border-radius: 8px !important; font: 15px Roboto, Arial, sans-serif !important; }
+    #thebody #ern-status > div { display: contents !important; }
+    #thebody .ern-kopf { display: flex !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 8px 0 !important; }
+    #thebody #ern-status .ern-wert { text-align: right !important; }
     #thebody #ern-bar { display: flex !important; align-items: stretch !important; flex-wrap: nowrap !important; background: #1b1c20 !important;
       border-radius: 10px !important; margin: 6px 0 0 !important; padding: 0 6px !important; font: 17px Roboto, Arial, sans-serif !important; position: relative !important; z-index: 50 !important; }
     #thebody #ern-bar > .ern-it { position: relative !important; }
+    #thebody #ern-bar > .ern-it.ern-weg { display: none !important; }
+    #thebody #ern-bar { overflow: visible !important; }
+    #thebody #ern-me.ern-eng .ern-ich > span:not(.ern-init):not(.ern-pfeil), #thebody #ern-me.ern-eng .ern-opa-zahl small { display: none !important; }
+    #thebody #ern-me.ern-eng .ern-ich img, #thebody #ern-me.ern-eng .ern-ich .ern-init { width: 40px !important; height: 40px !important; }
     #thebody #ern-bar > .ern-it > a { display: block !important; padding: 12px 16px 9px !important; color: #e4e4e7 !important; text-decoration: none !important;
       border-bottom: 3px solid transparent !important; white-space: nowrap !important; }
     #thebody #ern-bar > .ern-it > a:hover { color: #fff !important; }
@@ -176,7 +183,7 @@
   }
   function link(text, href, cls) {
     const a = document.createElement('a');
-    a.textContent = text;
+    a.textContent = text ? text.charAt(0).toUpperCase() + text.slice(1) : ''; // alle Menuepunkte gross
     a.href = href;
     if (cls) a.className = cls;
     return a;
@@ -252,7 +259,10 @@
     const menu = document.createElement('div');
     menu.className = 'ern-dd';
     if (meine) {
-      [...meine.querySelectorAll(':scope > li')].forEach((li) => {
+      // "mein Profil" zuerst, wie bei JOYclub
+      const lis = [...meine.querySelectorAll(':scope > li')];
+      lis.sort((a, b) => (/^profil\.php/.test(b.querySelector(':scope > a')?.getAttribute('href') || '') ? 1 : 0) - (/^profil\.php/.test(a.querySelector(':scope > a')?.getAttribute('href') || '') ? 1 : 0));
+      lis.forEach((li) => {
         const a = li.querySelector(':scope > a');
         if (!a) return;
         menu.appendChild(link(a.textContent.trim(), a.getAttribute('href')));
@@ -271,6 +281,62 @@
     document.addEventListener('click', (ev) => { if (!me.contains(ev.target)) me.classList.remove('ern-offen'); });
     head1.appendChild(me);
     avatar(nick, init);
+    // was nicht in eine Zeile passt, wandert von hinten unter "Mehr"; bei schmalem Banner nur Brief + Bild
+    const anpassen = () => {
+      for (const it of bar.querySelectorAll(':scope > .ern-weg')) it.classList.remove('ern-weg');
+      dd.querySelectorAll('.ern-ueber').forEach((x) => x.remove());
+      const items = [...bar.querySelectorAll(':scope > .ern-it:not(.ern-mehr)')];
+      const weg = [];
+      while (bar.scrollWidth > bar.clientWidth + 1 && items.length > 1) {
+        const it = items.pop();
+        it.classList.add('ern-weg');
+        weg.unshift(it);
+      }
+      const erst = dd.firstChild;
+      for (const it of weg) {
+        const a = it.querySelector(':scope > a');
+        const l = link(a.textContent, a.getAttribute('href'), 'ern-ueber');
+        dd.insertBefore(l, erst);
+        for (const s of it.querySelectorAll('.ern-dd a')) dd.insertBefore(link(s.textContent, s.getAttribute('href'), 'ern-sub ern-ueber'), erst);
+      }
+      if (weg.length && erst) dd.insertBefore(Object.assign(document.createElement('div'), { className: 'ern-trenn ern-ueber' }), erst);
+      if (weg.some((it) => it.classList.contains('ern-aktiv'))) mehr.classList.add('ern-aktiv');
+      me.classList.toggle('ern-eng', head1.clientWidth < 1000);
+    };
+    anpassen();
+    let warten = 0;
+    window.addEventListener('resize', () => { clearTimeout(warten); warten = setTimeout(anpassen, 150); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(anpassen);
+  }
+
+  // eigene Angaben (Sterne, Checks, Premium, Punkte) nur noch im eigenen Profil, rechts neben dem Namen
+  function profilStatus() {
+    if (!gm(K_ON, true) || document.getElementById('ern-status') || !/^\/profil\.php$/.test(location.pathname)) return;
+    const nick = (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+    if (!nick || new URLSearchParams(location.search).get('n') !== nick) return;
+    const h3 = [...document.querySelectorAll('.content_box h3')].find((h) => h.textContent.trim().startsWith(nick));
+    if (!h3) return;
+    const box = document.createElement('div');
+    box.id = 'ern-status';
+    for (const row of document.querySelectorAll('#idlogin > div')) {
+      const text = row.textContent.replace(/\s+/g, ' ').trim();
+      if (!text || row.classList.contains('logincheck') || /neue Mails/.test(text)) continue;
+      const wert = row.querySelector('.right');
+      if (!wert) continue;
+      const z = document.createElement('div');
+      const name = document.createElement('span');
+      name.textContent = text.replace(wert.textContent.replace(/\s+/g, ' ').trim(), '').trim();
+      const w = wert.cloneNode(true);
+      w.className = 'ern-wert';
+      z.append(name, w);
+      box.appendChild(z);
+    }
+    if (!box.children.length) return;
+    // Name und Angaben nebeneinander
+    const kopf = document.createElement('div');
+    kopf.className = 'ern-kopf';
+    h3.before(kopf);
+    kopf.append(h3, box);
   }
 
   // eigenes Bild: eroNity zeigt es nirgends direkt an -> Titelbild der ersten eigenen Galerie (einmal am Tag nachsehen)
@@ -298,6 +364,209 @@
       if (!c || c.src !== src) zeigen(src);
     } catch (e) { /* kein Bild */ }
   }
+  // ------------------------------------------------------------------ 4. Opa-Schutz: Platzhalter (noch ohne Funktion)
+  // Zeigt, wo die Teile des Opa-Schutzes hinkommen (wie bei JOYclub/poppen): Menue, Zaehler im Banner, "Opa-Scan starten",
+  // Badges an Gruppen/Events, Schild + Kreuz an Mitgliedern, Leiste im fremden Profil. Alles mit Musterwerten.
+  const OPA_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
+  const OPA_SVG = (h, extra = '') => `<svg class="ern-opa-ic" viewBox="0 0 640 1280" width="${Math.round(h * 0.5)}" height="${h}" style="fill:currentColor;flex:none" aria-hidden="true"${extra}>` +
+    `<g transform="translate(0,1280) scale(0.1,-0.1)"><path d="${OPA_PATH}"/></g></svg>`;
+  // "Opa mit Lupe" (Mitgliedersuche)
+  const OPA_LUPE_SVG = (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:currentColor;flex:none" aria-hidden="true"><defs><mask id="ernml" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">` +
+    '<rect width="24" height="24" fill="white"/><circle cx="15.5" cy="15" r="6.6" fill="black"/><line x1="18.81" y1="18.31" x2="21.8" y2="21.6" stroke="black" stroke-width="4.9" stroke-linecap="round"/></mask></defs>' +
+    `<g mask="url(#ernml)"><svg x="0" y="0" width="12" height="24" viewBox="0 0 640 1280"><g transform="translate(0,1280) scale(0.1,-0.1)"><path d="${OPA_PATH}"/></g></svg></g>` +
+    '<circle cx="15.5" cy="15" r="4.6" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="18.81" y1="18.31" x2="21.8" y2="21.6" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/></svg>';
+  const OPA_FARBE = { gruen: '#43a047', hell: '#ffb74d', dunkel: '#ef6c00', rot: '#e53935', grau: '#616161' };
+  const X_SVG = '<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4">' +
+    '<line x1="4" y1="4" x2="96" y2="96" stroke="#e53935" stroke-width="7" stroke-linecap="round"/><line x1="96" y1="4" x2="4" y2="96" stroke="#e53935" stroke-width="7" stroke-linecap="round"/></svg>';
+  const OPA_CSS = `
+    #thebody .ern-opa-btn { display: inline-flex !important; align-items: center !important; gap: 7px !important; padding: 5px 12px !important; margin: 4px 0 4px 10px !important;
+      background: #2d3036 !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; cursor: pointer !important;
+      font: 14px Roboto, Arial, sans-serif !important; text-decoration: none !important; white-space: nowrap !important; vertical-align: middle !important; }
+    #thebody .ern-opa-btn:hover { border-color: #faa900 !important; color: #fff !important; }
+    #thebody .ern-opa-zeile { display: flex !important; justify-content: flex-end !important; }
+    #thebody #ern-me .ern-opa-zahl { display: flex !important; flex-direction: column !important; align-items: center !important; color: #fff !important; text-decoration: none !important; line-height: 1.1 !important; }
+    #thebody #ern-me .ern-opa-zahl b { display: flex !important; align-items: center !important; gap: 5px !important; font: 700 17px Roboto, Arial, sans-serif !important; }
+    #thebody #ern-me .ern-opa-zahl small { font: 12px Roboto, Arial, sans-serif !important; color: #c9cbd1 !important; }
+    #thebody .ern-opa-badge { display: inline-flex !important; align-items: center !important; gap: 4px !important; background: rgba(0,0,0,.75) !important; color: #fff !important;
+      font: bold 11px Roboto, Arial, sans-serif !important; padding: 2px 7px !important; border-radius: 10px !important; }
+    #thebody .ern-schild { display: inline-block !important; font: bold 11px Roboto, Arial, sans-serif !important; padding: 2px 6px !important; border-radius: 3px !important; color: #fff !important; white-space: nowrap !important; }
+    #thebody .ern-x { position: absolute !important; inset: 0 !important; pointer-events: none !important; z-index: 4 !important; }
+    #thebody .ern-opa-profil { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 10px !important; margin: 6px 0 10px !important; padding: 8px 12px !important;
+      background: #24262b !important; border: 1px solid #3a3d44 !important; border-left: 4px solid #ef6c00 !important; border-radius: 8px !important; font: 14px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-opa-profil .ern-opa-btn { margin: 0 !important; }
+    #thebody .ern-fl-profil { border-left-color: #e01b1b !important; }
+    #thebody .ern-muster { opacity: .55 !important; font: italic 11px Roboto, Arial, sans-serif !important; }
+  `;
+  // Fickliste (Symbol wie im Swinger Companion; Quelle: SVG Repo "sex-doggy")
+  const FL_D = 'M65.9,26.7c0-13.6,11-24.6,24.6-24.6s24.6,11,24.6,24.6s-11,24.6-24.6,24.6S65.9,40.3,65.9,26.7z M254,191.2c0,8.7-7.1,15.8-15.8,15.8h-78.8c-8.7,0-15.8-7.1-15.8-15.8v-27.5H74.8v30.4c0,7.1-5.7,12.8-12.8,12.8H14.8c-7.1,0-12.8-5.7-12.8-12.8s5.7-12.8,12.8-12.8h34.5c0,0,0.1-36.7,0.1-37.3c-0.4-7.9,5.2-14.9,13.1-16.3l45.9-7.7c0,0,0-59.2,0-59.2c0-11.7,9.5-21.3,21.3-21.3c3.7,0,7.2,0.9,10.2,2.6c8.4,4.5,41.9,29.7,61.1,44c8.8,6.6,13.9,16.9,13.9,27.8l0.1,61.4h23.3C246.9,175.4,254,182.5,254,191.2z M183.5,175.4l-0.2-36c0-10.4-4.8-20.1-13-26.5L134,84.7v31.1l10.9-1.8c0,0,0.1,0,0.1,0c7.5-1.2,15.2,0.9,21,5.8c5.8,4.9,9.2,12.1,9.3,19.7c0,0.1,0,0.1,0,0.2v35.7h7.9H183.5z M16.5,140.3c12.4,5.6,26.3-0.3,32.6-12.3c8-15.5,4.5-33.1-2.4-42.9c0,0,0,0,0,0c-4.8,5.8-12.2,7.6-19.6,8.1C15.3,94,8.4,98.4,4.2,107.7C-1.4,120.1,4.1,134.7,16.5,140.3z';
+  const FL_SVG = (size, voll, farbe) => `<svg viewBox="${voll ? '-4 -4 264 217' : '-8 -8 272 225'}" width="${size}" height="${size}" style="flex:none;vertical-align:middle;color:${farbe || 'currentColor'}" aria-hidden="true">` +
+    (voll ? `<path fill="currentColor" d="${FL_D}"/>` : `<path fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" d="${FL_D}"/>`) + '</svg>';
+  const muster = () => toastErn('Opa-Schutz: Platzhalter, noch ohne Funktion');
+  function toastErn(text) {
+    const d = document.createElement('div');
+    d.textContent = text;
+    d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:99999;background:#24262b;color:#e4e4e7;border:1px solid #faa900;border-radius:8px;padding:10px 16px;font:14px Roboto,Arial,sans-serif';
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 2500);
+  }
+  function opaKnopf(text, lupe) {
+    const b = document.createElement('a');
+    b.href = '#';
+    b.className = 'ern-opa-btn';
+    b.innerHTML = lupe ? OPA_LUPE_SVG(18) : OPA_SVG(18);
+    b.appendChild(Object.assign(document.createElement('span'), { textContent: text }));
+    b.addEventListener('click', (e) => { e.preventDefault(); (/^Opa-Scan/.test(text) ? opaScanFrage : muster)(); });
+    return b;
+  }
+  // ein Opa-Scan fuer alles: ob nur Probelauf oder echtes Blockieren, fragt erst das Popup
+  function opaScanFrage() {
+    document.getElementById('ern-opa-frage')?.remove();
+    const hg = document.createElement('div');
+    hg.id = 'ern-opa-frage';
+    hg.style.cssText = 'position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#24262b;color:#e4e4e7;border:1px solid #3a3d44;border-radius:10px;padding:18px 20px;max-width:440px;font:15px/1.5 Roboto,Arial,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.6)';
+    box.innerHTML = `<div style="display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700;margin-bottom:8px">${OPA_SVG(26)}<span>Opa-Scan</span></div>` +
+      '<p style="margin:0 0 14px">Nur ansehen und Treffer melden (Probelauf) oder die Treffer gleich blockieren?</p>';
+    const reihe = document.createElement('div');
+    reihe.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
+    const k = (text, tun) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.className = 'ern-opa-btn'; b.style.setProperty('margin', '0', 'important'); b.addEventListener('click', () => { hg.remove(); tun(); }); return b; };
+    reihe.append(k('Abbrechen', () => {}), k('Probelauf', muster), k('Blockieren', muster));
+    box.appendChild(reihe);
+    hg.appendChild(box);
+    hg.addEventListener('click', (e) => { if (e.target === hg) hg.remove(); });
+    document.body.appendChild(hg);
+  }
+  function schild(farbe, text) {
+    const s = document.createElement('span');
+    s.className = 'ern-schild';
+    s.style.setProperty('background', farbe, 'important');
+    s.textContent = text;
+    s.title = 'Opa-Schutz (Muster)';
+    return s;
+  }
+  function kreuz(el) {
+    if (!el || el.querySelector(':scope > .ern-x')) return;
+    if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+    el.insertAdjacentHTML('beforeend', `<div class="ern-x">${X_SVG}</div>`);
+  }
+  // Seiten mit Mitgliederlisten: Knopf "Opa-Scan starten" (Mitgliedersuche: Opa mit Lupe)
+  const OPA_SEITEN = { 'messages.php': 0, 'activity.php': 0, 'mygroups.php': 0, 'calendar.php': 0, 'ads.php': 0, 'online.php': 0, 'search.php': 1 };
+
+  function opaPlatzhalter() {
+    if (!gm(K_ON, true) || document.documentElement.dataset.ernOpa) return;
+    const me = document.getElementById('ern-me');
+    if (!me) return;
+    document.documentElement.dataset.ernOpa = '1';
+    const datei = location.pathname.replace(/^\//, '');
+    // 1. Banner: Opa-Symbol links vom Brief (oeffnet den Opa-Schutz)
+    const z = document.createElement('a');
+    z.href = '#';
+    z.className = 'ern-opa-zahl';
+    z.title = 'Opa-Schutz';
+    z.innerHTML = `<b>${OPA_SVG(26)}</b>`; // ohne Zahl: die wird zu gross
+    z.addEventListener('click', (e) => { e.preventDefault(); muster(); });
+    me.prepend(z);
+    // 2. Menue am Avatar: Opa-Schutz an/aus, Einstellungen, Opa-Scan
+    const dd = me.querySelector('.ern-dd');
+    const raus = [...dd.querySelectorAll('a')].pop();
+    const trenn = raus && raus.previousElementSibling;
+    const vor = trenn && trenn.classList.contains('ern-trenn') ? trenn : raus;
+    const eintraege = [['Fickliste', muster, 1], ['Opa-Schutz aktiv ✓', muster], ['Opa-Schutz (Einstellungen)', muster], ['Opa-Scan', opaScanFrage], ['Gedächtnis exportieren', muster]];
+    dd.insertBefore(Object.assign(document.createElement('div'), { className: 'ern-trenn' }), vor);
+    for (const [text, tun, fl] of eintraege) {
+      const a = link(text, '#');
+      a.insertAdjacentHTML('afterbegin', fl ? FL_SVG(16, true).replace('vertical-align:middle', 'vertical-align:-3px;margin-right:6px') : OPA_SVG(14, ' style="fill:currentColor;vertical-align:-2px;margin-right:8px"'));
+      a.addEventListener('click', (e) => { e.preventDefault(); me.classList.remove('ern-offen'); tun(); });
+      dd.insertBefore(a, vor);
+    }
+    // 3. Knopf "Opa-Scan starten" auf Seiten mit Mitgliederlisten
+    if (datei in OPA_SEITEN) {
+      const knopf = opaKnopf('Opa-Scan starten', OPA_SEITEN[datei]);
+      const ni = document.querySelector('.content_box > .navi_intern');
+      if (ni) { ni.style.setProperty('display', 'flex', 'important'); ni.style.setProperty('align-items', 'center', 'important'); knopf.style.setProperty('margin-left', 'auto', 'important'); ni.appendChild(knopf); }
+      else {
+        const zeile = document.createElement('div');
+        zeile.className = 'ern-opa-zeile';
+        zeile.appendChild(knopf);
+        document.querySelector('.content_box')?.prepend(zeile);
+      }
+    }
+    // 4. Gruppen: Badge "Opa-Scan zuletzt komplett" im Fuss jeder Gruppenkarte
+    document.querySelectorAll('.UniversialBox_type_group .UniversialBox_footer').forEach((f) => {
+      const b = document.createElement('span');
+      b.className = 'ern-opa-badge';
+      b.title = 'Opa-Scan: noch nie komplett bearbeitet (Muster)';
+      b.innerHTML = OPA_SVG(12) + '<span>--.--.----</span>';
+      f.prepend(b);
+    });
+    // 5. Events: Badge oben rechts an jedem Event
+    if (datei === 'calendar.php') {
+      document.querySelectorAll('.content_box .UniversialBox').forEach((box) => {
+        const b = document.createElement('span');
+        b.className = 'ern-opa-badge';
+        b.title = 'Opa-Scan: noch nie komplett bearbeitet (Muster)';
+        b.innerHTML = OPA_SVG(12) + '<span>--.--.----</span>';
+        b.style.cssText = 'position:absolute;top:6px;right:6px;z-index:5';
+        if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
+        box.appendChild(b);
+      });
+    }
+    // 6. Mitglieder: Schild (Stufe/Alter/Grund) und rotes Kreuz, als Muster nur an den ersten Maennern je Liste
+    const MUSTER = [[OPA_FARBE.rot, '67 · zu alt · blockiert', true], [OPA_FARBE.dunkel, 'Opa · 61', false], [OPA_FARBE.hell, 'Mann · 52', false], [OPA_FARBE.gruen, 'Jungspund · 34', false]];
+    // Posteingang
+    [...document.querySelectorAll('.single_pn_box')].filter((b) => b.querySelector('.pn_title a.mann')).slice(0, 4).forEach((box, i) => {
+      const [farbe, text, x] = MUSTER[i];
+      box.style.setProperty('outline', `2px solid ${farbe}`, 'important');
+      const t = box.querySelector('.pn_title a.mann');
+      t.after(schild(farbe, text));
+      if (x) { const av = box.querySelector('.ern-av'); if (av) { const w = document.createElement('span'); w.style.cssText = 'position:relative;display:inline-flex;flex:none'; av.before(w); w.appendChild(av); kreuz(w); } }
+    });
+    // Mitglieder online (links) und Onlineliste: Symbol in Stufenfarbe vor dem Namen
+    for (const liste of [document.querySelector('#ern-links'), document.querySelector('.content_box')]) {
+      if (!liste) continue;
+      [...liste.querySelectorAll('a.olist.mann')].slice(0, 4).forEach((a, i) => {
+        const [farbe, text] = MUSTER[i];
+        const s = document.createElement('span');
+        s.style.cssText = `color:${farbe};display:inline-flex;vertical-align:-2px;margin-right:4px`;
+        s.title = `Opa-Schutz: ${text} (Muster)`;
+        s.innerHTML = OPA_SVG(14);
+        a.prepend(s);
+        if (i === 0) a.style.setProperty('text-decoration', 'line-through', 'important');
+      });
+    }
+    // Kachel-Listen (Dates, Events, Ereignisse): Schild an den ersten Maennern
+    [...document.querySelectorAll('.content_box .mod_userbox_item')].filter((x) => x.querySelector('.mann, .glyphicons-gender-male')).slice(0, 4).forEach((it, i) => {
+      const [farbe, text, x] = MUSTER[i];
+      it.style.setProperty('outline', `2px solid ${farbe}`, 'important');
+      it.prepend(schild(farbe, text));
+      if (x) kreuz(it);
+    });
+    // 7. fremdes Profil: Leiste mit Einstufung und Knoepfen
+    if (datei === 'profil.php') {
+      const nick = (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+      const n = new URLSearchParams(location.search).get('n');
+      const h3 = [...document.querySelectorAll('.content_box h3')].find((h) => n && h.textContent.trim().startsWith(n));
+      if (n && n !== nick && h3) {
+        const l = document.createElement('div');
+        l.className = 'ern-opa-profil';
+        l.innerHTML = `<span style="color:#ef6c00;display:inline-flex">${OPA_SVG(22)}</span>`;
+        l.append(schild(OPA_FARBE.dunkel, 'Opa · 61'), Object.assign(document.createElement('span'), { textContent: 'würde blockiert: älter als 55 (Muster)' }),
+          opaKnopf('Blockieren'), opaKnopf('Auf die Whitelist'), Object.assign(document.createElement('span'), { className: 'ern-muster', textContent: 'Platzhalter' }));
+        (h3.closest('.ern-kopf') || h3).after(l);
+        // Fickliste: eroNity kennt "hatten schon Sex" (Beziehungsstatus Sexpartner in den Kontakten) -> zaehlt als gefickt
+        const gefickt = [...document.querySelectorAll('.content_box .h5box')].some((b) => /hatten schon Sex/.test(b.textContent) && b.textContent.includes(nick));
+        const f = document.createElement('div');
+        f.className = 'ern-opa-profil ern-fl-profil';
+        f.innerHTML = `<span style="display:inline-flex">${FL_SVG(26, gefickt, gefickt ? '#e01b1b' : '#c9cbd1')}</span>`;
+        const fk = (text) => { const b = document.createElement('a'); b.href = '#'; b.className = 'ern-opa-btn'; b.innerHTML = FL_SVG(16, true); b.appendChild(Object.assign(document.createElement('span'), { textContent: text })); b.addEventListener('click', (e) => { e.preventDefault(); muster(); }); return b; };
+        f.append(Object.assign(document.createElement('span'), { textContent: gefickt ? 'Gefickt (eroNity: \u201ehatten schon Sex\u201c)' : 'Nicht auf der Fickliste' }),
+          gefickt ? fk('Fickliste \u00f6ffnen') : fk('Zur Fickliste'), Object.assign(document.createElement('span'), { className: 'ern-muster', textContent: 'Platzhalter' }));
+        l.after(f);
+      }
+    }
+  }
+
   // eigene Ausblendungen
   function hideCss() {
     const p = page();
@@ -306,7 +575,7 @@
   }
   let styleEl = null;
   function applyStyles() {
-    const css = (gm(K_ON, true) ? DESIGN + LEISTE_CSS : '') + '\n' + hideCss();
+    const css = (gm(K_ON, true) ? DESIGN + LEISTE_CSS + OPA_CSS : '') + '\n' + hideCss();
     const root = document.head || document.documentElement;
     if (!root) { setTimeout(applyStyles, 10); return; } // ganz am Anfang gibt es noch kein Dokument-Element
     if (!styleEl) {
@@ -339,7 +608,8 @@
       box.setAttribute('data-ern', '1');
       const title = box.querySelector('.pn_title');
       if (!title) continue;
-      const sender = title.querySelector('a[data-ttip]');
+      // Absender: mit Tooltip-Bild, sonst (ohne Bild) der Link mit Geschlechts-Klasse
+      const sender = title.querySelector('a[data-ttip]') || title.querySelector('a.mann, a.frau, a.paar, a.transsexuell, a[href^="profil.php"]');
       if (sender) {
         const src = avatarOf(sender) || ersatz(geschlecht(sender.className));
         if (src) {
@@ -462,7 +732,7 @@
   try {
     GM_registerMenuCommand('Element ausblenden …', pick);
     GM_registerMenuCommand('Ausgeblendete Elemente', manage);
-    GM_registerMenuCommand('Dunkles Design an/aus', () => { gs(K_ON, !gm(K_ON, true)); applyStyles(); try { spalteLinks(); leiste(); } catch (e) { /* egal */ } });
+    GM_registerMenuCommand('Dunkles Design an/aus', () => { gs(K_ON, !gm(K_ON, true)); applyStyles(); try { spalteLinks(); leiste(); if (!gm(K_ON, true)) document.getElementById('ern-status')?.remove(); else profilStatus(); } catch (e) { /* egal */ } });
   } catch (e) { /* ohne Menü */ }
 
   // ------------------------------------------------------------------ 1b. Spalte links (Mitglieder online + echte Amateure)
@@ -499,7 +769,9 @@
     applyStyles();
     try { spalteLinks(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { leiste(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { profilStatus(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { if (document.querySelector('.single_pn_box')) inbox(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { opaPlatzhalter(); } catch (e) { console.warn('[eroNity-SC]', e); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
   // nachgeladene Nachrichten (Seitenwechsel per Ajax)
