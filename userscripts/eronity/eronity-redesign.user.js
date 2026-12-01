@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.3.0
+// @version      0.4.0
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -405,7 +405,7 @@
   function toastErn(text) {
     const d = document.createElement('div');
     d.textContent = text;
-    d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:99999;background:#24262b;color:#e4e4e7;border:1px solid #faa900;border-radius:8px;padding:10px 16px;font:14px Roboto,Arial,sans-serif';
+    d.className = 'ern-toast';
     document.body.appendChild(d);
     setTimeout(() => d.remove(), 2500);
   }
@@ -419,24 +419,8 @@
     return b;
   }
   // ein Opa-Scan fuer alles: ob nur Probelauf oder echtes Blockieren, fragt erst das Popup
-  function opaScanFrage() {
-    document.getElementById('ern-opa-frage')?.remove();
-    const hg = document.createElement('div');
-    hg.id = 'ern-opa-frage';
-    hg.style.cssText = 'position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
-    const box = document.createElement('div');
-    box.style.cssText = 'background:#24262b;color:#e4e4e7;border:1px solid #3a3d44;border-radius:10px;padding:18px 20px;max-width:440px;font:15px/1.5 Roboto,Arial,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.6)';
-    box.innerHTML = `<div style="display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700;margin-bottom:8px">${OPA_SVG(26)}<span>Opa-Scan</span></div>` +
-      '<p style="margin:0 0 14px">Nur ansehen und Treffer melden (Probelauf) oder die Treffer gleich blockieren?</p>';
-    const reihe = document.createElement('div');
-    reihe.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
-    const k = (text, tun) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.className = 'ern-opa-btn'; b.style.setProperty('margin', '0', 'important'); b.addEventListener('click', () => { hg.remove(); tun(); }); return b; };
-    reihe.append(k('Abbrechen', () => {}), k('Probelauf', muster), k('Blockieren', muster));
-    box.appendChild(reihe);
-    hg.appendChild(box);
-    hg.addEventListener('click', (e) => { if (e.target === hg) hg.remove(); });
-    document.body.appendChild(hg);
-  }
+  // ein Opa-Scan fuer alles: Quellen und Probelauf/Blockieren waehlt erst das Popup (scanPopup, Abschnitt 5)
+  function opaScanFrage() { scanPopup(); }
   function schild(farbe, text) {
     const s = document.createElement('span');
     s.className = 'ern-schild';
@@ -465,18 +449,19 @@
     z.className = 'ern-opa-zahl';
     z.title = 'Opa-Schutz';
     z.innerHTML = `<b>${OPA_SVG(26)}</b>`; // ohne Zahl: die wird zu gross
-    z.addEventListener('click', (e) => { e.preventDefault(); muster(); });
+    z.href = SEITE_OPA;
     me.prepend(z);
     // 2. Menue am Avatar: Opa-Schutz an/aus, Einstellungen, Opa-Scan
     const dd = me.querySelector('.ern-dd');
     const raus = [...dd.querySelectorAll('a')].pop();
     const trenn = raus && raus.previousElementSibling;
     const vor = trenn && trenn.classList.contains('ern-trenn') ? trenn : raus;
-    const eintraege = [['Fickliste', muster, 1], ['Opa-Schutz aktiv ✓', muster], ['Opa-Schutz (Einstellungen)', muster], ['Opa-Scan', opaScanFrage], ['Gedächtnis exportieren', muster]];
+    const gehe = (ziel) => () => { location.href = ziel; };
+    const eintraege = [['Fickliste', gehe(SEITE_FL), 1], ['Opa-Schutz aktiv ✓', muster], ['Opa-Schutz (Einstellungen)', gehe(SEITE_OPA)], ['Opa-Scan', opaScanFrage], ['Quallen-Scan', quallenPopup, 2], ['Quallen-Liste', gehe('settings.php#quallen'), 2], ['Gedächtnis exportieren', muster]];
     dd.insertBefore(Object.assign(document.createElement('div'), { className: 'ern-trenn' }), vor);
     for (const [text, tun, fl] of eintraege) {
       const a = link(text, '#');
-      a.insertAdjacentHTML('afterbegin', fl ? FL_SVG(16, true).replace('vertical-align:middle', 'vertical-align:-3px;margin-right:6px') : OPA_SVG(14, ' style="fill:currentColor;vertical-align:-2px;margin-right:8px"'));
+      a.insertAdjacentHTML('afterbegin', fl === 2 ? QUALLE_SVG(16).replace('style="flex:none"', 'style="flex:none;vertical-align:-3px;margin-right:6px"') : fl ? FL_SVG(16, true).replace('vertical-align:middle', 'vertical-align:-3px;margin-right:6px') : OPA_SVG(14, ' style="fill:currentColor;vertical-align:-2px;margin-right:8px"'));
       a.addEventListener('click', (e) => { e.preventDefault(); me.classList.remove('ern-offen'); tun(); });
       dd.insertBefore(a, vor);
     }
@@ -554,16 +539,505 @@
         l.append(schild(OPA_FARBE.dunkel, 'Opa · 61'), Object.assign(document.createElement('span'), { textContent: 'würde blockiert: älter als 55 (Muster)' }),
           opaKnopf('Blockieren'), opaKnopf('Auf die Whitelist'), Object.assign(document.createElement('span'), { className: 'ern-muster', textContent: 'Platzhalter' }));
         (h3.closest('.ern-kopf') || h3).after(l);
-        // Fickliste: eroNity kennt "hatten schon Sex" (Beziehungsstatus Sexpartner in den Kontakten) -> zaehlt als gefickt
-        const gefickt = [...document.querySelectorAll('.content_box .h5box')].some((b) => /hatten schon Sex/.test(b.textContent) && b.textContent.includes(nick));
+        // Fickliste: eroNity kennt "hatten schon Sex" (angezeigt als "haben schon miteinander gefickt" (Beziehungsstatus Sexpartner in den Kontakten) -> zaehlt als gefickt
+        const gefickt = [...document.querySelectorAll('.content_box .h5box')].some((b) => /hatten schon Sex|haben schon miteinander gefickt/.test(b.textContent) && b.textContent.includes(nick));
         const f = document.createElement('div');
         f.className = 'ern-opa-profil ern-fl-profil';
         f.innerHTML = `<span style="display:inline-flex">${FL_SVG(26, gefickt, gefickt ? '#e01b1b' : '#c9cbd1')}</span>`;
-        const fk = (text) => { const b = document.createElement('a'); b.href = '#'; b.className = 'ern-opa-btn'; b.innerHTML = FL_SVG(16, true); b.appendChild(Object.assign(document.createElement('span'), { textContent: text })); b.addEventListener('click', (e) => { e.preventDefault(); muster(); }); return b; };
-        f.append(Object.assign(document.createElement('span'), { textContent: gefickt ? 'Gefickt (eroNity: \u201ehatten schon Sex\u201c)' : 'Nicht auf der Fickliste' }),
-          gefickt ? fk('Fickliste \u00f6ffnen') : fk('Zur Fickliste'), Object.assign(document.createElement('span'), { className: 'ern-muster', textContent: 'Platzhalter' }));
+        const fk = (text, tun) => { const b = document.createElement('a'); b.href = '#'; b.className = 'ern-opa-btn'; b.innerHTML = FL_SVG(16, true); b.appendChild(Object.assign(document.createElement('span'), { textContent: text })); b.addEventListener('click', (e) => { e.preventDefault(); (tun || muster)(e); }); return b; };
+        // Auswahl wie bei JOYclub: "Ficken? ▾" mit den vier Zustaenden
+        const wahl = document.createElement('span');
+        wahl.className = 'ern-fl-wahl';
+        const wk = fk(gefickt ? 'Gefickt \u25be' : 'Ficken? \u25be', (e) => { e.stopPropagation(); wahl.classList.toggle('ern-offen'); });
+        const menue = document.createElement('div');
+        menue.className = 'ern-fl-menue';
+        for (const [t2, voll, farbe] of [['Will ich ficken', false, '#c9cbd1'], ['Gefickt', true, '#e01b1b'], ['Nein, danke!', false, '#8a8f94'], ['Nie wieder!', true, '#c9cbd1']]) {
+          const a = document.createElement('a');
+          a.href = '#';
+          a.innerHTML = FL_SVG(16, voll, farbe);
+          a.append(t2);
+          a.addEventListener('click', (e) => { e.preventDefault(); wahl.classList.remove('ern-offen'); muster(); });
+          menue.appendChild(a);
+        }
+        wahl.append(wk, menue);
+        document.addEventListener('click', () => wahl.classList.remove('ern-offen'));
+        const oeffnen = fk('Fickliste', () => { location.href = SEITE_FL; });
+        f.append(Object.assign(document.createElement('span'), { textContent: gefickt ? 'Gefickt (eroNity: \u201ehaben schon miteinander gefickt\u201c)' : 'Nicht auf der Fickliste' }),
+          wahl, oeffnen, Object.assign(document.createElement('span'), { className: 'ern-muster', textContent: 'Platzhalter' }));
         l.after(f);
       }
+    }
+  }
+
+  // ------------------------------------------------------------------ 5. Seiten: Opa-Schutz-Einstellungen und Fickliste (Design, noch ohne Funktion)
+  // Aufruf ueber settings.php#opa-schutz bzw. settings.php#fickliste (wie bei JOYclub: Konto-Seite + Anker).
+  // Alles ist bedienbar wie eine echte Seite (Schalter klappen um), gespeichert wird nichts; "Speichern" ist ausgegraut.
+  const SEITE_OPA = 'settings.php#opa-schutz';
+  const SEITE_FL = 'settings.php#fickliste';
+  const SEITEN_CSS = `
+    #thebody .ern-seite { max-width: 980px !important; font: 15px/1.45 Roboto, Arial, sans-serif !important; color: #e4e4e7 !important; padding-bottom: 70px !important; }
+    #thebody .ern-seite h1 { font: 700 28px Roboto, Arial, sans-serif !important; margin: 4px 0 2px !important; color: #f1f1f3 !important; display: flex !important; align-items: baseline !important; gap: 12px !important; flex-wrap: wrap !important; }
+    #thebody .ern-seite h1 small { font: 14px Roboto, Arial, sans-serif !important; color: #9a9ca3 !important; }
+    #thebody .ern-seite h1 a { font: 14px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-seite .ern-s-intro { color: #b8bac0 !important; margin: 0 0 12px !important; }
+    #thebody .ern-s-info { display: inline-grid !important; grid-template-columns: auto auto !important; gap: 2px 24px !important; background: #24262b !important; border-radius: 8px !important; padding: 8px 14px !important; margin: 6px 0 16px !important; }
+    #thebody .ern-s-info b { text-align: right !important; }
+    #thebody .ern-s-sec { margin: 0 0 18px !important; border-radius: 8px !important; overflow: hidden !important; background: #1f2125 !important; border: 1px solid #2e3036 !important; }
+    #thebody .ern-s-kopf { display: flex !important; justify-content: space-between !important; align-items: center !important; background: #740e06 !important; color: #fff !important; padding: 6px 12px !important; font: 600 18px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-s-kopf small { font: 12px Roboto, Arial, sans-serif !important; color: #ffb3a8 !important; }
+    #thebody .ern-s-row { display: grid !important; grid-template-columns: 230px minmax(0, 1fr) !important; border-top: 1px solid #2e3036 !important; }
+    #thebody .ern-s-row:first-of-type { border-top: 0 !important; }
+    #thebody .ern-s-row > .ern-s-th { padding: 10px 12px !important; background: #1b1c20 !important; }
+    #thebody .ern-s-row > .ern-s-td { padding: 8px 12px !important; background: #24262b !important; display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 14px !important; }
+    #thebody .ern-s-row.ern-s-sub > .ern-s-th { padding-left: 24px !important; color: #9a9ca3 !important; font-size: 13px !important; }
+    #thebody .ern-s-desc { display: block !important; color: #8a8f94 !important; font-size: 12px !important; margin-top: 2px !important; }
+    #thebody .ern-s-grau { color: #8a8f94 !important; font-size: 12px !important; }
+    #thebody .ern-tg { display: inline-flex !important; align-items: center !important; gap: 8px !important; cursor: pointer !important; user-select: none !important; }
+    #thebody .ern-tg i { width: 34px !important; height: 18px !important; border-radius: 9px !important; background: #4a4d55 !important; position: relative !important; flex: none !important; transition: background .15s !important; }
+    #thebody .ern-tg i::after { content: '' !important; position: absolute !important; top: 2px !important; left: 2px !important; width: 14px !important; height: 14px !important; border-radius: 50% !important; background: #fff !important; transition: left .15s !important; }
+    #thebody .ern-tg.ern-an i { background: #43a047 !important; }
+    #thebody .ern-tg.ern-an i::after { left: 18px !important; }
+    #thebody .ern-seite input[type=number], #thebody .ern-seite input[type=text], #thebody .ern-seite input[type=date], #thebody .ern-seite select {
+      background: #1b1c20 !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; padding: 5px 8px !important; font: 14px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-seite input[type=number] { width: 64px !important; }
+    #thebody .ern-s-btn { display: inline-flex !important; align-items: center !important; gap: 6px !important; background: #3a3d44 !important; color: #f1f1f3 !important; border: 0 !important; border-radius: 6px !important;
+      padding: 7px 14px !important; font: 600 14px Roboto, Arial, sans-serif !important; cursor: pointer !important; white-space: nowrap !important; }
+    #thebody .ern-s-btn:hover { background: #4a4e57 !important; }
+    #thebody .ern-s-btn.ern-rot { background: #b3261e !important; }
+    #thebody .ern-s-btn.ern-rund { border-radius: 20px !important; background: transparent !important; border: 1px solid #5a5e66 !important; }
+    #thebody .ern-s-btn[disabled] { opacity: .45 !important; cursor: not-allowed !important; }
+    #thebody .ern-sl { position: relative !important; width: 220px !important; height: 30px !important; flex: none !important; }
+    #thebody .ern-sl .ern-sl-bahn { position: absolute !important; left: 0 !important; right: 0 !important; top: 19px !important; height: 3px !important; border-radius: 2px !important; }
+    #thebody .ern-sl .ern-sl-k { position: absolute !important; top: 13px !important; width: 14px !important; height: 14px !important; margin-left: -7px !important; border-radius: 50% !important; background: #fff !important; box-shadow: 0 1px 3px rgba(0,0,0,.6) !important; }
+    #thebody .ern-sl .ern-sl-z { position: absolute !important; top: -2px !important; transform: translateX(-50%) !important; font-size: 11px !important; color: #c9cbd1 !important; }
+    #thebody .ern-s-labs { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 6px !important; width: 100% !important; }
+    #thebody .ern-s-labs input { width: 100% !important; box-sizing: border-box !important; }
+    #thebody .ern-s-fuss { position: sticky !important; bottom: 0 !important; display: flex !important; align-items: center !important; gap: 14px !important; justify-content: flex-end !important;
+      background: rgba(20,21,24,.95) !important; border-top: 1px solid #3a3d44 !important; padding: 10px 12px !important; margin-top: 10px !important; z-index: 20 !important; }
+    #thebody .ern-fl-oben { display: grid !important; grid-template-columns: minmax(0, 1fr) 240px !important; gap: 16px !important; align-items: start !important; }
+    #thebody .ern-fl-filter { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px 14px !important; background: #24262b !important; border-radius: 8px !important; padding: 12px 14px !important; }
+    #thebody .ern-fl-filter label { display: flex !important; flex-direction: column !important; gap: 4px !important; font-size: 13px !important; color: #c9cbd1 !important; }
+    #thebody .ern-fl-filter input, #thebody .ern-fl-filter select { width: 100% !important; box-sizing: border-box !important; }
+    #thebody .ern-fl-status { background: #24262b !important; border-radius: 8px !important; padding: 10px 14px !important; }
+    #thebody .ern-fl-status div { display: flex !important; align-items: center !important; gap: 8px !important; padding: 3px 0 !important; }
+    #thebody .ern-fl-status b { margin-left: auto !important; }
+    #thebody .ern-fl-zeile { display: grid !important; grid-template-columns: 52px minmax(0, 1fr) 120px 90px !important; gap: 10px !important; align-items: center !important;
+      background: #24262b !important; border-radius: 8px !important; padding: 8px 10px !important; margin: 6px 0 !important; }
+    #thebody .ern-fl-zeile img { width: 52px !important; height: 52px !important; border-radius: 6px !important; object-fit: cover !important; background: #2a2d33 !important; }
+    #thebody .ern-fl-zeile .ern-s-grau { display: block !important; }
+    #thebody .ern-fl-zeile .ern-fl-datum { text-align: right !important; font-weight: 700 !important; }
+    #thebody .ern-pop-hg { position: fixed !important; inset: 0 !important; z-index: 99998 !important; background: rgba(0,0,0,.6) !important; display: flex !important; align-items: center !important; justify-content: center !important; }
+    #thebody .ern-pop { background: #24262b !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 10px !important; width: min(560px, 92vw) !important; max-height: 85vh !important;
+      overflow: auto !important; box-shadow: 0 12px 40px rgba(0,0,0,.6) !important; font: 15px/1.45 Roboto, Arial, sans-serif !important; }
+    #thebody .ern-pop > header { display: flex !important; align-items: center !important; justify-content: space-between !important; padding: 12px 16px !important; border-bottom: 1px solid #3a3d44 !important; font: 700 18px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-pop > section { padding: 12px 16px !important; }
+    #thebody .ern-pop > footer { display: flex !important; gap: 8px !important; justify-content: flex-end !important; padding: 10px 16px !important; border-top: 1px solid #3a3d44 !important; }
+    #thebody .ern-fl-wahl { position: relative !important; }
+    #thebody .ern-fl-wahl .ern-fl-menue { display: none !important; position: absolute !important; top: calc(100% + 4px) !important; left: 0 !important; z-index: 30 !important; min-width: 200px !important;
+      background: #24262b !important; border: 1px solid #3a3d44 !important; border-radius: 8px !important; padding: 6px 0 !important; box-shadow: 0 8px 24px rgba(0,0,0,.5) !important; }
+    #thebody .ern-fl-wahl.ern-offen .ern-fl-menue { display: block !important; }
+    #thebody .ern-fl-menue a { display: flex !important; align-items: center !important; gap: 8px !important; padding: 7px 14px !important; color: #e4e4e7 !important; text-decoration: none !important; }
+    #thebody .ern-fl-menue a:hover { background: #2f3238 !important; }
+    #thebody .ern-toast { position: fixed !important; left: 50% !important; bottom: 24px !important; transform: translateX(-50%) !important; z-index: 99999 !important; background: #24262b !important;
+      color: #e4e4e7 !important; border: 1px solid #faa900 !important; border-radius: 8px !important; padding: 10px 16px !important; font: 14px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-pop.ern-scan { width: min(620px, 94vw) !important; background: #1f2023 !important; border-radius: 18px !important; }
+    #thebody .ern-scan > header { border: 0 !important; padding: 20px 22px 4px !important; font: 700 26px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-scan > section { padding: 4px 22px 8px !important; }
+    #thebody .ern-scan > footer { flex-direction: column !important; border: 0 !important; padding: 6px 22px 22px !important; gap: 10px !important; }
+    #thebody .ern-scan-stand { color: #a6a6a6 !important; margin: 0 0 12px !important; }
+    #thebody .ern-scan-stand b { color: #fff !important; }
+    #thebody .ern-scan-q { display: flex !important; align-items: flex-start !important; gap: 14px !important; background: #2a2b2e !important; border-radius: 12px !important; padding: 13px 16px !important; margin: 0 0 9px !important; cursor: pointer !important; }
+    #thebody .ern-scan-q input { width: 22px !important; height: 22px !important; accent-color: #e53935 !important; margin: 2px 0 0 !important; flex: none !important; }
+    #thebody .ern-scan-q b { display: block !important; font: 700 18px Roboto, Arial, sans-serif !important; color: #fff !important; }
+    #thebody .ern-scan-q span { display: block !important; color: #a6a6a6 !important; font-size: 14px !important; }
+    #thebody .ern-scan-q.ern-gesperrt { opacity: .5 !important; cursor: not-allowed !important; }
+    #thebody .ern-scan-modus { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 9px !important; margin: 4px 0 6px !important; }
+    #thebody .ern-scan-modus .ern-scan-q { margin: 0 !important; }
+    #thebody .ern-scan-start { width: 100% !important; justify-content: center !important; background: #fbc02d !important; color: #111 !important; border: 2px solid #fff !important; border-radius: 12px !important; padding: 13px !important; font: 700 18px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-scan-ab { width: 100% !important; justify-content: center !important; background: #3a3b3e !important; border-radius: 12px !important; padding: 13px !important; font: 700 18px Roboto, Arial, sans-serif !important; }
+    #thebody .ern-scan-hinweis { background: #3a2a10 !important; border: 1px solid #8a6a1f !important; color: #ffd27a !important; border-radius: 10px !important; padding: 10px 14px !important; margin: 0 0 10px !important; font-size: 14px !important; }
+    #thebody .ern-scan-hinweis.ern-ok { background: #183a1e !important; border-color: #2e7d32 !important; color: #a5e3ad !important; }
+    #thebody .ern-scan-felder { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px 12px !important; background: #2a2b2e !important; border-radius: 12px !important; padding: 12px 16px !important; margin: 0 0 9px !important; }
+    #thebody .ern-scan-felder label { display: flex !important; flex-direction: column !important; gap: 4px !important; color: #c9cbd1 !important; font-size: 13px !important; }
+    #thebody .ern-scan-felder label.ern-reihe { flex-direction: row !important; align-items: center !important; gap: 8px !important; font-size: 14px !important; }
+    #thebody .ern-fans { margin: 0 0 18px !important; background: #1b1c20 !important; border-radius: 14px !important; padding: 14px 16px 16px !important; }
+    #thebody .ern-fans > a.ern-fans-titel { display: inline-flex !important; align-items: center !important; gap: 6px !important; font: 700 22px Roboto, Arial, sans-serif !important; color: #f1f1f3 !important; text-decoration: none !important; margin-bottom: 12px !important; }
+    #thebody .ern-fans-reihe { display: flex !important; gap: 14px !important; overflow-x: auto !important; padding-bottom: 6px !important; scroll-snap-type: x mandatory !important; }
+    #thebody .ern-fan { flex: 0 0 190px !important; background: #24262b !important; border-radius: 12px !important; overflow: hidden !important; color: #e4e4e7 !important; text-decoration: none !important; scroll-snap-align: start !important; }
+    #thebody .ern-fan img { display: block !important; width: 190px !important; height: 190px !important; object-fit: cover !important; background: #2a2d33 !important; }
+    #thebody .ern-fan img.ern-ersatz { object-fit: contain !important; }
+    #thebody .ern-fan div { padding: 8px 12px 10px !important; }
+    #thebody .ern-fan b { display: block !important; font: 700 17px Roboto, Arial, sans-serif !important; color: #fff !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+    #thebody .ern-fan span { display: block !important; color: #b8bac0 !important; font-size: 14px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+    #thebody .content_box .jq_toggle_favorites { display: none !important; }
+    #thebody .content_box h1, #thebody .content_box h4, #thebody .content_box h5, #thebody .content_box h6 { background-color: #2a2c31 !important; color: #f1f1f3 !important; border-radius: 6px !important; padding-left: 8px !important; } /* Fans stehen oben unter "Wollen mich ficken" */
+  `;
+  // kleiner Baukasten
+  function el(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v; else if (k === 'html') e.innerHTML = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k);
+    return e;
+  }
+  const tg = (an, text) => { const t = el('span', { class: 'ern-tg' + (an ? ' ern-an' : '') }, el('i'), text ? el('span', { text }) : null); t.addEventListener('click', () => t.classList.toggle('ern-an')); return t; };
+  const knopf = (text, opt = {}) => el('button', { type: 'button', class: 'ern-s-btn' + (opt.rot ? ' ern-rot' : '') + (opt.rund ? ' ern-rund' : ''), disabled: !!opt.aus, title: opt.title || (opt.aus ? 'noch ohne Funktion' : null),
+    onclick: opt.aus ? null : (opt.tun || ((e) => { e.preventDefault(); muster(); })) }, text);
+  const zahl = (v) => el('input', { type: 'number', value: v, min: 0, max: 100 });
+  const txt = (v, ph) => el('input', { type: 'text', value: v || '', placeholder: ph || null });
+  const grau = (text) => el('span', { class: 'ern-s-grau', text });
+  function sektion(titel, rechts) {
+    const s = el('div', { class: 'ern-s-sec' }, el('div', { class: 'ern-s-kopf' }, el('span', { text: titel }), rechts ? el('small', { text: rechts }) : null));
+    s.zeile = (label, desc, inhalt, sub) => { s.append(el('div', { class: 'ern-s-row' + (sub ? ' ern-s-sub' : '') }, el('div', { class: 'ern-s-th' }, label || '', desc ? el('span', { class: 'ern-s-desc', text: desc }) : null), el('div', { class: 'ern-s-td' }, inhalt))); return s; };
+    return s;
+  }
+  // Regler wie bei JOYclub: Stufen (gruen bis a, orange bis b, rot danach) bzw. "Ignorieren ab" (grau bis v, rot danach; 100 = aus)
+  const pos = (v) => ((Math.min(Math.max(v, 18), 100) - 18) / 82 * 100).toFixed(1) + '%';
+  function regler2(a, b) {
+    const s = el('div', { class: 'ern-sl', title: `Stufe 1 bis ${a}, Stufe 2 bis ${b}` });
+    s.append(el('div', { class: 'ern-sl-bahn', style: `background:linear-gradient(90deg,#43a047 0 ${pos(a)},#ffb74d ${pos(a)} ${pos(b)},#e53935 ${pos(b)} 100%)` }));
+    for (const v of [a, b]) s.append(el('span', { class: 'ern-sl-z', style: `left:${pos(v)}`, text: String(v) }), el('span', { class: 'ern-sl-k', style: `left:${pos(v)}` }));
+    return s;
+  }
+  function regler1(v) {
+    const aus = v >= 100;
+    const s = el('div', { class: 'ern-sl', title: aus ? 'Ignorieren: aus' : `Ignorieren ab ${v}` });
+    s.append(el('div', { class: 'ern-sl-bahn', style: aus ? 'background:#6b6e76' : `background:linear-gradient(90deg,#6b6e76 0 ${pos(v)},#e53935 ${pos(v)} 100%)` }),
+      el('span', { class: 'ern-sl-z', style: `left:${pos(v)}`, text: aus ? 'aus' : String(v) }), el('span', { class: 'ern-sl-k', style: `left:${pos(v)}` }));
+    return s;
+  }
+  function popup(titel, inhalt, fuss) {
+    const hg = el('div', { class: 'ern-pop-hg' });
+    const zu = () => hg.remove();
+    hg.append(el('div', { class: 'ern-pop', role: 'dialog' }, el('header', {}, el('span', { text: titel }), el('a', { href: '#', text: '✕', onclick: (e) => { e.preventDefault(); zu(); } })),
+      el('section', {}, inhalt), el('footer', {}, fuss || knopf('Schließen', { tun: zu }))));
+    hg.addEventListener('click', (e) => { if (e.target === hg) zu(); });
+    document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { zu(); document.removeEventListener('keydown', esc); } });
+    document.body.append(hg);
+    return zu;
+  }
+  function whitelistPopup() {
+    popup('Whitelist', [
+      el('p', { class: 'ern-s-intro', text: 'Mitglieder auf der Whitelist werden nie eingestuft oder blockiert (Veranstalter, DJs, Freunde, persönlich Bekannte). Gruppen helfen beim Sortieren.' }),
+      el('div', { style: 'display:flex;gap:8px;margin-bottom:10px' }, txt('', 'Nickname …'), el('select', {}, el('option', { text: 'Gruppe: Freunde' }), el('option', { text: 'Gruppe: Veranstalter' }), el('option', { text: 'Neue Gruppe …' })), knopf('Hinzufügen')),
+      grau('Noch keine Mitglieder auf der Whitelist.'),
+    ], [knopf('Abbrechen', { tun: () => document.querySelector('.ern-pop-hg')?.remove() }), knopf('Speichern', { aus: true })]);
+  }
+
+  // ---- Seite: Opa-Schutz-Einstellungen
+  const QUELLEN = [['interaktionen', 'Interaktionen', 'Posteingang, Fans'], ['party', 'Events', ''], ['gruppen', 'Gruppen', ''], ['suche', 'Mitgliedersuche', '']];
+  const GRUPPEN = {
+    m: { titel: 'Männer', an: [true, false], stufen: [29, 48], ab: 50, labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'],
+      typen: [['Mann', 1, 1], ['Transvestit', 0], ['Transsexuell', 0], ['Paar (schwul)', 0]] },
+    w: { titel: 'Frauen', an: [true, false], stufen: [29, 48], ab: 50, labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'],
+      typen: [['Frau', 1, 1], ['Transsexuell', 0], ['Paar (lesbisch)', 0]] },
+    p: { titel: 'Paare', an: [true, false], stufen: [29, 48], ab: 50, labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'],
+      typen: [['Paar', 1, 1], ['Paar (schwul)', 1], ['Paar (lesbisch)', 0]] },
+  };
+  function seiteOpa() {
+    const s = el('div', { class: 'ern-seite' });
+    s.append(el('h1', {}, el('span', { html: OPA_SVG(30, ' style="fill:currentColor;align-self:center"') }), 'Opa-Schutz', el('small', { text: 'eroNity Redesign ' + (typeof GM_info !== 'undefined' ? GM_info.script.version : '') }),
+      el('a', { href: '#', text: 'Anleitung', onclick: (e) => { e.preventDefault(); muster(); } }), el('a', { href: '#', text: 'Fehler melden', onclick: (e) => { e.preventDefault(); muster(); } })));
+    s.append(el('p', { class: 'ern-s-intro', text: 'Eine Einstellung für alle Plattformen (JOYclub, poppen, xHamster, eroNity). Diese Seite ist ein Entwurf: sie lässt sich bedienen, gespeichert wird noch nichts.' }));
+    s.append(el('div', { class: 'ern-s-info' }, el('span', { text: 'Derzeit ignoriert:' }), el('b', { text: '–' }), el('span', { text: 'Nach Anwenden der neuen Einstellungen:' }), el('b', { text: '–' })));
+
+    const g = sektion('Grenzen und Blockieren');
+    g.zeile('Warnalter', 'kurz vor der Grenze vormerken und später automatisch sperren', [zahl(1), el('span', { text: 'Jahr(e) vor „Ignorieren ab“' }), tg(true, 'vormerken')]);
+    g.zeile('Opa-Schutz aktiv', 'global: aus = nichts wird automatisch gesperrt', tg(true, 'an'));
+    g.zeile('Automatik', 'global: beim Öffnen der Liste prüfen und Treffer auf die Warteliste setzen',
+      [tg(true, 'Posteingang und Fans'), tg(true, 'Ereignisse'), tg(true, 'Online-Liste'), tg(true, 'Mitgliedersuche'), tg(true, 'Events')]);
+    g.zeile('Beim Gruppen-Scan prüfen', 'Haken weg = Gruppe auslassen (sofort wirksam)', grau('Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder „Gruppen“ öffnen.'));
+    // wie bei den Bezeichnungen: je Stufe eine Spalte, untereinander ab BMI / Einzahl / Mehrzahl
+    const mop = [[35, 'Mollig', 'Mollige'], [45, 'Mastschwein', 'Mastschweine'], [50, 'Qualle', 'Quallen']];
+    g.zeile('Moppel-Liebhaber', 'global (alle Plattformen): Stufen f\u00fcr Figur-Suche und Einstufung \u2013 je Stufe ab BMI, Einzahl, Mehrzahl',
+      [tg(true, 'an'), el('div', { class: 'ern-s-labs' }, ...mop.map(([b]) => el('div', { style: 'display:flex;align-items:center;gap:6px;min-width:0' }, el('span', { class: 'ern-s-grau', style: 'white-space:nowrap', text: 'ab BMI' }), zahl(b))),
+        ...mop.map(([, e1]) => txt(e1)), ...mop.map(([, , m1]) => txt(m1)))]);
+    g.zeile('eroNity-Körperbau', 'Stufen laut Profil, wenn nicht vermessen werden kann', [el('span', { text: 'Mollig = Stufe 1 \u00b7 \u00dcbergewichtig = Stufe 2 \u00b7 Stufe 3 (XXL) nur durch Vermessen' }), tg(true, 'selbst vermessen (BMI aus Gr\u00f6\u00dfe/Gewicht)')]);
+    g.zeile('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Blockieren)', [el('span', { text: '0 Mitglieder' }), knopf('Anzeigen'), knopf('Jetzt abarbeiten'), knopf('Leeren')]);
+    s.append(g);
+
+    for (const [k, d] of Object.entries(GRUPPEN)) {
+      const sec = sektion(d.titel, 'Quelltext-Werte');
+      sec.zeile('', '', [tg(d.an[0], 'Visuelle Einstufung'), tg(d.an[1], 'Ignorieren aktiv'), tg(false, 'Grenzen altern mit mir'), tg(false, 'Grenze altert mit mir')]);
+      sec.zeile('', '', [el('span', { class: 'ern-s-grau', style: 'width:220px', text: 'Stufe 1 bis · Stufe 2 bis' }), grau('Ignorieren ab')]);
+      for (const [, label, desc] of QUELLEN) {
+        if (k === 'p') {
+          sec.zeile(el('span', {}, label, ' ', grau('Frau')), desc, [regler2(...d.stufen), regler1(100)]);
+          sec.zeile('Mann', '', [regler2(...d.stufen), regler1(d.ab + 10)], true);
+        } else sec.zeile(label, desc, [regler2(...d.stufen), regler1(k === 'm' ? d.ab : 100)]);
+      }
+      sec.zeile('', '', knopf('Werte der ersten Zeile für alle Quellen übernehmen', { rund: true }));
+      if (k === 'p') {
+        sec.zeile('Paar-Regel', '', el('select', {}, ...['beide über der Grenze', 'einer über der Grenze', 'Durchschnitt über der Grenze'].map((t) => el('option', { text: t }))));
+        sec.zeile('Getrenntes Alter', '', el('label', {}, el('input', { type: 'checkbox', checked: true }), ' Frau und Mann getrennt einstellen'));
+        sec.zeile('Sugar Daddy', '', [tg(true), el('span', { text: 'ab' }), zahl(18), el('span', { text: 'Jahren Altersunterschied (Mann älter)' })]);
+        sec.zeile('Sugar Mom', '', [tg(false), el('span', { text: 'ab' }), zahl(18), el('span', { text: 'Jahren Altersunterschied (Frau älter)' })]);
+      }
+      sec.zeile('Bezeichnungen', 'Einzahl/Mehrzahl', el('div', { class: 'ern-s-labs' }, ...[0, 2, 4].map((i) => txt(d.labels[i])), ...[1, 3, 5].map((i) => txt(d.labels[i]))));
+      sec.zeile('Profiltypen', 'wie eroNity sie nennt', d.typen.map(([t, an, fest]) => el('label', {}, el('input', { type: 'checkbox', checked: !!an, disabled: !!fest }), ' ' + t)));
+      s.append(sec);
+    }
+
+    const a = sektion('Allgemein');
+    a.zeile('Whitelist', '', [el('span', { text: '0 Mitglieder in 0 Gruppen' }), knopf('Whitelist bearbeiten', { tun: whitelistPopup })]);
+    a.zeile('Automatische Whitelist', 'Veranstalter, DJs, Freunde, persönlich Bekannte', [el('span', { text: '0 Mitglieder' }), knopf('Anzeigen')]);
+    a.zeile('Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen; Fickliste und eigene Partys',
+      [el('input', { type: 'text', placeholder: 'https://…', style: 'flex:1 1 100%' }), knopf('Speichern und senden', { aus: true }), grau('Zuletzt gesendet: –')]);
+    s.append(a);
+
+    const w = sektion('AWO-Faktor');
+    const quote = el('div', { style: 'display:grid;grid-template-columns:auto repeat(3,auto);gap:6px 12px;align-items:center' },
+      el('span'), ...['Stufe 1', 'Stufe 2', 'Stufe 3'].map((t) => grau(t)),
+      ...[['Männer', 33, 66, 95], ['Frauen', 95, 95, 95], ['Paare', 90, 90, 90]].flatMap(([t, ...v]) => [el('span', { text: t }), ...v.map((x) => el('span', {}, zahl(x), ' %'))]));
+    w.zeile('Anwesenheitsquote', 'Anteil der Angemeldeten, die erfahrungsgemäß kommen', quote);
+    w.zeile('Gewichtung', 'Männer / Frauen / Paare', el('div', { class: 'ern-sl', style: 'width:300px' },
+      el('div', { class: 'ern-sl-bahn', style: 'background:linear-gradient(90deg,#6fa8dc 0 67%,#f2a7c3 67% 67%,#ffb74d 67% 100%)' }),
+      el('span', { class: 'ern-sl-z', style: 'left:30%', text: 'Männer 67 %' }), el('span', { class: 'ern-sl-z', style: 'left:85%', text: 'Paare 33 %' }),
+      el('span', { class: 'ern-sl-k', style: 'left:67%' })));
+    s.append(w);
+
+    const b = sektion('Sicherung');
+    b.zeile('Alle Daten sichern', 'Einstellungen, Listen, Notizen', [el('span', { text: 'Sicherung herunterladen' }), knopf('Sichern')]);
+    b.zeile('Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste', [el('span', { text: 'Zum Mischen auf einem anderen Konto oder Rechner' }), knopf('Exportieren')]);
+    b.zeile('Wiederherstellen', 'aus einer Sicherung', [knopf('Datei wählen …')]);
+    s.append(b);
+
+    s.append(el('div', { class: 'ern-s-fuss' }, grau('Entwurf – Speichern kommt mit dem Swinger Companion'), knopf('Speichern', { aus: true, rot: true })));
+    return s;
+  }
+
+  // ---- Seite: Fickliste
+  function seiteFickliste() {
+    const s = el('div', { class: 'ern-seite' });
+    s.append(el('h1', {}, el('span', { html: FL_SVG(30, true, '#e01b1b') }), 'Meine Fickliste'));
+    s.append(el('p', { class: 'ern-s-intro', text: 'Nur für dich sichtbar. Jede Zeile ist ein Treffen – ein Klick öffnet die Eintragung, der Nick das Profil, „Profil-Archiv“ die gespeicherten Stände. Gemeinsam mit JOYclub, poppen, xHamster und Home Assistant.' }));
+    s.append(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px' }, knopf('+ Externen Fick zufügen', { rot: true, rund: false }), knopf('Exportieren', { rund: true }), knopf('Importieren', { rund: true })));
+    const sel = (opts) => el('select', {}, ...opts.map((t) => el('option', { text: t })));
+    const filter = el('div', { class: 'ern-fl-filter' },
+      el('label', {}, 'Mitglied', txt('', 'Name …')), el('label', {}, 'Was/Wo (enthält)', txt('', 'z. B. Halloween')),
+      el('label', {}, 'Wo', sel(['alle'])), el('label', {}, 'Plattform', sel(['alle', 'eroNity', 'JOYclub', 'poppen', 'xHamster', 'extern'])),
+      el('label', {}, 'Datum von', el('input', { type: 'date' })), el('label', {}, 'Datum bis', el('input', { type: 'date' })),
+      el('a', { href: '#', style: 'color:#faa900;font-weight:700', text: 'Filter zurücksetzen', onclick: (e) => e.preventDefault() }));
+    const gefickt = document.querySelectorAll('.ern-fl-muster').length;
+    const status = el('div', { class: 'ern-fl-status' }, el('b', { text: 'Status', style: 'margin:0 0 6px' }),
+      ...[['will', 'Will ich', false, '#c9cbd1'], ['gef', 'Gefickt', true, '#e01b1b'], ['nie', 'Nie wieder!', true, '#c9cbd1'], ['nein', 'Nein, danke!', false, '#8a8f94']].map(([, t, voll, f], i) =>
+        el('div', {}, el('input', { type: 'checkbox', checked: i < 3 }), el('span', { html: FL_SVG(18, voll, f) }), el('span', { text: t }), el('b', { text: '–' }))));
+    s.append(el('div', { class: 'ern-fl-oben' }, filter, status));
+    s.append(el('div', { style: 'display:flex;gap:10px;align-items:center;margin:14px 0 4px' }, el('span', { text: '0 Einträge · Sortieren:' }), knopf('Name', { rund: true }), knopf('Datum ▼', { rot: true })));
+    // Muster-Eintrag, damit man das Aussehen sieht
+    s.append(el('div', { class: 'ern-fl-zeile ern-fl-muster', title: 'Beispiel (Platzhalter)' },
+      el('img', { src: ERSATZ.mann, alt: '' }),
+      el('div', {}, el('span', {}, el('b', { text: 'Beispiel_Nick ' }), grau('Mann '), el('span', { html: FL_SVG(14, true, '#e01b1b') })), el('span', { class: 'ern-s-grau', text: '⭐ Muster-Party · Club – Ort' })),
+      el('a', { href: '#', text: 'Profil-Archiv', onclick: (e) => { e.preventDefault(); muster(); } }),
+      el('span', { class: 'ern-fl-datum' }, '01.12.2026', el('br'), grau('20:00'))));
+    s.append(grau('Platzhalter: Die Einträge kommen mit dem Swinger Companion aus dem gemeinsamen Gedächtnis (und aus „haben schon miteinander gefickt“ bei eroNity).'));
+    void gefickt;
+    return s;
+  }
+
+  // ---- Popups: Opa-Scan (wie poppen) und Quallen-Scan
+  const QUALLE_SVG = (h) => `<svg viewBox="0 0 64 64" width="${h}" height="${h}" style="flex:none" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">` +
+    '<path d="M10 32c0-13 10-22 22-22s22 9 22 22c-4 3-8-2-11 1s-7-2-11 1-7-2-11-1-7 2-11-1z" fill="currentColor" fill-opacity=".25"/>' +
+    '<path d="M18 36c-2 8 3 10 0 18M28 37c-1 8 3 11 0 19M38 37c1 8-3 11 0 19M48 36c2 8-3 10 0 18"/></g></svg>';
+  async function zahlenHolen() {
+    const z = { ign: '–', grp: null };
+    try {
+      const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      z.ign = String(d.querySelectorAll('.content_box a[href*="job=igdel"]').length);
+    } catch (e) { /* egal */ }
+    try {
+      const d = new DOMParser().parseFromString(await fetch('mygroups.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      z.grp = d.querySelectorAll('.content_box .UniversialBox_type_group').length;
+    } catch (e) { /* egal */ }
+    return z;
+  }
+  function frage(titel, text, an, gesperrt) {
+    const cb = el('input', { type: 'checkbox', checked: !!an && !gesperrt, disabled: !!gesperrt });
+    return el('label', { class: 'ern-scan-q' + (gesperrt ? ' ern-gesperrt' : '') }, cb, el('div', {}, el('b', { text: titel }), el('span', { text })));
+  }
+  function modus() {
+    const n = 'ern-modus-' + Math.random().toString(36).slice(2, 6);
+    return el('div', { class: 'ern-scan-modus' },
+      el('label', { class: 'ern-scan-q' }, el('input', { type: 'radio', name: n, checked: true }), el('div', {}, el('b', { text: 'Probelauf' }), el('span', { text: 'nur ansehen und Treffer melden' }))),
+      el('label', { class: 'ern-scan-q' }, el('input', { type: 'radio', name: n }), el('div', {}, el('b', { text: 'Blockieren' }), el('span', { text: 'Treffer gleich auf die Ignore-Liste' }))));
+  }
+  function scanFenster(titelHtml, inhalt, startText) {
+    const hg = el('div', { class: 'ern-pop-hg' });
+    const zu = () => hg.remove();
+    const start = el('button', { type: 'button', class: 'ern-s-btn ern-scan-start', disabled: true, title: 'noch ohne Funktion' }, startText);
+    hg.append(el('div', { class: 'ern-pop ern-scan', role: 'dialog' },
+      el('header', { html: titelHtml }), el('section', {}, inhalt),
+      el('footer', {}, start, el('button', { type: 'button', class: 'ern-s-btn ern-scan-ab', onclick: zu }, 'Abbrechen'))));
+    hg.addEventListener('click', (e) => { if (e.target === hg) zu(); });
+    document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { zu(); document.removeEventListener('keydown', esc); } });
+    document.body.append(hg);
+    return hg;
+  }
+  async function scanPopup() {
+    const stand = el('p', { class: 'ern-scan-stand' }, 'Blockiert: ', el('b', { text: '…' }), ' · Warteliste: ', el('b', { text: '0' }), ' · Vorgemerkt: ', el('b', { text: '–' }));
+    const gw = frage('Gruppen (Whitelist)', '… Gruppen, – verwaltet', true);
+    const gb = frage('Gruppen (Blacklist)', '… Gruppen, in denen du Mitglied bist', false);
+    scanFenster(`<span style="display:flex;align-items:center;gap:10px">${OPA_SVG(28)}Opa-Scan</span>`, [
+      stand,
+      frage('Interaktionen', 'Posteingang, Fans und Ereignisse', true),
+      frage('Online-Liste', 'Wer gerade online ist', true),
+      frage('Events', 'Teilnehmer aller Events einlesen und einfärben, AWO-Faktor berechnen (keine Warteliste)', false),
+      gw, gb,
+      frage('Mitgliedersuche', 'Ganz Deutschland, Alter für Alter', true),
+      modus(),
+    ], 'Opa-Scan starten');
+    const z = await zahlenHolen();
+    stand.querySelectorAll('b')[0].textContent = z.ign;
+    if (z.grp !== null) {
+      gw.querySelector('span').textContent = `${z.grp} Gruppen, – verwaltet`;
+      gb.querySelector('span').textContent = `${z.grp} Gruppen, in denen du Mitglied bist`;
+    }
+  }
+  // Suchfilter, die das Konto nicht setzen darf, sind auf eroNity "disabled" und tragen Tarnnamen (Klick oeffnet ein Hinweis-Popup).
+  // Freigeschaltet wird mit einem RealityCheck (kein Premium noetig). Echte Namen mit RealityCheck (01.12.2026):
+  //   xxx -> geodistance (0/10/25/50 … km), x -> search_fetish, y -> search_validation (ID-Check), xx -> search_onlypics,
+  //   ygwae -> coo_svsrch_search (in Cookie speichern); search_bodytype und search_lookingfor heissen gleich, sind ohne nur gesperrt.
+  async function suchFilter() {
+    const d = new DOMParser().parseFromString(await fetch('search.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+    const f = d.querySelector('.content_box form');
+    const body = f && f.querySelector('select[name="search_bodytype"]');
+    return {
+      koerper: !!body && !body.disabled,
+      optionen: body ? [...body.options].filter((o) => o.value).map((o) => [o.value, o.textContent.trim()]) : [],
+      gesperrt: f ? f.querySelectorAll('input:disabled, select:disabled').length : 0,
+      umkreis: f && f.querySelector('select[name="geodistance"]') ? [...f.querySelector('select[name="geodistance"]').options].map((o) => o.textContent.trim()) : [],
+    };
+  }
+  // eroNity-Koerperbau -> Stufe: Mollig = 1, Uebergewichtig = 2; Stufe 3 (XXL) gibt es nur durch Vermessen (BMI aus Groesse/Gewicht im Profil).
+  // Gesucht wird nach Mollig und Uebergewichtig; wer sich vermessen laesst, kommt in die Stufe nach BMI, sonst gilt die Stufe laut Profil.
+  const QUALLEN_KOERPER = { 10: 'Stufe 1 (Mollig)', 11: 'Stufe 2 (\u00dcbergewichtig)' };
+  async function quallenPopup() {
+    const hinweis = el('div', { class: 'ern-scan-hinweis', text: 'Prüfe die Suchfilter dieses Kontos …' });
+    const koerper = el('div', { class: 'ern-scan-felder' }, el('span', { class: 'ern-s-grau', text: 'Körperbau wird geladen …' }));
+    const umkreisWahl = el('select', {}, ...['ganz Deutschland', '50 km', '100 km', '200 km'].map((x) => el('option', { text: x })));
+    scanFenster(`<span style="display:flex;align-items:center;gap:10px;color:#f2a7c3">${QUALLE_SVG(30)}<span style="color:#fff">Quallen-Scan</span></span>`, [
+      el('p', { class: 'ern-scan-stand', text: 'Sucht üppige Frauen und Paare über den Körperbau-Filter der Mitgliedersuche und sammelt sie in der Quallen-Liste.' }),
+      hinweis,
+      frage('Frauen', 'Geschlecht „Frau“', true), frage('Paare', 'Geschlecht „Paar“', false),
+      koerper,
+      el('div', { class: 'ern-scan-felder' }, el('label', {}, 'Alter von', el('input', { type: 'number', value: 18 })), el('label', {}, 'Alter bis', el('input', { type: 'number', value: 60 })),
+        el('label', {}, 'PLZ', el('input', { type: 'text', placeholder: 'leer = ganz Deutschland' })), el('label', {}, 'Umkreis', umkreisWahl)),
+      frage('Selbst vermessen', 'Gr\u00f6\u00dfe und Gewicht aus dem Profil lesen, BMI berechnen und die Stufe danach setzen (ruft jedes Profil einmal auf; ohne Angaben gilt die Stufe laut Profil)', true),
+      frage('Nur aktive User', 'Länger nicht eingeloggte auslassen', true),
+    ], 'Quallen-Scan starten');
+    try {
+      const f = await suchFilter();
+      koerper.textContent = '';
+      for (const [v, name] of f.optionen.filter(([x]) => QUALLEN_KOERPER[x])) {
+        koerper.append(el('label', { class: 'ern-reihe' }, el('input', { type: 'checkbox', checked: true, disabled: !f.koerper }), `${name} \u2192 ${QUALLEN_KOERPER[v]}`));
+      }
+      koerper.append(el('span', { class: 'ern-s-grau', style: 'grid-column:1/-1', text: 'Stufe 3 (XXL) nur durch Vermessen' }));
+      if (f.koerper) {
+        hinweis.textContent = 'Der Körperbau-Filter ist mit diesem Konto verfügbar.';
+        hinweis.classList.add('ern-ok');
+        if (f.umkreis.length) umkreisWahl.replaceChildren(el('option', { text: 'ganz Deutschland' }), ...f.umkreis.filter((x) => !/^0 /.test(x)).map((x) => el('option', { text: x })));
+      } else hinweis.textContent = `Mit diesem Konto ist der Körperbau-Filter gesperrt (${f.gesperrt} Suchfilter gesperrt; eroNity gibt sie erst nach einem RealityCheck frei). Für den Quallen-Scan mit einem Konto anmelden, das einen RealityCheck hat.`;
+    } catch (e) { hinweis.textContent = 'Suchfilter nicht lesbar.'; }
+  }
+  // ---- Seite: Quallen-Liste
+  function seiteQuallen() {
+    const s = el('div', { class: 'ern-seite' });
+    s.append(el('h1', {}, el('span', { html: QUALLE_SVG(32), style: 'color:#f2a7c3;display:inline-flex' }), 'Quallen-Liste'));
+    s.append(el('p', { class: 'ern-s-intro', text: 'Treffer des Quallen-Scans: Frauen und Paare mit Körperbau Mollig oder Übergewichtig, eingestuft nach BMI (aus Größe/Gewicht im Profil) oder sonst nach Profilangabe: Stufe 1 Mollig, Stufe 2 Übergewichtig, Stufe 3 XXL. Von hier auf die Fickliste setzen oder ausblenden.' }));
+    s.append(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px' }, knopf('Quallen-Scan starten', { rot: true, tun: (e) => { e.preventDefault(); quallenPopup(); } }), knopf('Exportieren', { rund: true })));
+    s.append(el('div', { class: 'ern-fl-filter' }, el('label', {}, 'Mitglied', txt('', 'Name …')), el('label', {}, 'Stufe', el('select', {}, ...['alle', 'Stufe 1: Mollig', 'Stufe 2: Übergewichtig', 'Stufe 3: XXL', 'nicht vermessen'].map((x) => el('option', { text: x })))),
+      el('label', {}, 'Geschlecht', el('select', {}, ...['alle', 'Frauen', 'Paare'].map((x) => el('option', { text: x })))), el('label', {}, 'Ort', txt('', 'Stadt oder Region'))));
+    s.append(el('div', { class: 'ern-fl-zeile', title: 'Beispiel (Platzhalter)' }, el('img', { src: ERSATZ.frau, alt: '', style: 'object-fit:contain' }),
+      el('div', {}, el('b', { text: 'Beispiel_Nick' }), el('span', { class: 'ern-s-grau', text: 'Frau · BMI 46 → Stufe 3: XXL (Profil: Übergewichtig) · Bochum' })),
+      knopf('Ficken? ▾', { rund: true }), el('span', { class: 'ern-fl-datum' }, grau('gefunden'), el('br'), '01.12.2026')));
+    s.append(grau('Platzhalter: Die Liste füllt der Quallen-Scan.'));
+    return s;
+  }
+
+  // eroNity-Text im Profil (Verbindungen): "X und Y hatten schon Sex" -> "X und Y haben schon miteinander gefickt"
+  function texte() {
+    if (!gm(K_ON, true) || location.pathname !== '/profil.php') return;
+    for (const box of document.querySelectorAll('.content_box .h5box')) {
+      const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) if (/hatten schon Sex/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/hatten schon Sex/g, 'haben schon miteinander gefickt');
+    }
+  }
+  function eigeneSeite() {
+    if (!gm(K_ON, true)) return;
+    const box = document.querySelector('.content_box');
+    if (!box || location.pathname !== '/settings.php') return;
+    const welche = { '#opa-schutz': 'opa', '#fickliste': 'fl', '#quallen': 'qu' }[location.hash] || '';
+    const alt = box.querySelector(':scope > .ern-seite');
+    if (alt && alt.dataset.welche === welche) return;
+    alt?.remove();
+    const orig = [...box.children].filter((c) => !c.classList.contains('ern-seite'));
+    if (!welche) { orig.forEach((c) => c.style.removeProperty('display')); return; }
+    orig.forEach((c) => c.style.setProperty('display', 'none', 'important'));
+    const seite = welche === 'opa' ? seiteOpa() : welche === 'qu' ? seiteQuallen() : seiteFickliste();
+    seite.dataset.welche = welche;
+    box.prepend(seite);
+    document.title = ({ opa: 'Opa-Schutz', fl: 'Meine Fickliste', qu: 'Quallen-Liste' })[welche] + ' – eroNity';
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', () => { try { eigeneSeite(); } catch (e) { console.warn('[eroNity-SC]', e); } });
+
+  // ---- Ereignisse: Fans als "Wollen mich ficken" (wie "Moegen mich" bei JOYclub); Gruppen und Events standardmaessig aus
+  const K_FANS = 'ern_fans';
+  async function fansInfo() {
+    let c = null;
+    try { c = GM_getValue(K_FANS, null); } catch (e) { /* ohne Speicher */ }
+    if (c && Date.now() - c.at < 36e5) return c.liste;
+    const liste = {};
+    try {
+      const d = new DOMParser().parseFromString(await fetch('myfans.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      for (const b of d.querySelectorAll('.content_box .UniversialBox_type_user')) {
+        const a = b.querySelector('.UniversialBox_title a[href^="profil.php"]');
+        if (!a) continue;
+        const nick = a.textContent.trim();
+        const wert = (l) => { const x = [...b.querySelectorAll('.mod_userbox_label')].find((y) => y.textContent.trim() === l); return x && x.nextElementSibling ? x.nextElementSibling.textContent.trim() : ''; };
+        const img = b.querySelector('img.thumbnail');
+        const src = img ? img.getAttribute('src') : '';
+        liste[nick] = { src: /\/content\//.test(src) ? src : '', g: geschlecht(wert('Geschlecht') + ' ' + (b.querySelector('.glyphicons-gender-male') ? 'mann' : b.querySelector('.glyphicons-gender-female') ? 'frau' : '')), stadt: wert('Stadt') || wert('Region') };
+      }
+      try { GM_setValue(K_FANS, { at: Date.now(), liste }); } catch (e) { /* egal */ }
+    } catch (e) { /* ohne Zusatzinfos */ }
+    return liste;
+  }
+  const SYMBOL = { mann: '♂', frau: '♀', paar: '⚤', andere: '⚧' };
+  async function ereignisse() {
+    if (!gm(K_ON, true) || location.pathname !== '/activity.php' || document.querySelector('.ern-fans')) return;
+    // Gruppen und Events: Haken weg (die Seite blendet die Zeilen dann selbst aus)
+    for (const id of ['cb_group_posting', 'cb_event_comment']) { const cb = document.getElementById(id); if (cb && cb.checked) cb.click(); }
+    const zeilen = [...document.querySelectorAll('.content_box .jq_toggle_favorites')];
+    const feed = document.querySelector('.content_box .jq_all')?.parentElement;
+    if (!feed) return;
+    const fans = [];
+    for (const z of zeilen) {
+      const a = [...z.querySelectorAll('a[href^="profil.php"]')].pop();
+      if (!a || fans.some((f) => f.nick === a.textContent.trim())) continue;
+      fans.push({ nick: a.textContent.trim(), href: a.getAttribute('href'), g: geschlecht(a.className), wann: (z.querySelector('.showdate')?.textContent || '').trim() });
+    }
+    const box = el('div', { class: 'ern-fans' }, el('a', { class: 'ern-fans-titel', href: 'myfans.php' }, 'Wollen mich ficken', el('span', { text: '›' })));
+    const reihe = el('div', { class: 'ern-fans-reihe' });
+    box.append(reihe);
+    if (!fans.length) reihe.append(grau('Im Moment keine neuen Fans.'));
+    const karten = fans.map((f) => {
+      const img = el('img', { src: ersatz(f.g), class: 'ern-ersatz', alt: '', loading: 'lazy' });
+      const ort = el('span', { text: '' });
+      const k = el('a', { class: 'ern-fan', href: f.href }, img, el('div', {}, el('b', { text: f.nick }), el('span', { text: `${f.wann} ${SYMBOL[f.g] || ''}`.trim() }), ort));
+      reihe.append(k);
+      return { f, img, ort };
+    });
+    const erst = feed.firstElementChild;
+    feed.insertBefore(box, erst && erst.tagName === 'H6' ? erst : feed.querySelector('.jq_all'));
+    const info = await fansInfo();
+    for (const { f, img, ort } of karten) {
+      const i = info[f.nick];
+      if (!i) continue;
+      if (i.src) { img.src = i.src; img.classList.remove('ern-ersatz'); }
+      if (i.stadt) ort.textContent = i.stadt;
     }
   }
 
@@ -575,7 +1049,7 @@
   }
   let styleEl = null;
   function applyStyles() {
-    const css = (gm(K_ON, true) ? DESIGN + LEISTE_CSS + OPA_CSS : '') + '\n' + hideCss();
+    const css = (gm(K_ON, true) ? DESIGN + LEISTE_CSS + OPA_CSS + SEITEN_CSS : '') + '\n' + hideCss();
     const root = document.head || document.documentElement;
     if (!root) { setTimeout(applyStyles, 10); return; } // ganz am Anfang gibt es noch kein Dokument-Element
     if (!styleEl) {
@@ -772,6 +1246,9 @@
     try { profilStatus(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { if (document.querySelector('.single_pn_box')) inbox(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { opaPlatzhalter(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { eigeneSeite(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { ereignisse(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { texte(); } catch (e) { console.warn('[eroNity-SC]', e); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
   // nachgeladene Nachrichten (Seitenwechsel per Ajax)
