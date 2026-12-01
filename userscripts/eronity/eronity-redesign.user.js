@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.1.2
+// @version      0.1.3
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -52,29 +52,18 @@
     #thebody input, #thebody select, #thebody textarea { background: #26282d !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; }
     #thebody .modalbox, #thebody .jq_sub_content { background: #24262b !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; }
     #thebody .thebutton, #thebody button { background: #2d3036 !important; color: #e4e4e7 !important; border-radius: 6px !important; }
-    /* 0.1.2: Banner oben, darunter die Navigation als Leiste, der Inhalt in voller Bannerbreite */
-    #leftblock .content_site { display: flex !important; flex-direction: column !important; gap: 10px !important; }
-    #leftblock #horizontalnavigation, #leftblock .footer_box, #leftblock .content_box { width: auto !important; float: none !important; margin: 0 !important; }
-    #leftblock .content_box { order: 2 !important; }
-    #leftblock .footer_box { order: 3 !important; }
-    #leftblock #verticalnavigation { order: 1 !important; width: auto !important; float: none !important; margin: 0 !important;
-      display: flex !important; flex-wrap: wrap !important; gap: 8px !important; padding: 6px 8px !important; }
-    #leftblock #verticalnavigation > .space { display: none !important; }
-    #leftblock #navigation { flex: 1 1 100% !important; display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 2px 6px !important; }
-    #leftblock #navigation > div:not(.ntitle) { display: none !important; }
-    #leftblock #navigation .ntitle { font-size: 12px !important; letter-spacing: .06em !important; opacity: .6 !important; padding: 0 4px 0 10px !important; text-transform: uppercase !important; }
-    #leftblock #navigation ul.top-level { display: flex !important; flex-wrap: wrap !important; margin: 0 !important; padding: 0 !important; list-style: none !important; }
-    #leftblock #navigation ul.top-level > li { position: relative !important; float: none !important; width: auto !important; margin: 0 !important; list-style: none !important; }
-    #thebody #navigation ul.top-level > li > a { display: block !important; padding: 6px 10px !important; text-align: left !important; white-space: nowrap !important;
-      border: 0 !important; border-bottom: 2px solid transparent !important; border-radius: 6px 6px 0 0 !important; }
-    #thebody #navigation ul.top-level > li.navactive > a { border-bottom-color: #f39c12 !important; color: #fff !important; }
-    #leftblock #navigation ul.sub-level { display: none !important; position: absolute !important; top: 100% !important; left: 0 !important; z-index: 1000 !important;
-      min-width: 190px !important; margin: 0 !important; padding: 4px 0 !important; list-style: none !important; background: #24262b !important;
-      border: 1px solid #3a3d44 !important; border-radius: 0 6px 6px 6px !important; box-shadow: 0 6px 18px rgba(0,0,0,.5) !important; }
-    #leftblock #navigation ul.top-level > li:hover > ul.sub-level { display: block !important; }
-    #thebody #navigation ul.sub-level a { display: block !important; padding: 6px 12px !important; border: 0 !important; text-align: left !important; }
-    #leftblock #verticalnavigation > .fundstuck { flex: 1 1 220px !important; width: auto !important; float: none !important; margin: 0 !important; max-height: 170px !important;
-      overflow: auto !important; background: #24262b !important; border-radius: 8px !important; padding: 6px 10px !important; }
+    /* 0.1.3: Navigationsbox links ganz oben (wie vorher), rechts daneben Banner und darunter der Hauptbereich */
+    #leftblock { display: grid !important; grid-template-columns: 225px minmax(0, 1fr) !important; column-gap: 16px !important; align-items: start !important;
+      flex: 1 1 1380px !important; max-width: 1380px !important; }
+    #leftblock > .modalbox { position: fixed !important; }
+    #leftblock .content_site { display: contents !important; }
+    #leftblock #verticalnavigation { grid-column: 1 !important; grid-row: 1 / span 30 !important; width: auto !important; float: none !important; margin: 0 !important;
+      background: #1b1c20 !important; border-radius: 10px !important; padding-bottom: 8px !important; }
+    #leftblock > .head2, #leftblock > .head1, #leftblock #horizontalnavigation, #leftblock .content_box, #leftblock .footer_box {
+      grid-column: 2 !important; width: auto !important; float: none !important; margin-left: 0 !important; margin-right: 0 !important; }
+    #leftblock .content_box { margin-top: 10px !important; }
+    #thebody #navigation li > a { border-left: 3px solid #3a3d44 !important; border-bottom: 1px solid #26282d !important; padding-right: 10px !important; }
+    #thebody #navigation li.navactive > a, #thebody #navigation li > a:hover { border-left-color: #f39c12 !important; }
     /* 0.1.1: Listen ohne weißen Hintergrund, Schrift kontrastreich */
     #thebody li, #thebody ul, #thebody a, #thebody span, #thebody p, #thebody label { background-color: transparent !important; }
     #thebody #navigation li > a { color: #d4d6dc !important; }
