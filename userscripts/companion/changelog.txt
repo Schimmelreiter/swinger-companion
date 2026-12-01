@@ -1,6 +1,17 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.10 (01.12.2026)
+- xHamster Opa-Scan: Automatisch geprüft werden jetzt nur noch Freundschaftsanfragen, Chats und Interaktionen
+  (Benachrichtigungen) beim Öffnen; die Dating-Suche nur noch über „Opa-Scan: Probelauf/blockieren“
+- xHamster: Offene Freundschaftsanfragen von Zu-Alten werden erst abgelehnt, dann blockiert
+- xHamster „Interaktionen prüfen“: liest zuerst Freundschaftsanfragen und Chats (mit Alter, ohne Profilabruf), dann die
+  Benachrichtigungen; Profile werden nur abgerufen, wenn die Person noch nirgends mit ihren Angaben gesehen wurde
+- Profile ohne Altersangabe bleiben unangetastet (wie bisher)
+- Gedächtnis-Export immer mit Bildern: nur noch ein Knopf „Gedächtnis exportieren“ (JOYclub, poppen.de, xHamster)
+- xHamster-Einstellungen: Stand der Meldungen an Home Assistant unter der Adresse
+- JOYclub: Personen ohne eigenes Bild übernehmen das erste Bild aus Home Assistant (ab Integration 0.7.3)
+
 0.8.9 (01.12.2026)
 - Fickliste an Home Assistant: Der JOYclub-Teil meldet die Personen jetzt mit derselben ID wie die gemeinsame Ablage
   (z. B. „j:123“), so wie poppen und xHamster. Bisher wechselten Personen in Home Assistant je nach meldender Seite die

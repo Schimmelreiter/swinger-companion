@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.9
+// @version      0.8.10
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -4072,7 +4072,7 @@
           for (const k of GM_listValues()) if (k.startsWith(K_FLI)) { const v = GM_getValue(k, ''); if (v) b.images[k.slice(K_FLI.length)] = v; }
           notes.push(`${Object.keys(b.images).length} Bilder`);
         }
-        downloadJson(withImages ? 'opa-scan-gedaechtnis-mit-bildern' : 'opa-scan-gedaechtnis', b);
+        downloadJson('opa-scan-gedaechtnis', b); // 0.8.10: immer mit Bildern
         flToast(`Gedächtnis gesichert${notes.length ? ' · ' + notes.join(' · ') : ''}`, notes.length ? 7000 : 3000);
       }
       function importForeignBackup() {
@@ -11621,7 +11621,7 @@
         // ---- Sicherung (immer offen, direkt vor den Experten-Einstellungen) ----
         tb2 = section('Sicherung');
         row2(tb2, 'Alle Daten sichern', 'Einstellungen, Listen, Notizen, Textvorlagen', txt('Sicherung herunterladen', 'jaf-val'), jb('Sichern', () => downloadBackup()));
-        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Ohne Bilder', () => downloadMemory(false)), jb('Mit Bildern', () => downloadMemory(true)));
+        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Gedächtnis exportieren', () => downloadMemory(true)));
         row2(tb2, 'Wiederherstellen', 'Ersetzt alle Daten durch die Sicherung', txt('Eigene Sicherung', 'jaf-val'), jb('Datei wählen …', () => restoreBackup()));
         row2(tb2, 'Fremde Datensicherung importieren', 'Ergänzt das Wissen über andere Mitglieder', txt('Sicherung eines anderen Kontos', 'jaf-val'), jb('Datei wählen …', () => importForeignBackup()));
         row2(tb2, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', txt((() => { const x = GM_getValue('jaf_selftest_last', null); return x ? `zuletzt ${fmtTs(x.at)}: ${x.err} Fehler, ${x.warn} Hinweise` : 'noch nie'; })(), 'jaf-val'), jb('Prüfen', () => { selfTest().then(() => renderSettingsPage()).catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); }));
@@ -17482,6 +17482,16 @@
             if (!need.length || sentNow.length === 0 && round > 0) break;
           }
           if (ans && Array.isArray(ans.changes) && ans.changes.length) haApplyChanges(ans.changes, persons);
+          // 0.8.10: Personen ohne eigenes Bild bekommen das erste Bild aus Home Assistant (z. B. dort von Hand eingebunden)
+          if (ans && ans.picsBack && typeof ans.picsBack === 'object') {
+            const fl2 = getFl(); let n = 0;
+            for (const [pid, url] of Object.entries(ans.picsBack)) {
+              const x = persons.find((y) => y.id === pid); const q = x && fl2[x.__lid];
+              if (!q || q.img || typeof url !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(url) || url.length > 400000) continue;
+              const id = flNewId(); GM_setValue(K_FLI + id, url); q.img = id; n++;
+            }
+            if (n) { setFl(fl2); try { await flThumbsPrepare(); } catch (e) { /* später */ } }
+          }
           const pics = ans ? await haSendPics(a, key, persons, ans.needPics || []) : 0;
           GM_setValue(K_HA_STAT, { at: started, count: ans ? ans.count : 0, left: ans ? haNeedLeft : 0, pics: pics + ((GM_getValue(K_HA_STAT, {}) || {}).pics || 0) });
         } catch (e) {
@@ -22002,7 +22012,7 @@
             mst, btnS('Jetzt aktualisieren', async () => { mst.textContent = 'aktualisiere …'; await mirrorRun(true).catch((e) => toast(esc(e.message))); mi(); }),
             btnS('Aus Rettungsanker wiederherstellen', async () => { if (W.confirm('Daten aus dem Rettungsanker wiederherstellen? Neuere vorhandene Einträge bleiben erhalten.')) await mirrorRestore(false); }));
         }
-        row(cs, 'Gedächtnis', 'Wissen über andere Mitglieder, Fickliste & Textvorlagen', btnS('Exportieren ohne Bilder', () => exportMemory(false)), btnS('mit Bildern', () => exportMemory(true)), btnS('Importieren (mischen)', () => importMemory()));
+        row(cs, 'Gedächtnis', 'Wissen über andere Mitglieder, Fickliste & Textvorlagen', btnS('Gedächtnis exportieren', () => exportMemory(true)), btnS('Importieren (mischen)', () => importMemory()));
         { const t0 = G.get('selftest_last', null); row(cs, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', `<span class="vaf-mini">${t0 ? `zuletzt ${deDateTime(t0.at)}: ${t0.err} Fehler, ${t0.warn} Hinweise` : 'noch nie'}</span>`, btnS('Prüflauf starten', () => selfTest().then(() => rerender()))); }
         row(cs, 'Lauf zurücksetzen', 'Bricht laufende Vorgänge ab und gibt die Tab-Sperre frei; Listen bleiben', btnS('Zurücksetzen', async () => { const v = await ask('Lauf zurücksetzen', '<p>Alle laufenden Vorgänge und die Tab-Sperre zurücksetzen? Listen bleiben erhalten.</p>', [{ label: 'Zurücksetzen', value: 'yes', primary: true }, { label: 'Abbrechen', value: null, cancel: true }]); if (v === 'yes') resetRuns(); }));
 
@@ -31739,13 +31749,14 @@
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="bsync">Blockierliste abgleichen</button><button type="button" class="xh-button black" data-a="idry">Interaktionen: Probelauf</button><button type="button" class="xh-button red" data-a="iblock">Interaktionen: blockieren</button></div></section>
         <section><h3>Home Assistant</h3><div class="xs-grid">
         ${setRow('Adresse', `${ha ? '<span>eingetragen</span> ' : '<span class="xs-warn">nicht eingetragen</span> '}<input class="xs-in" data-k="ha" type="password" autocomplete="off" placeholder="neue Adresse einfügen" style="max-width:360px;margin-top:6px">`, 'aus Home Assistant: Swinger Companion › Konfigurieren (gleiche Adresse wie beim JOYclub-Skript)')}
+        ${setRow('Stand der Meldungen', SC.haStatus('xhamster', ['msg', 'fick']).map((x) => `${x.kind === 'fick' ? 'Fickliste' : 'Zähler'}: <span class="${x.art === 'err' ? 'xs-warn' : ''}">${esc(x.text)}</span>`).join('<br>'), 'zuletzt von Home Assistant angenommen (0.8.10)')}
         ${setRow('Bilder und Videos der Fickliste', `${ms.pics} Bilder · ${ms.shorts} Short Videos · ${ms.videosOn} von ${ms.videos} Videos · ${ms.sent} an Home Assistant geschickt${ms.waiting ? ` · ${ms.waiting} warten` : ''}`, 'Videos: bis 5 je Person alle, sonst einzeln einschalten')}
         </div></section>
         <section><h3>Sicherung und Prüflauf</h3><div class="xs-grid">
         ${setRow('Konto', (() => { const ow = gm(OWNER_K, null); return ow ? `gebunden an ${esc(ow.nick)} seit ${esc(new Date(ow.seit).toLocaleDateString('de-DE'))}${(ow.also || []).length ? ` · auch: ${esc(ow.also.map((y) => y.nick).join(', '))}` : ''}` : 'noch nicht gebunden'; })(), 'bei einem anderen angemeldeten Konto bleibt das Skript aus')}
         ${(() => { const t = gm('xh_selftest_last', null); return setRow('Letzter Prüflauf', t ? `${esc(new Date(t.at).toLocaleString('de-DE'))} (${esc(t.ver)}): ${t.bad} Fehler · ${t.warn} Hinweise` : '<span style="opacity:.6">noch keiner</span>', 'geht alle Funktionen durch und ändert nichts'); })()}
         </div>
-        <div class="xs-btns"><button type="button" class="xh-button black" data-a="test">Prüflauf starten</button><button type="button" class="xh-button black" data-a="bexp">Sicherung ohne Bilder</button><button type="button" class="xh-button black" data-a="bexpi">Sicherung mit Bildern</button><button type="button" class="xh-button black" data-a="bimp">Sicherung einspielen</button></div></section>`;
+        <div class="xs-btns"><button type="button" class="xh-button black" data-a="test">Prüflauf starten</button><button type="button" class="xh-button black" data-a="bexp">Gedächtnis exportieren</button><button type="button" class="xh-button black" data-a="bimp">Sicherung einspielen</button></div></section>`;
     }
     function setBind(box) {
       const q = (sel) => box.querySelector(sel);
@@ -31794,8 +31805,7 @@
       bt('bsync', async () => { try { await blockSync(); setFill(box); relaxCheck(); } catch (e) { uiToast(esc(e.message)); } });
       bt('idry', () => iscanStart('dry'));
       bt('iblock', () => iscanStart('block'));
-      bt('bexp', () => backupExport(false));
-      bt('bexpi', () => backupExport(true));
+      bt('bexp', () => backupExport(true)); // 0.8.10: immer mit Bildern
       bt('bimp', backupImport);
       bt('test', () => selfTest());
       const ms2 = q('#xhsc-set-mopsort'); if (ms2) ms2.onchange = (e) => gs('xh_mop_sort', !!e.target.checked);
@@ -32477,7 +32487,7 @@
     }
     function iscanStart(mode) {
       if (gm(ISCAN_K, null)) { uiStatus('Interaktionen werden schon geprüft.'); return; }
-      gs(ISCAN_K, { mode, phase: 'list', page: 1, nicks: [], i: 0, seen: 0, hits: 0, done: 0, fail: 0, skip: {}, started: now() });
+      gs(ISCAN_K, { mode, phase: 'direct', page: 1, nicks: [], direct: [], i: 0, seen: 0, hits: 0, done: 0, fail: 0, skip: {}, started: now() });
       iscanRun();
     }
     let iscanBusy = false;
@@ -32486,9 +32496,34 @@
       iscanBusy = true;
       try {
         const m = me();
+        try { pinfoFeed(); } catch (e) { /* egal */ }
         for (;;) {
           const st = gm(ISCAN_K, null);
           if (!st) { uiStatus('Interaktionen: angehalten.'); break; }
+          // 0.8.10: Freundschaftsanfragen und Chats bringen das Alter mit – kein Profilabruf nötig
+          if (st.phase === 'direct') {
+            uiStatus('Interaktionen: Freundschaftsanfragen und Chats');
+            const got = [];
+            for (let pg = 1; pg <= 20; pg++) {
+              let ini = null;
+              try { ini = initialsOf(await getHtml(location.origin + '/my/friend-requests' + (pg > 1 ? '/' + pg : ''))); } catch (e) { ini = null; }
+              for (const u of (ini && ini.requestsUsersCollection) || []) got.push(u);
+              const max = Number(((ini && ini.requestsUsersPaging) || {}).maxPage) || 1;
+              if (!ini || pg >= max) break;
+              await sleep(1200 + Math.random() * 1200);
+            }
+            try { const ini = initialsOf(await getHtml(location.origin + '/my/messages')); for (const c of (ini && ini.conversationCollection) || []) if (c && c.partner) got.push(c.partner); } catch (e) { /* weiter */ }
+            for (const u of got) {
+              const p = personOf(u);
+              if (!p || !p.id || st.direct.some((x) => x.id === p.id) || (m && norm(m.nick) === norm(p.nick))) continue;
+              peopleAdd(u);
+              st.direct.push({ id: p.id, nick: p.nick, url: p.url, gender: p.gender, age: p.age, bday: p.bday, relation: p.relation, retired: p.retired });
+              if (!st.nicks.some((x) => norm(x) === norm(p.nick))) st.nicks.push(p.nick);
+            }
+            st.phase = 'list';
+            gs(ISCAN_K, st);
+            continue;
+          }
           if (st.phase === 'list') {
             uiStatus(`Interaktionen: Benachrichtigungen Seite ${st.page}`);
             let html = '';
@@ -32517,8 +32552,9 @@
           }
           const nick = st.nicks[st.i];
           uiStatus(`Interaktionen: ${st.i + 1} von ${st.nicks.length} · ${st.hits} über der Grenze · ${st.done} blockiert`);
-          let p = null;
-          try { const ini = initialsOf(await getHtml(profileUrl(nick))); const dm = ini && ini.displayUserModel; if (dm) p = personOf(dm); } catch (e) { p = null; }
+          let p = (st.direct || []).find((x) => norm(x.nick) === norm(nick)) || People.byNick.get(norm(nick)) || null;
+          // 0.8.10: Profil nur abrufen, wenn die Person noch nirgends mit ihren Angaben gesehen wurde (Ergebnis wird gemerkt)
+          if (!p) try { const ini = initialsOf(await getHtml(profileUrl(nick))); const dm = ini && ini.displayUserModel; if (dm) { p = personOf(dm); if (dm.id) peopleAdd(pinfoStore(nick, dm)); } } catch (e) { p = null; }
           st.i++; st.seen++;
           const add = (k) => { st.skip[k] = (st.skip[k] || 0) + 1; };
           if (!p || !p.id) add('nicht lesbar');
@@ -32534,6 +32570,7 @@
               st.hits++;
               if (st.mode === 'block') {
                 let r;
+                if (p.relation === 'invited-by') await declineFriend(p.id, p.nick);
                 try { r = await blockUser(p.id, true); } catch (e) { r = { ok: false, msg: e.message }; }
                 if (r.ok) { st.done++; const l = gm(K.lists, {}) || {}; l.blocked = [...new Set([...(l.blocked || []), p.id])]; gs(K.lists, l); bymeAdd(p); uiLog(`blockiert: ${p.nick} (${p.age})`); }
                 else { st.fail++; recEvent('Interaktionen: Block fehlgeschlagen', { info: `${r.status || ''} ${r.msg || ''}`.trim(), resp: r.text || '' }); }
@@ -32648,7 +32685,7 @@
       const blob = new Blob([JSON.stringify({ format: 'swinger-companion-xhamster', v: 1, script: VER, at: now(), account: m ? { id: m.id, nick: m.nick } : null, data })], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `swinger-companion-xhamster-${withImages ? 'mit-bildern-' : ''}${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `swinger-companion-xhamster-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       uiToast(`Sicherung gespeichert (${Object.keys(data).length} Einträge, ohne Home-Assistant-Adresse und Rekorder).`);
@@ -32828,6 +32865,18 @@
       const e = (Array.isArray(j) && j[0] && j[0].extras) || {};
       // 0.3.0: Antwort bei Fehlern für den Rekorder (gekürzt, geschwärzt)
       return { ok: res.status === 200 && e.result === true, rel: e.currentUserRelation || '', msg: e.message || '', status: res.status, text: res.status === 200 && e.result === true ? '' : maskStr(String(t || '').slice(0, 400)) };
+    }
+    // 0.8.10: offene Freundschaftsanfrage ablehnen (wie der Knopf „Decline“; vor dem Blockieren)
+    async function declineFriend(id, nick = '') {
+      let res;
+      ownReq = true;
+      try { res = W.fetch('/api/front/friends/friendship', { method: 'POST', credentials: 'include', headers: Object.assign({ accept: 'application/json, text/plain, */*' }, apiHdr || {}, { 'content-type': 'application/json' }), body: JSON.stringify({ userId: Number(id), action: 'decline' }) }); } finally { ownReq = false; }
+      try {
+        res = await res;
+        if (res.status === 200) { uiLog(`Anfrage abgelehnt: ${nick || id}`); return true; }
+        recEvent('Anfrage ablehnen fehlgeschlagen', { info: String(res.status) });
+      } catch (e) { recEvent('Anfrage ablehnen fehlgeschlagen', { info: e.message }); }
+      return false;
     }
     // Anfangszustand einer anderen Seite holen, ohne hinzugehen
     function initialsOf(html) {
@@ -33035,7 +33084,7 @@
       all: () => gm(QUEUE_K, []) || [],
       add(list, source) {
         const q = Q.all(), have = new Set(q.map((x) => x.id)); let n = 0;
-        for (const p of list) { if (!p || !p.id || have.has(p.id)) continue; q.push({ id: p.id, nick: p.nick || '', age: p.age, gender: p.gender || '', bday: p.bday != null ? p.bday : null, source, added: now() }); have.add(p.id); n++; }
+        for (const p of list) { if (!p || !p.id || have.has(p.id)) continue; q.push({ id: p.id, nick: p.nick || '', age: p.age, gender: p.gender || '', bday: p.bday != null ? p.bday : null, relation: p.relation || '', source, added: now() }); have.add(p.id); n++; }
         if (n) gs(QUEUE_K, q);
         return n;
       },
@@ -33046,7 +33095,8 @@
     const autoOnXh = (src) => mainOn() && !!(rules().auto || {})[src];
     function xhAutoQueue() {
       const path = location.pathname;
-      const src = /^\/dating(\/|$)/.test(path) ? 'suche' : /^\/my\/(notifications|messages|friends)/.test(path) ? 'interaktionen' : '';
+      // 0.8.10: automatisch nur Anfragen, Chats und Interaktionen; die Dating-Suche nur über den Opa-Scan (Probelauf/Blockieren)
+      const src = /^\/(my\/(messages|friends|friend-requests)|notifications)(\/|$)/.test(path) ? 'interaktionen' : '';
       if (!src || !autoOnXh(src)) return 0;
       const blocked = new Set(((gm(K.lists, {}) || {}).blocked) || []);
       const hits = [...People.byId.values()].filter((p) => p && p.id && !blocked.has(p.id) && classify(p, src).ignore);
@@ -33072,6 +33122,7 @@
           const c = classify(cur, cur.source || 'suche');
           if (blocked.has(cur.id) || !c.ignore) { Q.remove(cur.id); continue; }
           let r;
+          if (cur.relation === 'invited-by') await declineFriend(cur.id, cur.nick);
           try { r = await blockUser(cur.id, true); } catch (e) { r = { ok: false, msg: e.message }; }
           Q.remove(cur.id);
           if (r.ok) {
@@ -33110,11 +33161,11 @@
       { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, fn: () => oscanStart('block') },
-      { g: 'opa', icon: 'scan', label: () => 'Interaktionen prüfen: Probelauf (Benachrichtigungen)', fn: () => iscanStart('dry') },
+      { g: 'opa', icon: 'scan', label: () => 'Interaktionen prüfen: Probelauf (Anfragen, Chats, Benachrichtigungen)', fn: () => iscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `Interaktionen prüfen: ${OWs()} blockieren`, fn: () => iscanStart('block') },
       { g: 'opa', icon: 'reload', label: () => 'Blockierliste abgleichen', fn: () => blockSync().then(relaxCheck).catch((e) => uiStatus('Blockierliste: ' + e.message)) },
       { g: 'opa', icon: 'rules', label: () => 'Prüflauf (alle Funktionen ansehen)', fn: () => selfTest() },
-      { g: 'opa', icon: 'rules', label: () => 'Sicherung exportieren', fn: () => backupExport(true) },
+      { g: 'opa', icon: 'rules', label: () => 'Gedächtnis exportieren', fn: () => backupExport(true) },
       { g: 'opa', icon: 'rules', label: () => 'Sicherung einspielen', fn: backupImport },
       { g: 'opa', icon: 'rules', label: () => 'Regeln von poppen.de anzeigen', fn: rulesInfo },
       { g: 'opa', icon: 'reload', label: () => 'Regeln von poppen.de neu laden', fn: async () => { await rulesRefresh(true); rulesInfo(); } },

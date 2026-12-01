@@ -4202,7 +4202,7 @@
             mst, btnS('Jetzt aktualisieren', async () => { mst.textContent = 'aktualisiere …'; await mirrorRun(true).catch((e) => toast(esc(e.message))); mi(); }),
             btnS('Aus Rettungsanker wiederherstellen', async () => { if (W.confirm('Daten aus dem Rettungsanker wiederherstellen? Neuere vorhandene Einträge bleiben erhalten.')) await mirrorRestore(false); }));
         }
-        row(cs, 'Gedächtnis', 'Wissen über andere Mitglieder, Fickliste & Textvorlagen', btnS('Exportieren ohne Bilder', () => exportMemory(false)), btnS('mit Bildern', () => exportMemory(true)), btnS('Importieren (mischen)', () => importMemory()));
+        row(cs, 'Gedächtnis', 'Wissen über andere Mitglieder, Fickliste & Textvorlagen', btnS('Gedächtnis exportieren', () => exportMemory(true)), btnS('Importieren (mischen)', () => importMemory()));
         { const t0 = G.get('selftest_last', null); row(cs, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', `<span class="vaf-mini">${t0 ? `zuletzt ${deDateTime(t0.at)}: ${t0.err} Fehler, ${t0.warn} Hinweise` : 'noch nie'}</span>`, btnS('Prüflauf starten', () => selfTest().then(() => rerender()))); }
         row(cs, 'Lauf zurücksetzen', 'Bricht laufende Vorgänge ab und gibt die Tab-Sperre frei; Listen bleiben', btnS('Zurücksetzen', async () => { const v = await ask('Lauf zurücksetzen', '<p>Alle laufenden Vorgänge und die Tab-Sperre zurücksetzen? Listen bleiben erhalten.</p>', [{ label: 'Zurücksetzen', value: 'yes', primary: true }, { label: 'Abbrechen', value: null, cancel: true }]); if (v === 'yes') resetRuns(); }));
 

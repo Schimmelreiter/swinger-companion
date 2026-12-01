@@ -3419,7 +3419,7 @@
           for (const k of GM_listValues()) if (k.startsWith(K_FLI)) { const v = GM_getValue(k, ''); if (v) b.images[k.slice(K_FLI.length)] = v; }
           notes.push(`${Object.keys(b.images).length} Bilder`);
         }
-        downloadJson(withImages ? 'opa-scan-gedaechtnis-mit-bildern' : 'opa-scan-gedaechtnis', b);
+        downloadJson('opa-scan-gedaechtnis', b); // 0.8.10: immer mit Bildern
         flToast(`Gedächtnis gesichert${notes.length ? ' · ' + notes.join(' · ') : ''}`, notes.length ? 7000 : 3000);
       }
       function importForeignBackup() {
@@ -10968,7 +10968,7 @@
         // ---- Sicherung (immer offen, direkt vor den Experten-Einstellungen) ----
         tb2 = section('Sicherung');
         row2(tb2, 'Alle Daten sichern', 'Einstellungen, Listen, Notizen, Textvorlagen', txt('Sicherung herunterladen', 'jaf-val'), jb('Sichern', () => downloadBackup()));
-        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Ohne Bilder', () => downloadMemory(false)), jb('Mit Bildern', () => downloadMemory(true)));
+        row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Gedächtnis exportieren', () => downloadMemory(true)));
         row2(tb2, 'Wiederherstellen', 'Ersetzt alle Daten durch die Sicherung', txt('Eigene Sicherung', 'jaf-val'), jb('Datei wählen …', () => restoreBackup()));
         row2(tb2, 'Fremde Datensicherung importieren', 'Ergänzt das Wissen über andere Mitglieder', txt('Sicherung eines anderen Kontos', 'jaf-val'), jb('Datei wählen …', () => importForeignBackup()));
         row2(tb2, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', txt((() => { const x = GM_getValue('jaf_selftest_last', null); return x ? `zuletzt ${fmtTs(x.at)}: ${x.err} Fehler, ${x.warn} Hinweise` : 'noch nie'; })(), 'jaf-val'), jb('Prüfen', () => { selfTest().then(() => renderSettingsPage()).catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); }));
@@ -16829,6 +16829,16 @@
             if (!need.length || sentNow.length === 0 && round > 0) break;
           }
           if (ans && Array.isArray(ans.changes) && ans.changes.length) haApplyChanges(ans.changes, persons);
+          // 0.8.10: Personen ohne eigenes Bild bekommen das erste Bild aus Home Assistant (z. B. dort von Hand eingebunden)
+          if (ans && ans.picsBack && typeof ans.picsBack === 'object') {
+            const fl2 = getFl(); let n = 0;
+            for (const [pid, url] of Object.entries(ans.picsBack)) {
+              const x = persons.find((y) => y.id === pid); const q = x && fl2[x.__lid];
+              if (!q || q.img || typeof url !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(url) || url.length > 400000) continue;
+              const id = flNewId(); GM_setValue(K_FLI + id, url); q.img = id; n++;
+            }
+            if (n) { setFl(fl2); try { await flThumbsPrepare(); } catch (e) { /* später */ } }
+          }
           const pics = ans ? await haSendPics(a, key, persons, ans.needPics || []) : 0;
           GM_setValue(K_HA_STAT, { at: started, count: ans ? ans.count : 0, left: ans ? haNeedLeft : 0, pics: pics + ((GM_getValue(K_HA_STAT, {}) || {}).pics || 0) });
         } catch (e) {
