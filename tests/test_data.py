@@ -106,3 +106,34 @@ def test_loading_repairs_pictures_stored_under_the_other_id():
     stored = {"persons": [{"id": "j:123"}], "thumbs": {}, "pics": {"123": {"a": {"file": "123/a.jpg", "type": "image/jpeg"}}}}
     d = PersonData.from_dict(stored)
     assert set(d.pics) == {"j:123"} and d.pic_list("j:123") == ["a"]
+
+
+def test_pics_back_only_for_persons_without_script_picture(tmp_path):
+    """0.7.3: Home Assistant returns a small picture for persons the script has no picture of."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from custom_components.swinger_companion import _pics_back
+
+    d = PersonData()
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    d.apply({"persons": [{"id": "j:1"}, {"id": "j:2"}, {"id": "j:3"}]}, "joyclub:9", now)
+    for pid in ("j:1", "j:2"):
+        rel = d.add_pic(pid, "local-a", "image/jpeg", 1, now)
+        (tmp_path / "e1" / rel).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1200, 800), "red").save(tmp_path / "e1" / rel, "JPEG")
+    d.add_pic("j:3", "local-v", "video/mp4", 1, now)  # only a video: nothing to send
+
+    class Hass:
+        config = SimpleNamespace(path=lambda *p: str(tmp_path.joinpath(*p[1:])))
+
+        async def async_add_executor_job(self, fn, *a):
+            return fn(*a)
+
+    entry = SimpleNamespace(entry_id="e1", runtime_data=SimpleNamespace(data=d))
+    back = asyncio.run(_pics_back(Hass(), entry, {"thumbKeys": {"j:1": "x"}}))
+    assert set(back) == {"j:2"} and back["j:2"].startswith("data:image/jpeg;base64,")
+    assert asyncio.run(_pics_back(Hass(), entry, {"thumbKeys": None})) == {}
+    assert asyncio.run(_pics_back(Hass(), entry, {})) == {}

@@ -403,8 +403,50 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         rt.store.async_delay_save(rt.data.as_dict, 2)
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id))
         async_remove_stale_devices(hass, entry)
+    back = await _pics_back(hass, entry, payload)
     return web.json_response(encrypt(key, {"ok": True, "count": len(rt.data.persons), "need": need, "needPics": rt.data.need_pics(),
-                                            "changes": rt.data.pending()}))
+                                            "changes": rt.data.pending(), "picsBack": back}))
+
+
+PICS_BACK_MAX = 10  # small pictures sent back per transfer
+
+
+def _small_jpeg(path: Path) -> bytes | None:
+    """A small JPEG (longest side 320 px) of a stored picture, or None."""
+    from io import BytesIO  # noqa: PLC0415
+    from PIL import Image, ImageOps  # noqa: PLC0415 - Pillow ships with Home Assistant
+    try:
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((320, 320))
+            out = BytesIO()
+            im.save(out, "JPEG", quality=80)
+            return out.getvalue()
+    except (OSError, ValueError):
+        return None
+
+
+async def _pics_back(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any]) -> dict[str, str]:
+    """0.7.3: persons the script has no picture of (no thumbKey) but Home Assistant has pictures of, e.g. imported by
+    hand: the first picture goes back as a small data URL, so the Fickliste in the script shows it too."""
+    tk = payload.get("thumbKeys")
+    if not isinstance(tk, dict):
+        return {}
+    d = entry.runtime_data.data
+    out: dict[str, str] = {}
+    for p in d.persons:
+        if len(out) >= PICS_BACK_MAX:
+            break
+        if p["id"] in tk:
+            continue
+        info = d.pics.get(p["id"]) or {}
+        key = next((k for k in d.pic_list(p["id"]) if info[k]["type"].startswith("image/")), None)
+        if key is None:
+            continue
+        raw = await hass.async_add_executor_job(_small_jpeg, pic_dir(hass, entry) / info[key]["file"])
+        if raw:
+            out[p["id"]] = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+    return out
 
 
 async def _handle_konto(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any], sub: ConfigSubentry | None,
