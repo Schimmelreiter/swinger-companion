@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.13
+// @version      0.8.14
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -11481,17 +11481,18 @@
             const mo = gl.moppel || {};
             const lb = Array.isArray(mo.labels) ? mo.labels.slice() : [];
             const bm = Array.isArray(mo.bmi) ? mo.bmi.slice() : [30, 35, 40];
-            const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+            // 0.8.14: Raster wie bei den Bezeichnungen der Altersstufen – je Stufe eine Spalte, untereinander ab BMI / Einzahl / Mehrzahl
+            const box = document.createElement('div'); box.className = 'jaf-nm';
             const save = () => { SC.Regeln.patch({ 'moppel.labels': lb.slice(), 'moppel.bmi': bm.slice() }); };
+            const mk = (v, fn, title, type = 'text') => { const x = document.createElement('input'); x.type = type; x.className = 'form-control'; x.title = title; x.value = v == null ? '' : v; x.addEventListener('change', () => { fn(x.value); save(); }); return x; };
             for (let i = 0; i < 3; i++) {
-              const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
-              const mk = (v, w, fn, type = 'text') => { const x = document.createElement('input'); x.type = type; x.className = 'form-control'; x.style.cssText = `display:inline-block;width:${w}px`; x.value = v == null ? '' : v; x.addEventListener('change', () => { fn(x.value); save(); }); return x; };
-              const t1 = document.createElement('span'); t1.textContent = 'ab BMI';
-              row.append(t1, mk(bm[i], 70, (v) => { const n = Math.max(20, Math.min(80, +v || bm[i])); bm[i] = n; }, 'number'),
-                mk(lb[i * 2], 140, (v) => { lb[i * 2] = v.trim().slice(0, 30) || lb[i * 2]; }), mk(lb[i * 2 + 1], 140, (v) => { lb[i * 2 + 1] = v.trim().slice(0, 30) || lb[i * 2 + 1]; }));
-              box.appendChild(row);
+              const w = document.createElement('div'); w.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0';
+              const t1 = document.createElement('span'); t1.textContent = 'ab BMI'; t1.style.cssText = 'white-space:nowrap;font-size:12px;opacity:.75';
+              const n = mk(bm[i], (v) => { bm[i] = Math.max(20, Math.min(80, +v || bm[i])); }, `Stufe ${i + 1}: ab BMI`, 'number'); n.style.minWidth = '0';
+              w.append(t1, n); box.appendChild(w);
             }
-            r('Moppel-Liebhaber', 'global (alle Plattformen): Stufen für Figur-Suche und Einstufung – Einzahl / Mehrzahl', mkToggle(mo.on !== false, mo.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.patch({ 'moppel.on': on }); renderSettingsPage(); }), box);
+            for (const k of [0, 1]) for (let i = 0; i < 3; i++) box.appendChild(mk(lb[i * 2 + k], (v) => { lb[i * 2 + k] = v.trim().slice(0, 30) || lb[i * 2 + k]; }, `Stufe ${i + 1}, ${k ? 'Mehrzahl' : 'Einzahl'}`));
+            r('Moppel-Liebhaber', 'global (alle Plattformen): Stufen für Figur-Suche und Einstufung – je Stufe ab BMI, Einzahl, Mehrzahl', mkToggle(mo.on !== false, mo.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.patch({ 'moppel.on': on }); renderSettingsPage(); }), box);
           }
           const qn = document.createElement('span'); qn.textContent = `${Queue.all().length} Mitglieder`;
           r('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Ignorieren)', qn, btn('Anzeigen', queuePopup),

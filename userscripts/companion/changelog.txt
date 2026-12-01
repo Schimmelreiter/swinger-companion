@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.14 (01.12.2026)
+- JOYclub, Einstellungen „Moppel-Liebhaber“: die drei Stufen stehen jetzt wie die Bezeichnungen der Altersstufen in drei
+  Spalten, je Stufe untereinander „ab BMI“, Einzahl, Mehrzahl
+
 0.8.13 (01.12.2026)
 - xHamster „Interaktionen prüfen“: lange Chat-Listen werden vollständig gelesen (ältere Unterhaltungen wie beim Scrollen
   nachgeladen), nicht nur die neuesten ~26
