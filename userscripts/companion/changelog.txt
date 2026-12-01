@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.13 (01.12.2026)
+- xHamster „Interaktionen prüfen“: lange Chat-Listen werden vollständig gelesen (ältere Unterhaltungen wie beim Scrollen
+  nachgeladen), nicht nur die neuesten ~26
+
 0.8.12 (01.12.2026)
 - xHamster Opa-Scan: Antwortet xHamster beim Blockieren „User blocked“, war das Profil schon blockiert (z. B. von Hand) –
   das gilt jetzt als erledigt statt als Fehler; das Skript merkt es sich nicht als eigene Sperre

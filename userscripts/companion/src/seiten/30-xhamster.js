@@ -3014,7 +3014,33 @@
               if (!ini || pg >= max) break;
               await sleep(1200 + Math.random() * 1200);
             }
-            try { const ini = initialsOf(await getHtml(location.origin + '/my/messages')); for (const c of (ini && ini.conversationCollection) || []) if (c && c.partner) got.push(c.partner); } catch (e) { /* weiter */ }
+            try {
+              const ini = initialsOf(await getHtml(location.origin + '/my/messages'));
+              let convs = ((ini && ini.conversationCollection) || []).filter((c) => c && c.partner);
+              // 0.8.13: lange Listen – die Seite bringt nur die neuesten ~26 mit; ältere wie beim Scrollen nachladen
+              // (conversationCollectionFetch mit prepend:false ab der ältesten Aktivität), bis nichts Neues mehr kommt
+              const seen = new Set(convs.map((c) => c.id));
+              for (let i = 0; i < 40 && convs.length; i++) {
+                const from = Math.min(...convs.map((c) => (c.activity && c.activity.time) || Infinity));
+                if (!Number.isFinite(from)) break;
+                const r = [{ name: 'conversationCollectionFetch', requestData: { from, selected: null, prepend: false, mode: 'all' } }];
+                let more = [];
+                try {
+                  ownReq = true;
+                  let res; try { res = W.fetch(location.origin + '/x-api?r=' + encodeURIComponent(JSON.stringify(r)), { credentials: 'include', headers: xapiHdr() }); } finally { ownReq = false; }
+                  res = await res;
+                  const j = await res.json();
+                  more = ((Array.isArray(j) && j[0] && j[0].responseData) || []).filter((c) => c && c.partner && !seen.has(c.id));
+                } catch (e) { more = []; }
+                if (!more.length) break;
+                more.forEach((c) => seen.add(c.id));
+                convs = convs.concat(more);
+                uiStatus(`Interaktionen: Chats ${convs.length}`);
+                await sleep(1000 + Math.random() * 1000);
+              }
+              for (const c of convs) got.push(c.partner);
+              recEvent('Chats gelesen', { info: String(convs.length) });
+            } catch (e) { /* weiter */ }
             for (const u of got) {
               const p = personOf(u);
               if (!p || !p.id || st.direct.some((x) => x.id === p.id) || (m && norm(m.nick) === norm(p.nick))) continue;
