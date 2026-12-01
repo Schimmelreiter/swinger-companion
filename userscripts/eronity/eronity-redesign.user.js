@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.1.4
+// @version      0.1.5
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -39,11 +39,15 @@
       margin: 0 auto !important; padding: 12px 16px !important; max-width: none !important; box-sizing: border-box !important; }
     #leftblock { flex: 1 1 1040px !important; width: auto !important; min-width: 0 !important; max-width: 1040px !important; margin: 0 !important; float: none !important; }
     #widescreen0 { flex: 0 0 300px !important; width: 300px !important; max-width: 300px !important; min-width: 0 !important; overflow: hidden !important; float: none !important; position: static !important; margin: 0 !important; }
-    @media (max-width: 1100px) { #widescreen0 { display: none !important; } }
+    @media (max-width: 1699px) { #widescreen0 { display: none !important; } } /* 0.1.5: nur noch Erotikbilder, erst bei genug Platz */
     /* 0.1.4: die Bilder-Spalten der Seite (#widescreen1/2) nehmen dem Hauptbereich keinen Platz mehr weg: nur wenn genug Platz ist */
-    #widescreen1, #widescreen2 { flex: 0 0 240px !important; width: 240px !important; float: none !important; margin: 0 !important; overflow: hidden !important; }
-    @media (max-width: 2199px) { #widescreen1, #widescreen2 { display: none !important; } }
-    @media (max-width: 2459px) { #widescreen2 { display: none !important; } }
+    #widescreen1 { flex: 0 0 240px !important; width: 240px !important; float: none !important; margin: 0 !important; overflow: hidden !important; }
+    @media (max-width: 2199px) { #widescreen1 { display: none !important; } }
+    /* 0.1.5: ganz links eine eigene Spalte: "Mitglieder online" und darunter "echte Amateure" (#widescreen2) */
+    #ern-links { order: -1 !important; flex: 0 0 300px !important; width: 300px !important; display: flex !important; flex-direction: column !important; gap: 12px !important; }
+    #ern-links > .ern-ol { background: #1b1c20 !important; border-radius: 10px !important; padding: 4px !important; overflow: hidden !important; }
+    #ern-links #widescreen2 { display: block !important; width: auto !important; float: none !important; margin: 0 !important; position: static !important; background: #1b1c20 !important; border-radius: 10px !important; overflow: hidden !important; }
+    @media (max-width: 1100px) { #ern-links { display: none !important; } }
     #thebody div, #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
       background-color: transparent !important; border-color: #2e3036 !important; color: inherit; }
     #leftblock .content_site, #widescreen0 { background: #1b1c20 !important; border-radius: 10px !important; }
@@ -257,12 +261,42 @@
   try {
     GM_registerMenuCommand('Element ausblenden …', pick);
     GM_registerMenuCommand('Ausgeblendete Elemente', manage);
-    GM_registerMenuCommand('Dunkles Design an/aus', () => { gs(K_ON, !gm(K_ON, true)); applyStyles(); });
+    GM_registerMenuCommand('Dunkles Design an/aus', () => { gs(K_ON, !gm(K_ON, true)); applyStyles(); try { spalteLinks(); } catch (e) { /* egal */ } });
   } catch (e) { /* ohne Menü */ }
+
+  // ------------------------------------------------------------------ 1b. Spalte links (Mitglieder online + echte Amateure)
+  // Alles in #widescreen0 vor "private Erotikbilder" (Onlineliste, Filter, "Mitglied anzeigen") und #widescreen2 kommen in
+  // eine eigene Spalte ganz links; die Erotikbilder bleiben in #widescreen0 und rutschen nach oben. Design aus: zurueck.
+  function spalteLinks() {
+    const ws0 = document.getElementById('widescreen0');
+    const ws2 = document.getElementById('widescreen2');
+    const lb = document.getElementById('leftblock');
+    if (!ws0 || !lb) return;
+    let links = document.getElementById('ern-links');
+    if (gm(K_ON, true)) {
+      if (links) return;
+      links = document.createElement('div');
+      links.id = 'ern-links';
+      links.className = 'r_one';
+      const ol = document.createElement('div');
+      ol.className = 'ern-ol';
+      const bilder = ws0.querySelector(':scope > .widescreenlinktitle');
+      while (ws0.firstChild && ws0.firstChild !== bilder) ol.appendChild(ws0.firstChild);
+      links.appendChild(ol);
+      if (ws2) links.appendChild(ws2);
+      lb.parentNode.insertBefore(links, lb);
+    } else if (links) {
+      const ol = links.querySelector(':scope > .ern-ol');
+      if (ol) ws0.prepend(...ol.childNodes);
+      if (ws2) document.body.appendChild(ws2);
+      links.remove();
+    }
+  }
 
   // ------------------------------------------------------------------ Start
   function run() {
     applyStyles();
+    try { spalteLinks(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { if (document.querySelector('.single_pn_box')) inbox(); } catch (e) { console.warn('[eroNity-SC]', e); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
