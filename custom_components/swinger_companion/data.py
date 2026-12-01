@@ -36,6 +36,13 @@ def pic_rel(pid: str, key: str, ctype: str) -> str:
     return f"{safe_name(pid)}/{safe_name(key)}.{PIC_TYPES[ctype]}"
 
 
+def alt_ids(pid: str) -> list[str]:
+    """Other spellings of the same person id: the JOYclub part used its local id, the shared store prefixes it."""
+    if pid.startswith(("j:", "x:")):
+        return [pid[2:]]
+    return [("x:" if pid.startswith("x-") else "j:") + pid]
+
+
 def pic_keys(p: dict[str, Any]) -> list[str]:
     """Keys of the pictures a script reports for a person (order kept, duplicates removed)."""
     out: list[str] = []
@@ -191,8 +198,10 @@ class PersonData:
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> PersonData:
         d = d or {}
-        return cls(list(d.get("persons") or []), dict(d.get("accounts") or {}), dict(d.get("thumbs") or {}),
-                   dict(d.get("pics") or {}), dict(d.get("changes") or {}))
+        out = cls(list(d.get("persons") or []), dict(d.get("accounts") or {}), dict(d.get("thumbs") or {}),
+                  dict(d.get("pics") or {}), dict(d.get("changes") or {}))
+        out._carry_over({p["id"] for p in out.persons if isinstance(p, dict) and p.get("id")})  # repairs data stored before 0.7.2
+        return out
 
     def person(self, pid: str) -> dict[str, Any] | None:
         return next((p for p in self.persons if p["id"] == pid), None)
@@ -281,6 +290,22 @@ class PersonData:
         order = [k for k in (p.get("pic_keys") if p else None) or [] if k in have]
         return order + [k for k in have if k not in order]
 
+    def _carry_over(self, ids: set[str]) -> None:
+        """Pictures and small pictures stored under another form of the same id ("123" ↔ "j:123", "x-a" ↔ "x:x-a")
+        move to the id now reported, so a person keeps them when a script reports it with the shared id."""
+        for store in (self.pics, self.thumbs, self.changes):
+            for old in [k for k in store if k not in ids]:
+                new = next((i for i in alt_ids(old) if i in ids), None)
+                if new is None:
+                    continue
+                if new not in store:
+                    store[new] = store.pop(old)
+                elif store is not self.thumbs:
+                    for k, v in store.pop(old).items():
+                        store[new].setdefault(k, v)
+                else:
+                    del store[old]
+
     def apply(self, payload: dict[str, Any], account_key: str, now: datetime) -> list[str]:
         """Take over a complete list from one script. Returns the person ids whose picture is still missing."""
         raw = payload.get("persons")
@@ -288,8 +313,14 @@ class PersonData:
             raise ValueError("persons missing")
         persons = [s for s in (summarize(p) for p in raw) if s]
         ids = {s["id"] for s in persons}
+        self._carry_over(ids)
         # thumbKeys: person id → the script's key of its current picture; thumbs: person id → data URL (only those asked for)
         tk = payload.get("thumbKeys")
+        if not tk:  # a report without picture information (e.g. from poppen/xHamster): keep the small pictures
+            self.thumbs = {pid: t for pid, t in self.thumbs.items() if pid in ids}
+            self.persons = persons
+            self.accounts[account_key] = {"at": now.isoformat(), "script": str(payload.get("script") or ""), "count": len(persons)}
+            return []
         wanted = {str(k): str(v) for k, v in tk.items() if str(k) in ids} if isinstance(tk, dict) else {}
         sent = payload.get("thumbs") if isinstance(payload.get("thumbs"), dict) else {}
         for pid, url in sent.items():

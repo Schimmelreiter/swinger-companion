@@ -69,3 +69,40 @@ def test_video_parts_resume(tmp_path):
     assert part.read_bytes() == b"new start" and vp.resume_index(part) == 0
     vp.drop(part)
     assert not part.exists() and vp.resume_index(part) == 0
+
+
+def test_id_forms_keep_pictures_and_thumbs():
+    """0.8.9: the JOYclub part reported local ids ("123"), poppen/xHamster the shared id ("j:123") – pictures stay."""
+    d = PersonData()
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    d.apply({"persons": [{"id": "123"}, {"id": "x-anna"}, {"id": "p:5"}], "thumbKeys": {"123": "a"}, "thumbs": {"123": PNG}}, "joyclub:9", now)
+    d.add_pic("123", "joyclub-1", "image/jpeg", 10, now)
+    d.add_pic("x-anna", "local-1", "image/jpeg", 10, now)
+    d.add_pic("p:5", "poppen-5-a", "image/jpeg", 10, now)
+    assert "123" in d.thumbs
+    # report from another platform: shared ids, no picture information
+    need = d.apply({"persons": [{"id": "j:123"}, {"id": "x:x-anna"}, {"id": "p:5"}], "thumbKeys": {}}, "xhamster:7", now)
+    assert need == []
+    assert set(d.pics) == {"j:123", "x:x-anna", "p:5"}
+    assert d.pics["j:123"]["joyclub-1"]["file"] == "123/joyclub-1.jpg"  # file stays where it is
+    assert "j:123" in d.thumbs and "123" not in d.thumbs
+    assert d.pic_list("j:123") == ["joyclub-1"]
+    # and back again (older JOYclub part): nothing lost either way
+    d.apply({"persons": [{"id": "123"}, {"id": "x:x-anna"}, {"id": "p:5"}], "thumbKeys": {"123": "a"}}, "joyclub:9", now)
+    assert set(d.pics) == {"123", "x:x-anna", "p:5"} and "123" in d.thumbs
+
+
+def test_carry_over_merges_when_both_forms_exist():
+    d = PersonData()
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    d.apply({"persons": [{"id": "123"}, {"id": "j:123"}]}, "joyclub:9", now)
+    d.add_pic("123", "a", "image/jpeg", 1, now)
+    d.add_pic("j:123", "b", "image/jpeg", 1, now)
+    d.apply({"persons": [{"id": "j:123"}]}, "xhamster:7", now)
+    assert set(d.pics) == {"j:123"} and set(d.pics["j:123"]) == {"a", "b"}
+
+
+def test_loading_repairs_pictures_stored_under_the_other_id():
+    stored = {"persons": [{"id": "j:123"}], "thumbs": {}, "pics": {"123": {"a": {"file": "123/a.jpg", "type": "image/jpeg"}}}}
+    d = PersonData.from_dict(stored)
+    assert set(d.pics) == {"j:123"} and d.pic_list("j:123") == ["a"]
