@@ -16791,6 +16791,11 @@
           try { await flThumbsPrepare(); } catch (e) { /* später */ }
           const fl = getFl();
           const persons = flExportPersons();
+          // 0.8.9: dieselbe ID wie in der gemeinsamen Ablage, die auch poppen/xHamster an Home Assistant melden
+          // (sonst wechselt eine Person in Home Assistant je nach meldender Seite die ID und verliert ihre Bilder)
+          let shIds = {};
+          try { shIds = GM_getValue(K_SH_IDS, {}) || {}; } catch (e) { /* egal */ }
+          for (const x of persons) { const sid = shIds[x.__lid]; if (sid) x.id = String(sid); }
           const thumbKeys = {};
           // 2.23: ohne eigenes Bild das Vorschaubild der anderen Seite (z. B. poppen)
           for (const x of persons) { const q = fl[x.__lid]; if (q && q.img) thumbKeys[x.id] = String(q.img); else if (q && flXThumb(q)) thumbKeys[x.id] = 'x' + bkHash(flXThumb(q)); }

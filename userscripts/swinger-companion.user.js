@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.8
+// @version      0.8.9
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -17444,6 +17444,11 @@
           try { await flThumbsPrepare(); } catch (e) { /* später */ }
           const fl = getFl();
           const persons = flExportPersons();
+          // 0.8.9: dieselbe ID wie in der gemeinsamen Ablage, die auch poppen/xHamster an Home Assistant melden
+          // (sonst wechselt eine Person in Home Assistant je nach meldender Seite die ID und verliert ihre Bilder)
+          let shIds = {};
+          try { shIds = GM_getValue(K_SH_IDS, {}) || {}; } catch (e) { /* egal */ }
+          for (const x of persons) { const sid = shIds[x.__lid]; if (sid) x.id = String(sid); }
           const thumbKeys = {};
           // 2.23: ohne eigenes Bild das Vorschaubild der anderen Seite (z. B. poppen)
           for (const x of persons) { const q = fl[x.__lid]; if (q && q.img) thumbKeys[x.id] = String(q.img); else if (q && flXThumb(q)) thumbKeys[x.id] = 'x' + bkHash(flXThumb(q)); }

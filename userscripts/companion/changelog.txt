@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.9 (01.12.2026)
+- Fickliste an Home Assistant: Der JOYclub-Teil meldet die Personen jetzt mit derselben ID wie die gemeinsame Ablage
+  (z. B. „j:123“), so wie poppen und xHamster. Bisher wechselten Personen in Home Assistant je nach meldender Seite die
+  ID; dabei verschwanden ihre Bilder, Videos und Vorschaubilder aus der Anzeige und die Geräte wurden neu angelegt
+
 0.8.8 (30.11.2026)
 - JOYclub Fickliste: Steht eine Person bisher nur mit einem Profil einer anderen Plattform drin (extern) und öffnest
   Du ein JOYclub-Profil mit genau demselben Nick, bietet das Skript unten rechts „Ja, zusammenführen“ an. Danach ist
