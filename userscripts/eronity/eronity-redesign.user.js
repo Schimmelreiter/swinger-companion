@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.4.0
+// @version      0.4.1
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -670,6 +670,12 @@
     #thebody .ern-fan b { display: block !important; font: 700 17px Roboto, Arial, sans-serif !important; color: #fff !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
     #thebody .ern-fan span { display: block !important; color: #b8bac0 !important; font-size: 14px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
     #thebody .content_box .jq_toggle_favorites { display: none !important; }
+    /* 0.4.1: restliche weisse Flaechen (Kasten "Seiten" mit Blaettern, Filterkaesten, Ueberschrift der Startseite) */
+    #thebody fieldset, #thebody legend, #thebody h2 { background-color: #24262b !important; color: #e4e4e7 !important; border-color: #3a3d44 !important; }
+    #thebody legend { border-radius: 4px !important; padding: 0 6px !important; }
+    /* Fusszeile aufs Noetigste: Melden + Hilfe/Impressum/Datenschutz */
+    #thebody .footer_box .footercities, #thebody .footer_box .redblackline { display: none !important; }
+    #thebody .footer_box .footer_text.ern-kurz { text-align: center !important; padding: 4px 0 8px !important; }
     #thebody .content_box h1, #thebody .content_box h4, #thebody .content_box h5, #thebody .content_box h6 { background-color: #2a2c31 !important; color: #f1f1f3 !important; border-radius: 6px !important; padding-left: 8px !important; } /* Fans stehen oben unter "Wollen mich ficken" */
   `;
   // kleiner Baukasten
@@ -964,6 +970,17 @@
       for (let n = w.nextNode(); n; n = w.nextNode()) if (/hatten schon Sex/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/hatten schon Sex/g, 'haben schon miteinander gefickt');
     }
   }
+
+  // Fusszeile: nur Hilfe, Impressum & AGB, Datenschutz (Melden-Zeile bleibt darueber)
+  function fusszeile() {
+    if (!gm(K_ON, true)) return;
+    const ft = document.querySelector('.footer_box .footer_text');
+    if (!ft || ft.classList.contains('ern-kurz')) return;
+    const behalten = [...ft.querySelectorAll('a')].filter((a) => /faq|impressum|agb|datenschutz/i.test(a.getAttribute('href') + ' ' + a.textContent));
+    if (!behalten.length) return;
+    ft.replaceChildren(...behalten.flatMap((a, i) => (i ? [document.createTextNode(' \u00b7 '), a] : [a])));
+    ft.classList.add('ern-kurz');
+  }
   function eigeneSeite() {
     if (!gm(K_ON, true)) return;
     const box = document.querySelector('.content_box');
@@ -1249,6 +1266,7 @@
     try { eigeneSeite(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { ereignisse(); } catch (e) { console.warn('[eroNity-SC]', e); }
     try { texte(); } catch (e) { console.warn('[eroNity-SC]', e); }
+    try { fusszeile(); } catch (e) { console.warn('[eroNity-SC]', e); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
   // nachgeladene Nachrichten (Seitenwechsel per Ajax)
