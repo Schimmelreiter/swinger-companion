@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.1.3
+// @version      0.1.4
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -36,10 +36,14 @@
   const DESIGN = `
     html, body#thebody { background: #141518 !important; color: #e4e4e7 !important; }
     body#thebody { display: flex !important; justify-content: center !important; align-items: flex-start !important; gap: 16px !important;
-      margin: 0 auto !important; padding: 12px 16px !important; max-width: 1500px !important; box-sizing: border-box !important; }
+      margin: 0 auto !important; padding: 12px 16px !important; max-width: none !important; box-sizing: border-box !important; }
     #leftblock { flex: 1 1 1040px !important; width: auto !important; min-width: 0 !important; max-width: 1040px !important; margin: 0 !important; float: none !important; }
     #widescreen0 { flex: 0 0 300px !important; width: 300px !important; max-width: 300px !important; min-width: 0 !important; overflow: hidden !important; float: none !important; position: static !important; margin: 0 !important; }
     @media (max-width: 1100px) { #widescreen0 { display: none !important; } }
+    /* 0.1.4: die Bilder-Spalten der Seite (#widescreen1/2) nehmen dem Hauptbereich keinen Platz mehr weg: nur wenn genug Platz ist */
+    #widescreen1, #widescreen2 { flex: 0 0 240px !important; width: 240px !important; float: none !important; margin: 0 !important; overflow: hidden !important; }
+    @media (max-width: 2199px) { #widescreen1, #widescreen2 { display: none !important; } }
+    @media (max-width: 2459px) { #widescreen2 { display: none !important; } }
     #thebody div, #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
       background-color: transparent !important; border-color: #2e3036 !important; color: inherit; }
     #leftblock .content_site, #widescreen0 { background: #1b1c20 !important; border-radius: 10px !important; }
@@ -52,9 +56,11 @@
     #thebody input, #thebody select, #thebody textarea { background: #26282d !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; }
     #thebody .modalbox, #thebody .jq_sub_content { background: #24262b !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; }
     #thebody .thebutton, #thebody button { background: #2d3036 !important; color: #e4e4e7 !important; border-radius: 6px !important; }
-    /* 0.1.3: Navigationsbox links ganz oben (wie vorher), rechts daneben Banner und darunter der Hauptbereich */
+    /* 0.1.3/0.1.4: Navigationsbox links ganz oben (wie vorher), rechts daneben Banner und darunter der Hauptbereich */
     #leftblock { display: grid !important; grid-template-columns: 225px minmax(0, 1fr) !important; column-gap: 16px !important; align-items: start !important;
-      flex: 1 1 1380px !important; max-width: 1380px !important; }
+      flex: 1 1 auto !important; max-width: 1904px !important; }
+    /* Banner ganz zeigen (Bild 1663 x 90): auf die Spaltenbreite verkleinern statt abschneiden */
+    #leftblock > .head1 { background-size: contain !important; background-position: left center !important; background-color: #000 !important; height: 90px !important; }
     #leftblock > .modalbox { position: fixed !important; }
     #leftblock .content_site { display: contents !important; }
     #leftblock #verticalnavigation { grid-column: 1 !important; grid-row: 1 / span 30 !important; width: auto !important; float: none !important; margin: 0 !important;
