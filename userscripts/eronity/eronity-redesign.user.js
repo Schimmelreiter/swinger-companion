@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.1.0
+// @version      0.1.1
 // @description  eroNity übersichtlicher: dunkles Design, Inhalt in der Bildschirmmitte, Posteingang mit Profilbild und sichtbaren Aktionen, eigene Elemente ausblenden
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
@@ -52,6 +52,20 @@
     #thebody input, #thebody select, #thebody textarea { background: #26282d !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; }
     #thebody .modalbox, #thebody .jq_sub_content { background: #24262b !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; }
     #thebody .thebutton, #thebody button { background: #2d3036 !important; color: #e4e4e7 !important; border-radius: 6px !important; }
+    /* 0.1.1: Navigation und Hauptinhalt nebeneinander (der Inhalt rutschte unter die Navigation) */
+    #leftblock .content_site { display: flex !important; flex-wrap: wrap !important; align-items: flex-start !important; gap: 0 16px !important; }
+    #leftblock #horizontalnavigation, #leftblock .footer_box { flex: 1 1 100% !important; }
+    #leftblock #verticalnavigation { flex: 0 0 225px !important; width: 225px !important; float: none !important; margin: 0 !important; }
+    #leftblock .content_box { flex: 1 1 0 !important; min-width: 0 !important; width: auto !important; float: none !important; margin: 0 !important; }
+    /* 0.1.1: Listen ohne weißen Hintergrund, Schrift kontrastreich */
+    #thebody li, #thebody ul, #thebody a, #thebody span, #thebody p, #thebody label { background-color: transparent !important; }
+    #thebody #navigation li > a { color: #d4d6dc !important; border-left: 3px solid #3a3d44 !important; border-bottom: 1px solid #26282d !important; padding-right: 10px !important; }
+    #thebody #navigation li > a:hover, #thebody #navigation li[class*="active"] > a { background: #2a2c31 !important; color: #fff !important; border-left-color: #f39c12 !important; }
+    #thebody #navigation .ntitle, #thebody .navi_box .ntitle { color: #f1f1f3 !important; }
+    #thebody a.olist { color: #c9d7f5 !important; border-radius: 4px !important; }
+    #thebody a.olist:hover { background: #2a2c31 !important; color: #fff !important; }
+    #thebody a.olist.frau { color: #f2a7c3 !important; }
+    #thebody .olist_legende { display: block !important; background: #4a1c1c !important; color: #fff !important; border-radius: 4px !important; }
     /* 2. Posteingang */
     #thebody .single_pn_box { background: #24262b !important; border: 1px solid #2e3036 !important; border-radius: 8px !important;
       margin: 0 0 6px !important; padding: 6px 10px !important; }
