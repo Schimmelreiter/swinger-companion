@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.11 (01.12.2026)
+- xHamster Opa-Scan: Blockieren scheiterte mit 404. Die Anfrage entspricht jetzt der von xHamster selbst (Modellzustand
+  „changed“, Kopfzeile X-Requested-With auch ohne vorherige Seitenanfrage); notfalls wird die kurze Form versucht
+- xHamster Profil-Menü: „Opa-Scan (Probelauf)“ und „Opa-Scan: blockieren“
+
 0.8.10 (01.12.2026)
 - xHamster Opa-Scan: Automatisch geprüft werden jetzt nur noch Freundschaftsanfragen, Chats und Interaktionen
   (Benachrichtigungen) beim Öffnen; die Dating-Suche nur noch über „Opa-Scan: Probelauf/blockieren“

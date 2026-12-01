@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.10
+// @version      0.8.11
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -32855,10 +32855,30 @@
     }
     const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
     async function blockUser(id, state = true) {
-      const body = [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'created', entityModel: 'userModel', entityID: Number(id), state } } }];
+      // 0.8.11: wie xHamster selbst (Rekorder 30.11.): itemState "changed"; mit "created" antwortet der Server inzwischen 404.
+      // Scheitert das, einmal die kurze Form ohne Modell-Kennung (Profilseite) versuchen.
+      const bodies = [
+        [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'changed', entityModel: 'userModel', entityID: Number(id), state } } }],
+        [{ name: 'entityBlockModelSync', requestData: { model: { entityModel: 'userModel', entityID: Number(id), state } } }],
+      ];
+      let r = null;
+      for (const body of bodies) {
+        r = await blockSend(body);
+        if (r.ok) break;
+      }
+      return r;
+    }
+    // Kopfzeilen fuer /x-api: die der Seite (falls schon gesehen), sonst x-requested-with selbst setzen; Namen ohne Doppel
+    function xapiHdr() {
+      const h = { accept: 'application/json, text/plain, */*', 'x-requested-with': 'XMLHttpRequest' };
+      for (const [k, v] of Object.entries(apiHdr || {})) h[k.toLowerCase()] = v;
+      h['content-type'] = 'application/json';
+      return h;
+    }
+    async function blockSend(body) {
       let res;
       ownReq = true;
-      try { res = W.fetch('/x-api', { method: 'POST', credentials: 'include', headers: Object.assign({ accept: 'application/json, text/plain, */*' }, apiHdr || {}, { 'content-type': 'application/json' }), body: JSON.stringify(body) }); } finally { ownReq = false; }
+      try { res = W.fetch(location.origin + '/x-api', { method: 'POST', credentials: 'include', headers: xapiHdr(), body: JSON.stringify(body) }); } finally { ownReq = false; }
       res = await res;
       const t = await res.text();
       let j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
@@ -32870,7 +32890,7 @@
     async function declineFriend(id, nick = '') {
       let res;
       ownReq = true;
-      try { res = W.fetch('/api/front/friends/friendship', { method: 'POST', credentials: 'include', headers: Object.assign({ accept: 'application/json, text/plain, */*' }, apiHdr || {}, { 'content-type': 'application/json' }), body: JSON.stringify({ userId: Number(id), action: 'decline' }) }); } finally { ownReq = false; }
+      try { res = W.fetch('/api/front/friends/friendship', { method: 'POST', credentials: 'include', headers: xapiHdr(), body: JSON.stringify({ userId: Number(id), action: 'decline' }) }); } finally { ownReq = false; }
       try {
         res = await res;
         if (res.status === 200) { uiLog(`Anfrage abgelehnt: ${nick || id}`); return true; }
@@ -33157,6 +33177,9 @@
     const ACTIONS = [
       { g: 'fl', icon: 'fick', label: () => 'Fickliste', fn: flOpen },
       { g: 'fl', icon: 'figur', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
+      // 0.8.11: Opa-Scan auch im Profil-Menü (wie auf poppen.de)
+      { g: 'fl', icon: 'scan', label: () => `${OW()}-Scan: Probelauf`, ddLabel: () => `${OW()}-Scan (Probelauf)`, fn: () => oscanStart('dry'), tm: false, dd: () => !running() },
+      { g: 'fl', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, ddLabel: () => `${OW()}-Scan: blockieren`, fn: () => oscanStart('block'), tm: false, dd: () => !running() },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
       { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry') },
