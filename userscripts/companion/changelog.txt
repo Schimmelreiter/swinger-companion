@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.12 (01.12.2026)
+- xHamster Opa-Scan: Antwortet xHamster beim Blockieren „User blocked“, war das Profil schon blockiert (z. B. von Hand) –
+  das gilt jetzt als erledigt statt als Fehler; das Skript merkt es sich nicht als eigene Sperre
+- xHamster Opa-Scan: gleicht vor dem Start die Blockierliste ab, wenn der letzte Abgleich älter als eine Stunde ist
+
 0.8.11 (01.12.2026)
 - xHamster Opa-Scan: Blockieren scheiterte mit 404. Die Anfrage entspricht jetzt der von xHamster selbst (Modellzustand
   „changed“, Kopfzeile X-Requested-With auch ohne vorherige Seitenanfrage); notfalls wird die kurze Form versucht

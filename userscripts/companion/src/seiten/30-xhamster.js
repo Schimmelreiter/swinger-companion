@@ -3074,7 +3074,7 @@
                 let r;
                 if (p.relation === 'invited-by') await declineFriend(p.id, p.nick);
                 try { r = await blockUser(p.id, true); } catch (e) { r = { ok: false, msg: e.message }; }
-                if (r.ok) { st.done++; const l = gm(K.lists, {}) || {}; l.blocked = [...new Set([...(l.blocked || []), p.id])]; gs(K.lists, l); bymeAdd(p); uiLog(`blockiert: ${p.nick} (${p.age})`); }
+                if (r.ok) { st.done++; const l = gm(K.lists, {}) || {}; l.blocked = [...new Set([...(l.blocked || []), p.id])]; gs(K.lists, l); if (!r.schon) bymeAdd(p); uiLog(`${r.schon ? 'war schon blockiert' : 'blockiert'}: ${p.nick} (${p.age})`); }
                 else { st.fail++; recEvent('Interaktionen: Block fehlgeschlagen', { info: `${r.status || ''} ${r.msg || ''}`.trim(), resp: r.text || '' }); }
               } else uiLog(`würde blockiert: ${p.nick} (${p.age})`);
             }
@@ -3386,6 +3386,9 @@
       let j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
       const e = (Array.isArray(j) && j[0] && j[0].extras) || {};
       // 0.3.0: Antwort bei Fehlern für den Rekorder (gekürzt, geschwärzt)
+      // 0.8.12: "User blocked" (400) heißt: war schon blockiert (nur unserer Liste noch unbekannt) – gilt als erledigt
+      if (/user blocked/i.test(e.errorMessage || '') && /"state":true/.test(JSON.stringify(body))) return { ok: true, schon: true, rel: 'blocked', msg: 'schon blockiert', status: res.status, text: '' };
+      if (/not blocked/i.test(e.errorMessage || '') && /"state":false/.test(JSON.stringify(body))) return { ok: true, schon: true, rel: '', msg: 'war nicht blockiert', status: res.status, text: '' };
       return { ok: res.status === 200 && e.result === true, rel: e.currentUserRelation || '', msg: e.message || '', status: res.status, text: res.status === 200 && e.result === true ? '' : maskStr(String(t || '').slice(0, 400)) };
     }
     // 0.8.10: offene Freundschaftsanfrage ablehnen (wie der Knopf „Decline“; vor dem Blockieren)
@@ -3468,6 +3471,8 @@
         const lockMine = () => { const l = gm('xh_oscan_lock', null); return !l || l.tab === TAB_ID || now() - l.at > 30000; };
         if (!lockMine()) { uiStatus(`${OW()}-Scan läuft in einem anderen Tab.`); return; }
         await fickAll().catch(() => null);
+        // 0.8.12: Blockierliste vorher abgleichen (älter als 1 h), sonst gelten von Hand Blockierte als Treffer
+        if (now() - (gm('xh_blocksync_at', 0) || 0) > 3600000) { uiStatus('Blockierliste wird abgeglichen …'); await blockSync(true).catch(() => null); }
         for (;;) {
           let st = gm(K.oscan, null);
           if (!st) { uiStatus(`${OW()}-Scan angehalten.`); break; }
@@ -3480,7 +3485,7 @@
             if (st.mode === 'block' && st.done < st.max) {
               let r;
               try { r = await blockUser(q.id, true); } catch (e) { r = { ok: false, msg: e.message }; }
-              if (r.ok) { st.done++; st.verified = true; const l = gm(K.lists, {}) || {}; l.blocked = [...new Set([...(l.blocked || []), q.id])]; gs(K.lists, l); bymeAdd({ id: q.id, nick: q.nick, bday: q.bday, gender: q.g }); const v = gm(VORM_K, {}) || {}; delete v[q.id]; gs(VORM_K, v); uiLog(`blockiert (vorgemerkt): ${q.nick} (${q.age})`); }
+              if (r.ok) { st.done++; st.verified = true; const l = gm(K.lists, {}) || {}; l.blocked = [...new Set([...(l.blocked || []), q.id])]; gs(K.lists, l); if (!r.schon) bymeAdd({ id: q.id, nick: q.nick, bday: q.bday, gender: q.g }); const v = gm(VORM_K, {}) || {}; delete v[q.id]; gs(VORM_K, v); uiLog(`blockiert (vorgemerkt): ${q.nick} (${q.age})`); }
               else { st.fail++; st.skip['Block abgelehnt'] = (st.skip['Block abgelehnt'] || 0) + 1; }
               gs(K.oscan, st);
               await sleep(2000 + Math.random() * 3000);
@@ -3530,7 +3535,7 @@
               st.failRun = 0;
               blocked.add(p.id);
               lists.blocked = [...blocked]; gs(K.lists, lists);
-              bymeAdd(Object.assign({}, p, { bday: (u.personalInfo || {}).birthday }));
+              if (!r.schon) bymeAdd(Object.assign({}, p, { bday: (u.personalInfo || {}).birthday }));
               uiLog(`blockiert: ${p.nick} (${p.age}, ${p.city || '?'})`);
               if (!st.verified) {
                 st.verified = true;
@@ -3649,7 +3654,7 @@
           Q.remove(cur.id);
           if (r.ok) {
             done++; blocked.add(cur.id); lists.blocked = [...blocked]; gs(K.lists, lists);
-            bymeAdd(cur, cur.source || 'suche');
+            if (!r.schon) bymeAdd(cur, cur.source || 'suche');
             uiLog(`Warteliste: blockiert ${cur.nick} (${cur.age})`);
           } else uiLog(`Warteliste: ${cur.nick} nicht blockiert (${r.msg || r.status || '?'})`);
           await sleep(1500 + Math.random() * 2500);
