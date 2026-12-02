@@ -29,6 +29,9 @@ def test_summary():
     assert [x["pf"] for x in s["profiles"]] == ["joyclub", "poppen", "signal"]
     assert s["meets"] == 2 and s["last_meet"]["at"] == "2026-09-12T21:00" and s["last_meet"]["club"] == "Club Y"
     assert len(s["notes"]) == 301
+    # poppen and xHamster entries without an address: built from the nick
+    q = summarize({"id": "p:2", "main": {"pf": "poppen", "nick": "Lisa_X"}, "profiles": [{"pf": "xhamster", "name": "Lisa X"}]})
+    assert [x["url"] for x in q["profiles"]] == ["https://www.poppen.de/p/lisa_x", "https://xhamster.com/users/lisa%20x"]
     assert summarize({"id": "x", "deleted": True}) is None
     assert summarize({"id": "x:2", "status": "weird", "ext": {"name": "Ohne Profil"}})["status"] is None
 

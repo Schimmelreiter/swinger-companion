@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -149,13 +150,26 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
     alias = str(p.get("alias") or "").strip()[:60]
     name = f"{alias} ({nick})" if alias else nick
     profiles = []
+
+    def url_of(pf: str, name: str, url: str) -> str:
+        """The profile address; poppen and xHamster entries often come without one (built from the nick)."""
+        if url or not name:
+            return url
+        if pf == "poppen":
+            return "https://www.poppen.de/p/" + quote(name.strip().lower(), safe="")
+        if pf == "xhamster":
+            return "https://xhamster.com/users/" + quote(name.strip().lower(), safe="")
+        return url
+
     if main.get("url") or main.get("nick"):
-        profiles.append({"pf": main.get("pf") or "other", "name": main.get("nick") or "", "url": main.get("url") or "",
+        profiles.append({"pf": main.get("pf") or "other", "name": main.get("nick") or "",
+                         "url": url_of(main.get("pf") or "", main.get("nick") or "", main.get("url") or ""),
                          "dead": bool(main.get("dead"))})
     for pr in p.get("profiles") or []:
         if isinstance(pr, dict) and (pr.get("url") or pr.get("name") or pr.get("text")):
             profiles.append({"pf": pr.get("pf") or "other", "name": pr.get("name") or pr.get("text") or "",
-                             "url": pr.get("url") or "", "dead": bool(pr.get("dead") or pr.get("deleted") or pr.get("gone"))})
+                             "url": url_of(pr.get("pf") or "", pr.get("name") or pr.get("nick") or "", pr.get("url") or ""),
+                             "dead": bool(pr.get("dead") or pr.get("deleted") or pr.get("gone"))})
     meets = sorted((m for m in p.get("meets") or [] if isinstance(m, dict) and _meet_dt(m)), key=_meet_dt)
     last = meets[-1] if meets else None
     status = p.get("status") if p.get("status") in STATUSES else None
