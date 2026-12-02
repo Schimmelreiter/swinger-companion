@@ -47,7 +47,7 @@ class _Base(SensorEntity):
 class ListSensor(_Base):
     """Number of persons with one status; the persons themselves as attribute (not recorded)."""
 
-    _attr_icon = "mdi:account-heart"
+    _attr_icon = "sc:schlampe"
     _unrecorded_attributes = frozenset({"persons"})
 
     def __init__(self, entry: SCConfigEntry, status: str, key: str) -> None:

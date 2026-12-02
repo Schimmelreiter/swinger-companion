@@ -128,7 +128,26 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 STATUS_OPTIONS = ["none", "want", "done", "no", "never"]
 
 
+async def _register_icons(hass: HomeAssistant) -> None:
+    """Icon set sc:schlampe, sc:penis, … for the frontend."""
+    try:
+        from homeassistant.components.frontend import add_extra_js_url
+        from homeassistant.components.http import StaticPathConfig
+    except ImportError:  # frontend package missing (tests)
+        return
+    path = Path(__file__).parent / "frontend" / "sc-icons.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(f"/{DOMAIN}/sc-icons.js", str(path), True)])
+    version = (await hass.async_add_executor_job(path.stat)).st_mtime_ns
+    try:
+        add_extra_js_url(hass, f"/{DOMAIN}/sc-icons.js?v={version}")
+    except KeyError:  # frontend not loaded (tests)
+        pass
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    if hass.http is not None:
+        await _register_icons(hass)
+
     async def _target(call: ServiceCall) -> tuple[SCConfigEntry, str]:
         dev = dr.async_get(hass).async_get(call.data["device_id"])
         for ident in (i for d, i in (dev.identifiers if dev else set()) if d == DOMAIN):
