@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.22
+// @version      0.8.23
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -7612,6 +7612,7 @@
         if (n.startsWith('jaf-bg-mj-')) return mjFrame();
         if (n === 'jaf-bg-reg') return regFrame();
         if (n === 'jaf-bg-grp') return grpFrame();
+        if (n.startsWith('jaf-bg-alb-')) return albFrame();
         return bgFrameMain(); // Gästeliste m/p/alle
       }
 
@@ -12454,20 +12455,22 @@
       function flPicsTick() {
         if (flPicsBusy || Date.now() - flPicsAt < 5000) return;
         flPicsAt = Date.now();
+        flPicsBusy = true;
+        flPicsCollect().catch((e) => console.warn('[Alter-Filter] Fickliste-Bilder', e)).finally(() => { flPicsBusy = false; });
+      }
+      // Bilder (und Videos) der aktuellen Seite für Personen der Fickliste übernehmen; Ergebnis: Anzahl neuer Bilder
+      async function flPicsCollect() {
         const found = [...flPagePics()].filter(([uid]) => flGet(uid));
         for (const [uid, l] of flPageVideos()) if (flGet(uid)) flAddVideos(uid, l);
-        if (!found.length) return;
-        flPicsBusy = true;
-        (async () => {
-          for (const [uid, l] of found) {
-            const q = flGet(uid);
-            const skip = l.filter((x) => flAlbumSkipped(q, x.album)).map((x) => x.k);
-            const have = new Set((q.pics || []).map((x) => x.k));
-            if (skip.some((k) => have.has(k))) flDropPics(uid, skip.filter((k) => have.has(k)));
-            await flAddPics(uid, l.filter((x) => !skip.includes(x.k)));
-          }
-        })()
-          .catch((e) => console.warn('[Alter-Filter] Fickliste-Bilder', e)).finally(() => { flPicsBusy = false; });
+        let n = 0;
+        for (const [uid, l] of found) {
+          const q = flGet(uid);
+          const skip = l.filter((x) => flAlbumSkipped(q, x.album)).map((x) => x.k);
+          const have = new Set((q.pics || []).map((x) => x.k));
+          if (skip.some((k) => have.has(k))) flDropPics(uid, skip.filter((k) => have.has(k)));
+          n += (await flAddPics(uid, l.filter((x) => !skip.includes(x.k)))) || 0;
+        }
+        return n;
       }
       // Knopf auf der Album-Seite einer Person aus der Fickliste: dieses Album sichern ja/nein
       function flAlbumButton() {
@@ -17434,6 +17437,93 @@
         return s.at ? `Zuletzt gesendet ${fmtTs(s.at)} · ${s.count || 0} Personen in Home Assistant${s.pics ? ` · ${s.pics} Bilder/Videos übertragen` : ''}${s.left ? ` · ${s.left} noch offen` : ''}${vt}` : 'Noch nichts gesendet.';
       }
       let haTimer = 0;
+      // ---- 0.8.23: Ficklisten-Wächter ----
+      // Im Hintergrund (ein JOYclub-Tab übernimmt, die anderen warten): je Person der Fickliste mit JOYclub-Profil
+      // alle FW_EVERY prüfen – lebt das Profil noch (wie die Lebendprüfung), und gibt es in ihren Alben Bilder, die
+      // das Skript noch nicht hat (Schnittstelle: Alben mit Bild-IDs). Solche Alben lädt ein unsichtbarer Frame; das
+      // Skript übernimmt die Bilder dort wie beim Ansehen (abgewählte Alben bleiben außen vor).
+      // Profilaufrufe sind für andere als Besuch sichtbar: nur, wenn man unsichtbar eingeloggt ist (wie die Lebendprüfung).
+      const K_FW = 'jaf_fw';            // { [Profil-ID]: { ts, ids, alben, offen, err } }
+      const K_FW_LOCK = 'jaf_fw_lock';  // { tab, ts }
+      const FW_EVERY = 4 * 3600000, FW_GAP = 60000, FW_ALBEN = 4;
+      const FW_Q = `query scFickAlbums($id: ID!) { profileAlbum { listByUserId(id: $id) { __typename ... on ProfileAlbumListByUserIdSuccess {
+        mainAlbum { userImageIdList }
+        regularAlbumResultList { __typename ... on ProfilePublicRegularAlbum { id title userImageIdList } ... on ProfilePrivateRegularAlbum { id title userImageIdList } } } } } }`;
+      let fwLast = 0, fwBusy = false;
+      // im Frame: Album-Seite fertig laden (nachscrollen, bis die Anzahl steht), dann die Bilder übernehmen
+      async function albFrame() {
+        let last = -1, same = 0;
+        for (let i = 0; i < 45 && same < 3; i++) {
+          await sleep(1000);
+          try { window.scrollTo(0, document.body.scrollHeight); } catch (e) { /* egal */ }
+          const m = document.querySelector('main.profile-container:not(.jaf-fl-tpl)') || document.querySelector('main');
+          const n = m ? m.querySelectorAll('a[href*="media_id_"]').length : 0;
+          if (n && n === last) same++; else same = 0;
+          last = n;
+        }
+        let added = 0;
+        try { added = await flPicsCollect(); } catch (e) { bgPost({ error: String((e && e.message) || e) }); return; }
+        bgPost({ ok: true, found: Math.max(0, last), added });
+      }
+      // Bild-IDs der Alben einer Person: [{ id ('' = Hauptalbum), title, ids }]
+      async function fwAlben(uid) {
+        const r = await api2('POST', '/graph/', { operationName: 'scFickAlbums', query: FW_Q, variables: { id: String(uid) } });
+        const l = r && r.data && r.data.profileAlbum && r.data.profileAlbum.listByUserId;
+        if (!l || !/Success$/.test(l.__typename || '')) throw new Error('Alben nicht lesbar' + (l && l.__typename ? ' (' + l.__typename + ')' : ''));
+        const out = [{ id: '', title: '', ids: ((l.mainAlbum && l.mainAlbum.userImageIdList) || []).map(String) }];
+        for (const a of l.regularAlbumResultList || []) if (a && a.id) out.push({ id: String(a.id), title: String(a.title || ''), ids: (a.userImageIdList || []).map(String) });
+        return out;
+      }
+      async function fwPerson(p) {
+        const st = GM_getValue(K_FW, {}) || {};
+        const rec = { ts: Date.now() };
+        // 1. lebt das Profil noch?
+        try {
+          const r = await jfetch(location.origin + (p.path || `/profile/${p.id}.html`));
+          const live = flClassifyDoc(r, p.id);
+          if (live) flSetLive(p, live, 'Wächter');
+          if (live === 'dead') { rec.dead = 1; st[p.id] = rec; GM_setValue(K_FW, st); return; }
+        } catch (e) { if (e && e.gate) throw e; }
+        // 2. Bilder, die noch fehlen (je Album; abgewählte Alben nicht)
+        const alben = await fwAlben(p.id);
+        const q = flGet(p.id) || p;
+        const have = new Set([...(q.pics || []).map((x) => x.k), ...(q.picsDrop || [])]);
+        const offen = alben.filter((a) => !(a.id && flAlbumSkipped(q, a.title)) && a.ids.some((id) => !have.has(flPicKey('joyclub', id))));
+        rec.ids = alben.reduce((n, a) => n + a.ids.length, 0);
+        rec.alben = alben.length;
+        const slug = ((p.path || '').match(/\/profile\/\d+\.([^/?#]+)\.html/) || [])[1] || String(p.nick || '').toLowerCase();
+        let added = 0, done = 0;
+        for (const a of offen.slice(0, FW_ALBEN)) {
+          const url = `${location.origin}/profile/fotoalbum/${p.id}${a.id ? '-' + a.id : ''}.${slug}.html`;
+          try {
+            const res = await bgFrameG(url, 'jaf-bg-alb-' + Date.now().toString(36), null, 120000);
+            added += Number(res && res.added) || 0; done++;
+          } catch (e) { rec.err = String((e && e.message) || e).slice(0, 120); if (e && e.gate) break; }
+          await sleep(4000 + Math.random() * 4000);
+        }
+        rec.offen = Math.max(0, offen.length - done);
+        if (rec.offen) rec.ts = Date.now() - FW_EVERY + 10 * 60000; // weitere Alben in 10 Minuten
+        if (added) { rec.neu = added; haSoon(); }
+        const st2 = GM_getValue(K_FW, {}) || {};
+        st2[p.id] = rec; GM_setValue(K_FW, st2);
+      }
+      async function fwTick() {
+        if (window.top !== window || IN_FRAME || fwBusy || scanActive()) return;
+        if (visibilityFromDoc(document) === 1) return; // sichtbar eingeloggt: Profilaufrufe wären Besuche
+        const lock = GM_getValue(K_FW_LOCK, null);
+        if (lock && lock.tab !== SC.TAB_ID && Date.now() - (lock.ts || 0) < 3 * 60000) return;
+        GM_setValue(K_FW_LOCK, { tab: SC.TAB_ID, ts: Date.now() });
+        if (Date.now() - fwLast < FW_GAP) return;
+        const st = GM_getValue(K_FW, {}) || {};
+        const due = Object.values(getFl()).filter((x) => x && !flIsExt(x.id) && x.live !== 'dead' && Date.now() - ((st[x.id] || {}).ts || 0) > FW_EVERY)
+          .sort((a, b) => ((st[a.id] || {}).ts || 0) - ((st[b.id] || {}).ts || 0));
+        if (!due.length) return;
+        fwBusy = true; fwLast = Date.now();
+        try { await fwPerson(due[0]); } catch (e) {
+          const s2 = GM_getValue(K_FW, {}) || {}; s2[due[0].id] = { ts: Date.now() - FW_EVERY + 30 * 60000, err: String((e && e.message) || e).slice(0, 120) }; GM_setValue(K_FW, s2);
+          console.warn('[Alter-Filter] Ficklisten-Wächter', due[0].nick, e);
+        } finally { fwBusy = false; GM_setValue(K_FW_LOCK, { tab: SC.TAB_ID, ts: Date.now() }); }
+      }
       function haSoon() {
         if (window.top !== window || !haParse(SC.haUrl())) return;
         GM_setValue(K_HA_DIRTY, Date.now());
@@ -17640,6 +17730,7 @@
         } finally { haBusy = false; GM_setValue(K_HA_LOCK, 0); }
       }
       if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => haSend(false), 15000); setInterval(() => haSend(false), 15 * 60000); }
+      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => fwTick().catch(() => {}), 45000); setInterval(() => fwTick().catch(() => {}), 60000); }
       // 0.7.5: ungelesene ClubMails an Home Assistant (aus der Navigation, data-clubmail-state; nur bei Änderungen)
       function jcClubmail() {
         try {
