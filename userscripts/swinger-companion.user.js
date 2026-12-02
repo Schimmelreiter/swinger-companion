@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.25
+// @version      0.8.26
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -11471,9 +11471,13 @@
             const rows = [...t.querySelectorAll(':scope > tr')];
             const ab = rows.indexOf(sw2);
             if (!G.visual && !G.ignore) rows.slice(ab + 1).forEach((r) => r.remove());
-            else for (const r of rows.slice(ab)) if (r.children.length === 3) {
-              if (!G.visual) r.children[1].style.visibility = 'hidden';
-              if (!G.ignore) r.children[2].style.visibility = 'hidden';
+            else {
+              // 0.8.26: nur den Inhalt verstecken, der graue Hintergrund der Zelle bleibt
+              const hideIn = (c) => { const w = document.createElement('div'); w.style.visibility = 'hidden'; while (c.firstChild) w.appendChild(c.firstChild); c.appendChild(w); };
+              for (const r of rows.slice(ab)) if (r.children.length === 3) {
+                if (!G.visual) hideIn(r.children[1]);
+                if (!G.ignore) hideIn(r.children[2]);
+              }
             }
           }
           // graue Kästen wie in den übrigen Blöcken: Beschriftungsspalte dunkler, Inhalt heller (Farben von JOYclub)
