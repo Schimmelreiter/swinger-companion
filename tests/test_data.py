@@ -142,3 +142,29 @@ def test_pics_back_only_for_persons_without_script_picture(tmp_path):
     assert set(back) == {"j:2"} and back["j:2"].startswith("data:image/jpeg;base64,")
     assert asyncio.run(_pics_back(Hass(), entry, {"thumbKeys": None})) == {}
     assert asyncio.run(_pics_back(Hass(), entry, {})) == {}
+
+
+def test_dedupe_profiles() -> None:
+    """0.7.8: a profile shown once (invented data)."""
+    from custom_components.swinger_companion.data import summarize
+
+    p = {"id": "x:1", "main": {"pf": "joyclub", "nick": "Wild_X", "url": "https://www.joyclub.de/profile/5.wild_x.html"},
+         "profiles": [{"pf": "joyclub", "name": "Zweit_X", "url": "https://www.joyclub.de/profile/6.zweit_x.html"},
+                      {"pf": "xhamster", "name": "Wild_X", "url": "https://xhamster.com/users/wild_x"},
+                      {"pf": "xhamster", "name": "wild_x", "url": "https://xhamster.com/users/wild_x"},
+                      {"pf": "eronity", "name": "profil.php", "url": "https://www.eronity.com/profil.php?n=Wild_X"},
+                      *[{"pf": "joyclub", "name": "Wild_X", "url": ""}] * 5,
+                      {"pf": "telegram", "name": "nur_name_x", "text": "nur_name_x"}]}
+    s = summarize(p)
+    assert [(x["pf"], x["name"], bool(x["url"])) for x in s["profiles"]] == [
+        ("joyclub", "Wild_X", True), ("joyclub", "Zweit_X", True), ("xhamster", "Wild_X", True),
+        ("eronity", "Wild_X", True), ("telegram", "nur_name_x", False)]
+
+
+def test_dedupe_stored() -> None:
+    from custom_components.swinger_companion.data import PersonData
+
+    d = PersonData.from_dict({"persons": [{"id": "x:1", "name": "Wild_X", "profiles": [
+        {"pf": "joyclub", "name": "Wild_X", "url": "https://www.joyclub.de/profile/5.wild_x.html", "dead": False},
+        {"pf": "joyclub", "name": "Wild_X", "url": "", "dead": False}]}]})
+    assert len(d.persons[0]["profiles"]) == 1

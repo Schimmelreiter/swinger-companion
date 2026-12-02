@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlparse
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -151,6 +151,39 @@ def profile_url(pf: str, name: str, url: str) -> str:
     return url
 
 
+_FILE_NAME = re.compile(r"\.(php|html?|aspx?|jsp)$", re.I)
+
+
+def dedupe_profiles(profiles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """0.7.8: each profile once – the same link only once, a name without link is dropped when the same platform
+    has that name with a link; a file name as name ("profil.php") becomes the nick from the link (?n=...)."""
+    for pr in profiles:
+        if _FILE_NAME.search(pr.get("name") or "") and pr.get("url"):
+            q = dict(parse_qsl(urlparse(pr["url"]).query))
+            if nick := q.get("n") or q.get("nick") or q.get("name"):
+                pr["name"] = nick
+    out: list[dict[str, Any]] = []
+    links: set[tuple[str, str]] = set()
+    for pr in profiles:
+        if pr.get("url"):
+            key = (pr.get("pf") or "", pr["url"].lower().rstrip("/"))
+            if key in links:
+                continue
+            links.add(key)
+        out.append(pr)
+    named = {(pr.get("pf") or "", (pr.get("name") or "").lower()) for pr in out if pr.get("url")}
+    seen: set[tuple[str, str]] = set()
+    result = []
+    for pr in out:
+        if not pr.get("url"):
+            key = (pr.get("pf") or "", (pr.get("name") or "").lower())
+            if key in named or key in seen:
+                continue
+            seen.add(key)
+        result.append(pr)
+    return result
+
+
 def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
     """One person of the Fickliste (shared format, docs/FORMAT.md) → what Home Assistant shows."""
     if not isinstance(p, dict) or p.get("deleted") or not p.get("id"):
@@ -171,6 +204,7 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
             profiles.append({"pf": pr.get("pf") or "other", "name": pr.get("name") or pr.get("text") or "",
                              "url": url_of(pr.get("pf") or "", pr.get("name") or pr.get("nick") or "", pr.get("url") or ""),
                              "dead": bool(pr.get("dead") or pr.get("deleted") or pr.get("gone"))})
+    profiles = dedupe_profiles(profiles)
     meets = sorted((m for m in p.get("meets") or [] if isinstance(m, dict) and _meet_dt(m)), key=_meet_dt)
     last = meets[-1] if meets else None
     status = p.get("status") if p.get("status") in STATUSES else None
@@ -220,6 +254,8 @@ class PersonData:
             for pr in p.get("profiles") or [] if isinstance(p, dict) else []:
                 if isinstance(pr, dict) and not pr.get("url"):
                     pr["url"] = profile_url(str(pr.get("pf") or ""), str(pr.get("name") or ""), "")
+            if isinstance(p, dict) and isinstance(p.get("profiles"), list):  # 0.7.8: stored before: each profile once
+                p["profiles"] = dedupe_profiles([pr for pr in p["profiles"] if isinstance(pr, dict)])
         return out
 
     def person(self, pid: str) -> dict[str, Any] | None:
