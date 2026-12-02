@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.20
+// @version      0.8.21
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -23445,6 +23445,16 @@
           addProfileDialog(p, async () => { const q = await Fick.get(p.id); if (fresh && q && !q.status && !(q.meets || []).length && !otherProfiles(q).length) await Fick.del(p.id); refreshProfileFick(); });
           return;
         }
+        if (k === 'reset') {
+          // 0.8.21: wie bei JOYclub – nur den Status oder alles zu dieser Person
+          const v = await ask('Fickstatus zurücksetzen',
+            `<p>${esc(p.nick || nick || 'Dieses Profil')}: Status „${esc((FSTATES[p.status] || {}).label || p.status)}“.</p>`
+            + '<p>„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen und das Profil-Archiv bleiben.</p>'
+            + '<p>„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person (auch Archiv und Bilder).</p>',
+            [{ label: 'Zurücksetzen', value: 'reset', primary: true }, { label: 'Zurücksetzen und Daten löschen', value: 'delete' }, { label: 'Abbrechen', value: null, cancel: true, focus: true }]);
+          if (!v) return;
+          if (v === 'delete') { await Fick.del(p.id); refreshProfileFick(); return; }
+        }
         await Fick.setStatus(p, k === 'reset' ? null : k);
         await snapshot(uid, nick, 'Fickstatus geändert', true);
         refreshProfileFick();
@@ -30679,13 +30689,42 @@
     }
     // 0.7.9: löschen darf xHamster nur Personen, die ausschließlich xHamster-Profile haben (egal, welches zuerst kam)
     const nurXh = (r) => [r.main, ...(r.profiles || [])].filter(Boolean).every((x) => x.pf === 'xhamster');
-    async function fickDelete(p) {
+    async function fickDelete(p, alles = false) {
       const list = await fickAll(true);
       const cur = fickFind(list, p);
       if (!cur) return;
-      if (!nurXh(cur)) throw new Error('Die Person hat weitere Profile – dort löschen oder nur den Status entfernen.');
+      if (!alles && !nurXh(cur)) throw new Error('Die Person hat weitere Profile – dort löschen oder nur den Status entfernen.');
       await SH.call('del', { s: 'fick', k: cur.id, expect: cur.rev || 0, by: fickBy() }, 20000);
       fickCache = null;
+    }
+    // „Fickstatus zurücksetzen“ (0.8.21, wie JOYclub): 'reset' | 'delete' | null
+    function flResetFrage(nick, label) {
+      return new Promise((resolve) => {
+        const hg = document.createElement('div');
+        hg.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+        const box = document.createElement('div');
+        box.style.cssText = 'background:#25272b;color:#e4e4e7;border:1px solid #3a3d43;border-radius:10px;padding:18px 20px;width:min(520px,92vw);font:14px/1.45 system-ui,sans-serif';
+        const zu = (v) => { hg.remove(); document.removeEventListener('keydown', esc); resolve(v); };
+        const esc = (e) => { if (e.key === 'Escape') zu(null); };
+        const p = (t, b) => { const x = document.createElement(b ? 'b' : 'p'); x.textContent = t; x.style.cssText = b ? 'display:block;font-size:16px;margin-bottom:8px' : 'margin:6px 0'; return x; };
+        box.append(p('Fickstatus zurücksetzen', true), p(`${nick || 'Dieses Profil'}: Status „${label}“.`),
+          p('„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen und Bilder bleiben.'),
+          p('„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person aus der Fickliste (auch Bilder), auf allen Seiten.'));
+        const fuss = document.createElement('div');
+        fuss.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px';
+        for (const [t, v, farbe] of [['Zurücksetzen', 'reset', '#3a3d44'], ['Zurücksetzen und Daten löschen', 'delete', '#c71b1b'], ['Abbrechen', null, '#3a3d44']]) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.textContent = t;
+          b.style.cssText = `background:${farbe};color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font:inherit`;
+          b.addEventListener('click', () => zu(v));
+          fuss.append(b);
+          if (v === null) setTimeout(() => b.focus(), 0);
+        }
+        box.append(fuss); hg.append(box);
+        hg.addEventListener('click', (e) => { if (e.target === hg) zu(null); });
+        document.addEventListener('keydown', esc);
+        document.body.append(hg);
+      });
     }
     // Vorschaubild (höchstens 150 px) – 0.7.9: wenn die Person noch keins hat oder xHamster nach Vorrang ihr erstes Profil ist
     function gmBlob(url) {
@@ -30996,7 +31035,7 @@
       const stt = cur && cur.status;
       const rows = FL_ORDER.filter((k) => k !== stt).map((k) => ({ k, html: flIcon(FL_KIND[k], { size: 20, redGef: true }), text: FL_MENU[k] }));
       if (stt) rows.push({ k: 'reset', html: flIcon('trash', { size: 20 }), text: 'Fickstatus zurücksetzen' });
-      if (cur && nurXh(cur)) rows.push({ k: 'del', html: flIcon('trash', { size: 20 }), text: 'Aus der Fickliste löschen' });
+      if (cur && !stt && nurXh(cur)) rows.push({ k: 'del', html: flIcon('trash', { size: 20 }), text: 'Aus der Fickliste löschen' });
       for (const e of rows) {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:9px 16px;cursor:pointer';
@@ -31007,7 +31046,12 @@
           ev.stopPropagation(); dd.remove();
           try {
             if (e.k === 'del') { if (!confirm(`${p.nick} aus der Fickliste löschen?`)) return; await fickDelete(p); }
-            else await fickSetStatus(p, e.k === 'reset' ? null : e.k);
+            else if (e.k === 'reset') {
+              // 0.8.21: wie bei JOYclub – nur den Status oder alles zu dieser Person
+              const v = await flResetFrage(p.nick, FL_MENU[stt] || stt);
+              if (v === 'delete') await fickDelete(p, true);
+              else if (v === 'reset') await fickSetStatus(p, null);
+            } else await fickSetStatus(p, e.k);
           } catch (er) { uiToast(esc(er.message)); }
           flButton(true);
         });
