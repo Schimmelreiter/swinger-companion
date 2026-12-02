@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.28
+// @version      0.8.29
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13426,7 +13426,31 @@
         if (!pr.url && pr.name && ['telegram', 'whatsapp', 'threema', 'signal'].includes(pf)) { const n = flNormProfile(pf, pr.name); if (n) out.push(n.key); }
         // 2.11: gelöschtes Profil ohne ID und Link – am Nick auf der Plattform wiedererkennen (Nicks sind je Plattform eindeutig)
         if (pr.dead && !pr.url && (pr.uid == null || pr.uid === '')) { const k = flDeadKey(pf, pr.name || pr.nick); if (k) out.push(k); }
+        // 0.8.29: ohne ID und Link am Namen auf der Plattform – sonst kam so ein Profil bei jedem Abgleich neu dazu
+        // (Ablage → hier → Ablage verdoppelte es jedes Mal)
+        if (!out.length) {
+          const n = String(pr.name || pr.nick || '').trim();
+          if (n && !/\.(php|html?|aspx?|jsp)$/i.test(n)) out.push(`${pf}:name:${n.toLowerCase()}`);
+        }
         return [...new Set(out)];
+      }
+      // 0.8.29: gleiche Profile nur einmal (erstes bleibt, fehlende Angaben der Doppel werden ergänzt)
+      function flProfDedupe(list) {
+        const out = [], seen = new Map();
+        for (const pr of list || []) {
+          if (!pr || typeof pr !== 'object') continue;
+          const ks = flProfKeys(pr);
+          const keys = ks.length ? ks : ['json:' + JSON.stringify(pr)];
+          const hit = keys.map((k) => seen.get(k)).find(Boolean);
+          if (hit) {
+            for (const [k, v] of Object.entries(pr)) if (hit[k] == null && v != null) hit[k] = v;
+            keys.forEach((k) => seen.set(k, hit));
+            continue;
+          }
+          out.push(pr);
+          keys.forEach((k) => seen.set(k, pr));
+        }
+        return out;
       }
       function flDeadKey(pf, name) { return pf && name ? `dead:${pf}:${norm(name)}` : ''; }
       // Schlüssel einer lokalen Person ohne erreichbares Profil (gelöschtes JOYclub-Profil oder gelöschtes Hauptprofil anderswo)
@@ -13763,6 +13787,7 @@
             x.profiles.push(pr);
           }
           for (const id of ids) for (const pr of fl[id].profiles || []) x.profiles.push(Object.assign({}, pr));
+          x.profiles = flProfDedupe(x.profiles);
           // 0.7.7: Hauptprofil ist das, wo die Person zuerst angelegt wurde. Hier intern übernommene Einträge (JOYclub-Profil
           // dazugekommen) tragen ihr ursprüngliches Hauptprofil als „main: true“ in profiles – in der Ablage bleibt es vorn.
           const urI = x.main && x.main.pf === 'joyclub' ? x.profiles.findIndex((pr) => pr && pr.main === true && pr.pf && pr.pf !== 'joyclub') : -1;
@@ -13960,6 +13985,7 @@
             P.profiles.push(n); ks.forEach((k) => haveKeys.set(k, n));
           } else if (hit) { for (const [k, v] of Object.entries(pr)) if (hit[k] == null && v != null && k !== 'main' && k !== 'nick') hit[k] = v; if (pr.dead && !hit.dead) hit.dead = true; }
         }
+        P.profiles = flProfDedupe(P.profiles);
         // Treffen: gleiche id → nur Fehlendes ergänzen; sonst gleich bei pf/uid/date/where/club/link; sonst neu
         const objs = new Map(members.map((q) => [q.id, q.id === P.id ? P : q]));
         if (!objs.has(P.id)) objs.set(P.id, P);
@@ -14024,6 +14050,16 @@
         return flSnap(flMembers(prim)) !== before;
       }
       var flImpFrom = 'joyclub'; // eslint-disable-line no-var // Plattform der gerade importierten Fickliste (für die Smiley-Übersetzung)
+      // 0.8.29: beim Start – Profile, die der Abgleich vervielfacht hatte (ohne ID und Link), wieder nur einmal
+      try {
+        const m = getFl(); let weg = 0;
+        for (const q of Object.values(m)) {
+          if (!q || !Array.isArray(q.profiles) || q.profiles.length < 2) continue;
+          const d = flProfDedupe(q.profiles);
+          if (d.length < q.profiles.length) { weg += q.profiles.length - d.length; q.profiles = d; }
+        }
+        if (weg) { setFl(m); console.info(`[Swinger Companion] Fickliste: ${weg} doppelte Profil-Einträge entfernt`); }
+      } catch (e) { /* beim nächsten Start */ }
       async function flImportRun(d, ask) {
         flImpFrom = d && d.platform ? String(d.platform) : 'joyclub';
         const st = { neu: 0, auto: 0, conflict: 0, merged: 0, separate: 0, same: 0, names: [] };
