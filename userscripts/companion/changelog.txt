@@ -1,6 +1,9 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.18 (02.12.2026)
+- Neue Nummer, damit auch Browser mit einer Testfassung 0.8.17 das Update automatisch bekommen (inhaltlich wie 0.8.17)
+
 0.8.17 (02.12.2026)
 - JOYclub: Name und Ort im Profilkopf wieder erkannt (JOYclub hat das Feld „Profil von …“ entfernt; jetzt aus Profilkopf,
   Titel ohne Slogan wie „X ♥ Mann - Aachen“ wird ebenfalls gelesen)

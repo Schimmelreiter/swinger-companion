@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion – eroNity Redesign
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.5.0
+// @version      0.5.1
 // @description  Umgezogen: eroNity ist jetzt ein Teil des Swinger Companion. Dieses Skript übergibt nur noch seine Einstellungen und kann danach gelöscht werden.
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
