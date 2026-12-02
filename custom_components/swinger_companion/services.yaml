@@ -61,3 +61,26 @@ import_files:
       required: true
       selector:
         text:
+refresh:
+preview:
+answer:
+  fields:
+    event_id:
+      required: true
+      selector:
+        text:
+    answer:
+      required: true
+      selector:
+        select:
+          options: ["accept", "reject", "delete", "keep"]
+import_joyclub:
+  fields:
+    apply:
+      default: false
+      selector:
+        boolean:
+    take_over_entity_ids:
+      default: true
+      selector:
+        boolean:

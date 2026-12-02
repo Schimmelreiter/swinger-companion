@@ -11,6 +11,7 @@ CONF_NICK = "nick"
 CONF_UID = "uid"
 
 SUBENTRY_ACCOUNT = "account"
+SUBENTRY_FICKLISTE = "fickliste"  # 0.7: feste Gruppe für das Personengerät und alle Personen der Fickliste
 
 PLATFORM_NAMES = {"joyclub": "JOYclub", "poppen": "Poppen"}
 
@@ -31,3 +32,49 @@ SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"
 THUMB_URL = "/api/swinger_companion/thumb/{entry_id}/{pid}"
 PIC_URL = "/api/swinger_companion/pic/{entry_id}/{pid}/{key}"
 PIC_DIR = "swinger_companion"  # below the configuration directory
+
+# ---------- 0.7: Termine, Nachrichten, Abruf durch Home Assistant (aus ha-joyclub) ----------
+PLATFORM_NAMES.setdefault("xhamster", "xHamster")
+
+# Einstellungen je Konto (Untereintrag)
+CONF_MODE = "mode"  # push | pull | both (nur JOYclub; sonst immer push)
+MODE_PUSH = "push"
+MODE_PULL = "pull"
+MODE_BOTH = "both"
+CONF_SSOAUTOID = "ssoautoid"
+CONF_COOKIE_FILE = "cookie_file"
+CONF_FLARESOLVERR = "flaresolverr"
+CONF_SYNC = "sync"
+CONF_TARGET = "target_calendar"
+CONF_WAITLIST = "waitlist"
+CONF_BOOKMARKED = "bookmarked"
+CONF_CANCELLED = "cancelled"
+CONF_DEFAULT_HOURS = "default_hours"
+CONF_SCAN_HOURS = "scan_hours"
+CONF_CLUBMAIL_MINUTES = "clubmail_minutes"
+CONF_CLEAN_TITLE = "clean_title"
+CONF_ABBREVIATIONS = "abbreviations"
+CONF_DESCRIPTION = "description"
+CONF_INVITE = "invite"
+
+DESCRIPTION_SHORT = "short"
+DESCRIPTION_FULL = "full"
+DEFAULT_ABBREVIATIONS = "HÜ=H Ü"
+ANSWER_YES = "yes"
+ANSWER_NO = "no"
+ANSWER_ASK = "ask"
+DEFAULT_DEFAULT_HOURS = 6
+DEFAULT_SCAN_HOURS = 6
+DEFAULT_CLUBMAIL_MINUTES = 15
+
+# Ereignisse (wie bisher bei ha-joyclub, mit neuem Namensraum)
+EVENT_CREATED = "swinger_companion_event_created"
+EVENT_END_GUESSED = "swinger_companion_end_time_guessed"
+EVENT_RULE_LEARNED = "swinger_companion_end_time_learned"
+EVENT_ASK_BOOKMARKED = "swinger_companion_bookmarked_pending"
+EVENT_ASK_CANCELLED = "swinger_companion_cancelled_pending"
+EVENT_DELETED = "swinger_companion_event_deleted"
+EVENT_RETITLED = "swinger_companion_event_retitled"
+
+SYNC_STORE_KEY = f"{DOMAIN}.kalender"
+SIGNAL_ACCOUNT = f"{DOMAIN}_konto_{{}}"  # Termine/Nachrichten/Diagnose eines Kontos geändert (Untereintrag-ID)

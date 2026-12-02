@@ -42,10 +42,51 @@
             "nick": "Nick",
             "uid": "Profile ID (if known)"
           }
+        },
+        "reconfigure": {
+          "title": "Account settings: {konto}",
+          "description": "JOYclub: Push = accept what the userscripts send; Pull = Home Assistant reads JOYclub itself with the login cookie (currently: {cookie}); Push & Pull = both, the latest complete transfer wins. The diagnostic sensors show when each method last worked.\n\nTarget calendar: copy the events into another calendar (e.g. Google) with real end times. Call swinger_companion.preview first to see what would happen.",
+          "data": {
+            "mode": "Method",
+            "cookies": "New login cookie (cookie export, value of SSOAUTOID/FUP_sso_autologin or path to a cookie file)",
+            "flaresolverr": "FlareSolverr URL (optional)",
+            "scan_hours": "Read registrations every (hours)",
+            "clubmail_minutes": "Read ClubMails every (minutes)",
+            "sync": "Copy events into the target calendar",
+            "target_calendar": "Target calendar",
+            "waitlist": "Include waiting lists",
+            "bookmarked": "Bookmarked events",
+            "cancelled": "Delete events you deregistered from",
+            "invite": "Invite to new events (Google only)",
+            "description": "Description",
+            "clean_title": "Readable titles",
+            "abbreviations": "Abbreviations (one per line: HÜ=H Ü)",
+            "default_hours": "Duration if no end is known (hours)"
+          },
+          "data_description": {
+            "cookies": "Leave empty to keep the stored cookie. Only fill in for a new one (the newer FUP_sso_autologin is recognised too)."
+          }
         }
       },
       "abort": {
-        "already_configured": "This account already exists."
+        "already_configured": "This account already exists.",
+        "nothing_to_configure": "This site has no settings.",
+        "reconfigure_successful": "Settings saved."
+      },
+      "error": {
+        "cookie_file": "The cookie file cannot be read.",
+        "no_cookie": "No SSOAUTOID found.",
+        "invalid_auth": "JOYclub rejected the cookie.",
+        "cannot_connect": "JOYclub could not be reached.",
+        "wrong_account": "The cookie belongs to another JOYclub account.",
+        "cookie_needed": "Pull needs a login cookie.",
+        "target_needed": "Choose a target calendar."
+      }
+    },
+    "fickliste": {
+      "entry_type": "Fickliste",
+      "initiate_flow": {
+        "user": "Fickliste"
       }
     }
   },
@@ -53,7 +94,8 @@
     "platform": {
       "options": {
         "joyclub": "JOYclub",
-        "poppen": "poppen.de"
+        "poppen": "poppen.de",
+        "xhamster": "xHamster"
       }
     },
     "status": {
@@ -63,6 +105,26 @@
         "done": "Fucked",
         "no": "No, thanks",
         "never": "Never again"
+      }
+    },
+    "mode": {
+      "options": {
+        "push": "Push (userscripts)",
+        "pull": "Pull (Home Assistant reads JOYclub)",
+        "both": "Push & Pull"
+      }
+    },
+    "answer": {
+      "options": {
+        "yes": "Yes",
+        "no": "No",
+        "ask": "Ask"
+      }
+    },
+    "description": {
+      "options": {
+        "short": "Short (as in “Add to calendar”)",
+        "full": "Organiser's full text"
       }
     }
   },
@@ -82,6 +144,18 @@
       },
       "fick_last_meet": {
         "name": "Last meeting"
+      },
+      "nachrichten": {
+        "name": "Unread messages"
+      },
+      "next_party": {
+        "name": "Next party"
+      },
+      "letzter_push": {
+        "name": "Last push"
+      },
+      "letzter_pull": {
+        "name": "Last pull"
       }
     },
     "select": {
@@ -102,6 +176,16 @@
       },
       "alias": {
         "name": "Own name"
+      }
+    },
+    "calendar": {
+      "termine": {
+        "name": "Events"
+      }
+    },
+    "binary_sensor": {
+      "login_problem": {
+        "name": "Login cookie"
       }
     }
   },
@@ -192,6 +276,48 @@
           "description": "Folder on the Home Assistant host, e.g. /config/swinger_companion/import/alex."
         }
       }
+    },
+    "refresh": {
+      "name": "Refresh events",
+      "description": "Read all accounts now and update the target calendars."
+    },
+    "preview": {
+      "name": "Preview calendar sync",
+      "description": "What the next sync would create, rename and delete – changes nothing."
+    },
+    "answer": {
+      "name": "Answer a question",
+      "description": "Answer to a question about a bookmarked or deregistered event.",
+      "fields": {
+        "event_id": {
+          "name": "Event",
+          "description": "Event ID from the event on the bus."
+        },
+        "answer": {
+          "name": "Answer",
+          "description": "accept / reject (bookmarked), delete / keep (deregistered)"
+        }
+      }
+    },
+    "import_joyclub": {
+      "name": "Take over ha-joyclub",
+      "description": "Moves the JOYclub accounts of ha-joyclub (login, options, learned end times, synced events) to the matching Swinger Companion accounts and disables the ha-joyclub entries. Without apply it only shows what would happen.",
+      "fields": {
+        "apply": {
+          "name": "Apply",
+          "description": "Really move; otherwise only a preview."
+        },
+        "take_over_entity_ids": {
+          "name": "Take over entity IDs",
+          "description": "The new calendar and sensors get the IDs of the old ones, so dashboards and history stay."
+        }
+      }
+    }
+  },
+  "issues": {
+    "cookie_abgelaufen": {
+      "title": "JOYclub login of {konto} failed",
+      "description": "Home Assistant cannot read JOYclub for {konto} any more: the login cookie expired or was rejected. Enter a new one in the account settings (Swinger Companion → account → reconfigure), or switch the account to Push."
     }
   }
 }

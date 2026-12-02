@@ -20,11 +20,12 @@ from aiohttp import web
 from homeassistant.components import webhook
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
@@ -46,15 +47,19 @@ from .const import (
     PLATFORM_NAMES,
     SIGNAL_UPDATE,
     SUBENTRY_ACCOUNT,
+    SUBENTRY_FICKLISTE,
     THUMB_URL,
 )
 from .data import PersonData, decrypt, encrypt, parse_part, parse_pic, pic_rel, sign
-from .entity import async_remove_stale_devices
+from .entity import async_move_to_fickliste, async_person_device, async_remove_stale_devices
+from .konto import Konto
+from .sync import CalendarSync
 from . import video_parts
 from .media_import import _remux_ts, import_dir
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SELECT, Platform.SENSOR, Platform.TEXT]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SELECT, Platform.SENSOR, Platform.TEXT]
+ANSWERS = {"accept": "yes", "reject": "no", "delete": "delete", "keep": "keep"}
 STORE_VERSION = 1
 
 
@@ -62,6 +67,22 @@ STORE_VERSION = 1
 class Runtime:
     store: Store
     data: PersonData
+    kstore: Store | None = None
+    konten: dict[str, Konto] | None = None
+    # Gerät der Person (Eintrag); Fickliste-Personen und Konten hängen darunter (via_device_id, HA 2026.11)
+    person_device_id: str | None = None
+
+    def save_konten(self) -> None:
+        if self.kstore is not None and self.konten is not None:
+            self.kstore.async_delay_save(lambda: {k: v.as_dict() for k, v in (self.konten or {}).items()}, 2)
+
+
+def alle_konten(hass: HomeAssistant) -> list[Konto]:
+    """Alle Konten aller geladenen Einträge (für den Kalender-Abgleich)."""
+    out: list[Konto] = []
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        out += list((entry.runtime_data.konten or {}).values())
+    return out
 
 
 type SCConfigEntry = ConfigEntry[Runtime]
@@ -129,7 +150,7 @@ STATUS_OPTIONS = ["none", "want", "done", "no", "never"]
 
 
 async def _register_icons(hass: HomeAssistant) -> None:
-    """Icon set sc:schlampe, sc:penis, … for the frontend."""
+    """Icon set sc:schlampe, sc:penis, ... for the frontend."""
     try:
         from homeassistant.components.frontend import add_extra_js_url
         from homeassistant.components.http import StaticPathConfig
@@ -147,6 +168,57 @@ async def _register_icons(hass: HomeAssistant) -> None:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if hass.http is not None:
         await _register_icons(hass)
+    # 0.7: Kalender-Abgleich (aus ha-joyclub) – gemeinsam für alle Konten
+    sync = CalendarSync(hass)
+    await sync.async_load()
+    hass.data.setdefault(DOMAIN, {})["sync"] = sync
+    # 0.7: gemeinsames Gedächtnis der Skripte (lesbar, SQLite im Konfigurationsordner)
+    from .gedaechtnis import Gedaechtnis
+
+    ged = Gedaechtnis(Path(hass.config.path(DOMAIN, "gedaechtnis.db")))
+    hass.data[DOMAIN]["gedaechtnis"] = ged
+
+    async def _ged_zu(_event: Event) -> None:
+        # Kalender-Abgleich nicht mehr nachlaufen lassen (Debouncer-Zeitgeber)
+        if (deb := hass.data[DOMAIN].get("debouncer")) is not None:
+            deb.async_shutdown()
+        await hass.async_add_executor_job(ged.schliessen)
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _ged_zu)
+
+    async def _run_sync() -> None:
+        await sync.async_sync([(k, k) for k in alle_konten(hass)])
+
+    hass.data[DOMAIN]["debouncer"] = Debouncer(hass, _LOGGER, cooldown=10, immediate=False, function=_run_sync)
+
+    async def refresh(call: ServiceCall) -> None:
+        for k in alle_konten(hass):
+            for c in (k.events, k.clubmail):
+                if c is not None:
+                    await c.async_request_refresh()
+        await hass.data[DOMAIN]["debouncer"].async_call()
+
+    async def answer(call: ServiceCall) -> None:
+        sync.decide(str(call.data["event_id"]), ANSWERS[call.data["answer"]])
+        await _run_sync()
+
+    async def preview(call: ServiceCall) -> ServiceResponse:
+        """Was der nächste Abgleich täte, ohne etwas zu ändern."""
+        return {"actions": await sync.async_sync([(k, k) for k in alle_konten(hass)], dry_run=True)}
+
+    hass.services.async_register(DOMAIN, "refresh", refresh)
+
+    async def import_joyclub(call: ServiceCall) -> ServiceResponse:
+        from .umzug_joyclub import async_umzug
+
+        return await async_umzug(hass, call.data["apply"], call.data["take_over_entity_ids"])
+
+    hass.services.async_register(DOMAIN, "import_joyclub", import_joyclub, schema=vol.Schema({
+        vol.Optional("apply", default=False): cv.boolean, vol.Optional("take_over_entity_ids", default=True): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "preview", preview, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "answer", answer, schema=vol.Schema(
+        {vol.Required("event_id"): cv.string, vol.Required("answer"): vol.In(list(ANSWERS))}))
 
     async def _target(call: ServiceCall) -> tuple[SCConfigEntry, str]:
         dev = dr.async_get(hass).async_get(call.data["device_id"])
@@ -226,7 +298,20 @@ async def async_remove_config_entry_device(hass: HomeAssistant, entry: SCConfigE
 
 async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
-    entry.runtime_data = Runtime(store, PersonData.from_dict(await store.async_load()))
+    kstore: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten")
+    gespeichert = await kstore.async_load() or {}
+    if not any(s.subentry_type == SUBENTRY_FICKLISTE for s in entry.subentries.values()):
+        # 0.7: feste Gruppe "Fickliste" (vor dem Update-Listener angelegt, löst also kein Neuladen aus)
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            data={}, subentry_type=SUBENTRY_FICKLISTE, title="Fickliste", unique_id=SUBENTRY_FICKLISTE))
+    entry.runtime_data = rt = Runtime(store, PersonData.from_dict(await store.async_load()), kstore, {})
+    rt.person_device_id = async_person_device(hass, entry)
+    sync: CalendarSync = hass.data[DOMAIN]["sync"]
+    for sub in entry.subentries.values():
+        if sub.subentry_type == SUBENTRY_ACCOUNT:
+            k = Konto(hass, entry, sub, gespeichert.get(sub.subentry_id), lambda: sync.rules)
+            k._on_change.append(lambda _k: (rt.save_konten(), hass.async_create_task(hass.data[DOMAIN]["debouncer"].async_call())))
+            rt.konten[sub.subentry_id] = k
     if not hass.data.get(f"{DOMAIN}_view"):
         hass.http.register_view(ThumbView())
         hass.http.register_view(PicView())
@@ -234,7 +319,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     webhook.async_register(hass, DOMAIN, f"Swinger Companion {entry.title}", entry.data[CONF_WEBHOOK_ID],
                            _handle_webhook, allowed_methods=["POST"], local_only=False)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_move_to_fickliste(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_reload))
+    # Abruf durch Home Assistant (Pull) im Hintergrund starten: ein Fehler dort hält den Eintrag nicht auf
+    for k in rt.konten.values():
+        entry.async_create_background_task(hass, k.async_pull_start(), f"{DOMAIN} pull {k.title}")
+    hass.async_create_task(hass.data[DOMAIN]["debouncer"].async_call())
     return True
 
 
@@ -244,12 +334,18 @@ async def _reload(hass: HomeAssistant, entry: SCConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     webhook.async_unregister(hass, entry.data[CONF_WEBHOOK_ID])
-    await entry.runtime_data.store.async_save(entry.runtime_data.data.as_dict())
+    rt = entry.runtime_data
+    await rt.store.async_save(rt.data.as_dict())
+    for k in (rt.konten or {}).values():
+        await k.async_pull_stop()
+    if rt.kstore is not None:
+        await rt.kstore.async_save({key: k.as_dict() for key, k in (rt.konten or {}).items()})
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SCConfigEntry) -> None:
     await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten").async_remove()
 
 
 def _entry_for_webhook(hass: HomeAssistant, webhook_id: str) -> SCConfigEntry | None:
@@ -276,6 +372,7 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         _LOGGER.warning("Swinger Companion %s: data with a wrong key – is the address in the script up to date?", entry.title)
         return web.json_response({"error": "key"}, status=HTTPStatus.FORBIDDEN)
     if payload.get("format") != PAYLOAD_FORMAT or payload.get("v") != 1:
+        _LOGGER.warning("Swinger Companion %s: data in an unknown format (%s %s) rejected", entry.title, payload.get("format"), payload.get("v"))
         return web.json_response({"error": "format"}, status=HTTPStatus.BAD_REQUEST)
     if payload.get("kind") == "pic":
         return await _handle_pic(hass, entry, payload)
@@ -285,14 +382,27 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         return await _handle_vidresume(hass, entry, payload)
     if payload.get("kind") == "rec":
         return await _handle_rec(hass, entry, payload)
+    if payload.get("kind") == "mem":
+        ged = hass.data[DOMAIN]["gedaechtnis"]
+        quelle = f"{payload.get('platform') or ''}:{(payload.get('account') or {}).get('nick') or ''} {payload.get('script') or ''}".strip()
+        try:
+            seit = int(payload.get("since") or 0)
+        except (TypeError, ValueError):
+            seit = 0
+        ans = await hass.async_add_executor_job(ged.abgleichen, seit, payload.get("changes") or [], quelle)
+        return web.json_response(encrypt(key, ans))
     platform = str(payload.get("platform") or "")
     acc = payload.get("account") if isinstance(payload.get("account"), dict) else {}
     uid, nick = str(acc.get(CONF_UID) or ""), str(acc.get(CONF_NICK) or "").strip()
     if platform not in PLATFORM_NAMES or not (uid or nick):
+        _LOGGER.warning("Swinger Companion %s: %s data from platform %r without a known account rejected (script %s)",
+                        entry.title, payload.get("kind"), platform, payload.get("script"))
         return web.json_response({"error": "account"}, status=HTTPStatus.BAD_REQUEST)
     sub = subentry_for(entry, platform, uid, nick)
     akey = sub.unique_id if sub is not None and sub.unique_id else account_key(platform, uid, nick)
     rt = entry.runtime_data
+    if payload.get("kind") in ("cal", "msg"):
+        return await _handle_konto(hass, entry, payload, sub, platform, uid, nick, akey)
     rt.data.ack(payload.get("ack"))
     if files := rt.data.drop_pics(payload.get("dropPics")):
         await hass.async_add_executor_job(_unlink, pic_dir(hass, entry), files)
@@ -301,6 +411,7 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     except ValueError:
         return web.json_response({"error": "persons"}, status=HTTPStatus.BAD_REQUEST)
     if sub is None:
+        _LOGGER.info("Swinger Companion %s: new account %s@%s (first data), added as a device", entry.title, nick or uid, PLATFORM_NAMES[platform])
         # first data of this account: it becomes a device of this person (the entry reloads, so save now)
         await rt.store.async_save(rt.data.as_dict())
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
@@ -310,8 +421,74 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         rt.store.async_delay_save(rt.data.as_dict, 2)
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id))
         async_remove_stale_devices(hass, entry)
+    back = await _pics_back(hass, entry, payload)
     return web.json_response(encrypt(key, {"ok": True, "count": len(rt.data.persons), "need": need, "needPics": rt.data.need_pics(),
-                                            "changes": rt.data.pending()}))
+                                            "changes": rt.data.pending(), "picsBack": back}))
+
+
+PICS_BACK_MAX = 10  # small pictures sent back per transfer
+
+
+def _small_jpeg(path: Path) -> bytes | None:
+    """A small JPEG (longest side 320 px) of a stored picture, or None."""
+    from io import BytesIO  # noqa: PLC0415
+    from PIL import Image, ImageOps  # noqa: PLC0415 - Pillow ships with Home Assistant
+    try:
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((320, 320))
+            out = BytesIO()
+            im.save(out, "JPEG", quality=80)
+            return out.getvalue()
+    except (OSError, ValueError):
+        return None
+
+
+async def _pics_back(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any]) -> dict[str, str]:
+    """0.7.3: persons the script has no picture of (no thumbKey) but Home Assistant has pictures of, e.g. imported by
+    hand: the first picture goes back as a small data URL, so the Fickliste in the script shows it too."""
+    tk = payload.get("thumbKeys")
+    if not isinstance(tk, dict):
+        return {}
+    d = entry.runtime_data.data
+    out: dict[str, str] = {}
+    for p in d.persons:
+        if len(out) >= PICS_BACK_MAX:
+            break
+        if p["id"] in tk:
+            continue
+        info = d.pics.get(p["id"]) or {}
+        key = next((k for k in d.pic_list(p["id"]) if info[k]["type"].startswith("image/")), None)
+        if key is None:
+            continue
+        raw = await hass.async_add_executor_job(_small_jpeg, pic_dir(hass, entry) / info[key]["file"])
+        if raw:
+            out[p["id"]] = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+    return out
+
+
+async def _handle_konto(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any], sub: ConfigSubentry | None,
+                        platform: str, uid: str, nick: str, akey: str) -> web.Response:
+    """0.7: Termine (kind "cal": events, complete) und Nachrichten (kind "msg": counts) eines Kontos."""
+    key = entry.data[CONF_KEY]
+    if sub is None:
+        _LOGGER.info("Swinger Companion %s: new account %s@%s (first %s), added as a device; the script sends again",
+                     entry.title, nick or uid, PLATFORM_NAMES[platform], payload["kind"])
+        # erstes Lebenszeichen des Kontos: als Gerät anlegen (der Eintrag lädt neu), das Skript schickt erneut
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            data={CONF_PLATFORM: platform, CONF_UID: uid, CONF_NICK: nick}, subentry_type=SUBENTRY_ACCOUNT,
+            title=f"{nick or uid}@{PLATFORM_NAMES[platform]}", unique_id=akey))
+        return web.json_response(encrypt(key, {"ok": False, "retry": True}))
+    konto = (entry.runtime_data.konten or {}).get(sub.subentry_id)
+    if konto is None:
+        return web.json_response(encrypt(key, {"ok": False, "retry": True}))
+    now = dt_util.utcnow()
+    out: dict[str, Any] = {"ok": True}
+    if payload["kind"] == "cal":
+        out["count"] = konto.push_termine(payload.get("events") or [], bool(payload.get("complete")), now)
+    else:
+        konto.push_nachrichten(payload.get("counts") or {}, now)
+    return web.json_response(encrypt(key, out))
 
 
 def rec_file(hass: HomeAssistant, entry: ConfigEntry, platform: str, nick: str, now: datetime) -> Path:

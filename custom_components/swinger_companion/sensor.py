@@ -7,21 +7,25 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import SCConfigEntry, person_view, thumb_url
-from .const import CONF_NICK, CONF_PLATFORM, DOMAIN, PLATFORM_NAMES, SIGNAL_UPDATE, STATUS_DONE, STATUS_WANT, SUBENTRY_ACCOUNT
-from .entity import FickEntity, async_track_persons, person_device
+from .const import SIGNAL_UPDATE, STATUS_DONE, STATUS_WANT, SUBENTRY_ACCOUNT
+from .entity import FickEntity, async_track_persons, account_device, fickliste_id, person_device
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    async_add_entities([ListSensor(entry, STATUS_WANT, "want"), ListSensor(entry, STATUS_DONE, "done"), LastMeetSensor(entry)])
+    async_add_entities([ListSensor(entry, STATUS_WANT, "want"), ListSensor(entry, STATUS_DONE, "done"), LastMeetSensor(entry)],
+                       config_subentry_id=fickliste_id(entry))
     for sub in entry.subentries.values():
         if sub.subentry_type == SUBENTRY_ACCOUNT:
             async_add_entities([AccountSensor(entry, sub.subentry_id)], config_subentry_id=sub.subentry_id)
+    # 0.7: je Konto Nachrichten, nächste Party und Diagnose je Methode
+    from .konto_sensor import konto_sensoren
+    for k in (entry.runtime_data.konten or {}).values():
+        async_add_entities(konto_sensoren(entry, k), config_subentry_id=k.entry_id)
     async_track_persons(hass, entry, lambda pid: [FickLastMeet(entry, pid, "fick_last_meet")], async_add_entities)
 
 
@@ -116,11 +120,8 @@ class AccountSensor(_Base):
         super().__init__(entry)
         sub = entry.subentries[subentry_id]
         self.key = sub.unique_id or ""
-        pf = sub.data.get(CONF_PLATFORM) or ""
         self._attr_unique_id = f"{entry.entry_id}_{subentry_id}_last_sent"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry.entry_id}_{subentry_id}")}, name=sub.title, manufacturer=PLATFORM_NAMES.get(pf, pf),
-            model=f"Konto {sub.data.get(CONF_NICK) or ''}".strip(), via_device=(DOMAIN, entry.entry_id), entry_type=DeviceEntryType.SERVICE)
+        self._attr_device_info = account_device(entry, sub)
 
     @property
     def native_value(self) -> datetime | None:

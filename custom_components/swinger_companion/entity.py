@@ -11,7 +11,42 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN, SIGNAL_UPDATE
+from .const import DOMAIN, SIGNAL_UPDATE, SUBENTRY_FICKLISTE
+
+
+def fickliste_id(entry) -> str | None:
+    """Untereintrag "Fickliste" des Eintrags (legt async_setup_entry an)."""
+    return next((s.subentry_id for s in entry.subentries.values() if s.subentry_type == SUBENTRY_FICKLISTE), None)
+
+
+@callback
+def async_move_to_fickliste(hass: HomeAssistant, entry) -> None:
+    """Fickliste-Personen, die noch ohne Untereintrag geführt werden, in den Untereintrag "Fickliste" verschieben.
+
+    Seit HA 2026.11 gehört ein Gerät zu genau einem Untereintrag (config_subentry_id).
+    """
+    sub_id = fickliste_id(entry)
+    if sub_id is None:
+        return
+    reg = dr.async_get(hass)
+    for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
+        fick = any(d == DOMAIN and i.startswith(f"{entry.entry_id}_p_") for d, i in dev.identifiers)
+        if fick and dev.config_subentry_id is None:
+            reg.async_update_device(dev.id, new_config_subentry_id=sub_id)
+
+
+@callback
+def async_person_device(hass: HomeAssistant, entry) -> str:
+    """Gerät der Person anlegen bzw. finden; seine ID ist via_device_id der Fickliste- und Konto-Geräte."""
+    info = person_device(entry)
+    return dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers=info.identifiers, name=info.name,
+        manufacturer=info.manufacturer, model=info.model, entry_type=info.entry_type).id
+
+
+def _via(entry) -> str | None:
+    rt = getattr(entry, "runtime_data", None)
+    return getattr(rt, "person_device_id", None)
 
 
 def person_device(entry) -> DeviceInfo:
@@ -28,7 +63,7 @@ def fick_device(entry, p: dict[str, Any]) -> DeviceInfo:
     url = next((x.get("url") for x in p.get("profiles") or [] if x.get("url") and not x.get("dead")), None)
     return DeviceInfo(identifiers={fick_ident(entry, p["id"])}, name=p["name"], manufacturer="Swinger Companion",
                       model="Fickliste", model_id=", ".join(pfs) or None, configuration_url=url,
-                      via_device=(DOMAIN, entry.entry_id), entry_type=DeviceEntryType.SERVICE)
+                      via_device_id=_via(entry), entry_type=DeviceEntryType.SERVICE)
 
 
 @callback
@@ -61,7 +96,7 @@ def async_track_persons(hass: HomeAssistant, entry, make: Callable[[str], list[E
                 known.add(p["id"])
                 ents.extend(make(p["id"]))
         if ents:
-            add(ents)
+            add(ents, config_subentry_id=fickliste_id(entry))
 
     _new()
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_UPDATE.format(entry.entry_id), _new))
@@ -93,3 +128,30 @@ class FickEntity(Entity):
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE.format(self.entry.entry_id), self.async_write_ha_state))
+
+
+def account_device(entry, sub) -> DeviceInfo:
+    """Ein Konto als Gerät unter der Person (wie der Sensor „Letzte Übertragung“)."""
+    from .const import CONF_NICK, CONF_PLATFORM, PLATFORM_NAMES
+    pf = sub.data.get(CONF_PLATFORM) or ""
+    return DeviceInfo(identifiers={(DOMAIN, f"{entry.entry_id}_{sub.subentry_id}")}, name=sub.title,
+                      manufacturer=PLATFORM_NAMES.get(pf, pf), model=f"Konto {sub.data.get(CONF_NICK) or ''}".strip(),
+                      via_device_id=_via(entry), entry_type=DeviceEntryType.SERVICE)
+
+
+class KontoEntity(Entity):
+    """Basis für Entitäten eines Kontos (Termine, Nachrichten, Diagnose)."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, entry, konto, key: str) -> None:
+        self.entry = entry
+        self.konto = konto
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{entry.entry_id}_{konto.entry_id}_{key}"
+        self._attr_device_info = account_device(entry, konto.sub)
+
+    async def async_added_to_hass(self) -> None:
+        from .const import SIGNAL_ACCOUNT
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_ACCOUNT.format(self.konto.entry_id), self.async_write_ha_state))
