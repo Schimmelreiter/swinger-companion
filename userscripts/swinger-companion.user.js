@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.24
+// @version      0.8.25
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -667,14 +667,21 @@
   // =====================================================================
   SC.seite('joyclub', 'JOYclub', (host) => /(^|\.)joyclub\.de$|^identity\.joyclub\.com$/.test(host), function () {
     const __jafGmSet = GM_setValue, __jafGmDel = GM_deleteValue; // vor der Abschirmung durch die Kontobindung
+    const __jafGmGet = GM_getValue, __jafGmList = GM_listValues; // 0.8.25: ebenso (Ablage der Fickliste-Bilder)
     // Frame-Name beim Seitenstart festhalten: andere Skripte (das poppen-Skript hängt „;vaf:<Tab>“ an) ändern window.name,
     // dann fänden weder Frame noch Seite ihre Nachrichten
     const __jafWinName = (() => { try { return window.name || ''; } catch (e) { return ''; } })();
     (function () {   // eigener Gültigkeitsbereich: das Modul verdeckt GM_setValue/GM_deleteValue (Kontobindung)
       // Kontobindung (ab 1.96): gehört der Speicher einem anderen Konto, schreibt das Skript nichts und läuft nicht
       let OWNER_BLOCK = false;
-      const GM_setValue = (k, v) => (OWNER_BLOCK ? undefined : __jafGmSet(k, v));
-      const GM_deleteValue = (k) => (OWNER_BLOCK ? undefined : __jafGmDel(k));
+      // 0.8.25: Bilder und Profil-Archiv der Fickliste (jaf_flp_/jaf_fli_/jaf_flt_/jaf_fla_) liegen im verschlüsselten
+      // Gedächtnis (IndexedDB) statt im Tampermonkey-Speicher: der wird jedem Fenster beim Start ganz mitgegeben und darf
+      // höchstens 64 MB groß sein, sonst startet das Skript nicht. Bis das Gedächtnis geladen ist, gilt der Tampermonkey-Speicher.
+      let __jafBin = null; // { on(k), get, set, del, keys } – gesetzt, sobald das Gedächtnis bereit ist
+      const GM_getValue = (k, d) => (__jafBin && __jafBin.on(k) ? __jafBin.get(k, d) : __jafGmGet(k, d));
+      const GM_setValue = (k, v) => (OWNER_BLOCK ? undefined : __jafBin && __jafBin.on(k) ? __jafBin.set(k, v) : __jafGmSet(k, v));
+      const GM_deleteValue = (k) => (OWNER_BLOCK ? undefined : __jafBin && __jafBin.on(k) ? __jafBin.del(k) : __jafGmDel(k));
+      const GM_listValues = () => { const l = __jafGmList(); return __jafBin && __jafBin.ready() ? l.filter((k) => !__jafBin.on(k)).concat(__jafBin.keys()) : l; };
       // ---------- Briefkasten: Abgleich mit dem Skript auf poppen.de (ab 1.90) ----------
       // Eine leere Seite ohne Code auf GitHub Pages wird unsichtbar eingebettet. Beide Skripte laufen darin und tauschen über
       // deren localStorage aus – die Seiten-Codes von JOYclub und poppen.de kommen an diesen Speicher nicht heran.
@@ -1269,6 +1276,9 @@
       // sieht weiter ganze Listen: gmGet liefert die Liste, gmSet schreibt nur geänderte Einträge.
       // Andere Tabs erfahren über „<name>#v“, welche Einträge sich geändert haben.
       const BIG_KEYS = ['jaf_log', 'jaf_ignored', 'jaf_accounts', 'jaf_checked', 'jaf_watch', 'jaf_mem'];
+      // 0.8.25: Ablage für große Werte der Fickliste (Bilder, Profil-Archiv) – im Gedächtnis, aber nicht im Rettungsanker
+      const BIN = 'jaf_flbin', BIN_RE = /^jaf_fl[pait]_/;
+      const MEM_NAMES = [...BIG_KEYS, BIN];
       const K_STORE_V = 'jaf_store_v2'; // Namen der bereits umgebauten Listen
       const STORE_TAB = Math.random().toString(36).slice(2, 9);
       const hasListen = typeof GM_addValueChangeListener === 'function';
@@ -1351,7 +1361,7 @@
         MEM.hk = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: info('kv-cache'), info: info('idx') }, base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
         const hm = async (t) => memB64(await crypto.subtle.sign('HMAC', MEM.hk, info(t))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' })[c]).slice(0, 24);
         MEM.rid.clear(); MEM.ids.clear();
-        const all = []; for (const name of BIG_KEYS) for (let n = 0; n < MEM_NB; n++) all.push([name, n]);
+        const all = []; for (const name of MEM_NAMES) for (let n = 0; n < MEM_NB; n++) all.push([name, n]);
         const hs = await Promise.all(all.map(([name, n]) => hm(name + '|' + n)));
         all.forEach(([name, n], i) => { MEM.rid.set(name + '|' + n, hs[i]); MEM.ids.set(hs[i], [name, n]); });
         MEM.ownerRid = await hm('owner'); MEM.migRid = await hm('mig');
@@ -1495,7 +1505,7 @@
           if (!key) { key = memB64(crypto.getRandomValues(new Uint8Array(32))); GM_setValue(K_DBK, key); }
           MEM.step = 'Schlüssel'; await memKeys(memUnB64(key));
           MEM.step = 'entschlüsseln';
-          for (const name of BIG_KEYS) memSt(name);
+          for (const name of MEM_NAMES) memSt(name);
           let bad = 0, good = 0;
           const plain = new Map(await Promise.all([...recs].filter(([id]) => id === MEM.ownerRid || id === MEM.migRid || MEM.ids.has(id)).map(async ([id, rec]) => { try { return [id, await memDec(rec)]; } catch (e) { return [id, null]; } })));
           for (const [id, txt] of plain) {
@@ -1545,7 +1555,7 @@
             if (!wk.startsWith(WAL_PRE)) continue;
             const rest = wk.slice(WAL_PRE.length), i = rest.indexOf('|'); if (i < 0) { GM_deleteValue(wk); continue; }
             const name = rest.slice(0, i), k = rest.slice(i + 1);
-            if (!BIG_KEYS.includes(name)) { GM_deleteValue(wk); continue; }
+            if (!MEM_NAMES.includes(name)) { GM_deleteValue(wk); continue; }
             const e = GM_getValue(wk);
             if (!e || !e.__w) { GM_deleteValue(wk); continue; }
             if (live.has('kv-cache-t-' + e.t)) continue;
@@ -1554,7 +1564,10 @@
             const bk = name + '|' + memBucket(k); let m = MEM.pend.get(bk); if (!m) MEM.pend.set(bk, m = new Map());
             m.set(k, { t: e.t, g: e.g });
           }
+          // 0.8.25: Bilder/Archiv der Fickliste aus dem Tampermonkey-Speicher ins Gedächtnis (bei jedem Start, nur im Haupttab)
+          if (!IN_FRAME) { MEM.step = 'Bilder umziehen'; await binMove(); }
           MEM.step = 'fertig'; MEM.ready = true;
+          __jafBin = binApi;
           for (const fn of MEM.after.splice(0)) { try { fn(); } catch (e) { /* egal */ } }
           if (MEM.early.size) console.warn('[Alter-Filter] Listen vor dem Laden gelesen:', [...MEM.early].join(', '));
           try { MEM.bc = new BroadcastChannel(MEM_BC); MEM.bc.onmessage = (ev) => { const m = ev.data; if (m && m.t === 'u' && m.from !== STORE_TAB && Array.isArray(m.ids)) memRemote(m.ids).catch(() => {}); }; } catch (e) { /* egal */ }
@@ -1583,6 +1596,54 @@
           if (!IN_FRAME) flToast(`Opa-Scan: Gedächtnis nicht verfügbar (${MEM.err}) – Skript diesmal aus`, 8000);
           return false;
         }
+      }
+      // ---- 0.8.25: Ablage für Bilder und Profil-Archiv der Fickliste ----
+      const binApi = {
+        ready: () => MEM.mode === 'idb' && MEM.ready,
+        on: (k) => MEM.mode === 'idb' && MEM.ready && BIN_RE.test(String(k)),
+        get(k, d) { const s = memSt(BIN).strs.get(k); return s === undefined ? d : JSON.parse(s); },
+        set(k, v) {
+          if (v === undefined) return binApi.del(k);
+          const st = memSt(BIN), s = JSON.stringify(v);
+          if (st.strs.get(k) !== s) { memPut(st, k, s); memDirty(BIN, k, v, false); }
+          return undefined;
+        },
+        del(k) {
+          const st = memSt(BIN);
+          if (st.strs.has(k)) { memPut(st, k, undefined); memDirty(BIN, k, undefined, false); }
+          if (__jafGmGet(k) !== undefined) __jafGmDel(k);
+          return undefined;
+        },
+        keys: () => [...memSt(BIN).strs.keys()],
+      };
+      // vorhandene Werte aus dem Tampermonkey-Speicher übernehmen und dort erst nach dem Schreiben löschen
+      async function binMove(extra) {
+        const src = extra || new Map(__jafGmList().filter((k) => BIN_RE.test(k)).map((k) => [k, null]));
+        if (!src.size) return 0;
+        return navigator.locks.request('kv-cache-m', async () => {
+          const st = memSt(BIN);
+          let n = 0;
+          for (const [k, v0] of src) {
+            const v = v0 === null ? __jafGmGet(k) : v0;
+            if (v === undefined || st.strs.has(k)) continue;
+            memPut(st, k, JSON.stringify(v)); memDirty(BIN, k, v, false); n++;
+          }
+          if (n) {
+            MEM.migrating = true;
+            try { await memFlush(); } finally { MEM.migrating = false; }
+            if (MEM.pend.size) throw new Error('Umzug der Bilder ins Gedächtnis fehlgeschlagen');
+          }
+          if (!extra) for (const k of src.keys()) if (st.strs.has(k)) __jafGmDel(k);
+          if (n) console.log(`[Alter-Filter] Fickliste: ${n} Bilder/Archiv-Einträge ins Gedächtnis übernommen`);
+          return n;
+        });
+      }
+      // Datei mit ausgelagerten Werten ({ "jaf_flp_…": "data:…", … }) einlesen; vorhandene bleiben
+      async function binImportFile(file) {
+        const o = JSON.parse(await file.text());
+        const m = new Map(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k]) => BIN_RE.test(k)));
+        if (!m.size) throw new Error('Keine Bilder oder Archiv-Einträge in der Datei.');
+        return binMove(m);
       }
       // ---- Rettungsanker (gepackt im Tampermonkey-Speicher) ----
       async function memGzip(str) {
@@ -11740,6 +11801,15 @@
         tb2 = section('Sicherung');
         row2(tb2, 'Alle Daten sichern', 'Einstellungen, Listen, Notizen, Textvorlagen', txt('Sicherung herunterladen', 'jaf-val'), jb('Sichern', () => downloadBackup()));
         row2(tb2, 'Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste, Textvorlagen', txt('Zum Mischen auf einem anderen Konto oder Rechner', 'jaf-val'), jb('Gedächtnis exportieren', () => downloadMemory(true)));
+        // 0.8.25: ausgelagerte Bilder/Archiv-Stände (Datei aus einem bereinigten Tampermonkey-Export) übernehmen
+        row2(tb2, 'Fickliste-Bilder einlesen', 'Datei mit ausgelagerten Bildern und Archiv-Ständen', txt('Vorhandene bleiben unverändert', 'jaf-val'), jb('Datei wählen …', () => {
+          const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+          inp.addEventListener('change', async () => {
+            const f = inp.files && inp.files[0]; if (!f) return;
+            try { const n = await binImportFile(f); flToast(`${n} Bilder/Archiv-Stände übernommen.`, 6000); } catch (e) { flToast('Einlesen fehlgeschlagen: ' + (e.message || e), 8000); }
+          });
+          inp.click();
+        }));
         row2(tb2, 'Wiederherstellen', 'Ersetzt alle Daten durch die Sicherung', txt('Eigene Sicherung', 'jaf-val'), jb('Datei wählen …', () => restoreBackup()));
         row2(tb2, 'Fremde Datensicherung importieren', 'Ergänzt das Wissen über andere Mitglieder', txt('Sicherung eines anderen Kontos', 'jaf-val'), jb('Datei wählen …', () => importForeignBackup()));
         row2(tb2, 'Prüflauf', 'Geht alle Funktionen durch und ändert nichts', txt((() => { const x = GM_getValue('jaf_selftest_last', null); return x ? `zuletzt ${fmtTs(x.at)}: ${x.err} Fehler, ${x.warn} Hinweise` : 'noch nie'; })(), 'jaf-val'), jb('Prüfen', () => { selfTest().then(() => renderSettingsPage()).catch((e) => flToast('Prüflauf: ' + (e && e.message || e), 6000)); }));
