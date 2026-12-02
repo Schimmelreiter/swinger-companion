@@ -9,7 +9,8 @@ const kern = fs.readdirSync(path.join(dir, 'src/kern')).sort();
 const seiten = fs.readdirSync(path.join(dir, 'src/seiten')).sort();
 const SEITEN = { xhamster: ['xHamster', ['https://xhamster.com/*', 'https://*.xhamster.com/*']],
   poppen: ['poppen.de', ['https://www.poppen.de/*', 'https://poppen.de/*']],
-  joyclub: ['JOYclub', ['https://www.joyclub.de/*', 'https://identity.joyclub.com/*']] };
+  joyclub: ['JOYclub', ['https://www.joyclub.de/*', 'https://identity.joyclub.com/*']],
+  eronity: ['eroNity', ['https://www.eronity.com/*', 'https://eronity.com/*']] };
 const match = [...Object.values(SEITEN).flatMap(([, m]) => m), 'https://schimmelreiter.github.io/briefkasten.html*']
   .map((m) => `// @match        ${m}`).join('\n');
 const namen = seiten.map((f) => (SEITEN[f.replace(/^\d+-|\.js$/g, '')] || [f])[0]);

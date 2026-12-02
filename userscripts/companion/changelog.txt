@@ -1,6 +1,67 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.15 (01.12.2026)
+- Alle Plattformen: Das Opa-/Oma-Symbol oben in der Leiste schaltet den Schutz an und aus (aus = blass); Einstellungen über das Menü
+- Alle Plattformen: „Quallen-Liste“ (Name aus den Moppel-Bezeichnungen) im Profil-Menü direkt hinter der Fickliste, nur für Moppel-Liebhaber
+  (poppen.de: XXL-Seite, xHamster: Moppel-Suche; JOYclub hat noch keine)
+- Moppel-Stufen nur sichtbar, wenn „Moppel-Liebhaber“ an ist; Erklärtext entfernt
+- Männer/Frauen/Paare (JOYclub, eroNity, xHamster; poppen.de hatte es schon): Schieber und Unterpunkte nur bei eingeschalteter Option;
+  xHamster: Gruppen aufgebaut wie auf poppen.de – Schalter oben, getrennte Regler für visuelle Einstufung und „Ignorieren ab“
+  (vorher ein Regler mit drei Griffen, die ineinander liefen), Bezeichnungen je Gruppe darunter (eigener Abschnitt entfällt)
+- xHamster: alle Regeln auch dort einstellbar (Moppel-Liebhaber mit BMI-Stufen und Bezeichnungen, Paar-Regel, Sugar Daddy/Mom,
+  Profiltypen, Warnalter) – das Skript ist damit auch nur mit xHamster vollständig nutzbar
+- xHamster: Paare mit getrenntem Alter (Frau/Mann je ein Reglerpaar); da xHamster nur ein Alter je Profil zeigt, gilt bei
+  „einer über der Grenze“ die niedrigere, bei „beide“ die höhere der beiden Grenzen
+- eroNity: Opa/Oma je Konto (nach einem Kontowechsel stand im Männerprofil weiter „Opa“); Profil-Menü liegt über allem
+  (vorher schauten Teile der Seite wie „EroMatch“ durch)
+- eroNity: Quallen-Suche als an-/abwählbare Quelle im Opa-Scan (wie die XXL-Suche auf poppen.de) statt eigenem Menüpunkt:
+  Frauen und Paare mit Körperbau Mollig/Übergewichtig (bis „Ignorieren ab“ − 1; über 1000 Treffer wird nach Alter geteilt),
+  danach selbst vermessen (BMI aus Grösse/Gewicht); Quallen-Liste mit Filtern und „Auf die Fickliste“;
+  Aufklapp-Pfeile (Avatar-Menü, „Mehr“) als schlanker Winkel wie bei JOYclub
+- eroNity: Schalter, Überschriften und Regler der Gruppen in zwei gleich breiten Spalten genau untereinander, volle Breite
+- eroNity Fickliste: Vorschaubilder aus der gemeinsamen Ablage (von JOYclub/poppen), sonst aus der Quallen-Suche
+- eroNity: Medien der Fickliste wie auf poppen.de/xHamster – Vorschaubild (Profilbild), Bilder aus den Galerien und Videos der
+  eroNity-Profile (je Person einmal am Tag, nur eigene der Person); eroNity schickt sie selbst an Home Assistant (Videos mit
+  frisch geholter Adresse), das JOYclub-Skript lässt sie aus
+- JOYclub Fickliste „Auch auf …“: eroNity-Profile zeigen den Namen aus dem Link (profil.php?n=Name) statt „profil.php“ und werden
+  nicht mehr alle als dasselbe Profil erkannt; Namen behalten ihre Groß-/Kleinschreibung (nur klein aus einem Link bekannt →
+  Schreibweise der Person)
+- eroNity: Personen der Fickliste (auch mit gleichem Nick auf anderen Plattformen) und eroNity-Kontakte werden nie blockiert
+  (wie auf xHamster), Schild zeigt den Grund; Prüfung auch vor jedem einzelnen Blockieren
+- eroNity: Treffer eines älteren Scans werden vor Anzeige und Blockieren mit den heutigen Regeln neu geprüft (geänderte Gruppen,
+  Profiltypen, Grenzen); „Getrenntes Alter“ (eroNity, xHamster) beginnt beim Einschalten mit den gemeinsamen Werten
+- Alle Plattformen: Mann, Frau und Paar gehören fest in ihre Gruppe (in anderen Gruppen nicht wählbar; falsch gespeicherte
+  Zuordnungen werden beim Laden bereinigt) – frei zuordnen lassen sich nur Trans/Transvestit
+- eroNity: nicht eingeloggt zeigt die Leiste statt Brief und Profil-Menü die Knöpfe „Registrieren“ und „Login“ (eroNitys join.php/login.php)
+- xHamster: Fehlen beim Abgleich der Blockierliste viele Einträge (≥ 20), prüft das Skript bis zu 5 davon am Profil; sind sie dort
+  weiter blockiert, gilt die Liste als unvollständig und nichts wird gestrichen (Ereignis „Blockierliste: Stichprobe“ im Rekorder)
+- eroNity: sanfter Seitenwechsel – die Seite bleibt unsichtbar, bis der Umbau fertig ist, und blendet dann kurz ein (vorher erst alt, dann schlagartig neu)
+- JOYclub: Bilder speicherbar (ersetzt das Skript „JOYclub-Gallery-Fix“) – jedes durchsichtige Deckbild bekommt die Adresse seines
+  eigenen Bildes, auch in nachgeladenen Galerien und Lightboxen; alte secure_image-Lightboxen und Schutz-Overlays mit erfasst
+  Lightbox: Rechtsklick erreicht das Foto (Bild wird beim Drücken der rechten Taste freigeschaltet)
+- xHamster: entfernte/gelöschte Uploader auf Videoseiten (ersetzt „XHamster Retired User Search“) – Kennzeichen am Uploader selbst
+  statt irgendwo auf der Seite, auch bei Videowechsel ohne Neuladen, Suche nach dem früheren Namen bzw. der ID
+- xHamster: Warnseite beim Verlassen wird übersprungen (ersetzt „xHamster External Link Warning Skipper“) – nur externe
+  http(s)-Ziele, sauber dekodiert, Links schon beim Anklicken umgeschrieben
+- poppen.de Moppel-Liste: Karten ohne Bild zeigen poppens Platzhalter (vorher leer, wenn die Bildkopie fehlte oder nicht lud)
+- eroNity: Menü neu geordnet (Fickliste, Quallen-Liste, Opa-Scan unter „Mein Profil“; Opa-Schutz unter „Einstellungen“;
+  Symbole hinter dem Text; kein An/Aus und kein „Gedächtnis exportieren“ mehr im Menü); Reiter „Quallen-Liste“ unter „Mitglieder“
+- Neues Modul eroNity (bisher eigenes Skript „eroNity Redesign“ 0.4.1, das nur noch seine Einstellungen übergibt):
+  Design, Navigationsleiste, Posteingang, Fans „Wollen mich ficken“, Ausblenden – wie bisher
+- eroNity Opa-Schutz: Einstellungsseite mit den gemeinsamen Regeln (speichern gilt auf allen Plattformen),
+  Ignore-Liste abgleichen, Opa-Scan über „Alle Mitglieder“ (Alter steht in der Liste) als Probelauf mit Trefferliste;
+  danach Blockieren über eroNitys „Mitglied blocken“ (nacheinander, 2–5 s Pause, Grund bleibt leer, Stopp jederzeit,
+  läuft nach dem Neuladen weiter; hält beim ersten Fehler an); auch einzeln im fremden Profil
+- eroNity: Schilder in Posteingang, Online-Liste, Kacheln und Fans nach Alter (aus dem Scan und aus geöffneten Profilen),
+  rotes Kreuz bei Blockierten; im fremden Profil Einstufung, Whitelist an/aus
+- eroNity Fickliste: gemeinsame Fickliste (alle Plattformen) als Seite; im Profil Status setzen; „haben schon
+  miteinander gefickt“ zählt als gefickt; gleicher Nick auf einer anderen Plattform = dieselbe Person
+- Einstellungen: Hinweise „global“ und „von poppen.de“ entfernt (alles ist gemeinsam, außer „Eigene Einstellungen
+  für JOYclub“); xHamster ohne den Abschnitt „Von poppen.de“
+- Regeln: Werte, die nur ein Modul kennt (z. B. poppen-Whitelist), behalten beim Speichern auf anderen Seiten
+  ihren Werkswert und gehen nicht mehr verloren
+
 0.8.14 (01.12.2026)
 - JOYclub, Einstellungen „Moppel-Liebhaber“: die drei Stufen stehen jetzt wie die Bezeichnungen der Altersstufen in drei
   Spalten, je Stufe untereinander „ab BMI“, Einzahl, Mehrzahl

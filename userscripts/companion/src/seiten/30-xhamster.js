@@ -24,6 +24,31 @@
     const bridgePick = BRUECKE.waehle;
     if (window.top !== window) return;
 
+    // 0.8.15: Warnseite beim Verlassen von xHamster überspringen (ersetzt „xHamster External Link Warning Skipper“,
+    // sleazyfork 375155). Nur xHamster-Adressen mit ?url=<externe http(s)-Adresse>; das Ziel wird sauber dekodiert,
+    // Links werden schon beim Anklicken umgeschrieben, die Warnseite selbst ohne Verlaufseintrag ersetzt.
+    const XH_HOST = /(^|\.)xhamster\.com$/i;
+    const extZiel = (href) => {
+      try {
+        const u = new URL(href, location.href);
+        if (!XH_HOST.test(u.hostname)) return '';
+        const t = u.searchParams.get('url');
+        if (!t) return '';
+        const z = new URL(t);
+        return /^https?:$/.test(z.protocol) && !XH_HOST.test(z.hostname) ? z.href : '';
+      } catch (e) { return ''; }
+    };
+    { const z = extZiel(location.href); if (z) { location.replace(z); return; } }
+    const extUmschreiben = (e) => {
+      const a = e.target && e.target.closest && e.target.closest('a[href*="url="]');
+      if (!a) return;
+      const z = extZiel(a.href);
+      if (z) a.href = z;
+    };
+    document.addEventListener('mousedown', extUmschreiben, true);
+    document.addEventListener('click', extUmschreiben, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Enter') extUmschreiben(e); }, true);
+
     // =====================================================================
     // Hilfen (rein, getestet)
     // =====================================================================
@@ -866,8 +891,14 @@
       r.white = whiteOf(p, s);
       if (p.age == null || !r.gk) return r;
       const grp = s.groups[r.gk];
-      const set = grp.src;
-      const lim = (s.expert.sharedLimits ? set.global : set[src]) || set.interaktionen;
+      const pick = (set) => (set ? (s.expert.sharedLimits ? set.global : set[src]) || set.interaktionen : null);
+      let lim = pick(grp.src);
+      // 0.8.15: Paare mit getrenntem Alter – xHamster zeigt nur ein Alter je Profil; das gilt für beide Personen.
+      // Paar-Regel „einer über der Grenze“ = jeweils die niedrigere der beiden Grenzen, „beide“ = die höhere.
+      if (r.gk === 'p' && grp.separate) {
+        const w = pick(grp.srcW), mm = pick(grp.srcM);
+        if (w && mm) lim = [0, 1, 2].map((i) => (grp.coupleMode === 'all' ? Math.max : Math.min)(w[i], mm[i]));
+      }
       r.lim = lim;
       r.stage = p.age <= openTop(lim[0]) ? 1 : p.age <= openTop(lim[1]) ? 2 : 3;
       const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
@@ -2159,32 +2190,76 @@
   .xhsc-set .xs-slider input[type=range]::-moz-range-thumb{pointer-events:auto;width:15px;height:15px;border-radius:50%;background:#fff;border:2px solid #333;cursor:pointer}
   .xhsc-set .xs-vals{font-size:13.5px;margin:2px 0 8px}
   .xhsc-set .xs-vals b{font-variant-numeric:tabular-nums}
-  .xhsc-set .xs-sw{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
-  .xhsc-set .xs-sw span{display:inline-flex;align-items:center;gap:10px}`;
+  .xhsc-set .xs-sw{display:grid;grid-template-columns:repeat(2,max-content);gap:8px 28px;align-items:center}
+  .xhsc-set .xs-sw span{display:inline-flex;align-items:center;gap:10px}
+  .xhsc-set .xs-grp .xs-sw{margin:6px 0 10px}
+  .xhsc-set .xs-grp.xs-nov .xs-sw span:nth-child(3), .xhsc-set .xs-grp.xs-noi .xs-sw span:nth-child(4){visibility:hidden}
+  /* 0.8.15: Aufbau wie auf poppen.de – zwei gleich breite Spalten (visuell | ignorieren), Bezeichnungen darunter über die ganze Breite */
+  .xhsc-set .xs-grp .xs-sw, .xhsc-set .xs-sl2{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:40px;max-width:760px}
+  .xhsc-set .xs-grp .xs-sw{padding-bottom:10px;border-bottom:1px solid rgba(128,128,128,.18)}
+  .xhsc-set .xs-sl2{display:grid;padding:10px 0 6px;border-bottom:1px solid rgba(128,128,128,.18)}
+  .xhsc-set .xs-h{font-size:13px;opacity:.65;margin-bottom:2px}
+  .xhsc-set .xs-grp .xs-slider{height:46px;max-width:none;margin:0}
+  .xhsc-set .xs-grp .xs-track{top:30px}
+  .xhsc-set .xs-grp .xs-slider input[type=range]{top:22px}
+  .xhsc-set .xs-num{position:absolute;top:2px;transform:translateX(-50%);font-size:12.5px;font-variant-numeric:tabular-nums}
+  .xhsc-set .xs-lb{max-width:760px;padding-top:10px}
+  .xhsc-set .xs-lh{font-size:14px;margin-bottom:6px}
+  .xhsc-set .xs-lh span{font-size:13px;opacity:.65;margin-left:10px}
+  .xhsc-set .xs-labs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}
+  .xhsc-set .xs-labs .xs-in{width:100%;max-width:none;box-sizing:border-box;margin:0}
+  .xhsc-set .xs-grp.xs-nov .xs-lb{display:none}
+  .xhsc-set .xs-ex{max-width:760px;padding-top:6px}
+  .xhsc-set .xs-exr{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:8px 0;border-top:1px solid rgba(128,128,128,.18)}
+  .xhsc-set .xs-exk{min-width:120px;font-size:14px}
+  .xhsc-set .xs-ty{display:inline-flex;align-items:center;gap:6px}
+  .xhsc-set .xs-ty input[type=checkbox]{-webkit-appearance:checkbox!important;appearance:auto!important;display:inline-block!important;position:static!important;opacity:1!important;visibility:visible!important;width:16px!important;height:16px!important;margin:0!important;accent-color:#e34449}
+  .xhsc-set .xs-grp.xs-nov.xs-noi .xs-ex{display:none}
+  .xhsc-set .xs-mop{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;max-width:560px}
+  .xhsc-set .xs-mop .xs-in{width:100%;max-width:none;box-sizing:border-box;margin:0}
+  .xhsc-set .xs-mop-bmi{display:flex;align-items:center;gap:8px}.xhsc-set .xs-mop-bmi span{white-space:nowrap;font-size:13px;opacity:.7}
+  .xhsc-set .xs-grp.xs-nov .xs-col[data-c=v], .xhsc-set .xs-grp.xs-noi .xs-col[data-c=i]{visibility:hidden}
+  .xhsc-set .xs-grp.xs-nov.xs-noi .xs-sl2, .xhsc-set .xs-grp.xs-nov.xs-noi .xs-sw span:nth-child(n+3){display:none}
+  .xhsc-set .xs-grp.xs-nov.xs-noi .xs-sw{border-bottom:0;padding-bottom:0}`;
     const GROUP_NAME = { m: 'Männer', w: 'Frauen', p: 'Paare' };
-    const effLim = (g, s) => [...((s.expert.sharedLimits ? g.src.global : g.src.suche) || g.src.interaktionen)];
+    const effLim = (g, s, key = 'src') => { const o = g[key] || g.src; return [...((s.expert.sharedLimits ? o.global : o.suche) || o.interaktionen)]; };
+    // ein Reglerpaar (visuell | ignorieren); Paare mit „getrenntem Alter“ bekommen je eins für Frau und Mann
+    const sl2Html = (gk, key, who, x) => `<div class="xs-sl2" data-g="${gk}" data-k="${key}">
+          <div class="xs-col" data-c="v"><div class="xs-h">${who ? who + ' · ' : ''}Visuell: Stufe 1 bis · Stufe 2 bis</div><div class="xs-slider"><span class="xs-num" data-n="0"></span><span class="xs-num" data-n="1"></span><div class="xs-track"><div class="xs-seg" data-s="1" style="background:${STAGE_COL[1]}"></div><div class="xs-seg" data-s="2" style="background:${STAGE_COL[2]}"></div><div class="xs-seg" data-s="3" style="background:#e53935"></div></div>
+            <input type="range" min="18" max="${AGE_MAX}" step="1" value="${Math.min(AGE_MAX, x[0])}" data-i="0" aria-label="Stufe 1 bis"><input type="range" min="18" max="${AGE_MAX}" step="1" value="${Math.min(AGE_MAX, x[1])}" data-i="1" aria-label="Stufe 2 bis"></div></div>
+          <div class="xs-col" data-c="i"><div class="xs-h">${who ? who + ' · ' : ''}Ignorieren ab</div><div class="xs-slider"><span class="xs-num" data-n="2"></span><div class="xs-track"><div class="xs-seg" data-s="0" style="background:#6b6b6b"></div><div class="xs-seg" data-s="4" style="background:#e53935"></div></div>
+            <input type="range" min="18" max="${R.AGE_AUS}" step="1" value="${x[2]}" data-i="2" aria-label="Ignorieren ab (ganz rechts = aus)"></div></div>
+        </div>`;
     function grpHtml(gk, s) {
-      const g = s.groups[gk]; const l = labelsOf(gk, s); const x = effLim(g, s);
+      const g = s.groups[gk]; const l = labelsOf(gk, s);
+      const sets = gk === 'p' && g.separate ? [['srcW', 'Frau'], ['srcM', 'Mann']] : [['src', '']];
       const own = false;   // 0.8.0: keine eigenen xHamster-Werte mehr, alles global
       const sw = (k, on, lab) => `<span><input type="checkbox" class="switcher" id="xhsc-g-${gk}-${k}" data-g="${gk}" data-sw="${k}" ${on ? 'checked' : ''}><label for="xhsc-g-${gk}-${k}" class="switcher-visible"></label>${lab}</span>`;
       return `<div class="xs-grp" data-g="${gk}">
-        <div class="xs-gh"><b>${GROUP_NAME[gk]}</b><span class="xs-src">gilt auf allen Plattformen</span></div>
-        <div class="xs-slider" data-g="${gk}"><div class="xs-track"><div class="xs-seg" data-s="1" style="background:${STAGE_COL[1]}"></div><div class="xs-seg" data-s="2" style="background:${STAGE_COL[2]}"></div><div class="xs-seg" data-s="3" style="background:${STAGE_COL[3]}"></div><div class="xs-seg" data-s="4" style="background:#e53935"></div></div>
-        ${x.map((v, i) => `<input type="range" min="18" max="${R.AGE_AUS}" step="1" value="${v}" data-i="${i}" aria-label="${['Stufe 1 bis', 'Stufe 2 bis', 'Ignorieren ab (ganz rechts = aus)'][i]}">`).join('')}</div>
-        <div class="xs-vals" data-g="${gk}" data-l="${esc(JSON.stringify([l[0], l[2], l[4]]))}"></div>
-        <div class="xs-sw">${sw('visual', g.visual, 'markieren')}${sw('ignore', g.ignore, 'ignorieren')}${sw('age', !!(g.ageVisual || g.ageIgnore), 'Grenzen altern mit mir')}</div></div>`;
+        <div class="xs-gh"><b>${GROUP_NAME[gk]}</b></div>
+        <div class="xs-sw">${sw('visual', g.visual, 'Visuelle Einstufung')}${sw('ignore', g.ignore, 'Ignorieren aktiv')}${sw('ageVisual', !!g.ageVisual, 'Grenzen altern mit mir')}${sw('ageIgnore', !!g.ageIgnore, 'Grenze altert mit mir')}</div>
+        ${sets.map(([key, who]) => sl2Html(gk, key, who, effLim(g, s, key))).join('')}
+        <div class="xs-lb"><div class="xs-lh">Bezeichnungen<span>Oben Einzahl, unten Mehrzahl</span></div><div class="xs-labs">${[0, 2, 4, 1, 3, 5].map((i) => `<input class="xs-in" data-lab="${gk}" data-li="${i}" value="${esc((g.labels || l)[i] || '')}" placeholder="${esc(l[i])}" aria-label="Stufe ${(i >> 1) + 1}, ${i % 2 ? 'Mehrzahl' : 'Einzahl'}">`).join('')}</div></div>
+        <div class="xs-ex">
+          ${gk === 'p' ? `<div class="xs-exr"><span class="xs-exk">Paar-Regel</span><select class="xs-in" data-cm="1" style="max-width:240px"><option value="any"${g.coupleMode !== 'all' ? ' selected' : ''}>einer über der Grenze</option><option value="all"${g.coupleMode === 'all' ? ' selected' : ''}>beide über der Grenze</option></select></div>
+          <div class="xs-exr"><span class="xs-exk">Getrenntes Alter</span><input type="checkbox" class="switcher" id="xhsc-sep" data-sep="1" ${g.separate ? 'checked' : ''}><label for="xhsc-sep" class="switcher-visible"></label><span>Frau und Mann getrennt einstellen</span><span style="opacity:.65">(Gilt nur für Plattformen mit beiden Angaben)</span></div>
+          ${[['sugarDaddy', 'Sugar Daddy', 'Mann älter'], ['sugarMom', 'Sugar Mom', 'Frau älter']].map(([k, n, t]) => `<div class="xs-exr"><span class="xs-exk">${n}</span><input type="checkbox" class="switcher" id="xhsc-${k}" data-sug="${k}" ${(g[k] || {}).on ? 'checked' : ''}><label for="xhsc-${k}" class="switcher-visible"></label><span>ab</span><input class="xs-in" type="number" min="1" max="60" data-sugn="${k}" value="${esc((g[k] || {}).gap ?? 15)}" style="max-width:80px"><span>Jahren Altersunterschied (${t})</span></div>`).join('')}` : ''}
+          <div class="xs-exr"><span class="xs-exk">Profiltypen</span>${[['m', 'Mann'], ['w', 'Frau'], ['p', 'Paar'], ['ts', 'Trans'], ['tv', 'Nicht-binär']].filter(([c]) => !['m', 'w', 'p'].includes(c) || c === gk).map(([c, n]) => `<label class="xs-ty"><input type="checkbox" data-ty="${c}" data-g="${gk}" ${(['m', 'w', 'p'].includes(c) ? c === gk : (g.types || []).includes(c)) ? 'checked' : ''} ${['m', 'w', 'p'].includes(c) ? 'disabled' : ''}> ${n}</label>`).join('')}</div>
+        </div>
+        </div>`;
     }
     // Segmente und Text eines Reglers nach den aktuellen Werten
-    function sliderPaint(box, gk) {
-      const sl = box.querySelector(`.xs-slider[data-g="${gk}"]`);
-      const v = [...sl.querySelectorAll('input')].map((i) => +i.value);
-      const pct = (a) => ((a - 18) / (R.AGE_AUS - 18)) * 100;
-      const seg = (n, a, b) => { const e = sl.querySelector(`.xs-seg[data-s="${n}"]`); e.style.left = pct(a) + '%'; e.style.width = Math.max(0, pct(b) - pct(a)) + '%'; };
-      seg(1, 18, v[0]); seg(2, v[0], v[1]); seg(3, v[1], v[2]); seg(4, v[2], R.AGE_AUS);
-      const vals = box.querySelector(`.xs-vals[data-g="${gk}"]`);
-      const l = JSON.parse(vals.dataset.l);
-      const top = (a) => (a >= AGE_MAX ? 'offen' : a);
-      vals.innerHTML = `${esc(l[0])} bis <b>${top(v[0])}</b> · ${esc(l[1])} bis <b>${top(v[1])}</b> · ${esc(l[2])} ab <b>${v[2] >= R.AGE_AUS ? 'aus' : v[2]}</b>`;
+    // 0.8.15: zwei getrennte Regler wie auf poppen.de/eroNity – links visuelle Einstufung (2 Griffe), rechts „Ignorieren ab“
+    const sliderIns = (wrap) => [...wrap.querySelectorAll('input[data-i]')].sort((a, b) => a.dataset.i - b.dataset.i);
+    function sliderPaint(wrap) {
+      const v = sliderIns(wrap).map((i) => +i.value);
+      const cv = wrap.querySelector('[data-c=v]'), ci = wrap.querySelector('[data-c=i]');
+      const seg = (col, n, a, b, max) => { const e = col.querySelector(`.xs-seg[data-s="${n}"]`); const pct = (z) => ((z - 18) / (max - 18)) * 100; e.style.left = pct(a) + '%'; e.style.width = Math.max(0, pct(b) - pct(a)) + '%'; };
+      seg(cv, 1, 18, v[0], AGE_MAX); seg(cv, 2, v[0], v[1], AGE_MAX); seg(cv, 3, v[1], AGE_MAX, AGE_MAX);
+      seg(ci, 0, 18, v[2], R.AGE_AUS); seg(ci, 4, v[2], R.AGE_AUS, R.AGE_AUS);
+      // Zahl über jedem Griff (wie auf poppen.de); Griffmitte = 9px + Anteil × (Breite − 18px)
+      const num = (n, val, max, txt) => { const e = wrap.querySelector(`.xs-num[data-n="${n}"]`); const f = (val - 18) / (max - 18); e.style.left = `calc(9px + ${f} * (100% - 18px))`; e.textContent = txt; };
+      num(0, v[0], AGE_MAX, v[0] >= AGE_MAX ? 'offen' : v[0]); num(1, v[1], AGE_MAX, v[1] >= AGE_MAX ? 'offen' : v[1]); num(2, v[2], R.AGE_AUS, v[2] >= R.AGE_AUS ? 'aus' : v[2]);
     }
     // 0.8.0: Änderungen gelten global (alle Plattformen); lim setzt alle Quellen der Gruppe
     function ownSet(gk, patch) {
@@ -2192,11 +2267,15 @@
       if (Array.isArray(patch.lim)) {
         const l = patch.lim.map((x) => Math.max(18, Math.min(R.AGE_AUS, Number(x) || 18)));
         const g = rules().groups[gk];
-        for (const key of ['src', 'srcW', 'srcM']) if (g[key]) for (const k of POP_SRC) ch[`groups.${gk}.${key}.${k}`] = [...l];
+        // getrenntes Alter (Paare): nur Frau (srcW) bzw. Mann (srcM); sonst alle drei gleich
+        const keys = patch.key && patch.key !== 'src' ? [patch.key] : ['src', 'srcW', 'srcM'];
+        for (const key of keys) if (g[key] || key === patch.key) for (const k of POP_SRC) ch[`groups.${gk}.${key}.${k}`] = [...l];
       }
       if ('visual' in patch) ch[`groups.${gk}.visual`] = !!patch.visual;
       if ('ignore' in patch) ch[`groups.${gk}.ignore`] = !!patch.ignore;
       if ('age' in patch) { ch[`groups.${gk}.ageVisual`] = !!patch.age; ch[`groups.${gk}.ageIgnore`] = !!patch.age; }
+      if ('ageVisual' in patch) ch[`groups.${gk}.ageVisual`] = !!patch.ageVisual;
+      if ('ageIgnore' in patch) ch[`groups.${gk}.ageIgnore`] = !!patch.ageIgnore;
       if (Array.isArray(patch.labels)) ch[`groups.${gk}.labels`] = patch.labels;
       rulesPatch(ch);
     }
@@ -2206,27 +2285,19 @@
       const last = gm('xh_oscan_last', null);
       const sw = (id, on) => `<input type="checkbox" class="switcher" id="${id}" ${on ? 'checked' : ''}><label for="${id}" class="switcher-visible"></label>`;
       const lastTxt = last ? `${last.mode === 'dry' ? 'Probelauf' : 'Blockieren'} am ${esc(new Date(last.at).toLocaleString('de-DE'))}: ${esc(last.why)} · ${last.seen} gesehen · ${last.hits} Treffer · ${last.done} blockiert${last.fail ? ` · ${last.fail} Fehler` : ''}` : '<span style="opacity:.6">noch keiner</span>';
-      const fromPoppen = (gm(POPK, null) || {}).src === 'poppen';
       const ha = haParse(SC.haUrl());
       const ms = mediaStats();
       return `<style>${SET_CSS}${SLIDER_CSS}</style>
         <section><h3>Altersgrenzen</h3>
-        <p class="xs-note">Diese Werte gelten auf allen Plattformen (auf JOYclub nur, solange dort keine eigenen Grenzen eingestellt sind).</p>
         ${['m', 'w', 'p'].map((gk) => grpHtml(gk, s)).join('')}</section>
-        <section><h3>Von poppen.de</h3><div class="xs-grid">
-        ${setRow('Stand', fromPoppen ? esc(s.from) : '<span class="xs-warn">Vorgaben des poppen-Skripts – keine Einstellungs-Kopie von poppen.de gefunden</span>', fromPoppen ? '' : 'poppen.de einmal mit installiertem xHamster-Skript öffnen, dann „Regeln neu laden“')}
-        ${setRow('Bezeichnungen und Whitelist', `${(s.whitelist.names || []).length} Namen · Präfixe: ${esc((s.whitelist.prefixes || []).join(', ') || '–')}`, 'dazu immer: Freunde, Fickliste, Du selbst; Präfixe gibt es nur auf poppen.de')}
-        ${setRow('Moppel-Liebhaber', s.moppel.on ? `an – Link „${esc((s.moppel.labels || [])[5] || 'XXL')}“ in der Kopfzeile` : 'aus')}
-        ${s.moppel.on ? setRow(`Länder für „${(s.moppel.labels || [])[5] || 'XXL'}“`, `<input class="xs-in" data-k="mopcty" value="${esc(gm('xh_mop_cty', 'de'))}">`, 'Kürzel, durch Komma getrennt; mehrere = Aufklappmenü') : ''}
-        </div>
-        <div class="xs-btns"><button type="button" class="xh-button black" data-a="reload">Regeln neu laden</button></div></section>
-        <section><h3>Bezeichnungen und Whitelist für xHamster</h3>
-        <p class="xs-note">Gelten auf allen Plattformen. Je Stufe Einzahl und Mehrzahl.</p><div class="xs-grid">
-        ${['m', 'w', 'p'].map((gk) => { const l = labelsOf(gk, s); const ownL = s.groups[gk].labels; return setRow(GROUP_NAME[gk], [0, 1, 2, 3, 4, 5].map((i) => `<input class="xs-in" data-lab="${gk}" value="${esc(ownL ? ownL[i] : '')}" placeholder="${esc(l[i])}" style="max-width:130px;margin:0 4px 4px 0">`).join(''), ownL ? 'eigene Bezeichnungen' : ''); }).join('')}
-        ${setRow('Whitelist: Namen', `<textarea class="xs-in" data-white="names" rows="3" style="max-width:360px;width:100%">${esc(ownWhite().names.join('\n'))}</textarea>`, 'ein Nick je Zeile – zusätzlich zur Whitelist von poppen.de')}
+        <section><h3>Whitelist</h3><div class="xs-grid">
+        ${setRow('Whitelist: Namen', `<textarea class="xs-in" data-white="names" rows="3" style="max-width:360px;width:100%">${esc(ownWhite().names.join('\n'))}</textarea>`, 'ein Nick je Zeile')}
         ${setRow('Immer ausgenommen', 'Freunde, Abos (Subscriptions), Fickliste, Du selbst')}
         </div></section>
         <section><h3>Anzeige</h3><div class="xs-grid">
+        ${setRow('Moppel-Liebhaber', sw('xhsc-set-mop', !!s.moppel.on), s.moppel.on ? `Link „${esc((s.moppel.labels || [])[5] || 'XXL')}“ in der Kopfzeile` : '')}
+        ${s.moppel.on ? setRow('', `<div class="xs-mop">${[0, 1, 2].map((i) => `<label class="xs-mop-bmi"><span>ab BMI</span><input class="xs-in" type="number" min="20" max="80" data-mopbmi="${i}" value="${esc((s.moppel.bmi || [])[i] ?? '')}"></label>`).join('')}${[0, 2, 4, 1, 3, 5].map((i) => `<input class="xs-in" data-moplab="${i}" value="${esc((s.moppel.labels || [])[i] || '')}" aria-label="Stufe ${(i >> 1) + 1}, ${i % 2 ? 'Mehrzahl' : 'Einzahl'}">`).join('')}</div>`) : ''}
+        ${s.moppel.on ? setRow(`Länder für „${(s.moppel.labels || [])[5] || 'XXL'}“`, `<input class="xs-in" data-k="mopcty" value="${esc(gm('xh_mop_cty', 'de'))}">`, 'Kürzel, durch Komma getrennt; mehrere = Aufklappmenü') : ''}
         ${setRow(`${OWs()} in der Dating-Suche ausblenden`, sw('xhsc-set-hide', o.hide), 'aus = nur abdunkeln')}
         ${s.moppel.on ? setRow(`${esc((s.moppel.labels || [])[5] || 'XXL')} zuerst`, sw('xhsc-set-mopsort', !!gm('xh_mop_sort', false)), 'Dating-Suche nach Körpertyp sortieren (bekannt aus Profilen und der Suche „Large“)') : ''}
         </div></section>
@@ -2237,9 +2308,10 @@
         </div>
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="dry">Probelauf (zählt nur)</button><button type="button" class="xh-button red" data-a="block">${OWs()} blockieren</button></div></section>
         <section><h3>${OW()}-Schutz und Automatik</h3><div class="xs-grid">
-        ${setRow(`${OW()}-Schutz aktiv`, sw('xhsc-set-on', s.on !== false), 'global (alle Plattformen): aus = nichts wird automatisch blockiert')}
-        ${setRow('Automatik: Dating-Suche', sw('xhsc-set-asuche', !!(s.auto || {}).suche), 'global: Treffer beim Ansehen auf die Warteliste')}
+        ${setRow(`${OW()}-Schutz aktiv`, sw('xhsc-set-on', s.on !== false), 'aus = nichts wird automatisch blockiert')}
+        ${setRow('Automatik: Dating-Suche', sw('xhsc-set-asuche', !!(s.auto || {}).suche), 'Treffer beim Ansehen auf die Warteliste')}
         ${setRow('Automatik: Interaktionen', sw('xhsc-set-aint', !!(s.auto || {}).interaktionen), 'Benachrichtigungen, Nachrichten, Freundschaftsanfragen')}
+        ${setRow('Warnalter', `<span style="display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap"><input class="xs-in" data-k="warn" type="number" min="0" max="10" value="${esc(s.warnYears ?? 1)}" style="max-width:80px"> Jahr(e) vor „Ignorieren ab“ ${sw('xhsc-set-watch', s.watch !== false)} vormerken</span>`, 'kurz vor der Grenze vormerken und später automatisch blockieren')}
         ${setRow('Warteliste', `${Q.all().length} warten`, 'wird im Hintergrund blockiert')}
         </div>
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="qshow">Warteliste anzeigen</button><button type="button" class="xh-button black" data-a="qrun">Jetzt abarbeiten</button><button type="button" class="xh-button black" data-a="qclear">Leeren</button></div></section>
@@ -2262,7 +2334,6 @@
     }
     function setBind(box) {
       const q = (sel) => box.querySelector(sel);
-      q('[data-a=reload]').onclick = async () => { await rulesRefresh(true); setFill(box); uiToast('Regeln neu geladen.'); relaxCheck(); };
       q('#xhsc-set-hide').onchange = (e) => { const o = opa(); o.hide = !!e.target.checked; gs(K.opa, o); };
       q('#xhsc-set-on').onchange = (e) => { R.setOn(!!e.target.checked); rulesCache = null; };
       q('#xhsc-set-asuche').onchange = (e) => rulesPatch({ 'auto.suche': !!e.target.checked });
@@ -2277,25 +2348,29 @@
       // Start mit den Werten dieser Seite (ohne Rückfragen nach Land und Höchstzahl)
       q('[data-a=dry]').onclick = () => oscanStart('dry', true);
       q('[data-a=block]').onclick = () => oscanStart('block', true);
-      for (const gk of ['m', 'w', 'p']) {
-        const ins = [...box.querySelectorAll(`.xs-slider[data-g="${gk}"] input`)];
+      for (const wrap of box.querySelectorAll('.xs-sl2')) {
+        const gk = wrap.dataset.g, key = wrap.dataset.k;
+        const ins = sliderIns(wrap);
         ins.forEach((inp, i) => {
           inp.addEventListener('input', () => {
-            // Reihenfolge halten: Stufe 1 ≤ Stufe 2 ≤ Ignorieren ab
+            // Reihenfolge halten: Stufe 1 ≤ Stufe 2 (Ignorieren ab hat seinen eigenen Regler)
             const v = ins.map((x) => +x.value);
-            if (i < 2 && v[i] > v[i + 1]) v[i] = v[i + 1];
-            if (i > 0 && v[i] < v[i - 1]) v[i] = v[i - 1];
+            if (i === 0 && v[0] > v[1]) v[0] = v[1];
+            if (i === 1 && v[1] < v[0]) v[1] = v[0];
             inp.value = v[i];
-            sliderPaint(box, gk);
+            sliderPaint(wrap);
           });
-          inp.addEventListener('change', () => { ownSet(gk, { lim: ins.map((x) => +x.value) }); setFill(box); relaxCheck(); });
+          inp.addEventListener('change', () => { ownSet(gk, { lim: ins.map((x) => +x.value), key }); setFill(box); relaxCheck(); });
         });
-        sliderPaint(box, gk);
+        sliderPaint(wrap);
       }
-      for (const c of box.querySelectorAll('input[data-sw]')) c.onchange = () => { ownSet(c.dataset.g, { [c.dataset.sw]: !!c.checked }); if (c.dataset.sw === 'age') gs('xh_my_age_last', ageOf(gm('xh_me_bday', null)) || 0); setFill(box); if (c.dataset.sw === 'ignore') relaxCheck(); };
+      // 0.8.15: Unterpunkte nur bei eingeschalteter Option (Griffe/„altern mit mir“ der visuellen Einstufung bzw. von „Ignorieren ab“)
+      const grpDep = () => { for (const gk of ['m', 'w', 'p']) { const gr = box.querySelector(`.xs-grp[data-g="${gk}"]`); if (!gr) continue; const v = !!(gr.querySelector('input[data-sw=visual]') || {}).checked, i = !!(gr.querySelector('input[data-sw=ignore]') || {}).checked; gr.classList.toggle('xs-nov', !v); gr.classList.toggle('xs-noi', !i); } };
+      grpDep();
+      for (const c of box.querySelectorAll('input[data-sw]')) c.onchange = () => { grpDep(); ownSet(c.dataset.g, { [c.dataset.sw]: !!c.checked }); if (/^age/.test(c.dataset.sw)) gs('xh_my_age_last', ageOf(gm('xh_me_bday', null)) || 0); setFill(box); if (c.dataset.sw === 'ignore') relaxCheck(); };
       // 0.5.0: eigene Bezeichnungen, eigene Whitelist, Blockierliste, Interaktionen, Sicherung, Prüflauf
       for (const gk of ['m', 'w', 'p']) {
-        const ins = [...box.querySelectorAll(`input[data-lab="${gk}"]`)];
+        const ins = [...box.querySelectorAll(`input[data-lab="${gk}"]`)].sort((a, b) => a.dataset.li - b.dataset.li);
         ins.forEach((inp) => { inp.onchange = () => {
           const v = ins.map((i) => i.value.trim());
           if (v.every(Boolean)) ownSet(gk, { labels: v });
@@ -2311,6 +2386,26 @@
       bt('bimp', backupImport);
       bt('test', () => selfTest());
       const ms2 = q('#xhsc-set-mopsort'); if (ms2) ms2.onchange = (e) => gs('xh_mop_sort', !!e.target.checked);
+      // 0.8.15: alle Regeln auch hier einstellbar (Paar-Regel, Sugar, Profiltypen, Warnalter) – nicht nur zum Nachsehen
+      const sp = q('input[data-sep]'); if (sp) sp.onchange = () => {
+        const ch = { 'groups.p.separate': !!sp.checked };
+        if (sp.checked) { const g = rules().groups.p; for (const key of ['srcW', 'srcM']) for (const k of POP_SRC) ch[`groups.p.${key}.${k}`] = [...g.src[k]]; }
+        rulesPatch(ch); setFill(box);
+      };
+      const cm = q('select[data-cm]'); if (cm) cm.onchange = () => rulesPatch({ 'groups.p.coupleMode': cm.value });
+      for (const c of box.querySelectorAll('input[data-sug]')) c.onchange = () => { const k = c.dataset.sug; rulesPatch({ [`groups.p.${k}`]: Object.assign({}, rules().groups.p[k], { on: !!c.checked }) }); };
+      for (const n of box.querySelectorAll('input[data-sugn]')) n.onchange = () => { const k = n.dataset.sugn, v = Math.round(+n.value); if (v >= 1 && v <= 60) rulesPatch({ [`groups.p.${k}`]: Object.assign({}, rules().groups.p[k], { gap: v }) }); else n.value = rules().groups.p[k].gap; };
+      for (const c of box.querySelectorAll('input[data-ty]')) c.onchange = () => {
+        const t = c.dataset.ty, gk = c.dataset.g, ch = {};
+        for (const o of ['m', 'w', 'p']) { let arr = (rules().groups[o].types || []).filter((x) => x !== t); if (o === gk && c.checked) arr.push(t); ch[`groups.${o}.types`] = arr; }
+        rulesPatch(ch); setFill(box);
+      };
+      const wy = q('input[data-k=warn]'); if (wy) wy.onchange = () => { const v = Math.round(+wy.value); if (v >= 0 && v <= 10) rulesPatch({ warnYears: v }); else wy.value = rules().warnYears; };
+      const wa = q('#xhsc-set-watch'); if (wa) wa.onchange = (e) => rulesPatch({ watch: !!e.target.checked });
+      // 0.8.15: Moppel-Einstellungen hier auch bearbeiten (gemeinsam für alle Plattformen) – das Skript muss auch nur mit xHamster nutzbar sein
+      const mo = q('#xhsc-set-mop'); if (mo) mo.onchange = (e) => { rulesPatch({ 'moppel.on': !!e.target.checked }); setFill(box); };
+      for (const inp of box.querySelectorAll('input[data-mopbmi]')) inp.onchange = () => { const b = [...(rules().moppel.bmi || [30, 35, 40])]; const v = Math.round(+inp.value); if (v >= 20 && v <= 80) { b[+inp.dataset.mopbmi] = v; rulesPatch({ 'moppel.bmi': b }); } else inp.value = b[+inp.dataset.mopbmi]; };
+      for (const inp of box.querySelectorAll('input[data-moplab]')) inp.onchange = () => { const l = [...(rules().moppel.labels || [])]; const v = inp.value.trim().slice(0, 30); if (v) { l[+inp.dataset.moplab] = v; rulesPatch({ 'moppel.labels': l }); setFill(box); } else inp.value = l[+inp.dataset.moplab] || ''; };
     }
     function setFill(box) { box.innerHTML = setPanelHtml(); setBind(box); }
     // linke Leiste: Eintrag „Opa-Schutz“ hinter „Privacy“ (Vorlage: ein vorhandener Eintrag)
@@ -2910,6 +3005,27 @@
       } while (page <= max);
       const lists = gm(K.lists, {}) || {};
       const before = new Set(lists.blocked || []);
+      // 0.8.15: Viele Einträge „verschwunden“ (01.12.: −374/−476 bei je ~460 Blocks zuvor)? Stichprobe: Profile der Verschwundenen
+      // ansehen. Sind sie dort weiter blockiert, zeigt xHamster die Liste nur unvollständig – dann nichts aus unseren Listen streichen.
+      const fehlend = [...before].filter((x) => !ids.has(x));
+      let unvollstaendig = false;
+      if (fehlend.length >= 20) {
+        const altInfo = gm(BINFO_K, {}) || {}, byme0 = gm(BYME_K, {}) || {};
+        const probe = fehlend.map((id) => ({ id, nick: (altInfo[id] || byme0[id] || {}).nick })).filter((x) => x.nick).slice(0, 5);
+        let weiter = 0, frei = 0, unklar = 0;
+        for (const x of probe) {
+          try {
+            const ini = initialsOf(await getHtml(profileUrl(x.nick)));
+            const dm = ini && ini.displayUserModel;
+            if (!dm || String(dm.id) !== String(x.id)) { unklar++; continue; }
+            if (/block/i.test(dm.currentUserRelation || '')) weiter++; else frei++;
+          } catch (e) { unklar++; }
+          await sleep(1500 + Math.random() * 1500);
+        }
+        unvollstaendig = weiter > 0 && weiter >= frei;
+        recEvent('Blockierliste: Stichprobe', { info: `${fehlend.length} fehlen · Stichprobe ${probe.length}: ${weiter} weiter blockiert, ${frei} nicht mehr, ${unklar} unklar` });
+        if (unvollstaendig) for (const id of fehlend) { ids.add(id); if (!info[id] && altInfo[id]) info[id] = altInfo[id]; }
+      }
       lists.blocked = [...ids]; gs(K.lists, lists);
       gs(BINFO_K, info);
       const b = gm(BYME_K, {}) || {};
@@ -3291,8 +3407,6 @@
       add('Konto', 'Eigenes Geschlecht und Geburtstag', gm('xh_me_gender', '') && gm('xh_me_bday', null) != null ? 'ok' : 'warn', `${gm('xh_me_gender', '') || '?'} · ${ageOf(gm('xh_me_bday', null)) || '?'} J.`);
       let t0 = now();
       try { const r = await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Briefkasten', 'Gemeinsame Ablage erreichbar', 'ok', `${now() - t0} ms${r ? ' · Format ' + r.schema : ''}`); } catch (e) { add('Briefkasten', 'Gemeinsame Ablage erreichbar', 'err', e.message); }
-      const pr = gm(POPK, null) || {};
-      add('Regeln', 'Regeln von poppen.de', pr.src === 'poppen' ? (now() - (pr.popAt || 0) < 14 * 86400000 ? 'ok' : 'warn') : 'warn', pr.src === 'poppen' ? `Stand ${new Date(pr.popAt || 0).toLocaleString()}` : 'nur Vorgaben – poppen.de einmal öffnen');
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
       for (const x of SC.haStatus('xhamster', ['msg', 'fick'])) add('Home Assistant', x.kind === 'fick' ? 'Fickliste' : 'Nachrichten und Benachrichtigungen', x.art, x.text);
@@ -3606,7 +3720,7 @@
     }
     function rulesInfo() {
       const s = rules();
-      const lines = [`Regeln: ${s.from}`];
+      const lines = [];
       for (const gk of ['m', 'w', 'p']) {
         const g = s.groups[gk];
         const lim = (s.expert.sharedLimits ? g.src.global : g.src.suche) || [];
@@ -3707,12 +3821,34 @@
     // 0.8.0: Fickliste an Home Assistant auch von xHamster (einmal für alle Plattformen)
     const xhKonto = () => { const m = me(); return m && m.id ? { uid: String(m.id), nick: m.nick || '' } : null; };
     if (window.top === window) { setTimeout(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 30000); setInterval(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 15 * 60000); }
+    // 0.8.15: ein Scan-Eintrag – Probelauf oder Blockieren im Popup wählen (wie auf poppen.de und eroNity)
+    function scanWahl() {
+      document.getElementById('xhsc-scanwahl')?.remove();
+      const hg = document.createElement('div');
+      hg.id = 'xhsc-scanwahl';
+      hg.style.cssText = 'position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+      hg.innerHTML = `<div style="background:#1f1f1f;color:#eee;border-radius:14px;padding:20px 22px;width:min(440px,92vw);font:15px/1.45 system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.6)">
+        <div style="display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;margin-bottom:8px"><svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>${esc(OW())}-Scan</div>
+        <p style="margin:0 0 14px;color:#bbb">Nur ansehen und Treffer zählen (Probelauf) oder die Treffer gleich blockieren?</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+          <button type="button" class="xh-button black" data-w="ab">Abbrechen</button>
+          <button type="button" class="xh-button black" data-w="dry">Probelauf</button>
+          <button type="button" class="xh-button red" data-w="block">${esc(OWs())} blockieren</button></div></div>`;
+      hg.addEventListener('click', (e) => {
+        const w = e.target.closest('[data-w]');
+        if (e.target === hg || w) hg.remove();
+        if (w && w.dataset.w !== 'ab') oscanStart(w.dataset.w);
+      });
+      document.body.appendChild(hg);
+    }
     const ACTIONS = [
       { g: 'fl', icon: 'fick', label: () => 'Fickliste', fn: flOpen },
-      { g: 'fl', icon: 'figur', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
-      // 0.8.11: Opa-Scan auch im Profil-Menü (wie auf poppen.de)
-      { g: 'fl', icon: 'scan', label: () => `${OW()}-Scan: Probelauf`, ddLabel: () => `${OW()}-Scan (Probelauf)`, fn: () => oscanStart('dry'), tm: false, dd: () => !running() },
-      { g: 'fl', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, ddLabel: () => `${OW()}-Scan: blockieren`, fn: () => oscanStart('block'), tm: false, dd: () => !running() },
+      // 0.8.15: „Quallen-Liste“ (Moppel-Suche) direkt hinter der Fickliste, nur für Moppel-Liebhaber
+      { g: 'fl', icon: 'xxl', label: () => `${(rules().moppel.labels || [])[5] || 'XXL'}-Liste`, fn: () => { location.href = mopUrl(mopCountries()[0] || ''); }, dd: () => !!rules().moppel.on, tm: false },
+      // 0.8.15: Profil-Menü wie auf poppen.de – ein Scan-Eintrag (Probelauf oder Blockieren wählt das Popup), Schutz mit Stift, Schalter
+      { g: 'fl', icon: 'figur', label: () => `${OW()}-Scan`, fn: scanWahl, dd: () => !running() },
+      { g: 'fl', icon: 'figurStift', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
+      { g: 'fl', icon: 'schutz', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
       { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry') },
@@ -3723,8 +3859,7 @@
       { g: 'opa', icon: 'rules', label: () => 'Prüflauf (alle Funktionen ansehen)', fn: () => selfTest() },
       { g: 'opa', icon: 'rules', label: () => 'Gedächtnis exportieren', fn: () => backupExport(true) },
       { g: 'opa', icon: 'rules', label: () => 'Sicherung einspielen', fn: backupImport },
-      { g: 'opa', icon: 'rules', label: () => 'Regeln von poppen.de anzeigen', fn: rulesInfo },
-      { g: 'opa', icon: 'reload', label: () => 'Regeln von poppen.de neu laden', fn: async () => { await rulesRefresh(true); rulesInfo(); } },
+      { g: 'opa', icon: 'rules', label: () => 'Regeln anzeigen', fn: rulesInfo },
       { g: 'opa', icon: 'eye', label: () => `${OWs()} in der Dating-Suche ${opa().hide ? 'nur abdunkeln' : 'ausblenden'}`, fn: toggleHide },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Scan-Lauf starten', fn: scanStart },
       { g: 'rec', gate: true, icon: 'rec', label: () => 'Aktionstest starten (mit Partnerkonto)', fn: actStart },
@@ -3741,10 +3876,17 @@
     for (const x of ACTIONS) if (x.g === 'rec' && x.gate && recGate() && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
     // Symbole (20 × 20, Stil wie die xHamster-Menüsymbole)
     // 0.3.2: Fickliste und Opa-/Oma-Schutz mit denselben Zeichnungen wie in den anderen Skripten
-    const ICON_VB = { fick: '-4 -4 264 217', figur: '0 0 640 1280' };
+    const ICON_VB = { xxl: '0 0 64 64', fick: '-4 -4 264 217', figur: '0 0 640 1280', figurStift: '0 0 640 1280', schutz: '0 0 1600 1600' };
+    const PEN_PATH = 'M21.988 2.514C21.14 1.698 19.395.258 18.273.057c-1.873-.328-3.069.826-4.222 1.938-1.82 1.758-3.62 3.6-5.365 5.38-2.19 2.244-4.455 4.553-6.794 6.734-.836.922-.846 1.673-.857 2.626 0 .202 0 .403-.01.625-.053 1.165-.085 2.542 0 3.908.116 1.99.687 2.541 2.74 2.658A42 42 0 0 0 6.326 24c.836 0 1.661-.021 2.392-.074.952-.064 1.534-.307 2.158-.868 2.074-1.885 4.085-3.993 6.032-6.026 2.064-2.16 4.19-4.395 6.413-6.375 1.069-.964 1.63-2.001 1.65-3.092.032-1.906-1.565-3.707-2.973-5.051zm-1.778 8.672-9.789 9.732-.127-.052c-1.598-2.097-3.576-4.078-6.2-6.238l9.745-9.838c.37.138 2.074 1.494 2.54 1.896 1.249 1.112 2.35 2.33 3.196 3.516l.137.2s.085.107.138.17c.106.127.423.52.37.604zM15.194 3.52a7 7 0 0 1 .444-.52c1.037-1.111 1.937-1.408 2.847-.931.444.233 1.185.826 1.735 1.302l.477.435c.846.815 2.18 2.53 2.338 3.61.127.9-.624 1.578-1.29 2.182-.075.064-.149.138-.223.201l-1.714-2.181c-1.45-1.567-2.91-2.88-4.487-4.024a.6.6 0 0 0-.138-.074zM8.982 22.062h-.37c-1.418.074-2.89.127-4.318.064-.074 0-.137-.021-.211-.032-.074-.021-.149-.032-.223-.043h-.306c-.35.022-.604.022-.635-.137-.106-2.298-.117-4.183-.011-5.93.064.042.148.106.275.211 1.905 1.515 3.556 3.145 5.185 5.126l.096.116s.042.053.084.096c.212.243.36.413.445.53h-.01Z';
     const ICONS = {
       fick: () => `<path d="${FL_D}"/>`,
+      xxl: () => XXL_ICON[mopSeek() === 'm' ? 'm' : 'w'].replace(/__ID__/g, 'xhsc-xxlm' + (xxlIconN++)),
       figur: () => owFigure(),
+      // Opa/Oma mit Stift unten rechts (wie „Opa-Schutz“ auf poppen.de)
+      figurStift: () => `${owFigure()}<svg x="330" y="760" width="400" height="400" viewBox="0 0 25 24" overflow="visible"><path d="${PEN_PATH}" fill="none" stroke="#1f1f1f" stroke-width="5" stroke-linejoin="round"/><path d="${PEN_PATH}"/></svg>`,
+      // Schalter-Symbol wie auf poppen.de: aus = Figur im Kreis, an = Figur im Kreis mit Schrägstrich
+      schutz: () => `<circle cx="800" cy="800" r="735" stroke="currentColor" stroke-width="120" fill="none"/><g transform="translate(506,226) scale(0.9)">${owFigure()}</g>` +
+        (mainOn() ? '<line x1="280" y1="1320" x2="1320" y2="280" stroke="currentColor" stroke-width="120" stroke-linecap="round"/>' : ''),
       stop: '<rect x="5" y="5" width="10" height="10" rx="1.5"/>',
       scan: '<path d="M8.5 3a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Zm0 1.8a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4Zm4.6 8 4 4-1.3 1.3-4-4 1.3-1.3Z"/>',
       block: '<path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm-4.7 4.6A6 6 0 0 0 13.4 14.7L5.3 6.6Zm1.3-1.3 8.1 8.1A6 6 0 0 0 6.6 5.3Z"/>',
@@ -3859,7 +4001,6 @@
     // =====================================================================
     // 0.8.0: Symbol in der Kopfzeile (rechts neben dem Briefsymbol) und Freundschaft = Freigabe-Zeitpunkt
     // =====================================================================
-    const OPA_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="11" cy="4.2" r="2.3"/><path d="M9.2 7.5h3.4c.9 0 1.6.6 1.8 1.5l.9 4.6-1.9.4-.6-2.9-.6 3.4 1.6 7.5h-2.1l-1.3-5.9-1.4 5.9H6.9l2-8.6.3-2.7-1.6 2.6-1.8-.9 2-3.6c.3-.8 1-1.3 1.4-1.3z"/><path d="M17.2 9.6h1.3v12.4h-1.3z"/><path d="M16.4 9.4c0-1.4 1.1-2.3 2.4-2.3v1.3c-.6 0-1.1.4-1.1 1z"/></svg>';
     function xhHeadIcon() {
       const msg = document.querySelector('.user-section-row a.item.messages');
       if (!msg) return;
@@ -3868,16 +4009,30 @@
         a = document.createElement('a');
         a.className = msg.className.replace(/\bmessages\b/, '').trim() + ' xhsc-head';
         a.href = '#'; a.style.cssText = 'position:relative;display:inline-flex;align-items:center;justify-content:center';
-        a.innerHTML = OPA_SVG + '<span class="red-round value xhsc-head-n" style="position:absolute;top:-2px;right:-6px"></span>';
-        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setOpen(); });
+        a.innerHTML = `<svg class="xhsc-head-fig" viewBox="0 0 640 1280" width="12" height="24" fill="currentColor" aria-hidden="true">${owFigure()}</svg>` +
+          '<span class="red-round value xhsc-head-n" style="position:absolute"></span>';
+        // 0.8.15: Farbe und Lage der Zahl wie beim Briefsymbol daneben (vorher grau und zu hoch)
+        try {
+          const refIcon = msg.querySelector('svg') || msg;
+          a.style.color = getComputedStyle(refIcon).color || getComputedStyle(msg).color;
+          const refN = msg.querySelector('.red-round, .value');
+          const n0 = a.querySelector('.xhsc-head-n');
+          if (refN) { const cs = getComputedStyle(refN); n0.style.top = cs.top; n0.style.right = cs.right; n0.style.left = cs.left === 'auto' ? '' : cs.left; }
+          else { n0.style.top = '4px'; n0.style.right = '-6px'; }
+        } catch (e) { /* egal */ }
+        // 0.8.15: Klick schaltet den Schutz an/aus (wie auf allen Plattformen); Einstellungen über das Profil-Menü
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); xhHeadIcon(); });
         msg.after(a);
       }
       const on = R.isOn();
       const blocked = ((gm(K.lists, {}) || {}).blocked || []).length;
       const scan = !!gm(K.scan, null), q = Q.all().length, dry = !!(rules().expert || {}).dryRun;
-      const title = `${OW()}-Schutz: ${on ? (scan ? 'Scan läuft' : dry ? 'Testlauf (blockiert nicht)' : 'aktiv') : 'aus'} · ${blocked} blockiert${q ? ` · ${q} auf der Warteliste` : ''}`;
+      const title = `${OW()}-Schutz: ${on ? (scan ? 'Scan läuft' : dry ? 'Testlauf (blockiert nicht)' : 'aktiv') : 'aus'} · ${blocked} blockiert${q ? ` · ${q} auf der Warteliste` : ''} · Klick schaltet ${on ? 'aus' : 'ein'}`;
       if (a.title !== title) a.title = title;
       a.style.opacity = on ? '' : '.45';
+      const fig = a.querySelector('.xhsc-head-fig');
+      const figNeu = owFigure();
+      if (fig && fig.dataset.f !== figNeu.length + OW()) { fig.innerHTML = figNeu; fig.dataset.f = figNeu.length + OW(); }
       const n = a.querySelector('.xhsc-head-n');
       const t = blocked ? (blocked > 999 ? '999+' : String(blocked)) : '';
       if (n.textContent !== t) n.textContent = t;
@@ -3908,7 +4063,7 @@
     const retSeen = new Set();
     function xhRetiredUi() {
       for (const el of document.querySelectorAll('[data-tooltip="User is retired"]')) {
-        if (el.closest('.entity-author-container__name, .controls-info')) continue;   // Video-Autor: xhVideoAuthorUi
+        if (el.closest('.controls-info, .entity-author-container__name, .entity-info-container__author, .entity-author-container')) continue;   // Video-Autor: xhVideoAuthorUi
         const row = el.closest('.notifications-row, .item.friend, .conversation-list-item, li') || el.parentElement;
         if (!row || row.__xhRet) continue;
         const nameEl = row.querySelector('.event-user, .username, .info-line .retired, span.retired:not(.xh-avatar)') ||
@@ -3962,27 +4117,45 @@
       });
     }
     // Video-Seiten: Autor entfernt („User is retired“) oder gelöscht (Name „##deleted_<ID>“) – früheren Nick aus dem
-    // eigenen Gedächtnis anzeigen, sonst ein Link zur Websuche (Idee aus „XHamster Retired User Search“, sleazyfork 506253)
+    // eigenen Gedächtnis anzeigen, sonst ein Link zur Websuche (Idee aus „XHamster Retired User Search“, sleazyfork 506253).
+    // 0.8.15: Kennzeichen am Autor selbst (nicht irgendwo auf der Seite), mehrere Seitenaufbauten, bei Videowechsel ohne
+    // Neuladen (gleiches Element, anderer Name) wird neu beschriftet.
+    const AUT_SEL = '.entity-author-container__name, .entity-info-container__author, .entity-author-container';
     function xhVideoAuthorUi() {
       if (!/^\/(videos|movies)\//.test(location.pathname)) return;
-      for (const el of document.querySelectorAll('.controls-info span.entity-author-container__name[data-tooltip="User is retired"], .entity-author-container__name[data-tooltip="User is retired"]')) {
-        if (el.__xhAut) continue;
-        el.__xhAut = true;
-        const raw = (el.textContent || '').trim();
+      const seen = new Set();
+      for (const mark of document.querySelectorAll('[data-tooltip="User is retired"]')) {
+        const box = mark.closest(AUT_SEL);
+        if (!box) continue;
+        const el = box.closest('.entity-author-container__name') || box.querySelector('.entity-author-container__name') || box;
+        if (seen.has(el)) continue;
+        seen.add(el);
+        const nameEl = [...el.querySelectorAll('span, a')].find((x) => !x.children.length && (x.textContent || '').trim()) || el;
+        const raw = (nameEl.textContent || '').trim();
+        if (!raw || el.__xhAut === raw) continue;
+        el.__xhAut = raw;
+        el.parentNode.querySelectorAll(':scope > .xhsc-aut').forEach((x) => x.remove());
         const id = (raw.match(/##deleted_(\d+)/) || [])[1] || '';
+        const name = raw.replace(/^##deleted_/, '').trim();
         const on = id ? oldNickOf(id) : '';
-        const q = id ? (on || id) : raw;
+        const q = on || (DELETED_RE.test(name) ? '' : name);
         const b = document.createElement('span');
-        b.className = 'xhsc-ret';
+        b.className = 'xhsc-ret xhsc-aut';
         b.style.cssText = 'margin-left:6px;font:600 11px/1.3 system-ui,sans-serif;color:#ff7875';
         b.textContent = id ? (on ? `gelöscht · früher ${on}` : `gelöscht · #${id}`) : 'entfernt';
-        const a = document.createElement('a');
-        a.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(`${q} site:xhamster.com`) + '&ia=web';
-        a.target = '_blank'; a.rel = 'noopener noreferrer';
-        a.textContent = 'suchen';
-        a.title = 'Websuche nach dem Namen bzw. der ID (öffnet DuckDuckGo in neuem Tab)';
-        a.style.cssText = 'margin-left:6px;font:11px system-ui,sans-serif;color:#9ec5ff';
-        el.after(b, a);
+        const add = [b];
+        if (q) {
+          const a = document.createElement('a');
+          a.className = 'xhsc-aut';
+          a.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(`"${q}" site:xhamster.com`) + '&ia=web';
+          a.target = '_blank'; a.rel = 'noopener noreferrer';
+          a.textContent = 'suchen';
+          a.title = `Websuche nach „${q}“ auf xHamster (DuckDuckGo, neuer Tab)`;
+          a.style.cssText = 'margin-left:6px;font:11px system-ui,sans-serif;color:#9ec5ff';
+          a.addEventListener('click', (e) => e.stopPropagation(), true);
+          add.push(a);
+        }
+        el.after(...add);
       }
     }
     // Nachrichten: Creator mit FapHouse-Fanclub lassen sich nur noch über FapHouse (kostenpflichtig) anschreiben

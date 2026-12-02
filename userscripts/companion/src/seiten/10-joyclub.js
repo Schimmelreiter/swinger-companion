@@ -3561,19 +3561,20 @@
         if (ownIsMan()) t = t.replace(/Opa-(Scan|Schutz|Liste)/g, 'Oma-$1').replace(/blockierte Opas/g, 'blockierte Omas');
         return isRuhr() ? ruhrText(t) : t;
       }
-      // Sicherheitsnetz: Texte und Titel aller Skript-Elemente (id/class „jaf…“) im Ruhrgebiet nachziehen
+      // Sicherheitsnetz: Texte und Titel aller Skript-Elemente (id/class „jaf…“) im Ruhrgebiet und bei eigenem
+      // Männerprofil (Oma-Schutz statt Opa-Schutz) nachziehen
       function ruhrifyUi() {
-        if (!isRuhr()) return;
+        if (!isRuhr() && !ownIsMan()) return;
         for (const root of document.querySelectorAll('[id^="jaf"], [class*="jaf-"], [class*="jaf_"]')) {
           if (root.closest('input,textarea,[contenteditable]') || root.__jafRuhr === root.textContent) continue;
           const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
           for (let n = w.nextNode(); n; n = w.nextNode()) {
             if (!/Opa|Oma/.test(n.nodeValue) || (n.parentElement && n.parentElement.closest('input,textarea,[contenteditable]'))) continue;
-            const v = ruhrText(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v;
+            const v = opaT(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v;
           }
           for (const el of [root, ...root.querySelectorAll('[title]')]) {
             const t = el.getAttribute && el.getAttribute('title');
-            if (t && /Opa|Oma/.test(t)) { const v = ruhrText(t); if (v !== t) el.setAttribute('title', v); }
+            if (t && /Opa|Oma/.test(t)) { const v = opaT(t); if (v !== t) el.setAttribute('title', v); }
           }
           root.__jafRuhr = root.textContent;
         }
@@ -9962,12 +9963,96 @@
           li.title = opaT('Opa-Schutz');
           li.innerHTML = `<a href="${settingsUrl()}"><span class="nav_link_icon" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center">${opaIconSvg(20)}</span><span class="item_text"></span></a>`;
           if (kontakte && kontakte.parentElement === links) kontakte.after(li); else links.appendChild(li);
+          // 0.8.15: Klick schaltet den Schutz an/aus (wie auf allen Plattformen); Einstellungen über das Menü
+          li.querySelector('a').addEventListener('click', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const on = SC.Regeln.load().on !== false;
+            SC.Regeln.setOn(!on); CONFIG.ON = !on;
+            document.querySelector('ul.main_navigation_settings_menu .jaf-menu-on')?.remove();
+            try { insertMenuEntries(); } catch (er) { /* egal */ }
+            flToast(opaT(!on ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt'), 3000);
+            updateTopButton();
+          });
         }
         const t = topStatus();
         const el = li.querySelector('.item_text');
         if (el.textContent !== t) el.textContent = t;
+        const an = SC.Regeln.load().on !== false;
+        li.style.opacity = an ? '' : '.5';
+        const tip = opaT(`Opa-Schutz ${an ? 'aktiv' : 'aus'} – Klick schaltet ${an ? 'aus' : 'ein'}`);
+        if (li.title !== tip) li.title = tip;
       }
       setInterval(() => { try { insertMenuEntries(); updateTopButton(); invisiblePageGuard(); ruhrifyUi(); } catch (e) { /* weiter */ } }, 1500);
+      // 0.8.15: Bilder speicherbar (ersetzt das Skript „JOYclub-Gallery-Fix“). Über jedem Bild liegt ein durchsichtiges
+      // Deckbild (img.img-pane; in alten Lightboxen img.secure_image mit dem Bild als Hintergrund und .image_security_overlay).
+      // Das Deckbild bekommt die Adresse seines eigenen Bildes darunter – Rechtsklick speichert/öffnet so das echte Bild.
+      // (Das alte Skript gab allen Deckbildern die Adresse des ersten Bildes, auch Avataren, und lief nur beim Laden.)
+      const istLeer = (u) => !u || /\/_\.gif(\?|$)/.test(u);
+      function galerieBilder(root) {
+        for (const pane of root.querySelectorAll('img.img-pane')) {
+          const core = pane.parentElement && pane.parentElement.querySelector('picture img, img.core-img');
+          if (!core || core === pane) continue;
+          const u = !istLeer(core.currentSrc) ? core.currentSrc : (core.dataset.src || (!istLeer(core.getAttribute('src')) ? core.src : ''));
+          if (u && pane.src !== u) pane.src = u;
+        }
+        root.querySelectorAll('.image_security_overlay').forEach((e) => e.remove());
+      }
+      {
+        let gbT = 0;
+        const gbSpaeter = () => { clearTimeout(gbT); gbT = setTimeout(() => { try { galerieBilder(document); } catch (e) { /* egal */ } }, 250); };
+        gbSpaeter();
+        new MutationObserver(gbSpaeter).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset', 'data-src', 'style'] });
+        // nachgeladene Bilder (currentSrc erst nach dem Laden bekannt)
+        document.addEventListener('load', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && !t.classList.contains('img-pane')) gbSpaeter(); }, true);
+        // Lightbox (img.background_image / alt img.secure_image): leeres Bild, das Foto liegt als Hintergrund darauf. Die echte
+        // Adresse kommt erst beim Rechtsklick hinein (eingepasst, Hintergrund aus) – so bleibt das Blättern unverändert. Tauscht
+        // JOYclub beim Blättern den Hintergrund, geht das Element sofort in seinen ursprünglichen Zustand zurück.
+        const LB = 'img.background_image, img.secure_image';
+        const lbUrl = (im) => (/url\(["']?(https:\/\/[^"')]+)/.exec(im.style.backgroundImage || '') || [])[1] || '';
+        // Das Lightbox-Bild hat pointer-events:none, der Rechtsklick landet auf dem Slide darüber. Deshalb schon beim
+        // Drücken der rechten Taste das Bild unter dem Zeiger suchen, freischalten (pointer-events auto) und befüllen –
+        // das contextmenu danach trifft dann das Bild selbst.
+        const lbUnter = (e) => {
+          const t = e.target && e.target.closest && e.target.closest(LB);
+          if (t) return t;
+          for (const im of document.querySelectorAll(LB)) {
+            const r = im.getBoundingClientRect();
+            if (r.width > 50 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return im;
+          }
+          return null;
+        };
+        const lbFreigeben = (e) => {
+          if (e.button !== 2) return;
+          const im = lbUnter(e);
+          if (!im || 'ernBg' in im.dataset) return;
+          const u = lbUrl(im);
+          if (!u) return;
+          im.dataset.ernLb = im.getAttribute('src') || '';
+          im.dataset.ernBg = u;
+          im.src = u;
+          im.style.setProperty('object-fit', 'contain', 'important');
+          im.style.setProperty('background-image', 'none', 'important');
+          im.style.setProperty('pointer-events', 'auto', 'important');
+          if (getComputedStyle(im).position === 'static') { im.style.setProperty('position', 'relative', 'important'); im.dataset.ernPos = '1'; }
+          im.style.setProperty('z-index', '5', 'important');
+        };
+        document.addEventListener('pointerdown', lbFreigeben, true);
+        document.addEventListener('mousedown', lbFreigeben, true);
+        document.addEventListener('contextmenu', lbFreigeben, true);
+        new MutationObserver((ms) => {
+          for (const m of ms) {
+            const im = m.target;
+            if (!im.dataset || !('ernBg' in im.dataset)) continue;
+            const u = lbUrl(im);
+            if (u && u !== im.dataset.ernBg) {
+              im.src = im.dataset.ernLb || '/img/_.gif';
+              for (const p of ['object-fit', 'pointer-events', 'z-index']) im.style.removeProperty(p);
+              if (im.dataset.ernPos) { im.style.removeProperty('position'); delete im.dataset.ernPos; }
+              delete im.dataset.ernBg; delete im.dataset.ernLb;
+            }
+          }
+        }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['style'] });
+      }
 
       // =====================================================================
       // ---------- Seite „Opa-Schutz“ (Einstellungen) unter /edit/account/#opa-schutz ----------
@@ -10376,7 +10461,7 @@
         'table.jaf-src td{padding:4px 6px;border-top:1px solid rgba(127,127,127,.2);font-size:13px;white-space:nowrap;vertical-align:middle}' +
         'table.jaf-src tr.sw td{border-top:0}.jaf-who{display:inline-block;margin-left:6px;opacity:.6;font-size:11px}' +
         'table.jaf-nm{border-collapse:collapse}table.jaf-nm th{font-weight:normal;opacity:.7;font-size:12px;text-align:left;padding:0 6px}table.jaf-nm td{padding:2px 6px 2px 0;font-size:12px}' +
-        'table.jaf-nm input{width:120px;display:inline-block}.jaf-num{width:64px!important;display:inline-block!important}.jaf-awo-c .jaf-num{width:54px!important}' +
+        'table.jaf-nm input{width:120px;display:inline-block}.jaf-num{width:64px!important;display:inline-block!important}.jaf-awo-c .jaf-num{width:64px!important;padding-left:6px!important;padding-right:6px!important;text-align:right}' +
         '.jaf-info{display:grid;grid-template-columns:auto auto;gap:4px 18px;background:rgba(127,127,127,.12);border-radius:8px;padding:10px 14px;margin:6px 0 4px;width:max-content;max-width:100%}' +
         '.jaf-info b{font-variant-numeric:tabular-nums}.jaf-cb{display:inline-flex;align-items:center;gap:6px;margin:2px 14px 2px 0;font-weight:normal;cursor:pointer}';
       function ensureSetCss() {
@@ -10647,6 +10732,17 @@
             types.appendChild(l);
           }
           mk('Profiltypen', '', types, 'Ein Typ gehört zu höchstens einer Gruppe; ein Haken hier entfernt ihn aus den anderen. Nicht zugeordnete Typen werden nicht bearbeitet.');
+          // 0.8.15: Unterpunkte nur bei eingeschalteter Option – Spalte „visuell“ nur mit „Visuelle Einstufung“, „Ignorieren ab“ nur mit
+          // „Ignorieren aktiv“ (Platz bleibt, damit die Spalten untereinander stehen); ist beides aus, bleibt nur die Schalterzeile
+          {
+            const rows = [...t.querySelectorAll(':scope > tr')];
+            const ab = rows.indexOf(sw2);
+            if (!G.visual && !G.ignore) rows.slice(ab + 1).forEach((r) => r.remove());
+            else for (const r of rows.slice(ab)) if (r.children.length === 3) {
+              if (!G.visual) r.children[1].style.visibility = 'hidden';
+              if (!G.ignore) r.children[2].style.visibility = 'hidden';
+            }
+          }
           // graue Kästen wie in den übrigen Blöcken: Beschriftungsspalte dunkler, Inhalt heller (Farben von JOYclub)
           for (const r of t.querySelectorAll('tr')) [...r.children].forEach((x, i) => x.classList.add(i ? 'td_fc' : 'td_fh'));
           const tr0 = document.createElement('tr');
@@ -10780,8 +10876,8 @@
             const td = document.createElement('td'); td.className = 'td_fc'; const w = document.createElement('div'); w.className = 'jaf-row2'; els.forEach((e) => w.append(e)); td.appendChild(w);
             tr.append(th, td); tb.appendChild(tr);
           };
-          r('Eigene Grenzen und Blockiereinstellungen', d.OWN ? 'Gilt nur für JOYclub (wegen der 1000er-Grenze von JOYclub oft strenger)' : 'Aus: es gelten die globalen Werte – dieselben wie auf poppen.de und xHamster',
-            mkToggle(!!d.OWN, d.OWN ? 'eigene Werte für JOYclub' : 'globale Werte', (on) => {
+          r('Eigene Grenzen und Blockiereinstellungen', d.OWN ? 'Gilt nur für JOYclub (wegen der 1000er-Grenze von JOYclub oft strenger)' : '',
+            mkToggle(!!d.OWN, d.OWN ? 'eigene Werte für JOYclub' : 'aus', (on) => {
               d.OWN = on;
               if (!on) {
                 const gs = SC.Regeln.load();
@@ -10793,7 +10889,7 @@
               }
               changed();
             }));
-          r('Gemeinsame Grenzen für alle Quellen', d.OWN ? 'nur JOYclub' : 'global', mkToggle(!!d.SHARED, 'eine Zeile „Alle Quellen“', (on) => {
+          r('Gemeinsame Grenzen für alle Quellen', d.OWN ? 'nur JOYclub' : '', mkToggle(!!d.SHARED, 'eine Zeile „Alle Quellen“', (on) => {
             d.SHARED = on;
             if (on) for (const g of GROUP_KEYS) for (const q of SCAN_SOURCES.slice(1)) d.GROUPS[g].src[q] = cloneJ(d.GROUPS[g].src[SCAN_SOURCES[0]]);
             changed();
@@ -10806,10 +10902,10 @@
             mkToggle((d.WARN || {}).watch !== false, 'vormerken', (on) => { d.WARN = Object.assign({}, d.WARN, { watch: on }); changed(); }));
           // global, sofort wirksam (ohne „Speichern“)
           const gl = SC.Regeln.load();
-          r('Opa-Schutz aktiv', 'global: aus = nichts wird automatisch gesperrt', mkToggle(gl.on !== false, gl.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.setOn(on); CONFIG.ON = on; renderSettingsPage(); }));
+          r(opaT('Opa-Schutz aktiv'), 'aus = nichts wird automatisch gesperrt', mkToggle(gl.on !== false, gl.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.setOn(on); CONFIG.ON = on; renderSettingsPage(); }));
           const au = gl.auto || {};
           const at = (k, lab) => mkToggle(!!au[k], lab, (on) => { SC.Regeln.patch({ ['auto.' + k]: on }); renderSettingsPage(); });
-          r('Automatik', 'global: beim Öffnen der Liste prüfen und Treffer auf die Warteliste', at('besucher', 'Profilbesuche'), at('interaktionen', '„Mögen mich“ und ClubMail'), at('suche', 'Mitgliedersuche'), at('party', 'Partygäste'));
+          r('Automatik', 'beim Öffnen der Liste prüfen und Treffer auf die Warteliste', at('besucher', 'Profilbesuche'), at('interaktionen', '„Mögen mich“ und ClubMail'), at('suche', 'Mitgliedersuche'), at('party', 'Partygäste'));
           const btn = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-default btn-xs'; b.style.cssText = 'border-radius:14px;padding:3px 12px;margin-right:6px'; b.textContent = t; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }); return b; };
           {
             const known = gmGet(K_GROUP_KNOWN, {}) || {}, sel = gmGet(K_GROUP_SCAN, {}) || {};
@@ -10820,7 +10916,7 @@
               ch.addEventListener('change', () => { const m = gmGet(K_GROUP_SCAN, {}) || {}; if (ch.checked) delete m[key]; else m[key] = false; gmSet(K_GROUP_SCAN, m); });
               l.append(ch, document.createTextNode(name)); box.appendChild(l);
             }
-            if (!box.children.length) box.textContent = 'Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder /groups/ öffnen.';
+            if (!box.children.length) box.textContent = opaT('Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder /groups/ öffnen.');
             r('Beim Gruppen-Scan prüfen', 'Haken weg = Gruppe auslassen (sofort wirksam)', box);
           }
           {
@@ -10839,7 +10935,9 @@
               w.append(t1, n); box.appendChild(w);
             }
             for (const k of [0, 1]) for (let i = 0; i < 3; i++) box.appendChild(mk(lb[i * 2 + k], (v) => { lb[i * 2 + k] = v.trim().slice(0, 30) || lb[i * 2 + k]; }, `Stufe ${i + 1}, ${k ? 'Mehrzahl' : 'Einzahl'}`));
-            r('Moppel-Liebhaber', 'global (alle Plattformen): Stufen für Figur-Suche und Einstufung – je Stufe ab BMI, Einzahl, Mehrzahl', mkToggle(mo.on !== false, mo.on !== false ? 'an' : 'aus', (on) => { SC.Regeln.patch({ 'moppel.on': on }); renderSettingsPage(); }), box);
+            // 0.8.15: Stufen nur bei eingeschaltetem Moppel-Liebhaber
+            const moAn = mo.on === true;
+            r('Moppel-Liebhaber', '', mkToggle(moAn, moAn ? 'an' : 'aus', (on) => { SC.Regeln.patch({ 'moppel.on': on }); renderSettingsPage(); }), ...(moAn ? [box] : []));
           }
           const qn = document.createElement('span'); qn.textContent = `${Queue.all().length} Mitglieder`;
           r('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Ignorieren)', qn, btn('Anzeigen', queuePopup),
@@ -10962,7 +11060,7 @@
           const st2 = txt('', 'jaf-st');
           const st2f = () => { st2.textContent = SC.haStatus('joyclub', ['msg', 'cal']).map((x) => ({ msg: 'ClubMail-Zähler', cal: 'Eigene Partys' }[x.kind] + ': ' + x.text)).join(' · '); };
           st2f(); setInterval(st2f, 30000);
-          row2(tb2, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen; Fickliste, ClubMail-Zähler und eigene Partys', inp, jb('Speichern und senden', save), st, st2);
+          row2(tb2, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“; Fickliste, ClubMail-Zähler und eigene Partys', inp, jb('Speichern und senden', save), st, st2);
         }
         // ---- AWO-Faktor ----
         renderAwoSettings(d, section, row, grpRefs);
@@ -12480,7 +12578,10 @@
         let s = String(u || '').trim();
         if (!s) return '';
         try { s = decodeURIComponent(s); } catch (e) { /* so lassen */ }
-        return s.normalize('NFC').toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+        // 0.8.15: eroNity-Profile unterscheiden sich nur im Parameter (profil.php?n=Name) – ihn behalten
+        const n = /eronity\.[a-z]+\/profil\.php\?(?:[^#]*&)?n=([^&#]+)/i.exec(s);
+        const c = s.normalize('NFC').toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+        return n ? c + '?n=' + n[1].normalize('NFC').toLowerCase() : c;
       }
       const flIsUrlish = (t) => /^(https?:\/\/)?(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(String(t || '').trim());
       // Telefonnummer → nur Ziffern mit Ländervorwahl (ohne Vorwahl: +49)
@@ -12591,7 +12692,28 @@
         }
         return gone;
       }
-      const flProfName = (x) => x.name || x.nick || (x.url ? decodeURIComponent(String(x.url).replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || x.url) : '');
+      // 0.8.15: Name aus dem Link – eroNity steht im Parameter (profil.php?n=Name), sonst der letzte Pfadteil; Dateinamen wie
+      // „profil.php“ sind kein Name. Groß-/Kleinschreibung bleibt; ist der Name nur klein bekannt (Link), gilt die Schreibweise
+      // der Person, wenn sie sonst gleich lautet.
+      function flUrlNick(url) {
+        try {
+          const u = new URL(/^https?:/i.test(String(url)) ? String(url) : 'https://' + url);
+          const q = u.searchParams.get('n') || u.searchParams.get('nick') || u.searchParams.get('name');
+          if (q) return q.trim();
+          const seg = decodeURIComponent(u.pathname.replace(/\/+$/, '').split('/').pop() || '');
+          return /\.(php|html?|aspx?|jsp)$/i.test(seg) ? '' : seg;
+        } catch (e) { return ''; }
+      }
+      const flKeinName = (n) => !n || /\.(php|html?|aspx?|jsp)$/i.test(String(n));
+      function flProfName(x, p) {
+        let n = (!flKeinName(x.name) ? x.name : '') || x.nick || (x.url ? flUrlNick(x.url) : '');
+        if (n && p && n === n.toLowerCase()) {
+          const alle = [p.nick, p.alias, p.main && p.main.nick, ...(p.profiles || []).map((y) => (!flKeinName(y.name) ? y.name : '') || y.nick)].filter(Boolean);
+          const g = alle.find((a) => a.toLowerCase() === n.toLowerCase() && a !== a.toLowerCase());
+          if (g) n = g;
+        }
+        return n || (x.uid != null && x.uid !== '' ? 'ID ' + x.uid : '') || x.url || '';
+      }
       // Hauptprofil einer Person (für Austausch und Links)
       function flMainOf(q) {
         if (!flIsExt(q.id)) { const o = { pf: 'joyclub', uid: q.id, nick: q.nick, url: 'https://www.joyclub.de' + (q.path || `/profile/${q.id}.html`) }; if (q.live === 'dead') o.dead = true; return o; }
@@ -12628,7 +12750,7 @@
         if (!l.length && !opt.plus) return '';
         const plus = opt.plus ? `<button type="button" class="jaf-fl-plus" data-pid="${escHtml(p.id)}" title="Profil auf einer anderen Plattform oder Messenger-Kontakt zufügen" style="min-width:40px;height:22px;padding:0 12px;border-radius:11px;border:1px solid rgba(128,128,128,.6);background:rgba(128,128,128,.18);color:inherit;font:bold 15px/1 system-ui;cursor:pointer">+</button>` : '';
         return '<div class="jaf-fl-also" style="font-size:12.5px;margin-top:6px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center"><span style="opacity:.8">Auch auf:</span>' + l.map((x) => {
-          const nm = escHtml(flProfName(x));
+          const nm = escHtml(flProfName(x, p));
           const inner = `${flPfBadge(x.pf, { pfName: x.pfName, title: flPfLabel(x.pf, x.pfName) + (x.dead ? ' (Profil gelöscht)' : '') })}<span style="${x.dead ? 'text-decoration:line-through;opacity:.6' : ''}">${nm}</span>`;
           const url = x.url || (x.pf === 'poppen' && !x.dead && (x.name || x.nick) ? 'https://www.poppen.de/p/' + encodeURIComponent(String(x.name || x.nick).trim().toLowerCase()) : '');
           if (url) return `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" style="color:inherit;display:inline-flex;gap:5px;align-items:center;text-decoration:none">${inner}</a>`;
@@ -12755,7 +12877,7 @@
             box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', `Profile von ${escHtml(p.nick || '')} auf anderen Plattformen und Messenger-Kontakte.`));
             (p.profiles || []).forEach((x, i) => {
               const row = flEl('div', 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #3a3d43;border-radius:8px;padding:7px 10px;margin-bottom:6px;background:#24262a');
-              row.appendChild(flEl('span', 'display:inline-flex;gap:6px;align-items:center;flex:1;min-width:150px', `${flPfBadge(x.pf, { pfName: x.pfName, size: 18, title: flPfLabel(x.pf, x.pfName) + (x.dead ? ' (Profil gelöscht)' : '') })}<span style="${x.dead ? 'text-decoration:line-through;opacity:.6' : ''}">${escHtml(flProfName(x))}</span>`));
+              row.appendChild(flEl('span', 'display:inline-flex;gap:6px;align-items:center;flex:1;min-width:150px', `${flPfBadge(x.pf, { pfName: x.pfName, size: 18, title: flPfLabel(x.pf, x.pfName) + (x.dead ? ' (Profil gelöscht)' : '') })}<span style="${x.dead ? 'text-decoration:line-through;opacity:.6' : ''}">${escHtml(flProfName(x, p))}</span>`));
               const lb = flEl('label', 'display:flex;gap:5px;align-items:center;font-size:12.5px;cursor:pointer');
               const c = flEl('input'); c.type = 'checkbox'; c.checked = !!x.dead;
               c.addEventListener('change', () => { const q = flGet(pid); q.profiles[i].dead = c.checked || undefined; if (!c.checked) delete q.profiles[i].dead; flHist(q, `${flPfLabel(x.pf, x.pfName)}: Profil ${c.checked ? 'gelöscht' : 'wieder da'}`); flPut(q); render(); });
@@ -12801,7 +12923,7 @@
               const q = flGet(pid);
               q.profiles = q.profiles || [];
               if (q.profiles.some((x) => flProfKeys(x).includes(n.key))) { err.textContent = 'Dieses Profil ist schon eingetragen.'; return; }
-              const pr = { pf, url: n.url, name: n.name || flProfName({ url: n.url }) };
+              const pr = { pf, url: n.url, name: n.name || flUrlNick(n.url) };
               if (pf === 'other' && nm.value.trim()) pr.pfName = nm.value.trim();
               q.profiles.push(pr);
               flHist(q, `Profil zugefügt: ${flPfLabel(pf, pr.pfName)} ${pr.name}`);
@@ -13218,7 +13340,7 @@
           const { ov, box } = flOverlay('jaf-fl-askmerge');
           ov.style.zIndex = '2147483647';
           box.appendChild(flEl('div', 'font:bold 18px system-ui;margin-bottom:6px', 'Gleiche Person?'));
-          const pr = [X.main, ...(X.profiles || [])].filter(Boolean).map((x) => `${flPfBadge(x.pf, { pfName: x.pfName })} ${escHtml(flProfName(x))}`).join(' · ');
+          const pr = [X.main, ...(X.profiles || [])].filter(Boolean).map((x) => `${flPfBadge(x.pf, { pfName: x.pfName })} ${escHtml(flProfName(x, X))}`).join(' · ');
           box.appendChild(flEl('div', 'font-size:13.5px;line-height:1.6', `Der Import-Eintrag <b>${escHtml(X.main.nick || X.main.name || '?')}</b> (${pr}) passt zu mehreren Personen deiner Fickliste: <b>${names.map(escHtml).join('</b> und <b>')}</b>.`));
           box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin-top:6px', '„Zusammenführen“ verknüpft sie zu einer Person. „Getrennt lassen“ ändert die Zuordnung nicht.'));
           const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:14px');
@@ -16720,7 +16842,7 @@
           const pic = x && (x.pics || []).find((y) => y.k === k);
           if (!pic) continue;
           // 2.25: Bilder und Videos von xHamster schickt das xHamster-Skript selbst (Adressen nur kurz und nur für die eigene IP gültig)
-          if (pic.pf === 'xhamster') continue;
+          if (pic.pf === 'xhamster' || pic.pf === 'eronity') continue;   // 0.8.15: eroNity schickt seine Medien ebenfalls selbst
           if (pic.v) {
             // Video in Teilen (je Anfrage ein Stück); ein angefangenes Video wird fertig gesendet
             let ok = false;

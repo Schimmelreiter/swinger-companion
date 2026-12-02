@@ -4051,9 +4051,11 @@
           [0, 2, 4, 1, 3, 5].forEach((i) => { const t = g.labels[i]; const inp = txtIn(t, (v) => { g.labels[i] = v.trim() || DEFAULTS.groups[gk].labels[i]; touch(); }, i % 2 ? 'Mehrzahl' : 'Einzahl'); inp.style.minWidth = '0'; lbl.appendChild(inp); });
           dep(gRow(c, lab('Bezeichnungen', `groups.${gk}.labels`), 'Oben Einzahl, unten Mehrzahl', lbl), 'v');
           const types = document.createElement('div'); types.style.cssText = 'display:flex;gap:14px;flex-wrap:wrap';
-          for (const t of ['m', 'w', 'p', 'ts', 'tv']) {
+          for (const t of ['m', 'w', 'p', 'ts', 'tv'].filter((x) => !['m', 'w', 'p'].includes(x) || x === gk)) {
             const l = document.createElement('label'); l.style.cssText = 'display:flex;gap:6px;align-items:center';
             const ch = document.createElement('input'); ch.type = 'checkbox'; ch.checked = g.types.includes(t);
+            // 0.8.15: Mann, Frau, Paar fest in ihrer eigenen Gruppe
+            if (['m', 'w', 'p'].includes(t)) { ch.checked = t === gk; ch.disabled = true; }
             ch.addEventListener('change', () => {
               if (ch.checked) { for (const k of GROUP_KEYS) draft.groups[k].types = draft.groups[k].types.filter((x) => x !== t); g.types.push(t); }
               else g.types = g.types.filter((x) => x !== t);
@@ -4192,7 +4194,7 @@
           const info = () => { hst.textContent = SC.haStatus('poppen', ['msg', 'cal', 'fick']).map((x) => ({ msg: 'Zähler', cal: 'Events', fick: 'Fickliste' }[x.kind] + ': ' + x.text)).join(' · '); };
           info();
           inp.addEventListener('change', () => { const v = inp.value.trim(); if (!v) return; if (!scHaParse(v)) { toast('Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'); return; } SC.haUrlSet(v); inp.value = ''; toast('Home-Assistant-Adresse gespeichert (gilt für alle Plattformen).'); SC.haFickliste('poppen', scKonto(), { force: true }).then(info); });
-          row(cs, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen', inp, hst);
+          row(cs, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“', inp, hst);
         }
         {
           const mst = document.createElement('span'); mst.className = 'vaf-mini';
@@ -4492,6 +4494,8 @@
         };
         // „Fickliste“ vor dem Scan (wie im JOYclub-Skript)
         item.before(mk('vaf-pm-fick', 'Fickliste', () => goHash('fickliste'), fickIcon(1, 18)));
+        // 0.8.15: „Quallen-Liste“ (XXL-Seite unter Entdecken) direkt hinter der Fickliste, nur für Moppel-Liebhaber
+        if (mopOn()) item.before(mk('vaf-pm-xxl', `${xxlName()}-Liste`, () => { location.href = XXL_PATH + '#' + XXL_HASH; }, `<span style="display:inline-flex;font-size:18px">${xxlIconSvg(mopSeek())}</span>`));
         item.before(mk('vaf-pm-scan', `${W1}-Scan`, () => openScanPopup(), oldManSvg(1)));
         item.after(mk('vaf-pm-conf', `${W1}-Schutz`, () => goHash('opa-schutz'), oldManPenSvg()));
         // Schalter vor „Unsichtbar“
@@ -4540,9 +4544,9 @@
             '<sup data-show="true" class="ant-scroll-number ant-badge-count"><bdi></bdi></sup><span class="vaf-hdr-dot" style="display:none"></span><span class="vaf-hdr-act" style="display:none"></span>';
           anchor.parentElement.insertBefore(wrap, anchor);
           wrap.querySelector('a').addEventListener('click', (e) => {
-            // Klick: immer zu den Einstellungen; läuft ein Scan, dort danach das „Scan läuft“-Fenster
+            // 0.8.15: Klick schaltet den Schutz an/aus (wie auf allen Plattformen); Einstellungen über das Profil-Menü
             e.preventDefault();
-            try { if (scanActive()) ssSet('vaf_open_scanprog', '1'); goHash('opa-schutz'); if (location.pathname === '/setting/profile') setTimeout(openPendingScanProgress, 600); } catch (err) { warn('Kopf-Symbol', err); }
+            try { setOn(!isOn()); headerButton(); } catch (err) { warn('Kopf-Symbol', err); }
           });
           wrap.querySelector('.vaf-hdr-dot').addEventListener('click', (e) => {
             e.preventDefault(); e.stopPropagation();
@@ -4571,8 +4575,9 @@
           act.style.display = ''; act.innerHTML = ERASER_SVG;
           actTip = `Warteliste wird abgearbeitet${bs === 'blockiert' ? '' : bs === 'pause' ? ' (pausiert)' : ''} – ${fmtN(q)} offen`;
         } else act.style.display = 'none';
-        const tip = actTip ? `${actTip} · Klick öffnet die Einstellungen`
-          : `${word()}-Schutz${isOn() ? '' : ' (Automatik aus)'}${dry() ? ' – Testlauf' : ''}: ${n == null ? '?' : fmtN(n)} geblockt, ${fmtN(q)} in der Warteschlange${et} – Einstellungen öffnen`;
+        const klick = `Klick schaltet ${isOn() ? 'aus' : 'ein'}`;
+        const tip = actTip ? `${actTip} · ${klick}`
+          : `${word()}-Schutz${isOn() ? '' : ' (Automatik aus)'}${dry() ? ' – Testlauf' : ''}: ${n == null ? '?' : fmtN(n)} geblockt, ${fmtN(q)} in der Warteschlange${et} – ${klick}`;
         const a = wrap.querySelector('a');
         if (a.title !== tip) { a.title = tip; a.setAttribute('aria-label', tip); }
         a.style.opacity = isOn() ? '' : '.5';
@@ -10387,7 +10392,7 @@
         const uid = card.dataset.uid, pic = card.querySelector('.pic');
         if (!pic || pic.dataset.vafImg) return true;
         const data = await Images.get(uid).catch(() => '');
-        if (data) { pic.style.backgroundImage = `url('${data}')`; pic.dataset.vafImg = '1'; const i = pic.querySelector('.ini'); if (i) i.remove(); return true; }
+        if (data) { pic.style.backgroundImage = `url('${data}')` + (pic.dataset.ph ? `,url('${pic.dataset.ph}')` : ''); pic.dataset.vafImg = '1'; const i = pic.querySelector('.ini'); if (i) i.remove(); return true; }
         return false;
       }
       async function one(uid) {
@@ -10438,10 +10443,12 @@
           const st = bi ? mopStage(bi.lo) : -1;
           const badge = bi ? `<span class="bd" style="background:${MOP_COLORS[Math.max(0, st)]}" title="${esc(`${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg${bi.pair ? ' (einer von beiden)' : ''}`)}">${esc(mopLabel(Math.max(0, st)))} · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}</span>` : '<span class="bd" style="background:#555">BMI unklar</span>';
           const live = m.avatar && !isPlaceholderAvatar(m.avatar) && !avatarExpired(m.avatar);
-          const ph = !live && !m.img ? xxlPlaceholder(m) : '';
-          const pic = live && !m.img ? ` style="background-image:url('${esc(m.avatar)}')"` : ph ? ` style="background-image:url('${esc(ph)}')"` : '';
+          // 0.8.15: poppens Platzhalter liegt immer als unterste Ebene darunter – auch bei Mitgliedern, die einmal ein Bild hatten,
+          // dessen Kopie fehlt oder dessen Adresse nicht lädt (vorher blieb die Karte dann leer)
+          const ph = xxlPlaceholder(m);
+          const pic = ` data-ph="${esc(ph)}" style="background-image:${live && !m.img ? `url('${esc(m.avatar)}'),` : ''}url('${esc(ph)}')"`;
           const meta = [(m.g || []).map((c) => TYPE_NAMES[c] || c).join(' & ') || '', ages.length ? ages.join('/') + ' Jahre' : '', m.dist ? Math.round(m.dist.km) + ' km' : (m.city || '')].filter(Boolean).join(' · ');
-          return `<a class="card" data-uid="${esc(m.uid)}" href="${esc(pathOfName(m.nick))}"><div class="pic"${pic}>${pic || m.img ? '' : `<i class="ini">${esc((m.nick || '?')[0].toUpperCase())}</i>`}${badge}</div><div class="tx"><b>${esc(m.nick)}</b><span>${esc(meta)}</span></div></a>`;
+          return `<a class="card" data-uid="${esc(m.uid)}" href="${esc(pathOfName(m.nick))}"><div class="pic"${pic}>${badge}</div><div class="tx"><b>${esc(m.nick)}</b><span>${esc(meta)}</span></div></a>`;
         }).join('') || `<div style="color:#a6a6a6">Keine Treffer. Die ${esc(xxlName())}-Suche im Opa-Scan füllt diese Liste.</div>`;
         xxlPicsFor(grid);
         if (recGate()) { clearTimeout(draw.diagT); draw.diagT = setTimeout(() => xxlDiag(grid).catch((e) => warn('Moppel-Diagnose', e)), 6000); }

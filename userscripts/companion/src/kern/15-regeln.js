@@ -82,9 +82,14 @@
       'groups.p.sugarDaddy.on': false, 'groups.p.sugarDaddy.gap': 15, 'groups.p.sugarMom.on': false, 'groups.p.sugarMom.gap': 15,
     };
     const OLD_SRC_OK = (p, src) => p in OLD_DEF && same(OLD_DEF[p], src);
+    // 0.8.15: Mann, Frau und Paar gehören fest in ihre eigene Gruppe (frei zuordnen lassen sich nur Trans/Transvestit usw.)
+    const FEST = { m: 'm', w: 'w', p: 'p' };
     function normalize(s) {
       for (const gk of GROUP_KEYS) {
         const g = s.groups[gk]; if (!g) continue;
+        const t = (Array.isArray(g.types) ? g.types : []).filter((x) => !(x in FEST) || FEST[x] === gk);
+        if (gk in FEST && !t.includes(gk)) t.unshift(gk);
+        g.types = t;
         for (const key of ['src', 'srcW', 'srcM']) {
           if (!g[key]) continue;
           for (const k of LIM_KEYS) {
@@ -99,9 +104,13 @@
       const def = merge(DEFAULTS, extraDefaults);
       s = normalize(clone(s));
       const flat = flatten(s), flatDef = flatten(def), out = {};
+      const alt = SC.gm(K, {}) || {};
       for (const p of new Set([...Object.keys(flat), ...Object.keys(flatDef)])) {
         const v = p in flat ? flat[p] : getPath(s, p);
-        const d = p in flatDef ? flatDef[p] : getPath(def, p);
+        let d = p in flatDef ? flatDef[p] : getPath(def, p);
+        // 0.8.15: Werte, deren Werkswert nur ein anderes Modul kennt (poppen: Whitelist, Gruppen-Scan …), behalten ihren
+        // gespeicherten Werkswert – sonst würde das andere Modul sie beim Laden als veraltet verwerfen
+        if (d === undefined && alt[p] && 'src' in alt[p]) { if (same(v, alt[p].v)) { out[p] = clone(alt[p]); continue; } d = alt[p].src; }
         if (!same(v, d)) out[p] = { v: clone(v), src: clone(d) };
       }
       SC.gs(K, out);
