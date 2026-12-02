@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.31
+// @version      0.8.32
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13812,6 +13812,9 @@
             if (jm.dead) jp.dead = true;
             x.profiles.unshift(jp);
           }
+          // 0.8.32: das Hauptprofil nicht noch einmal unter profiles (z. B. derselbe Nick ohne Link, Rest der Vervielfachung)
+          x.profiles = flProfDedupe(x.main ? [Object.assign({}, x.main, { name: x.main.nick || x.main.name, __haupt: true }), ...x.profiles] : x.profiles)
+            .filter((pr) => !pr.__haupt);
           x.meets = [];
           for (const id of ids) for (const m of fl[id].meets || []) x.meets.push(flMeetOut(m, fl[id]));
           x.history = (prim.hist || []).map((h) => ({ at: h.ts, what: h.why }));
@@ -14070,7 +14073,12 @@
           const d = flProfDedupe(q.profiles);
           if (JSON.stringify(d) !== vorher) { weg += n - d.length; neu++; q.profiles = d; }
         }
-        if (neu) { setFl(m); console.info(`[Swinger Companion] Fickliste: Profile bei ${neu} Personen bereinigt (${weg} doppelte entfernt)`); }
+        if (neu) { GM_setValue(K_FL, m); console.info(`[Swinger Companion] Fickliste: Profile bei ${neu} Personen bereinigt (${weg} doppelte entfernt)`); }
+        // 0.8.32: bereinigte Fassung einmal an Home Assistant (haSoon erst nach dem Aufbau des Moduls aufrufbar)
+        if (neu || (GM_getValue('jaf_fl_rep', 0) || 0) < 32) {
+          GM_setValue('jaf_fl_rep', 32);
+          setTimeout(() => { try { haSoon(); } catch (e) { /* ohne Home Assistant */ } }, 0);
+        }
       } catch (e) { /* beim nächsten Start */ }
       async function flImportRun(d, ask) {
         flImpFrom = d && d.platform ? String(d.platform) : 'joyclub';
