@@ -1623,14 +1623,20 @@
       }
       if (isRuhr()) ruhrNames(CONFIG.GROUPS);
       // Ort aus einer Profilseite: „Profil von X, Mann, …, 50 Jahre, Aachen“ bzw. Titel „X ♥ Mann - Aachen - …“
+      // 0.8.17: JOYclub hat das Feld aria-label="Profil von …" entfernt – Ort jetzt aus dem Profilkopf
+      // (.profile-base-info__location-info), Name aus h1.profile-base-info__user-name; Titel ohne Slogan („X ♥ Mann - Aachen“)
+      const profileHeadName = (doc = document) => ((doc.querySelector('h1.profile-base-info__user-name') || {}).textContent || '').trim();
       function profilePlace(doc = document) {
+        const li = doc.querySelector('.profile-base-info__location-info span, .profile-base-info__location-info');
+        const lt = li ? (li.textContent || '').replace(/<\s*\d+\s*km.*$/i, '').trim() : '';
+        if (lt) return lt;
         const fig = [...doc.querySelectorAll('[aria-label^="Profil von "]')][0];
         if (fig) {
           const m = fig.getAttribute('aria-label').match(/Jahre,\s*([^,]+)/);
           if (m) return m[1].trim();
         }
         const t = (doc.querySelector('title') || {}).textContent || '';
-        const m2 = t.match(/♥\s*[^-]+?\s+-\s+(.+?)\s+-\s+/);
+        const m2 = t.match(/♥\s*[^-]+?\s+-\s+(.+?)(?:\s+-\s+|\s*$)/);
         return m2 ? m2[1].trim() : '';
       }
       // eigene Region merken; bei Wechsel sofort umschalten (Standard-Bezeichnungen)
@@ -3151,7 +3157,7 @@
       }
       function profileName() {
         const lab = [...document.querySelectorAll('[aria-label^="Profil von "]')].map((e) => e.getAttribute('aria-label'))[0];
-        return lab ? lab.replace(/^Profil von /, '').split(',')[0].trim() : '';
+        return lab ? lab.replace(/^Profil von /, '').split(',')[0].trim() : profileHeadName();
       }
 
       // überall auf JOYclub: alle sichtbaren Mitglieder-Karten (Suche, Freunde, Besucher …) und den Profilkopf erfassen
@@ -4621,6 +4627,7 @@
           if (!type) type = parts[1] || '';
           if (!ages.length) { const j = parts.find((x) => /jahre/i.test(x)); if (j) ages = (j.match(/\d{2,3}/g) || []).map(Number).slice(0, 2); }
         }
+        if (!name) name = profileHeadName(doc);
         return type && ages.length ? { type, ages, name, signs: profileSigns(doc, ages) } : null;
       }
       // Kandidaten „verify“ vorab klären: Cache, sonst Profil im Hintergrund laden
