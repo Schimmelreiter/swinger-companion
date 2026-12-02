@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.30
+// @version      0.8.31
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13439,6 +13439,8 @@
         const out = [], seen = new Map();
         for (const pr of list || []) {
           if (!pr || typeof pr !== 'object') continue;
+          // 0.8.31: Name aus einem Link wie „…/profil.php?n=Nick“ war „profil.php“ – der Nick steht im Link
+          if (/\.(php|html?|aspx?|jsp)$/i.test(String(pr.name || '')) && pr.url) { const n = flUrlNick(pr.url); if (n) pr.name = n; }
           const ks = flProfKeys(pr);
           const keys = ks.length ? ks : ['json:' + JSON.stringify(pr)];
           const hit = keys.map((k) => seen.get(k)).find(Boolean);
@@ -14061,13 +14063,14 @@
       var flImpFrom = 'joyclub'; // eslint-disable-line no-var // Plattform der gerade importierten Fickliste (für die Smiley-Übersetzung)
       // 0.8.29: beim Start – Profile, die der Abgleich vervielfacht hatte (ohne ID und Link), wieder nur einmal
       try {
-        const m = getFl(); let weg = 0;
+        const m = getFl(); let weg = 0, neu = 0;
         for (const q of Object.values(m)) {
-          if (!q || !Array.isArray(q.profiles) || q.profiles.length < 2) continue;
+          if (!q || !Array.isArray(q.profiles) || !q.profiles.length) continue;
+          const vorher = JSON.stringify(q.profiles), n = q.profiles.length;
           const d = flProfDedupe(q.profiles);
-          if (d.length < q.profiles.length) { weg += q.profiles.length - d.length; q.profiles = d; }
+          if (JSON.stringify(d) !== vorher) { weg += n - d.length; neu++; q.profiles = d; }
         }
-        if (weg) { setFl(m); console.info(`[Swinger Companion] Fickliste: ${weg} doppelte Profil-Einträge entfernt`); }
+        if (neu) { setFl(m); console.info(`[Swinger Companion] Fickliste: Profile bei ${neu} Personen bereinigt (${weg} doppelte entfernt)`); }
       } catch (e) { /* beim nächsten Start */ }
       async function flImportRun(d, ask) {
         flImpFrom = d && d.platform ? String(d.platform) : 'joyclub';
@@ -23330,7 +23333,14 @@
       }
       if (/^https?:\/\//i.test(v) || /^[\w.-]+\.[a-z]{2,}\//i.test(v)) {
         const url = /^https?:/i.test(v) ? v : 'https://' + v;
-        return { pf, url, name: decodeURIComponent((url.split('/').filter(Boolean).pop() || url)) };
+        // 0.8.31: Nick aus ?n=… (eroNity: profil.php?n=Nick), sonst der letzte Pfadteil (ohne Dateinamen wie „profil.php“)
+        let name = '';
+        try {
+          const u = new URL(url);
+          name = u.searchParams.get('n') || u.searchParams.get('nick') || u.searchParams.get('name') || '';
+          if (!name) { const seg = decodeURIComponent(u.pathname.replace(/\/+$/, '').split('/').pop() || ''); if (!/\.(php|html?|aspx?|jsp)$/i.test(seg)) name = seg; }
+        } catch (e) { /* kein gültiger Link */ }
+        return { pf, url, name: name || decodeURIComponent((url.split('/').filter(Boolean).pop() || url)) };
       }
       if (pf === 'poppen') return { pf, url: 'https://www.poppen.de' + pathOfName(v), name: v };
       return { pf, url: '', name: v, text: v };
