@@ -1,6 +1,9 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.8.16 (02.12.2026)
+- Veröffentlichung des Stands 0.8.15 (unverändert). Neue Nummer, damit auch Browser mit einer Testfassung 0.8.15 das Update bekommen
+
 0.8.15 (01.12.2026)
 - Alle Plattformen: Das Opa-/Oma-Symbol oben in der Leiste schaltet den Schutz an und aus (aus = blass); Einstellungen über das Menü
 - Alle Plattformen: „Quallen-Liste“ (Name aus den Moppel-Bezeichnungen) im Profil-Menü direkt hinter der Fickliste, nur für Moppel-Liebhaber
