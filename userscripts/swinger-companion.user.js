@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.18
+// @version      0.8.19
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -34562,7 +34562,10 @@
             const code = { 'Will ich ficken': 'want', 'Gefickt': 'done', 'Nein, danke!': 'no', 'Nie wieder!': 'never' }[t2];
             a.addEventListener('click', async (e) => {
               e.preventDefault(); wahl.classList.remove('ern-offen');
-              try { await flStatus(n, code); toastErn(`Fickliste: ${n} \u2192 ${t2}`); flStand(); } catch (err) { toastErn(err.message); }
+              try {
+                await flStatus(n, code); toastErn(`Fickliste: ${n} \u2192 ${t2}`); flStand();
+                document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: code }) }));
+              } catch (err) { toastErn(err.message); }
             });
             menue.appendChild(a);
           }
@@ -34584,6 +34587,18 @@
             } catch (e) { standText.textContent = 'Fickliste nicht lesbar'; }
           };
           flStand();
+          // P6 Companion hat die Person markiert: anbieten, sie von der Fickliste zu nehmen
+          document.addEventListener('p6c-markiert', async (e) => {
+            let d = {};
+            try { d = JSON.parse(e.detail || '{}'); } catch (err) { return; }
+            if (nk(d.nick) !== nk(n)) return;
+            try {
+              const r = flPerson(await flAlle(), n);
+              if (!r || !r.status) return;
+              if (!confirm(`${n} steht auf der Fickliste (${FL_STATUS[r.status]}). Von der Fickliste nehmen?`)) return;
+              await flStatus(n, null, 'in P6 Companion markiert'); toastErn(`Fickliste: ${n} entfernt`); flStand();
+            } catch (err) { toastErn(err.message); }
+          });
         }
       }
     }
@@ -34669,8 +34684,11 @@
       if (aufNamensliste(nick, s)) return 'Whitelist';
       if ((SC.gm('ern_fl_nicks', {}) || {})[n]) return 'Fickliste';
       if ((SC.gm('ern_kontakte', {}) || {})[n]) return 'Kontakt';
+      if (p6Nicks()[n]) return 'P6';
       return '';
     }
+    // P6 Companion (eigenes Userscript): seine markierten eroNity-Nicks stehen im localStorage der Seite
+    function p6Nicks() { try { return JSON.parse(localStorage.getItem('p6c_nicks') || '{}') || {}; } catch (e) { return {}; } }
     const aufWhitelist = (nick, s) => !!schutzGrund(nick, s);
     // Zwischenspeicher: Nicks der Fickliste (alle Plattformen) und eroNity-Kontakte
     async function flNicksMerken() {
