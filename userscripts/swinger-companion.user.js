@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.19
+// @version      0.8.20
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -34560,15 +34560,66 @@
             a.innerHTML = FL_SVG(16, voll, farbe);
             a.append(t2);
             const code = { 'Will ich ficken': 'want', 'Gefickt': 'done', 'Nein, danke!': 'no', 'Nie wieder!': 'never' }[t2];
-            a.addEventListener('click', async (e) => {
-              e.preventDefault(); wahl.classList.remove('ern-offen');
+            const setzen = async (p6) => {
               try {
                 await flStatus(n, code); toastErn(`Fickliste: ${n} \u2192 ${t2}`); flStand();
-                document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: code }) }));
+                document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: code, p6 }) }));
               } catch (err) { toastErn(err.message); }
+            };
+            a.addEventListener('click', async (e) => {
+              e.preventDefault(); e.stopPropagation(); wahl.classList.remove('ern-offen');
+              // 0.8.20: in P6 Companion als Nutte markiert und noch nicht auf der Fickliste: in beiden Listen führen, verschieben oder abbrechen
+              let neu = true;
+              try { const r = flPerson(await flAlle(), n); neu = !r || !r.status; } catch (err) { /* wie neu */ }
+              if (!neu || !p6Nicks()[nk(n)]) { setzen(); return; }
+              const btn = (text, rot, tun) => el('button', { type: 'button', class: 'ern-s-btn' + (rot ? ' ern-rot' : ''), onclick: tun }, text);
+              const zu = popup('Fickliste', [
+                el('p', { text: `${n} ist in P6 Companion markiert (Interessant/Besucht).` }),
+                el('p', { text: `„Verschieben“ setzt ${n} auf die Fickliste (${t2}) und nimmt die Markierung in P6 Companion weg.` }),
+              ], el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end' },
+                btn('In beiden Listen führen', false, () => { zu(); setzen('beide'); }),
+                btn('Verschieben', true, () => { zu(); setzen('verschieben'); }),
+                btn('Abbrechen', false, () => zu())));
             });
             menue.appendChild(a);
           }
+          // 0.8.20: „Fickstatus zurücksetzen“ wie bei JOYclub ("Nein, danke!" ist selbst ein Eintrag); nur sichtbar mit Status
+          const weg = document.createElement('a');
+          weg.href = '#';
+          weg.className = 'ern-fl-weg';
+          weg.style.display = 'none';
+          weg.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" style="flex:none" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm4 2v9h1.6v-9H10zm3.4 0v9H15v-9h-1.6z"/></svg>';
+          weg.append('Fickstatus zurücksetzen');
+          weg.addEventListener('click', async (e) => {
+            e.preventDefault(); e.stopPropagation(); wahl.classList.remove('ern-offen');
+            let r = null;
+            try { r = flPerson(await flAlle(), n); } catch (err) { toastErn(err.message); return; }
+            if (!r || !r.status) { flStand(); return; }
+            const melden = () => { flStand(); document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: null }) })); };
+            const btn = (text, rot, tun) => el('button', { type: 'button', class: 'ern-s-btn' + (rot ? ' ern-rot' : ''), onclick: tun }, text);
+            const zu = popup('Fickstatus zurücksetzen', [
+              el('p', { text: `${n}: Status „${FL_STATUS[r.status]}“.` }),
+              el('p', { text: '„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen, Bilder und Verlauf bleiben.' }),
+              el('p', { text: '„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person aus der Fickliste (auch Bilder und Verlauf), auf allen Seiten.' }),
+            ], el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end' },
+              btn('Zurücksetzen', false, async () => {
+                zu();
+                try { await flStatus(n, null, 'Fickstatus zurückgesetzt'); toastErn(`Fickliste: ${n} zurückgesetzt`); melden(); } catch (err) { toastErn(err.message); }
+              }),
+              btn('Zurücksetzen und Daten löschen', true, async () => {
+                zu();
+                try {
+                  const cur = flPerson(await flAlle(), n);
+                  const res = cur && await SC.SH.call('del', { s: 'fick', k: cur.id, expect: cur.rev || 0, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } });
+                  if (!res || !res.ok) throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
+                  try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (err) { /* egal */ }
+                  flNicksMerken().catch(() => {});
+                  toastErn(`Fickliste: ${n} gelöscht`); melden();
+                } catch (err) { toastErn(err.message); }
+              }),
+              btn('Abbrechen', false, () => zu())));
+          });
+          menue.appendChild(weg);
           wahl.append(wk, menue);
           document.addEventListener('click', () => wahl.classList.remove('ern-offen'));
           const oeffnen = fk('Fickliste', () => { location.href = SEITE_FL; });
@@ -34579,8 +34630,11 @@
           const flStand = async () => {
             try {
               let r = flPerson(await flAlle(), n);
-              if (gefickt && (!r || !r.status)) { await flStatus(n, 'done', 'eroNity: \u201ehaben schon miteinander gefickt\u201c'); r = flPerson(await flAlle(), n); }
+              // nur beim ersten Mal: wer sie bewusst von der Liste genommen hat, bekommt sie nicht zurück
+              if (gefickt && !r) { await flStatus(n, 'done', 'eroNity: \u201ehaben schon miteinander gefickt\u201c'); r = flPerson(await flAlle(), n); }
               const s2 = r && r.status;
+              flStatusTeilen(null, n, s2);
+              weg.style.display = s2 ? '' : 'none';
               standText.textContent = s2 ? FL_STATUS[s2] + (gefickt && s2 === 'done' ? ' (eroNity: \u201ehaben schon miteinander gefickt\u201c)' : '') : 'Nicht auf der Fickliste';
               wk.querySelector('span').textContent = (s2 ? FL_STATUS[s2] : 'Ficken?') + ' \u25be';
               f.querySelector('span').innerHTML = FL_SVG(26, s2 === 'done' || s2 === 'never', s2 === 'done' ? '#e01b1b' : '#c9cbd1');
@@ -34595,7 +34649,9 @@
             try {
               const r = flPerson(await flAlle(), n);
               if (!r || !r.status) return;
-              if (!confirm(`${n} steht auf der Fickliste (${FL_STATUS[r.status]}). Von der Fickliste nehmen?`)) return;
+              // 0.8.20: P6 Companion 1.5.4 hat schon gefragt (in beiden Listen führen / verschieben / abbrechen)
+              if (d.sc === 'beide') return;
+              if (d.sc !== 'verschieben' && !confirm(`${n} steht auf der Fickliste (${FL_STATUS[r.status]}). Von der Fickliste nehmen?`)) return;
               await flStatus(n, null, 'in P6 Companion markiert'); toastErn(`Fickliste: ${n} entfernt`); flStand();
             } catch (err) { toastErn(err.message); }
           });
@@ -34691,10 +34747,23 @@
     function p6Nicks() { try { return JSON.parse(localStorage.getItem('p6c_nicks') || '{}') || {}; } catch (e) { return {}; } }
     const aufWhitelist = (nick, s) => !!schutzGrund(nick, s);
     // Zwischenspeicher: Nicks der Fickliste (alle Plattformen) und eroNity-Kontakte
+    // 0.8.20: Status der Fickliste je eroNity-Nick für P6 Companion (localStorage der Seite, wie p6c_nicks umgekehrt)
+    function flStatusTeilen(alle, nick, status) {
+      try {
+        const m = alle || JSON.parse(localStorage.getItem('sc_fl_status') || '{}') || {};
+        if (!alle) { if (status) m[nk(nick)] = status; else delete m[nk(nick)]; }
+        localStorage.setItem('sc_fl_status', JSON.stringify(m));
+      } catch (e) { /* voll oder gesperrt */ }
+    }
     async function flNicksMerken() {
       const m = {};
-      for (const r of await flAlle()) for (const x of [r.main, ...(r.profiles || [])]) { const n = x && (x.nick || x.name); if (n && !/\.(php|html?)$/i.test(n)) m[nk(n)] = 1; }
+      const st = {};
+      for (const r of await flAlle()) for (const x of [r.main, ...(r.profiles || [])]) {
+        const n = x && (x.nick || x.name);
+        if (n && !/\.(php|html?)$/i.test(n)) { m[nk(n)] = 1; if (r.status && x.pf === 'eronity') st[nk(n)] = r.status; }
+      }
       SC.gs('ern_fl_nicks', m); SC.gs('ern_fl_nicks_at', Date.now());
+      flStatusTeilen(st);
       return m;
     }
     async function kontakteMerken() {
@@ -35052,12 +35121,31 @@
       medienBusy = true;
       try {
         const scan = SC.gm(M_SCAN, {}) || {};
-        const due = (await flAlle()).filter((r) => ernProfil(r) && Date.now() - (scan[r.id] || 0) > 24 * 3600000);
+        // 0.8.20: wer noch gar keine Medien hat (gerade erst auf die Liste gekommen), zuerst
+        const ohne = (r) => !r.thumb && !(r.pics || []).some((x) => x && x.pf === 'eronity');
+        const due = (await flAlle()).filter((r) => ernProfil(r) && Date.now() - (scan[r.id] || 0) > 24 * 3600000)
+          .sort((a, b) => ohne(b) - ohne(a));
         if (due.length) {
           mLockSetzen();
           scan[due[0].id] = Date.now(); SC.gs(M_SCAN, scan);
           try { await medienSammeln(due[0]); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
         }
+        await medienSenden();
+      } finally { medienBusy = false; }
+    }
+    // 0.8.20: gerade auf die Fickliste gesetzt (Will ich / Gefickt): Medien sofort sammeln und senden, nicht erst in der Warteschlange
+    async function medienSofort(nick) {
+      if (window.top !== window) return;
+      for (let i = 0; i < 30 && (medienBusy || !mLock()); i++) await SC.sleep(2000);
+      if (medienBusy || !mLock()) return;
+      medienBusy = true;
+      try {
+        const rec = flPerson(await flAlle(), nick);
+        if (!rec || !ernProfil(rec)) return;
+        const scan = SC.gm(M_SCAN, {}) || {};
+        scan[rec.id] = Date.now(); SC.gs(M_SCAN, scan);
+        mLockSetzen();
+        try { await medienSammeln(rec); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
         await medienSenden();
       } finally { medienBusy = false; }
     }
@@ -35314,7 +35402,12 @@
         else { if (!status) return { ok: true }; expect = null; v = { id: flId(nick), main: { pf: 'eronity', nick, url: flUrl(nick) }, profiles: [], status, statusAt: at, created: at, history: [] }; }
         v.history = (v.history || []).concat([{ at, what: (warum || (status ? `Status „${FL_STATUS[status]}“` : 'Status entfernt')) + ' (eroNity)' }]).slice(-200);
         const r = await SC.SH.call('put', { s: 'fick', v, expect, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } });
-        if (r && r.ok) { try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (e) { /* egal */ } flNicksMerken().catch(() => {}); return r; }
+        if (r && r.ok) {
+          try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (e) { /* egal */ }
+          flNicksMerken().catch(() => {});
+          if (status === 'want' || status === 'done') medienSofort(nick).catch(() => {});
+          return r;
+        }
       }
       throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
     }
