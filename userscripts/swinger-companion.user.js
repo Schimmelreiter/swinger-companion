@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.29
+// @version      0.8.30
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13450,7 +13450,16 @@
           out.push(pr);
           keys.forEach((k) => seen.set(k, pr));
         }
-        return out;
+        // 0.8.30: nur ein Name (ohne ID und Link), dieselbe Plattform hat den Namen schon mit Link oder ID → dasselbe Profil
+        const nm = (pr) => String(pr.name || pr.nick || '').trim().toLowerCase();
+        const nurName = (pr) => !pr.url && (pr.uid == null || pr.uid === '');
+        return out.filter((pr) => {
+          if (!nurName(pr) || !nm(pr)) return true;
+          const voll = out.find((q) => q !== pr && !nurName(q) && (q.pf || '') === (pr.pf || '') && nm(q) === nm(pr));
+          if (!voll) return true;
+          for (const [k, v] of Object.entries(pr)) if (voll[k] == null && v != null && !['url', 'uid', 'dead'].includes(k)) voll[k] = v;
+          return false;
+        });
       }
       function flDeadKey(pf, name) { return pf && name ? `dead:${pf}:${norm(name)}` : ''; }
       // Schlüssel einer lokalen Person ohne erreichbares Profil (gelöschtes JOYclub-Profil oder gelöschtes Hauptprofil anderswo)
