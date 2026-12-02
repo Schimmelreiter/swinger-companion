@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.26
+// @version      0.8.27
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -28980,7 +28980,10 @@
     //  Mitglieder in 32 Blöcken (täglich nur geänderte, wöchentlich alle), Warteliste und Archiv täglich,
     //  Fickliste kurz nach jeder Änderung. Überlebt „Website-Daten löschen“.
     const MIR_BUCKETS = 32;
-    const MIR_FIELDS = ['uid', 'nick', 'nl', 'nicks', 'g', 'ages', 'ageAt', 'birth', 'by', 'zod', 'pay', 'city', 'first', 'last', 'lastLogin', 'signup', 'dist', 'body', 'bodyUnk', 'figc', 'blk', 'unblk', 'auto', 'friend', 'pstate', 'msg', 'seen', 'del', 'avatar', 'tr', 'lf', 'fake'];
+    // 0.8.27: ohne Profilbild-Adresse (holt das Skript beim nächsten Anzeigen neu) und ohne „nl“ (wird beim Wiederherstellen
+    // aus dem Nick berechnet) – halbiert den Anker; Tampermonkey gibt den ganzen Speicher jedem Fenster mit (höchstens 64 MB)
+    const MIR_V = 2;
+    const MIR_FIELDS = ['uid', 'nick', 'nicks', 'g', 'ages', 'ageAt', 'birth', 'by', 'zod', 'pay', 'city', 'first', 'last', 'lastLogin', 'signup', 'dist', 'body', 'bodyUnk', 'figc', 'blk', 'unblk', 'auto', 'friend', 'pstate', 'msg', 'seen', 'del', 'tr', 'lf', 'fake'];
     const mirBucket = (uid) => { let h = 0; for (const c of String(uid)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % MIR_BUCKETS; };
     const mirDirty = new Set();
     let mirDirtyT = null;
@@ -28991,10 +28994,11 @@
     }
     async function mirrorRun(force = false) {
       const meta = G.get('mir_meta', null) || {};
-      if (!force && now() - (meta.at || 0) < 20 * 3600000) return meta;
+      const old = (meta.v || 1) < MIR_V; // älteres Format: einmal alle Blöcke neu schreiben
+      if (!force && !old && now() - (meta.at || 0) < 20 * 3600000) return meta;
       if (!(await Lock.take('mirror', 'Rettungsanker'))) return meta;
       try {
-        const full = force || now() - (meta.full || 0) > 7 * DAY;
+        const full = force || old || now() - (meta.full || 0) > 7 * DAY;
         const dirty = new Set(full ? [...Array(MIR_BUCKETS).keys()] : (G.get('mir_dirty', []) || []));
         let n = 0;
         if (dirty.size) {
@@ -29011,7 +29015,7 @@
         G.set('mir_arch', await gzB64(JSON.stringify(keep)));
         await mirrorFick();
         let size = 0; for (const k of GM_listValues()) if (k.startsWith('vaf2_mir_')) { const v = GM_getValue(k, ''); size += typeof v === 'string' ? v.length : 0; }
-        const out = { at: now(), full: full ? now() : (meta.full || 0), n, size, fick: (G.get('mir_fick_n', 0) || 0) };
+        const out = { at: now(), full: full ? now() : (meta.full || 0), n, size, fick: (G.get('mir_fick_n', 0) || 0), v: MIR_V };
         G.set('mir_meta', out);
         return out;
       } finally { Lock.release('mirror'); }
@@ -29040,7 +29044,10 @@
           const raw = G.get('mir_m_' + b, ''); if (!raw) continue;
           const arr = JSON.parse(await unGzB64(raw));
           const fresh = [];
-          for (const x of arr) { const cur = await DB.get('members', x.uid); if (!cur || (cur.last || 0) < (x.last || 0)) fresh.push({ ...(cur || {}), ...x }); }
+          for (const x of arr) {
+            if (x.nick && !x.nl) x.nl = norm(x.nick); // Suchindex (ab 0.8.27 nicht mehr im Anker)
+            const cur = await DB.get('members', x.uid); if (!cur || (cur.last || 0) < (x.last || 0)) fresh.push({ ...(cur || {}), ...x });
+          }
           await DB.putMany('members', fresh); n += fresh.length;
           tt.textContent = `Rettungsanker: Block ${b + 1}/${MIR_BUCKETS} …`;
         }
