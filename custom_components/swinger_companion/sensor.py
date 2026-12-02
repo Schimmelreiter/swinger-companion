@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import SCConfigEntry, person_view, thumb_url
-from .const import SIGNAL_UPDATE, STATUS_DONE, STATUS_WANT, SUBENTRY_ACCOUNT
+from .const import SIGNAL_UPDATE, STATUS_DONE, STATUS_NEVER, STATUS_WANT, SUBENTRY_ACCOUNT
 from .entity import FickEntity, async_track_persons, account_device, fickliste_id, person_device
 
 
@@ -62,13 +62,20 @@ class ListSensor(_Base):
         self._attr_device_info = person_device(entry)
         self._attr_native_unit_of_measurement = None
 
+    def _persons(self) -> list[dict[str, Any]]:
+        # "Nie wieder!" also means "gefickt": those persons belong to the done list (the card can hide them)
+        out = self.data.by_status(self.status)
+        if self.status == STATUS_DONE:
+            out = out + self.data.by_status(STATUS_NEVER)
+        return out
+
     @property
     def native_value(self) -> int:
-        return len(self.data.by_status(self.status))
+        return len(self._persons())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        persons = [person_view(self.entry, p) for p in self.data.by_status(self.status)]
+        persons = [person_view(self.entry, p) for p in self._persons()]
         persons.sort(key=lambda p: ((p["last_meet"] or {}).get("at") or "", p.get("status_at") or 0), reverse=True)
         return {"persons": persons}
 
