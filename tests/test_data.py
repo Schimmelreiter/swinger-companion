@@ -32,6 +32,8 @@ def test_summary():
     # poppen and xHamster entries without an address: built from the nick
     q = summarize({"id": "p:2", "main": {"pf": "poppen", "nick": "Lisa_X"}, "profiles": [{"pf": "xhamster", "name": "Lisa X"}]})
     assert [x["url"] for x in q["profiles"]] == ["https://www.poppen.de/p/lisa_x", "https://xhamster.com/users/lisa%20x"]
+    stored = PersonData.from_dict({"persons": [{"id": "p:3", "profiles": [{"pf": "poppen", "name": "Mia", "url": ""}]}]})
+    assert stored.persons[0]["profiles"][0]["url"] == "https://www.poppen.de/p/mia"  # stored before 0.7.6
     assert summarize({"id": "x", "deleted": True}) is None
     assert summarize({"id": "x:2", "status": "weird", "ext": {"name": "Ohne Profil"}})["status"] is None
 

@@ -140,6 +140,17 @@ def _meet_dt(m: dict[str, Any]) -> str:
     return f"{d}T{t if len(t) == 5 else '00:00'}"
 
 
+def profile_url(pf: str, name: str, url: str) -> str:
+    """The profile address; poppen and xHamster entries often come without one (built from the nick)."""
+    if url or not name:
+        return url
+    if pf == "poppen":
+        return "https://www.poppen.de/p/" + quote(name.strip().lower(), safe="")
+    if pf == "xhamster":
+        return "https://xhamster.com/users/" + quote(name.strip().lower(), safe="")
+    return url
+
+
 def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
     """One person of the Fickliste (shared format, docs/FORMAT.md) → what Home Assistant shows."""
     if not isinstance(p, dict) or p.get("deleted") or not p.get("id"):
@@ -150,17 +161,7 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
     alias = str(p.get("alias") or "").strip()[:60]
     name = f"{alias} ({nick})" if alias else nick
     profiles = []
-
-    def url_of(pf: str, name: str, url: str) -> str:
-        """The profile address; poppen and xHamster entries often come without one (built from the nick)."""
-        if url or not name:
-            return url
-        if pf == "poppen":
-            return "https://www.poppen.de/p/" + quote(name.strip().lower(), safe="")
-        if pf == "xhamster":
-            return "https://xhamster.com/users/" + quote(name.strip().lower(), safe="")
-        return url
-
+    url_of = profile_url
     if main.get("url") or main.get("nick"):
         profiles.append({"pf": main.get("pf") or "other", "name": main.get("nick") or "",
                          "url": url_of(main.get("pf") or "", main.get("nick") or "", main.get("url") or ""),
@@ -215,6 +216,10 @@ class PersonData:
         out = cls(list(d.get("persons") or []), dict(d.get("accounts") or {}), dict(d.get("thumbs") or {}),
                   dict(d.get("pics") or {}), dict(d.get("changes") or {}))
         out._carry_over({p["id"] for p in out.persons if isinstance(p, dict) and p.get("id")})  # repairs data stored before 0.7.2
+        for p in out.persons:  # 0.7.6: addresses for poppen/xHamster entries stored without one
+            for pr in p.get("profiles") or [] if isinstance(p, dict) else []:
+                if isinstance(pr, dict) and not pr.get("url"):
+                    pr["url"] = profile_url(str(pr.get("pf") or ""), str(pr.get("name") or ""), "")
         return out
 
     def person(self, pid: str) -> dict[str, Any] | None:
