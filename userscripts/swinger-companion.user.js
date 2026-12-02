@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.21
+// @version      0.8.22
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -35038,9 +35038,17 @@
       const r = await SC.SH.call('put', { s: 'fick', v, expect: rev || 0, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } });
       return r && r.ok;
     }
+    // Profilbild einer Profilseite: { klein, gross, name } (die Adressen tragen ein „valid=“, der Dateiname bleibt)
+    function profilbild(d) {
+      const im = d.querySelector('.content_box img.modalbox_trigger');
+      const klein = im && im.getAttribute('src') || '', gross = im && im.getAttribute('href') || klein;
+      if (!/\/content\/amateur\//.test(klein)) return null;
+      const name = (/\/([^/?#]+)\.(?:jpe?g|png|webp)/i.exec(gross) || [])[1];
+      return name ? { klein: absUrl(klein), gross: absUrl(gross), name } : null;
+    }
     async function medienSammeln(rec) {
       const p = ernProfil(rec);
-      if (!p) return;
+      if (!p) return 0;
       const nick = p.nick;
       const have = new Set((rec.pics || []).map((x) => x.k));
       const neu = [];
@@ -35081,20 +35089,25 @@
         have.add(k);
         neu.push({ k, src: '', pf: 'eronity', at: Date.now(), v: 1, vid });
       }
-      // Vorschaubild: Profilbild (sonst erstes Galeriebild); bei eroNity als Hauptprofil oder ohne Bild, höchstens wöchentlich
+      // 0.8.22: Profilbild (img.modalbox_trigger, groß unter href) – als Bild und als Vorschaubild
+      let pb = null;
+      try { pb = profilbild(await ernDoc('profil.php?n=' + encodeURIComponent(nick))); } catch (e) { /* ohne Profilbild */ }
+      if (pb) {
+        const k = 'eronity-pb-' + pb.name;
+        if (!have.has(k)) { have.add(k); neu.unshift({ k, src: pb.gross, pf: 'eronity', at: Date.now(), pb: nick }); }
+      }
+      // Vorschaubild: Profilbild (sonst erstes Galeriebild); ohne Vorschaubild sofort, sonst bei eroNity als Hauptprofil höchstens wöchentlich
       const profs = [rec.main, ...(rec.profiles || [])].filter(Boolean);
       let thumb = '';
       const tm = SC.gm(M_THUMB, {}) || {};
-      if ((!rec.thumb || SC.vorrangPf(profs) === 'eronity') && Date.now() - (tm[rec.id] || 0) > 7 * 864e5) {
+      if (!rec.thumb || (SC.vorrangPf(profs) === 'eronity' && Date.now() - (tm[rec.id] || 0) > 7 * 864e5)) {
         try {
-          const pd = await ernDoc('profil.php?n=' + encodeURIComponent(nick));
-          const av = pd.querySelector('.content_box img.gallerythumbnail');
-          const u = av && /\/content\//.test(av.getAttribute('src') || '') ? absUrl(av.getAttribute('src')) : erstesBild;
+          const u = (pb && pb.klein) || erstesBild;
           if (u) thumb = await verkleinern(u);
         } catch (e) { /* ohne Vorschaubild */ }
         tm[rec.id] = Date.now(); SC.gs(M_THUMB, tm);
       }
-      if (!neu.length && (!thumb || thumb === rec.thumb)) return;
+      if (!neu.length && (!thumb || thumb === rec.thumb)) return 0;
       for (let i = 0; i < 3; i++) {
         const cur = (await flAlle()).find((r) => r.id === rec.id);
         if (!cur) return;
@@ -35102,13 +35115,20 @@
         const da = new Set((v.pics || []).map((x) => x.k));
         v.pics = (v.pics || []).concat(neu.filter((x) => !da.has(x.k)));   // nie entfernen
         if (thumb) v.thumb = thumb;
-        if (await flPut(v, cur.rev)) { if (neu.length) toastErn(`Fickliste: ${neu.length} Bilder/Videos von ${nick} übernommen`); return; }
+        if (await flPut(v, cur.rev)) { if (neu.length) toastErn(`Fickliste: ${neu.length} Bilder/Videos von ${nick} übernommen`); return neu.length || 1; }
       }
+      return 0;
     }
-    async function medienSenden() {
+    // 0.8.22: Home Assistant nimmt ein Bild nur an, wenn es die Person mit diesem Bild schon aus der Fickliste kennt
+    // („unknown picture“). Die Liste schickt sonst oft nur der JOYclub-Teil, und das kann dauern: also selbst schicken.
+    const haListeSchicken = () => SC.haFickliste('eronity', { nick: ichNick() }, { force: true }).catch(() => null);
+    async function medienSenden(zweiter = false) {
       if (!SC.haAdresse(SC.haUrl())) return;
+      let liste = false;
       const t0 = Date.now();
       const done = new Set(SC.gm(M_DONE, []) || []);
+      // 0.8.22: bis hier warteten „unbekannte“ Bilder eine Stunde – einmal alles neu versuchen
+      if ((SC.gm('ern_media_wait_v', 0) || 0) < 1) { SC.gs(M_WAIT, {}); SC.gs('ern_media_wait_v', 1); }
       const wait = SC.gm(M_WAIT, {}) || {};
       const frage = (obj) => SC.haFrage(SC.haUrl(), obj);
       // Home Assistant kennt die Person unter der ID der Fickliste (manchmal ohne Vorsilbe)
@@ -35123,6 +35143,10 @@
             if (!p.v) {
               const holen = (u) => fetch(u, { credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
               let blob = await holen(p.src).catch(() => null);
+              if ((!blob || !/^image\//.test(blob.type)) && p.pb) {
+                const pb = profilbild(await ernDoc('profil.php?n=' + encodeURIComponent(p.pb)));   // frische Adresse
+                if (pb) blob = await holen(pb.gross).catch(() => null);
+              }
               if ((!blob || !/^image\//.test(blob.type)) && p.gid) {
                 const gd = await ernDoc('gallery.php?id=' + p.gid);
                 const im = [...gd.querySelectorAll('.content_box img.thumbnailingallery')][p.i || 0];
@@ -35153,11 +35177,21 @@
             }
           } catch (e) { why = String((e && e.message) || e); }
           if (ok) { done.add(p.k); delete wait[p.k]; SC.gs(M_DONE, [...done].slice(-20000)); }
-          else { wait[p.k] = Date.now(); if (why && !/unknown picture/.test(why)) console.warn('[eroNity-SC] Medien an Home Assistant', p.k, why); }
+          else if (/unknown picture/.test(why)) {
+            // Home Assistant kennt das Bild noch nicht: Liste schicken (höchstens alle 10 Minuten), dann bald wieder versuchen
+            wait[p.k] = Date.now() - 3600000 + 10 * 60000;
+            if (Date.now() - (SC.gm('ern_media_liste', 0) || 0) > 10 * 60000) {
+              SC.gs('ern_media_liste', Date.now());
+              const r = await haListeSchicken();
+              if (r) { delete wait[p.k]; liste = true; }
+            }
+          } else { wait[p.k] = Date.now(); if (why) console.warn('[eroNity-SC] Medien an Home Assistant', p.k, why); }
           SC.gs(M_WAIT, wait);
           await SC.sleep(800);
         }
       }
+      // die Liste ging gerade an Home Assistant: was dabei „unbekannt“ war, gleich noch einmal
+      if (liste && !zweiter) await medienSenden(true);
     }
     let medienBusy = false, medienTimer = 0;
     async function medienLauf() {
@@ -35172,7 +35206,9 @@
         if (due.length) {
           mLockSetzen();
           scan[due[0].id] = Date.now(); SC.gs(M_SCAN, scan);
-          try { await medienSammeln(due[0]); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
+          let neu = 0;
+          try { neu = await medienSammeln(due[0]); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
+          if (neu) { SC.gs('ern_media_liste', Date.now()); await haListeSchicken(); }
         }
         await medienSenden();
       } finally { medienBusy = false; }
@@ -35189,7 +35225,9 @@
         const scan = SC.gm(M_SCAN, {}) || {};
         scan[rec.id] = Date.now(); SC.gs(M_SCAN, scan);
         mLockSetzen();
-        try { await medienSammeln(rec); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
+        let neu = 0;
+        try { neu = await medienSammeln(rec); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
+        if (neu) { SC.gs('ern_media_liste', Date.now()); await haListeSchicken(); }
         await medienSenden();
       } finally { medienBusy = false; }
     }
