@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.27
+// @version      0.8.28
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1567,6 +1567,7 @@
           // 0.8.25: Bilder/Archiv der Fickliste aus dem Tampermonkey-Speicher ins Gedächtnis (bei jedem Start, nur im Haupttab)
           if (!IN_FRAME) { MEM.step = 'Bilder umziehen'; await binMove(); }
           MEM.step = 'fertig'; MEM.ready = true;
+          if (!IN_FRAME) binRepair();
           __jafBin = binApi;
           for (const fn of MEM.after.splice(0)) { try { fn(); } catch (e) { /* egal */ } }
           if (MEM.early.size) console.warn('[Alter-Filter] Listen vor dem Laden gelesen:', [...MEM.early].join(', '));
@@ -1638,10 +1639,30 @@
           return n;
         });
       }
+      // 0.8.28: Werte aus einem Tampermonkey-Export tragen ein Typzeichen vorn („s“ Text, „o“ JSON, „n“ Zahl, „b“ ja/nein)
+      const binDecode = (v) => {
+        if (typeof v !== 'string') return v;
+        if (/^sdata:/.test(v)) return v.slice(1);
+        if (/^o[[{]/.test(v)) { try { return JSON.parse(v.slice(1)); } catch (e) { return v; } }
+        return v;
+      };
+      // schon übernommene Werte mit Typzeichen (Einlesen mit 0.8.25–0.8.27) richtigstellen
+      function binRepair() {
+        const st = memSt(BIN);
+        let n = 0;
+        for (const [k, s] of st.strs) {
+          if (!/^"(sdata:|o[[{])/.test(s)) continue;
+          const v = binDecode(JSON.parse(s));
+          if (typeof v === 'string' && /^(sdata:|o[[{])/.test(v)) continue;
+          memPut(st, k, JSON.stringify(v)); memDirty(BIN, k, v, false); n++;
+        }
+        if (n) console.log(`[Alter-Filter] Fickliste: ${n} eingelesene Bilder/Archiv-Stände richtiggestellt`);
+        return n;
+      }
       // Datei mit ausgelagerten Werten ({ "jaf_flp_…": "data:…", … }) einlesen; vorhandene bleiben
       async function binImportFile(file) {
         const o = JSON.parse(await file.text());
-        const m = new Map(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k]) => BIN_RE.test(k)));
+        const m = new Map(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k]) => BIN_RE.test(k)).map(([k, v]) => [k, binDecode(v)]));
         if (!m.size) throw new Error('Keine Bilder oder Archiv-Einträge in der Datei.');
         return binMove(m);
       }
@@ -12110,7 +12131,7 @@
         else if (!old ? p.status : (old.status || '') !== (p.status || '')) p.statusAt = Date.now();
         p.updated = Date.now(); m[p.id] = p; setFl(m); return p;
       }
-      const flStands = (pid) => GM_getValue(K_FLA + pid, []) || [];
+      const flStands = (pid) => { const v = GM_getValue(K_FLA + pid, []); return Array.isArray(v) ? v : []; };
       const flSetStands = (pid, l) => GM_setValue(K_FLA + pid, l);
       const flImg = (id) => (id ? GM_getValue(K_FLI + id, '') : '');
       // 2.23: Vorschaubild für die gemeinsame Ablage (Personen, deren Hauptprofil hier liegt) und das der anderen Seite
