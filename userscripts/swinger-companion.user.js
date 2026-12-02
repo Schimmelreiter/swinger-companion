@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.23
+// @version      0.8.24
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -25703,7 +25703,8 @@
       const showList = () => {
         m.backFn = null; m.title('Textvorlagen');
         const tpls = getTpls();
-        const body = m.setBody(counter() + (tpls.length ? tpls.map((t, i) => `<div class="vaf-tpl-item" data-i="${i}" style="display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #2c2c2c;cursor:pointer">
+        // 0.8.24: alphabetisch anzeigen (data-i bleibt der Platz in der Ablage)
+        const body = m.setBody(counter() + (tpls.length ? tplSorted(tpls).map(([t, i]) => `<div class="vaf-tpl-item" data-i="${i}" style="display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #2c2c2c;cursor:pointer">
             <span style="color:#ffc21a;flex:none;margin-top:2px">${tplIcon(22)}</span>
             <div style="min-width:0"><div style="font-weight:600;color:#fff">${esc(t.name)}</div><div class="vaf-mini" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap">${esc(t.text)}</div></div></div>`).join('')
           : '<div class="vaf-mini" style="padding:12px 0">Noch keine Textvorlagen.</div>'));
@@ -25891,9 +25892,11 @@
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); templatePopup(b); });
       bar.appendChild(b);
     }
+    // Textvorlagen alphabetisch: [[Vorlage, Platz in der Ablage], …]
+    const tplSorted = (l) => l.map((t, i) => [t, i]).sort((a, b) => String(a[0].name || '').localeCompare(String(b[0].name || ''), 'de', { sensitivity: 'base', numeric: true }));
     function templatePopup(anchor) {
       const old = document.getElementById('vaf-tpl-pop'); if (old) { old.remove(); return; }
-      const tpls = getTpls();
+      const tpls = tplSorted(getTpls()).map(([t]) => t);
       const r = anchor.getBoundingClientRect();
       const pop = document.createElement('div'); pop.id = 'vaf-tpl-pop';
       pop.style.cssText = `position:fixed;left:${Math.round(r.left)}px;bottom:${Math.round(innerHeight - r.top + 8)}px;z-index:2147483600;background:#1f1f1f;border:1px solid #333;border-radius:14px;padding:8px 0;min-width:220px;max-height:60vh;overflow:auto;box-shadow:0 8px 28px rgba(0,0,0,.6);font:600 15px system-ui,sans-serif;color:#fff`;
