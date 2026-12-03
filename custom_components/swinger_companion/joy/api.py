@@ -225,7 +225,9 @@ class JoyclubClient:
                     "GET", ACCESS_TOKEN, headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
                 )
                 try:
-                    token = json.loads(body).get("access_token")
+                    answer = json.loads(body)
+                    # {"content": {"access_token": ...}} like all JSON answers of the website
+                    token = (answer.get("content") or answer).get("access_token")
                 except (ValueError, AttributeError):
                     token = None
                 if status == 200 and isinstance(token, str) and token:

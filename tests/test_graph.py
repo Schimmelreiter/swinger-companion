@@ -75,7 +75,7 @@ def _client(responses) -> JoyclubClient:
 
 async def test_graph_token_and_retry_with_new_token() -> None:
     c = _client([
-        (200, "", json.dumps({"access_token": "t1"})),
+        (200, "", json.dumps({"status_code": 200, "content": {"access_token": "t1"}})),
         (401, "", "{}"),
         (200, "", json.dumps({"access_token": "t2"})),
         (200, "", json.dumps({"data": EVENTS})),
