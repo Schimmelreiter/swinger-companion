@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.33
+// @version      0.8.34
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2246,7 +2246,9 @@
           const src = JSON.stringify(CONFIG[k]);
           SOURCE_DEFAULTS[k] = JSON.parse(src);
           const e = st[k];
-          if (e && e.src === src && e.value !== undefined) CONFIG[k] = JSON.parse(JSON.stringify(e.value));
+          // 0.8.34: 0.8.33 hat beim Speichern die Paar-Regel in den Quelltext-Vergleichswert geschrieben – solche Einträge gelten weiter
+          const src833 = k === 'GROUPS' ? (() => { const g = JSON.parse(src); if (g.p && !g.p.coupleMode) g.p.coupleMode = 'all'; return JSON.stringify(g); })() : src;
+          if (e && (e.src === src || e.src === src833) && e.value !== undefined) { CONFIG[k] = JSON.parse(JSON.stringify(e.value)); if (e.src !== src) { e.src = src; ch = true; } }
           // 2.12: die Whitelist im Quelltext ist leer (keine echten Nicks im öffentlichen Code) – die gespeicherte Liste bleibt
           else if (k === 'WHITELIST' && e && e.value && typeof e.value === 'object') { CONFIG[k] = JSON.parse(JSON.stringify(e.value)); st[k] = { value: e.value, src }; ch = true; }
           else { st[k] = { value: JSON.parse(src), src }; ch = true; }
@@ -2256,7 +2258,8 @@
         completeGroups(CONFIG.GROUPS, SOURCE_DEFAULTS.GROUPS);
         // 0.8.33: Paar-Regel ausdrücklich – ohne gespeicherten Wert galt (und gilt) „beide über der Grenze“; so steht es
         // auch in der Oberfläche. Nur ergänzt, nicht in den Quelltext-Werten: sonst verfielen gespeicherte Gruppen-Einstellungen.
-        for (const G of [CONFIG.GROUPS, SOURCE_DEFAULTS.GROUPS]) if (G.p && G.p.coupleMode !== 'any' && G.p.coupleMode !== 'all') G.p.coupleMode = 'all';
+        // (nicht in SOURCE_DEFAULTS: das ist der Vergleichswert beim Speichern – 0.8.33 hat genau das falsch gemacht)
+        if (CONFIG.GROUPS.p && CONFIG.GROUPS.p.coupleMode !== 'any' && CONFIG.GROUPS.p.coupleMode !== 'all') CONFIG.GROUPS.p.coupleMode = 'all';
         // nicht mehr benutzte Speicher (bis 1.73)
         for (const k of ['jaf_pauses', 'jaf_ms_protocol', 'jaf_ms_would']) if (gmGet(k, null) != null) GM_deleteValue(k);
         if (ch) gmSet(K_SETTINGS, st);
