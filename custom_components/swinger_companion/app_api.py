@@ -6,7 +6,8 @@ QR-Code in einer HA-Meldung. Die App löst den Code ein und bekommt einen eigene
 nur dessen SHA-256. Kein Zugriff auf HA selbst: die Endpunkte prüfen nur diesen Token.
 
 0.9.0 liefert ``pair_v1`` und ``GET /v1/info``, 0.10.0 ``config_v1`` (``/v1/config``) und ``awo_check_v1``
-(``/v1/awo_checks``); weitere Bereiche folgen als eigene Capabilities.
+(``/v1/awo_checks``), 0.11.0 ``fickliste_v1``, ``media_v1`` und ``media_thumbs``
+(``/v1/fickliste``, ``/v1/media``); weitere Bereiche folgen als eigene Capabilities.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import secrets
 import time
 import uuid
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -32,12 +34,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .app_config import ConfigError, app_config_of, awo_checks_of
-from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, SUBENTRY_ACCOUNT
+from .app_fick import THUMB_DIR, THUMB_SIZES, apply_upsert, make_thumb
+from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, PIC_DIR, SUBENTRY_ACCOUNT
 
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1"]
+CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -127,6 +130,10 @@ class AppClients:
         if removed:
             self._save()
         return removed
+
+
+def app_fick_of(hass: HomeAssistant) -> Any:
+    return hass.data[DOMAIN]["app_fick"]
 
 
 def clients_of(hass: HomeAssistant) -> AppClients:
@@ -343,11 +350,177 @@ class AwoChecksView(HomeAssistantView):
         return web.json_response({"items": awo_checks_of(hass).get(event)})
 
 
+def _entries_for(hass: HomeAssistant, request: web.Request) -> list[Any]:
+    """Personen einer Anfrage: ?person_id=…, ?account=<JOYclub-ID oder Name> oder alle."""
+    entries = [e for e in _entries(hass) if hasattr(e, "runtime_data")]
+    if pid := request.query.get("person_id"):
+        return [e for e in entries if e.entry_id == pid]
+    if acc := request.query.get("account"):
+        a = acc.strip().lower()
+        return [e for e in entries if any(str(v).lower() == a for vs in _accounts(e).values()
+                                          for v in (vs if isinstance(vs, list) else [vs]))]
+    return entries
+
+
+def _hash_soon(hass: HomeAssistant, entries: list[Any]) -> None:
+    fick = app_fick_of(hass)
+    for e in entries:
+        if any(not i.get("sha") for pics in e.runtime_data.data.pics.values() for i in pics.values()):
+            hass.async_create_background_task(fick.async_hash_missing(e), f"{DOMAIN} media hash {e.entry_id}")
+
+
+class FicklisteView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/fickliste?since=<rev>&account=<id>|person_id=<id> – Einträge mit größerem rev."""
+
+    url = f"{API}/v1/fickliste"
+    name = "api:swinger_companion:v1_fickliste"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        try:
+            since = int(request.query.get("since") or 0)
+        except ValueError:
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "since: Zahl erwartet")
+        entries = _entries_for(hass, request)
+        fick = app_fick_of(hass)
+        items = [i for e in entries for i in fick.collect(e) if i["rev"] > since]
+        _hash_soon(hass, entries)
+        etag = f'"{fick.rev}"'
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": etag})
+        return web.json_response({"rev": fick.rev, "items": sorted(items, key=lambda i: i["rev"])}, headers={"ETag": etag})
+
+
+class FicklisteUpsertView(HomeAssistantView):
+    """POST /api/swinger_companion/v1/fickliste/upsert – Status, Anmerkung, eigener Name, neue Treffen (base_rev → 409)."""
+
+    url = f"{API}/v1/fickliste/upsert"
+    name = "api:swinger_companion:v1_fickliste_upsert"
+    requires_auth = False
+
+    async def post(self, request: web.Request) -> web.Response:
+        from . import async_changed
+
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "{items: [...]} erwartet")
+        entries = [e for e in _entries(hass) if hasattr(e, "runtime_data")]
+        fick = app_fick_of(hass)
+        plans, errors, unknown, conflicts = [], [], [], []
+        for it in body["items"]:
+            if not isinstance(it, dict) or not it.get("id"):
+                errors.append({"id": None, "message": "id fehlt"})
+                continue
+            cand = [e for e in entries if not it.get("person_id") or e.entry_id == it["person_id"]]
+            entry = next((e for e in cand if e.runtime_data.data.person(str(it["id"]))), None)
+            if entry is None:
+                unknown.append(str(it["id"]))
+                continue
+            cur = next(i for i in fick.collect(entry) if i["id"] == it["id"])
+            try:
+                kw = apply_upsert(it, cur)
+            except ValueError as err:
+                errors.append({"id": it["id"], "message": str(err)})
+                continue
+            base = it.get("base_rev")
+            base = base if isinstance(base, int) and not isinstance(base, bool) else None
+            names = {"status": "status", "notes": "note", "alias": "alias"}
+            clash = fick.conflicts(entry.entry_id, str(it["id"]), base, [names[k] for k in kw if k in names])
+            if clash:
+                # dasselbe Feld wurde seit base_rev geändert: dieses Feld nicht übernehmen, die anderen schon
+                kw = {k: v for k, v in kw.items() if names.get(k) not in clash}
+                conflicts.append((entry, str(it["id"]), clash))
+            plans.append((entry, str(it["id"]), kw))
+        if errors:
+            return web.json_response({"error": "invalid", "message": "ungültige Werte", "items": errors},
+                                     status=HTTPStatus.UNPROCESSABLE_ENTITY)
+        for entry, pid, kw in plans:
+            for meet in kw.pop("meets", []):
+                await async_changed(hass, entry, pid, meet=meet)
+            if kw:
+                await async_changed(hass, entry, pid, **kw)
+        done = {(e.entry_id, pid) for e, pid, _kw in plans}
+        out = [i for e in {e.entry_id: e for e, *_ in plans}.values() for i in fick.collect(e) if (e.entry_id, i["id"]) in done]
+        if conflicts:
+            clash_of = {(e.entry_id, pid): c for e, pid, c in conflicts}
+            for i in out:
+                if (c := clash_of.get((i["person_id"], i["id"]))) is not None:
+                    i["conflicts"] = c
+            return web.json_response({"error": "conflict", "message": "Felder wurden inzwischen geändert",
+                                      "rev": fick.rev, "items": out, "unknown": unknown}, status=HTTPStatus.CONFLICT)
+        return web.json_response({"rev": fick.rev, "items": out, "unknown": unknown, "missing_media": []})
+
+
+class FicklisteDeleteView(HomeAssistantView):
+    """POST /api/swinger_companion/v1/fickliste/delete – kommt mit einer späteren Version (die Skripte löschen)."""
+
+    url = f"{API}/v1/fickliste/delete"
+    name = "api:swinger_companion:v1_fickliste_delete"
+    requires_auth = False
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        return _error(HTTPStatus.NOT_IMPLEMENTED, "not_supported", "Löschen aus der App kommt mit fickliste_v2")
+
+
+class MediaView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/media/<sha256>?w=<px> – Bild/Video (Range) oder Vorschaubild (JPEG)."""
+
+    url = API + "/v1/media/{sha}"
+    name = "api:swinger_companion:v1_media"
+    requires_auth = False
+
+    async def get(self, request: web.Request, sha: str) -> web.StreamResponse:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        sha = sha.lower()
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "SHA-256 erwartet")
+        hit = app_fick_of(hass).find_media([e for e in _entries(hass) if hasattr(e, "runtime_data")], sha)
+        if hit is None:
+            return _error(HTTPStatus.NOT_FOUND, "not_found", "Medium unbekannt")
+        entry, _pid, info = hit
+        base = Path(hass.config.path(PIC_DIR, entry.entry_id))
+        path = base / info["file"]
+        cache = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{sha}"'}
+        if request.headers.get("If-None-Match") == f'"{sha}"':
+            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers=cache)
+        if w := request.query.get("w"):
+            if str(info.get("type", "")).startswith("video/"):
+                return _error(HTTPStatus.NOT_FOUND, "no_poster", "kein Vorschaubild für Videos")
+            try:
+                want = int(w)
+            except ValueError:
+                return _error(HTTPStatus.BAD_REQUEST, "bad_request", "w: Zahl erwartet")
+            size = next((s for s in THUMB_SIZES if s >= want), THUMB_SIZES[-1])
+            thumb = base / THUMB_DIR / f"{sha}_{size}.jpg"
+            if (not await hass.async_add_executor_job(thumb.is_file)
+                    and not await hass.async_add_executor_job(make_thumb, path, thumb, size)):
+                return _error(HTTPStatus.NOT_FOUND, "not_found", "Bild nicht lesbar")
+            return web.FileResponse(thumb, headers={**cache, "Content-Type": "image/jpeg"})
+        if not await hass.async_add_executor_job(path.is_file):
+            return _error(HTTPStatus.NOT_FOUND, "not_found", "Datei fehlt")
+        return web.FileResponse(path, headers={**cache, "Content-Type": info.get("type") or "application/octet-stream"})
+
+
 def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
     return web.json_response({"error": code, "message": message}, status=status)
 
 
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
-    for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), AwoChecksView()):
+    for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), AwoChecksView(),
+                 FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView()):
         hass.http.register_view(view)

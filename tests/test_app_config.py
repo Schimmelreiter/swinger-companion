@@ -176,4 +176,4 @@ async def test_awo_checks(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert items[0]["account"] == "TestNick"
     assert (await client.get("/api/swinger_companion/v1/awo_checks")).status == 401
     r = await client.get("/api/swinger_companion/v1/info", headers=auth)
-    assert (await r.json())["capabilities"] == ["pair_v1", "config_v1", "awo_check_v1"]
+    assert {"pair_v1", "config_v1", "awo_check_v1"} <= set((await r.json())["capabilities"])

@@ -196,12 +196,13 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
     profiles = []
     url_of = profile_url
     if main.get("url") or main.get("nick"):
-        profiles.append({"pf": main.get("pf") or "other", "name": main.get("nick") or "",
+        profiles.append({"pf": main.get("pf") or "other", "name": main.get("nick") or "", "uid": str(main.get("uid") or ""),
                          "url": url_of(main.get("pf") or "", main.get("nick") or "", main.get("url") or ""),
                          "dead": bool(main.get("dead"))})
     for pr in p.get("profiles") or []:
         if isinstance(pr, dict) and (pr.get("url") or pr.get("name") or pr.get("text")):
-            profiles.append({"pf": pr.get("pf") or "other", "name": pr.get("name") or pr.get("text") or "",
+            profiles.append({"pf": pr.get("pf") or "other", "name": pr.get("name") or pr.get("text") or "", "uid": str(pr.get("uid") or ""),
+                             **({"pf_name": str(pr["pfName"])[:40]} if pr.get("pfName") else {}),
                              "url": url_of(pr.get("pf") or "", pr.get("name") or pr.get("nick") or "", pr.get("url") or ""),
                              "dead": bool(pr.get("dead") or pr.get("deleted") or pr.get("gone"))})
     profiles = dedupe_profiles(profiles)
@@ -226,6 +227,24 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
         "notes_full": notes,
         "thumb": None,
         "pic_keys": pic_keys(p),
+        "app": _app_extra(p, main, ext, meets),
+    }
+
+
+def _app_extra(p: dict[str, Any], main: dict[str, Any], ext: dict[str, Any], meets: list[dict[str, Any]]) -> dict[str, Any]:
+    """0.11: what the app JOY+ shows besides the summary (not shown in Home Assistant, not recorded)."""
+    keep = ("id", "date", "time", "where", "club", "link", "note", "at")
+    pics = {}
+    for x in p.get("pics") or []:
+        if isinstance(x, dict) and x.get("k"):
+            pics[str(x["k"])] = {"pf": x.get("pf") or "", "at": x.get("at") or None}
+    return {
+        "main": {"pf": main.get("pf") or "", "uid": str(main.get("uid") or ""), "url": main.get("url") or ""},
+        "meets": [{k: m[k] for k in keep if k in m} for m in meets],
+        "ext": {k: ext[k] for k in ("city", "short", "typ") if ext.get(k)} if ext else {},
+        "created": p.get("created") or None,
+        "updated": p.get("updatedAt") or p.get("updated") or None,
+        "pics": pics,
     }
 
 

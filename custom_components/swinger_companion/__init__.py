@@ -206,6 +206,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await awo_checks.async_load()
     hass.data[DOMAIN]["app_config"] = app_cfg
     hass.data[DOMAIN]["awo_checks"] = awo_checks
+    # 0.11: Fickliste und Medien für JOY+
+    from .app_fick import AppFick
+
+    app_fick = AppFick(hass)
+    await app_fick.async_load()
+    hass.data[DOMAIN]["app_fick"] = app_fick
     hass.data[DOMAIN]["version"] = str((await async_get_integration(hass, DOMAIN)).version or "")
     if hass.http is not None:
         async_register_views(hass)
@@ -374,6 +380,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: SCConfigEntry) -> None:
         cfg.remove(entry.entry_id)
     if (checks := hass.data.get(DOMAIN, {}).get("awo_checks")) is not None:
         checks.remove(entry.entry_id)
+    if (fick := hass.data.get(DOMAIN, {}).get("app_fick")) is not None:
+        fick.items.pop(entry.entry_id, None)
     await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten").async_remove()
 
@@ -663,7 +671,7 @@ class PicView(HomeAssistantView):
 @callback
 def person_view(entry: SCConfigEntry, p: dict[str, Any]) -> dict[str, Any]:
     """A person summary with its signed picture addresses (small picture and all full pictures)."""
-    out = {k: v for k, v in entry.runtime_data.data.view(p).items() if k not in ("pic_keys", "notes_full")}
+    out = {k: v for k, v in entry.runtime_data.data.view(p).items() if k not in ("pic_keys", "notes_full", "app")}
     out["thumb"] = thumb_url(entry, entry.runtime_data.data, p["id"])
     d = entry.runtime_data.data
     keys = d.pic_list(p["id"])
