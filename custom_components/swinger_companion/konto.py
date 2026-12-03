@@ -389,14 +389,15 @@ class EventsCoordinator(DataUpdateCoordinator[dict[str, Termin]]):
         if graph is not None:
             a = {c.event_id: c.status for c in html}
             b = {c.event_id: c.status for c in graph}
-            if a == b:
+            # An empty status in the HTML list means "not shown there" (read later from the event page), not a difference
+            other = sorted(f"{k}: {a[k]}/{b[k]}" for k in a.keys() & b.keys() if a[k] and a[k] != b[k])
+            if a.keys() == b.keys() and not other:
                 self.konto.zaehle("liste_gleich")
             else:
                 self.konto.zaehle("liste_abweichung")
                 _LOGGER.info(
                     "%s: GraphQL list differs from the HTML list: only HTML %s, only GraphQL %s, other status %s",
-                    self.konto.title, sorted(a.keys() - b.keys()), sorted(b.keys() - a.keys()),
-                    sorted(f"{k}: {a[k]}/{b[k]}" for k in a.keys() & b.keys() if a[k] != b[k]),
+                    self.konto.title, sorted(a.keys() - b.keys()), sorted(b.keys() - a.keys()), other,
                 )
         return html
 

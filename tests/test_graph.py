@@ -135,6 +135,10 @@ async def test_list_compared_and_counted(hass: HomeAssistant) -> None:
                              registrations=AsyncMock(return_value=_cards(("1", "registered"))))
     co = _coordinator(hass, client)
     assert [c.event_id for c in await co._registrations()] == ["1"]
+    # no status in the HTML list: not a difference
+    client.registrations.return_value = _cards(("1", ""))
+    await co._registrations()
+    client.registrations.return_value = _cards(("1", "registered"))
     # cancelled on the website, still on the guest list per GraphQL: HTML wins, counted
     client.registrations_graph.return_value = _cards(("1", "registered"), ("2", "registered"))
     assert [c.event_id for c in await co._registrations()] == ["1"]
@@ -143,7 +147,7 @@ async def test_list_compared_and_counted(hass: HomeAssistant) -> None:
     client.registrations_graph.side_effect = None
     client.registrations.side_effect = JoyclubError("HTML kaputt")
     assert [c.event_id for c in await co._registrations()] == ["1", "2"]
-    assert co.konto.zaehler_summe() == {"liste_graph": 3, "liste_gleich": 1, "liste_abweichung": 1,
+    assert co.konto.zaehler_summe() == {"liste_graph": 4, "liste_gleich": 2, "liste_abweichung": 1,
                                         "liste_graph_fehler": 1, "liste_html_fehler": 1}
     client.registrations_graph.side_effect = JoyclubError("x")
     with pytest.raises(JoyclubError, match="HTML kaputt"):
