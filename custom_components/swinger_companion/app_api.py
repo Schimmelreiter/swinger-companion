@@ -153,22 +153,35 @@ def pair_uri(hass: HomeAssistant, code: str) -> str:
     return "joyplus://pair?" + urlencode(params)
 
 
+def new_pairing(hass: HomeAssistant, label: str | None) -> tuple[str, str, str]:
+    """Einmal-Code, Kopplungslink und Adresse des QR-Codes."""
+    code = clients_of(hass).new_code(label or "")
+    return code, pair_uri(hass, code), f"{API}/pair/qr?code={code}"
+
+
+def notify_targets(hass: HomeAssistant) -> list[str]:
+    """Benachrichtigungsdienste der HA-Companion-App (notify.mobile_app_…)."""
+    return sorted(s for s in hass.services.async_services_for_domain("notify") if s.startswith("mobile_app_"))
+
+
+async def async_notify_pair(hass: HomeAssistant, notify_target: str, uri: str) -> bool:
+    """Kopplungslink als antippbare Benachrichtigung an die HA-Companion-App schicken."""
+    service = notify_target.removeprefix("notify.")
+    if not hass.services.has_service("notify", service):
+        _LOGGER.warning("Benachrichtigungsdienst notify.%s nicht gefunden, nur QR-Code", service)
+        return False
+    await hass.services.async_call("notify", service, {
+        "title": "JOY+ koppeln",
+        "message": "Antippen, um JOY+ mit Home Assistant zu verbinden (5 Minuten gültig).",
+        "data": {"clickAction": uri, "tag": NOTIFY_TAG},
+    }, blocking=True)
+    return True
+
+
 async def async_pair_app(hass: HomeAssistant, notify_target: str | None, label: str | None) -> dict[str, Any]:
     """Dienst pair_app: Code erzeugen und den Link verteilen."""
-    code = clients_of(hass).new_code(label or "")
-    uri = pair_uri(hass, code)
-    sent = False
-    if notify_target:
-        service = notify_target.removeprefix("notify.")
-        if hass.services.has_service("notify", service):
-            await hass.services.async_call("notify", service, {
-                "title": "JOY+ koppeln",
-                "message": "Antippen, um JOY+ mit Home Assistant zu verbinden (5 Minuten gültig).",
-                "data": {"clickAction": uri, "tag": NOTIFY_TAG},
-            }, blocking=True)
-            sent = True
-        else:
-            _LOGGER.warning("Benachrichtigungsdienst notify.%s nicht gefunden, nur QR-Code", service)
+    code, uri, _qr = new_pairing(hass, label)
+    sent = await async_notify_pair(hass, notify_target, uri) if notify_target else False
     persistent_notification.async_create(
         hass,
         "Mit JOY+ scannen oder auf dem Handy antippen (5 Minuten gültig, nur einmal):\n\n"

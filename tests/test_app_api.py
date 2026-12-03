@@ -98,3 +98,22 @@ async def test_options_flow_lists_and_revokes_apps(hass: HomeAssistant) -> None:
     assert "Tab (Tablet)" in res["description_placeholders"]["apps"]
     await hass.config_entries.options.async_configure(res["flow_id"], {"renew": False, "revoke_apps": [cid]})
     assert cid not in clients.clients
+
+
+async def test_options_flow_shows_pairing_qr(hass: HomeAssistant, hass_client_no_auth) -> None:
+    clients = await _setup(hass)
+    calls = async_mock_service(hass, "notify", "mobile_app_handy")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    res = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "pair_app" in res["data_schema"].schema
+    res = await hass.config_entries.options.async_configure(res["flow_id"], {"renew": False, "pair_app": True})
+    assert res["step_id"] == "pair"
+    ph = res["description_placeholders"]
+    assert ph["link"].startswith("joyplus://pair?v=1&code=") and ph["qr"].startswith(QR + "?code=")
+    code = _code(ph["link"])
+    assert clients.code_valid(code)
+    client = await hass_client_no_auth()
+    assert (await client.get(ph["qr"])).status == 200
+    res = await hass.config_entries.options.async_configure(res["flow_id"], {"notify_target": "mobile_app_handy"})
+    assert res["type"] == "create_entry"
+    assert calls[0].data["data"]["clickAction"] == ph["link"]

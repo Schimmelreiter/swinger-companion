@@ -23,7 +23,15 @@
         "description": "Enter this address in the script's settings (JOYclub: Opa-Schutz › General › Home Assistant) – complete, including the part after “#”:\n\n`{address}`\n\nThe part after “#” is the key; it never leaves the browser, the data arrives encrypted. Do not share the address.\n\nPaired JOY+ devices: {apps}",
         "data": {
           "renew": "Issue a new address (the old one stops working)",
-          "revoke_apps": "Unpair JOY+ devices"
+          "revoke_apps": "Unpair JOY+ devices",
+          "pair_app": "Pair JOY+ (shows a QR code)"
+        }
+      },
+      "pair": {
+        "title": "Pair JOY+",
+        "description": "Scan this code with JOY+ or open the link on the phone. Valid for {minutes} minutes, usable once.\n\n![QR code]({qr})\n\n[Open in JOY+]({link})\n\nOptionally also send the link to a phone as a notification of the Home Assistant app; tapping it opens JOY+.",
+        "data": {
+          "notify_target": "Also send to phone"
         }
       }
     }

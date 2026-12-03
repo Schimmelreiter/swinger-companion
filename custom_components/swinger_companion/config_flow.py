@@ -145,8 +145,13 @@ class AddressFlow(OptionsFlow):
                     **self.config_entry.data, CONF_WEBHOOK_ID: webhook.async_generate_id(), CONF_KEY: new_key()})
             if clients is not None and user_input.get("revoke_apps"):
                 clients.revoke(list(user_input["revoke_apps"]))
+            if clients is not None and user_input.get("pair_app"):
+                return await self.async_step_pair()
             return self.async_create_entry(data={})
         schema: dict[Any, Any] = {vol.Optional("renew", default=False): bool}
+        if clients is not None:
+            # 0.11.1: JOY+ koppeln – QR-Code im nächsten Schritt
+            schema[vol.Optional("pair_app", default=False)] = bool
         apps = {cid: _app_label(c) for cid, c in (clients.clients if clients is not None else {}).items()}
         if apps:
             # 0.9: gekoppelte JOY+-Geräte, einzeln widerrufbar
@@ -155,6 +160,24 @@ class AddressFlow(OptionsFlow):
             step_id="init", data_schema=vol.Schema(schema),
             description_placeholders={"address": script_address(self.hass, self.config_entry),
                                       "apps": ", ".join(apps.values()) or "–"})
+
+
+    async def async_step_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """0.11.1: QR-Code zum Koppeln von JOY+ (5 Minuten gültig); auf Wunsch als Benachrichtigung ans Handy."""
+        from .app_api import CODE_TTL, async_notify_pair, new_pairing, notify_targets
+
+        if user_input is not None and getattr(self, "_pair_uri", None):
+            if target := user_input.get("notify_target"):
+                await async_notify_pair(self.hass, target, self._pair_uri)
+            return self.async_create_entry(data={})
+        _code, self._pair_uri, qr = new_pairing(self.hass, self.config_entry.title)
+        targets = notify_targets(self.hass)
+        schema: dict[Any, Any] = {}
+        if targets:
+            schema[vol.Optional("notify_target")] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=targets, mode=selector.SelectSelectorMode.DROPDOWN))
+        return self.async_show_form(step_id="pair", data_schema=vol.Schema(schema), description_placeholders={
+            "qr": qr, "link": self._pair_uri, "minutes": str(CODE_TTL // 60)})
 
 
 class AccountFlow(ConfigSubentryFlow):

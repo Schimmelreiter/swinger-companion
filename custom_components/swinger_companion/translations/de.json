@@ -23,7 +23,15 @@
         "description": "In den Einstellungen des Skripts (JOYclub: Opa-Schutz › Allgemein › Home Assistant) diese Adresse eintragen – vollständig, mit dem Teil nach „#“:\n\n`{address}`\n\nDer Teil nach „#“ ist der Schlüssel; er verlässt den Browser nie, die Daten kommen verschlüsselt an. Die Adresse nicht weitergeben.\n\nGekoppelte JOY+-Geräte: {apps}",
         "data": {
           "renew": "Neue Adresse erzeugen (die alte gilt dann nicht mehr)",
-          "revoke_apps": "JOY+-Geräte entkoppeln"
+          "revoke_apps": "JOY+-Geräte entkoppeln",
+          "pair_app": "JOY+ koppeln (zeigt einen QR-Code)"
+        }
+      },
+      "pair": {
+        "title": "JOY+ koppeln",
+        "description": "Den Code mit JOY+ scannen oder den Link auf dem Handy öffnen. {minutes} Minuten gültig, nur einmal verwendbar.\n\n![QR-Code]({qr})\n\n[In JOY+ öffnen]({link})\n\nAuf Wunsch zusätzlich als Benachrichtigung der Home-Assistant-App ans Handy schicken; Antippen öffnet JOY+.",
+        "data": {
+          "notify_target": "Zusätzlich ans Handy schicken"
         }
       }
     }
