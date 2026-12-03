@@ -114,3 +114,9 @@ class LetzterPull(_Diag):
 
     def __init__(self, entry, konto) -> None:
         super().__init__(entry, konto, "letzter_pull")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        # How JOYclub was read (GraphQL or HTML fallback), to see when the fallbacks can go
+        heute = self.konto.zaehler.get(dt_util.now().date().isoformat(), {})
+        return {**super().extra_state_attributes, "abrufe_heute": dict(heute), "abrufe_30_tage": self.konto.zaehler_summe()}

@@ -68,6 +68,19 @@ ISSUE_COOKIE = "cookie_abgelaufen_{}"
 # when the first login and all four retries failed (about half an hour).
 LOGIN_RETRY_DELAYS = (60, 300, 600, 900)
 LOGIN_ISSUE_AFTER = len(LOGIN_RETRY_DELAYS) + 1
+# Days of GraphQL counters kept (to decide when the HTML fallbacks can go)
+ZAEHLER_TAGE = 30
+# What is counted per day (pull of JOYclub):
+ZAEHLER = {
+    "liste_graph": "Anmeldeliste per GraphQL gelesen",
+    "liste_gleich": "GraphQL-Liste gleich der HTML-Liste",
+    "liste_abweichung": "GraphQL-Liste weicht von der HTML-Liste ab",
+    "liste_graph_fehler": "GraphQL-Liste fehlgeschlagen",
+    "liste_html_fehler": "HTML-Liste fehlgeschlagen, GraphQL-Liste genutzt",
+    "details_graph": "Event-Daten per GraphQL",
+    "details_rueckfall": "Event-Daten per Event-Seite (GraphQL fehlgeschlagen)",
+    "club_seite": "Event-Seite nur für den Club (Öffnungszeiten) gelesen",
+}
 
 
 @dataclass
@@ -118,6 +131,10 @@ class Konto:
         self.nachrichten: dict[str, Any] = g.get("nachrichten") or {}
         self.diag_push = Diagnose.from_dict(g.get("diag_push"))
         self.diag_pull = Diagnose.from_dict(g.get("diag_pull"))
+        self.zaehler: dict[str, dict[str, int]] = {
+            tag: {k: int(v) for k, v in z.items() if k in ZAEHLER}
+            for tag, z in (g.get("zaehler") or {}).items() if isinstance(z, dict)
+        }
         self.client: JoyclubClient | None = None
         self.events: EventsCoordinator | None = None
         self.clubmail: ClubmailCoordinator | None = None
@@ -155,7 +172,26 @@ class Konto:
 
     def as_dict(self) -> dict[str, Any]:
         return {"push": self.push.as_dict() if self.push else None, "pull": self.pull.as_dict() if self.pull else None,
-                "nachrichten": self.nachrichten, "diag_push": self.diag_push.as_dict(), "diag_pull": self.diag_pull.as_dict()}
+                "nachrichten": self.nachrichten, "diag_push": self.diag_push.as_dict(), "diag_pull": self.diag_pull.as_dict(),
+                "zaehler": self.zaehler}
+
+    def zaehle(self, name: str) -> None:
+        """Count one use of a way to read JOYclub (per day, the last ZAEHLER_TAGE days)."""
+        tag = dt_util.now().date().isoformat()
+        heute = self.zaehler.setdefault(tag, {})
+        heute[name] = heute.get(name, 0) + 1
+        for alt in sorted(self.zaehler)[:-ZAEHLER_TAGE]:
+            del self.zaehler[alt]
+
+    def zaehler_summe(self, tage: int = ZAEHLER_TAGE) -> dict[str, int]:
+        """Counters summed over the last days (today included)."""
+        ab = (dt_util.now().date() - timedelta(days=tage - 1)).isoformat()
+        summe: dict[str, int] = {}
+        for tag, z in self.zaehler.items():
+            if tag >= ab:
+                for k, v in z.items():
+                    summe[k] = summe.get(k, 0) + v
+        return summe
 
     @callback
     def geaendert(self) -> None:
@@ -291,7 +327,7 @@ class EventsCoordinator(DataUpdateCoordinator[dict[str, Termin]]):
     async def _async_update_data(self) -> dict[str, Termin]:
         client = self.konto.client
         try:
-            cards = await client.registrations()
+            cards = await self._registrations()
             now = dt_util.now()
             events: dict[str, Termin] = {}
             for card in cards:
@@ -300,7 +336,7 @@ class EventsCoordinator(DataUpdateCoordinator[dict[str, Termin]]):
                 cached = self._cache.get(card.event_id)
                 if cached is None or dt_util.utcnow() - cached.fetched > DETAILS_MAX_AGE:
                     try:
-                        cached = _Cached(await client.event_details(card))
+                        cached = _Cached(await self._details(card))
                     except JoyclubAuthError:
                         raise
                     except JoyclubError as err:
@@ -308,6 +344,7 @@ class EventsCoordinator(DataUpdateCoordinator[dict[str, Termin]]):
                         if cached is None:
                             continue
                     self._cache[card.event_id] = cached
+                await self._club_page_if_needed(card, cached.details)
                 hours = await self._club_hours(cached.details.club_url)
                 ev = self._build(card, cached.details, hours)
                 if ev and ev.end >= now:
@@ -321,6 +358,80 @@ class EventsCoordinator(DataUpdateCoordinator[dict[str, Termin]]):
             raise UpdateFailed(str(err)) from err
         self.konto.pull_ok(events=events)
         return events
+
+    async def _registrations(self) -> list[parser.Card]:
+        """Own events. For now from the HTML list, compared with the GraphQL list (counted); GraphQL if HTML fails.
+
+        Known from the userscript: getOwnEventRelation keeps a cancelled registration as "on the guest list".
+        The comparison shows whether GetEventsOfUserQuery has the same problem before the HTML list goes.
+        """
+        client = self.konto.client
+        try:
+            graph = await client.registrations_graph()
+        except JoyclubAuthError:
+            raise
+        except JoyclubError as err:
+            _LOGGER.debug("%s: GraphQL list failed: %s", self.konto.title, err)
+            self.konto.zaehle("liste_graph_fehler")
+            graph = None
+        else:
+            self.konto.zaehle("liste_graph")
+        try:
+            html = await client.registrations()
+        except JoyclubAuthError:
+            raise
+        except JoyclubError as err:
+            if graph is None:
+                raise
+            _LOGGER.info("%s: HTML list failed (%s), GraphQL list used", self.konto.title, err)
+            self.konto.zaehle("liste_html_fehler")
+            return graph
+        if graph is not None:
+            a = {c.event_id: c.status for c in html}
+            b = {c.event_id: c.status for c in graph}
+            if a == b:
+                self.konto.zaehle("liste_gleich")
+            else:
+                self.konto.zaehle("liste_abweichung")
+                _LOGGER.info(
+                    "%s: GraphQL list differs from the HTML list: only HTML %s, only GraphQL %s, other status %s",
+                    self.konto.title, sorted(a.keys() - b.keys()), sorted(b.keys() - a.keys()),
+                    sorted(f"{k}: {a[k]}/{b[k]}" for k in a.keys() & b.keys() if a[k] != b[k]),
+                )
+        return html
+
+    async def _details(self, card: parser.Card) -> parser.EventDetails:
+        """Event data per GraphQL; the event page only if that fails (counted)."""
+        client = self.konto.client
+        try:
+            details = await client.event_details_graph(card)
+        except JoyclubAuthError:
+            raise
+        except JoyclubError as err:
+            _LOGGER.debug("Event %s: GraphQL failed (%s), event page read", card.event_id, err)
+            self.konto.zaehle("details_rueckfall")
+            return await client.event_details(card)
+        self.konto.zaehle("details_graph")
+        _LOGGER.debug("Event %s: status list %s, GraphQL %s", card.event_id, card.status, details.extra.get("graph_status"))
+        return details
+
+    async def _club_page_if_needed(self, card: parser.Card, d: parser.EventDetails) -> None:
+        """GraphQL has no club profile: read the event page only if the end needs the club's opening hours."""
+        if d.club_url or d.extra.get("page_read") or not d.extra.get("graph") or d.start is None:
+            return
+        title, location = d.title or card.title, d.location_name or card.city
+        if parser.end_from_description(d.description, d.start) or parser.end_from_description(d.ics_description, d.start):
+            return
+        if self.konto._regeln().get(parser.rule_key(title, location)):
+            return
+        try:
+            await self.konto.client.add_event_page(card, d)
+        except JoyclubAuthError:
+            raise
+        except JoyclubError as err:
+            _LOGGER.debug("Event %s: event page for the club: %s", card.event_id, err)
+            return
+        self.konto.zaehle("club_seite")
 
     async def _club_hours(self, url: str) -> dict[int, tuple[str, str]]:
         if not url:

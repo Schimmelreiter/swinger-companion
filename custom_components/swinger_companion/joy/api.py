@@ -25,6 +25,25 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36"
 )
 MAX_PAGES = 30
+API2 = "https://apiv2.joyclub.com"
+GRAPH = API2 + "/graph/"
+ACCESS_TOKEN = BASE + "/webauth/access_token"
+# The access token of the website is short-lived; the website itself asks for a new one every few minutes
+TOKEN_MAX_AGE = 240
+AGE = "FSK18"  # highest age rating: all events (lower values hide the 18+ events)
+
+# Only the fields the integration uses (the server rejects unknown fields, introspection is off)
+Q_OWN_EVENTS = """query GetEventsOfUserQuery($userId: Int!, $ageRestriction: EventAgeRestriction!, $timezone: String!) {
+  eventAttendeeAdministration { getProfileEvents(guestId: $userId, ageRestriction: $ageRestriction, timezone: $timezone) {
+    __typename ... on ProfileEventList { list { eventId title startDate: start
+      location { __typename ... on EventLocationAlternative { city } ... on EventLocationRegistered { name city } }
+      isBookmarked onGuestlist onWaitinglist } } } } }"""
+Q_EVENT = """query GetEventConsumerView($eventId: Int!, $ageRestriction: EventAgeRestriction!) {
+  eventViewer { getEventConsumerView(eventId: $eventId, ageRestriction: $ageRestriction) {
+    __typename ... on EventConsumerView { eventId title description startDate: start
+      location { __typename ... on EventLocationAlternative { name street city zipCode }
+                 ... on EventLocationRegistered { name street city zipCode } }
+      registrationStatus } ... on BaseError { message } } } }"""
 
 
 class JoyclubError(Exception):
@@ -59,6 +78,7 @@ class JoyclubClient:
         self.user_id: str | None = None
         self.nick: str | None = None
         self.clubmail: dict | None = None
+        self._token: tuple[str, float] | None = None
         self._set_sso_cookie()
 
     def _set_sso_cookie(self) -> None:
@@ -192,6 +212,93 @@ class JoyclubClient:
                     continue
                 raise JoyclubError(f"GET {urlsplit(url).path}: HTTP {status}")
         raise JoyclubError("unreachable")
+
+    # ------------------------------------------------------------ GraphQL interface (apiv2)
+    async def _api_token(self, force: bool = False) -> str:
+        """Access token of the website for apiv2; logs in again once if the session has expired."""
+        loop = asyncio.get_running_loop()
+        if not force and self._token and loop.time() - self._token[1] < TOKEN_MAX_AGE:
+            return self._token[0]
+        async with self._lock:
+            for attempt in (1, 2):
+                status, _, body = await self._request(
+                    "GET", ACCESS_TOKEN, headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+                )
+                try:
+                    token = json.loads(body).get("access_token")
+                except (ValueError, AttributeError):
+                    token = None
+                if status == 200 and isinstance(token, str) and token:
+                    self._token = (token, loop.time())
+                    return token
+                if attempt == 1:
+                    await self.login()
+        raise JoyclubError(f"no access token for the interface (HTTP {status})")
+
+    async def graph(self, operation: str, query: str, variables: dict) -> dict:
+        """One GraphQL operation; returns its data, raises JoyclubError if the server reports errors."""
+        body = json.dumps({"operationName": operation, "query": query, "variables": variables})
+        for force in (False, True):
+            token = await self._api_token(force)
+            status, _, text = await self._request(
+                "POST",
+                GRAPH,
+                data=body,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "Origin": BASE,
+                },
+            )
+            if status not in (401, 403):
+                break
+        try:
+            answer = json.loads(text)
+        except ValueError as err:
+            raise JoyclubError(f"{operation}: no JSON (HTTP {status})") from err
+        if status != 200 or answer.get("errors") or not isinstance(answer.get("data"), dict):
+            messages = "; ".join(str(e.get("message", ""))[:120] for e in answer.get("errors") or [] if isinstance(e, dict))
+            raise JoyclubError(f"{operation}: HTTP {status} {messages}".strip())
+        return answer["data"]
+
+    async def registrations_graph(self) -> list[parser.Card]:
+        """Own events (registered, waiting list, bookmarked) from the GraphQL interface."""
+        if not self.user_id:
+            raise JoyclubError("own user id unknown")
+        data = await self.graph(
+            "GetEventsOfUserQuery",
+            Q_OWN_EVENTS,
+            {"userId": int(self.user_id), "ageRestriction": AGE, "timezone": "Europe/Berlin"},
+        )
+        cards = parser.parse_profile_events(data)
+        if cards is None:
+            raise JoyclubError("GetEventsOfUserQuery: no event list in the answer")
+        return cards
+
+    async def event_details_graph(self, card: parser.Card) -> parser.EventDetails:
+        """Start, location and coordinates from the iCal file, the rest from the GraphQL interface (no event page)."""
+        data = await self.graph("GetEventConsumerView", Q_EVENT, {"eventId": int(card.event_id), "ageRestriction": AGE})
+        details = parser.EventDetails()
+        try:
+            status, _, ics = await self._request("GET", ICS.format(id=card.event_id))
+        except JoyclubError:
+            status, ics = 0, ""
+        if status == 200 and "BEGIN:VEVENT" in ics:
+            parser.parse_ics(ics, details)
+        if parser.parse_consumer_view(data, details) is None:
+            view = (data.get("eventViewer") or {}).get("getEventConsumerView") or {}
+            raise JoyclubError(f"GetEventConsumerView: {view.get('__typename')} {str(view.get('message') or '')[:120]}".strip())
+        if not details.description:
+            details.description = details.ics_description
+        details.extra["graph"] = True
+        return details
+
+    async def add_event_page(self, card: parser.Card, details: parser.EventDetails) -> None:
+        """Read the event page as well (club profile link, for opening hours)."""
+        details.extra["page_read"] = True
+        parser.parse_event_page(await self._get_page(card.url or f"{BASE}/event/{card.event_id}.html"), details)
 
     # ------------------------------------------------------------ data
     async def registrations(self) -> list[parser.Card]:

@@ -501,3 +501,66 @@ def clean_title(title: str, abbreviations: dict[str, str] | None = None) -> str:
         s = re.sub(r"(?<!\w)" + re.escape(short) + r"(?!\w)", spoken, s, flags=re.IGNORECASE)
     s = re.sub(r"\s+", " ", s).strip(" -–—|·*")
     return s or (title or "").strip()
+
+
+# ------------------------------------------------------------ GraphQL (apiv2.joyclub.com/graph/)
+def parse_graph_start(value) -> datetime | None:
+    """Start of an event as the GraphQL interface sends it (ISO text, with or without zone, or epoch seconds)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return datetime.fromtimestamp(value / 1000 if value > 10**11 else value, TZ)
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        start = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return start.replace(tzinfo=TZ) if start.tzinfo is None else start.astimezone(TZ)
+
+
+def parse_profile_events(data: dict) -> list[Card] | None:
+    """Own events from GetEventsOfUserQuery; None if the answer has no list."""
+    answer = ((data or {}).get("eventAttendeeAdministration") or {}).get("getProfileEvents") or {}
+    items = answer.get("list")
+    if not isinstance(items, list):
+        return None
+    cards = []
+    for item in items:
+        if not isinstance(item, dict) or not item.get("eventId"):
+            continue
+        eid = str(item["eventId"])
+        start = parse_graph_start(item.get("startDate", item.get("start")))
+        loc = item.get("location") or {}
+        if item.get("onWaitinglist"):
+            status = STATUS_WAITLIST
+        elif item.get("onGuestlist"):
+            status = STATUS_REGISTERED
+        elif item.get("isBookmarked"):
+            status = STATUS_BOOKMARKED
+        else:
+            continue  # neither registered nor bookmarked (e.g. own event as organiser)
+        cards.append(Card(eid, f"https://www.joyclub.de/event/{eid}.html", start.date() if start else None,
+                          (item.get("title") or "").strip(), (loc.get("city") or "").strip(), status))
+    return cards
+
+
+def parse_consumer_view(data: dict, details: EventDetails | None = None) -> EventDetails | None:
+    """Fill gaps of an event from GetEventConsumerView; None if the answer has no event."""
+    view = ((data or {}).get("eventViewer") or {}).get("getEventConsumerView") or {}
+    if view.get("__typename") != "EventConsumerView":
+        return None
+    d = details or EventDetails()
+    d.title = d.title or (view.get("title") or "").strip()
+    if d.start is None:
+        d.start = parse_graph_start(view.get("startDate", view.get("start")))
+    loc = view.get("location") or {}
+    d.location_name = d.location_name or (loc.get("name") or "").strip()
+    if not d.address:
+        parts = [loc.get("name"), loc.get("street"), " ".join(p for p in (loc.get("zipCode"), loc.get("city")) if p)]
+        d.address = ", ".join(p.strip() for p in parts if p and p.strip())
+    text = view.get("description") or ""
+    if "<" in text:
+        text = _text(re.sub(r"<br\s*/?>", "\n", text))
+    if len(text.strip()) > len(d.description):
+        d.description = text.strip()
+    d.extra["graph_status"] = view.get("registrationStatus")
+    return d
