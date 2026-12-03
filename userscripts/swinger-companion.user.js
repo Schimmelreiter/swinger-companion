@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.32
+// @version      0.8.33
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -493,8 +493,9 @@
         for (const key of ['src', 'srcW', 'srcM']) for (const k of LIM_KEYS) {
           const v = g[key] && g[key][k];
           if (!Array.isArray(v)) continue;
-          if (g.ageVisual) { v[0] = Math.min(AGE_MAX, v[0] + diff); v[1] = Math.min(AGE_MAX, v[1] + diff); }
-          if (g.ageIgnore && v[2] < AGE_AUS) v[2] = Math.min(AGE_MAX, v[2] + diff);
+          // 0.8.33: wie JOYclub – Stufe 1 bis 98, Stufe 2 bis 99 (mindestens Stufe 1 + 1); „Ignorieren ab“ darf auf 100 = aus wandern
+          if (g.ageVisual) { v[0] = Math.min(AGE_MAX - 1, v[0] + diff); v[1] = Math.min(AGE_MAX, Math.max(v[0] + 1, v[1] + diff)); }
+          if (g.ageIgnore && v[2] < AGE_AUS) v[2] = Math.min(AGE_AUS, v[2] + diff);
         }
         out.push(gk);
       }
@@ -2253,6 +2254,9 @@
         // Quellen, die im gespeicherten Wert fehlen (neue Skript-Version), hinten anhängen
         for (const q of SOURCE_DEFAULTS.SOURCE_RANK) if (!CONFIG.SOURCE_RANK.includes(q)) CONFIG.SOURCE_RANK.push(q);
         completeGroups(CONFIG.GROUPS, SOURCE_DEFAULTS.GROUPS);
+        // 0.8.33: Paar-Regel ausdrücklich – ohne gespeicherten Wert galt (und gilt) „beide über der Grenze“; so steht es
+        // auch in der Oberfläche. Nur ergänzt, nicht in den Quelltext-Werten: sonst verfielen gespeicherte Gruppen-Einstellungen.
+        for (const G of [CONFIG.GROUPS, SOURCE_DEFAULTS.GROUPS]) if (G.p && G.p.coupleMode !== 'any' && G.p.coupleMode !== 'all') G.p.coupleMode = 'all';
         // nicht mehr benutzte Speicher (bis 1.73)
         for (const k of ['jaf_pauses', 'jaf_ms_protocol', 'jaf_ms_would']) if (gmGet(k, null) != null) GM_deleteValue(k);
         if (ch) gmSet(K_SETTINGS, st);
@@ -19569,8 +19573,9 @@
         for (const key of ['src', 'srcW', 'srcM']) for (const k of LIM_KEYS) {
           const v = g[key] && g[key][k];
           if (!Array.isArray(v)) continue;
-          if (g.ageVisual) { v[0] = Math.min(AGE_MAX, v[0] + diff); v[1] = Math.min(AGE_MAX, v[1] + diff); }
-          if (g.ageIgnore) v[2] = Math.min(AGE_MAX, v[2] + diff);
+          // 0.8.33: gleiche Regel wie im Kern (SC.Regeln.shift)
+          if (g.ageVisual) { v[0] = Math.min(AGE_MAX - 1, v[0] + diff); v[1] = Math.min(AGE_MAX, Math.max(v[0] + 1, v[1] + diff)); }
+          if (g.ageIgnore && v[2] < R.AGE_AUS) v[2] = Math.min(R.AGE_AUS, v[2] + diff);
         }
         out.push(GROUP_NAMES[gk] || gk);
       }
