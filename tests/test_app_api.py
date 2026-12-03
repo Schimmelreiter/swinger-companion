@@ -47,7 +47,7 @@ async def test_pair_redeem_info_and_revoke(hass: HomeAssistant, hass_client_no_a
     r = await client.post(PAIR, json=body)
     assert r.status == 200
     ans = await r.json()
-    assert ans["schema_version"] == 1 and ans["capabilities"] == ["pair_v1"]
+    assert ans["schema_version"] == 1 and "pair_v1" in ans["capabilities"]
     token, cid = ans["token"], ans["client_id"]
     stored = clients.clients[cid]
     assert stored["device_name"] == "S24 Ultra" and stored["label"] == "Handy"
@@ -62,7 +62,7 @@ async def test_pair_redeem_info_and_revoke(hass: HomeAssistant, hass_client_no_a
     r = await client.get(INFO, headers={"Authorization": f"Bearer {token}"})
     assert r.status == 200
     info = await r.json()
-    assert info["capabilities"] == ["pair_v1"] and info["version"] and info["rev"] == 0
+    assert "config_v1" in info["capabilities"] and info["version"] and info["rev"] == 0
 
     assert clients.revoke([cid]) == 1
     assert (await client.get(INFO, headers={"Authorization": f"Bearer {token}"})).status == 401

@@ -5,7 +5,8 @@ einlösbar) und verteilt den Link ``joyplus://pair?…`` als Benachrichtigung an
 QR-Code in einer HA-Meldung. Die App löst den Code ein und bekommt einen eigenen Geräte-Token; gespeichert wird
 nur dessen SHA-256. Kein Zugriff auf HA selbst: die Endpunkte prüfen nur diesen Token.
 
-Diese Version liefert ``pair_v1`` und ``GET /v1/info``; weitere Bereiche folgen als eigene Capabilities.
+0.9.0 liefert ``pair_v1`` und ``GET /v1/info``, 0.10.0 ``config_v1`` (``/v1/config``) und ``awo_check_v1``
+(``/v1/awo_checks``); weitere Bereiche folgen als eigene Capabilities.
 """
 
 from __future__ import annotations
@@ -30,12 +31,13 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .app_config import ConfigError, app_config_of, awo_checks_of
+from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, SUBENTRY_ACCOUNT
 
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ["pair_v1"]
+CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -233,8 +235,112 @@ class InfoView(HomeAssistantView):
             return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
         return web.json_response({
             "schema_version": SCHEMA_VERSION, "capabilities": CAPABILITIES,
-            "version": hass.data[DOMAIN].get("version", ""), "rev": hass.data[DOMAIN].get("rev", 0),
+            "version": hass.data[DOMAIN].get("version", ""), "rev": app_config_of(hass).rev,
         })
+
+
+def _accounts(entry: Any) -> dict[str, Any]:
+    """Plattform-Konten einer Person: JOYclub als User-ID, sonst der Name; mehrere je Plattform als Liste."""
+    out: dict[str, list[Any]] = {}
+    for sub in entry.subentries.values():
+        if sub.subentry_type != SUBENTRY_ACCOUNT:
+            continue
+        pf, uid, nick = sub.data.get(CONF_PLATFORM), str(sub.data.get(CONF_UID) or ""), sub.data.get(CONF_NICK) or ""
+        if not pf:
+            continue
+        out.setdefault(pf, []).append(int(uid) if pf == "joyclub" and uid.isdigit() else (nick or uid))
+    return {pf: v[0] if len(v) == 1 else v for pf, v in out.items()}
+
+
+def _person(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
+    return app_config_of(hass).view(entry.entry_id, entry.title, _accounts(entry))
+
+
+def _entries(hass: HomeAssistant) -> list[Any]:
+    return [e for e in hass.config_entries.async_entries(DOMAIN) if not e.disabled_by]
+
+
+def _etag(rev: int) -> str:
+    return f'"{rev}"'
+
+
+class ConfigView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/config – alle Personen mit ihren Einstellungen."""
+
+    url = f"{API}/v1/config"
+    name = "api:swinger_companion:v1_config"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        rev = app_config_of(hass).rev
+        if request.headers.get("If-None-Match") == _etag(rev):
+            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": _etag(rev)})
+        persons = {e.entry_id: _person(hass, e) for e in _entries(hass)}
+        return web.json_response({"rev": rev, "persons": persons}, headers={"ETag": _etag(rev)})
+
+
+class PersonConfigView(HomeAssistantView):
+    """GET/PUT /api/swinger_companion/v1/config/persons/<person_id> – eine Person lesen oder ändern."""
+
+    url = API + "/v1/config/persons/{person_id}"
+    name = "api:swinger_companion:v1_config_person"
+    requires_auth = False
+
+    async def get(self, request: web.Request, person_id: str) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        entry = next((e for e in _entries(hass) if e.entry_id == person_id), None)
+        if entry is None:
+            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
+        p = _person(hass, entry)
+        if request.headers.get("If-None-Match") == _etag(p["rev"]):
+            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": _etag(p["rev"])})
+        return web.json_response({"rev": app_config_of(hass).rev, "person_id": person_id, **p}, headers={"ETag": _etag(p["rev"])})
+
+    async def put(self, request: web.Request, person_id: str) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        entry = next((e for e in _entries(hass) if e.entry_id == person_id), None)
+        if entry is None:
+            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "JSON-Objekt erwartet")
+        cfg = app_config_of(hass)
+        cur = _person(hass, entry)
+        base = body.get("base_rev")
+        if not isinstance(base, int) or isinstance(base, bool) or base < cur["rev"]:
+            return web.json_response({"error": "conflict", "message": "Einstellungen wurden inzwischen geändert",
+                                      "rev": cfg.rev, "person_id": person_id, **cur}, status=HTTPStatus.CONFLICT)
+        try:
+            cfg.from_app(person_id, body)
+        except ConfigError as err:
+            return _error(HTTPStatus.UNPROCESSABLE_ENTITY, "invalid", str(err))
+        p = _person(hass, entry)
+        return web.json_response({"rev": cfg.rev, "person_id": person_id, **p}, headers={"ETag": _etag(p["rev"])})
+
+
+class AwoChecksView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/awo_checks?event=<id> – Prüfdatensätze des Skripts (Gäste, Einstellungen, Ergebnis)."""
+
+    url = f"{API}/v1/awo_checks"
+    name = "api:swinger_companion:v1_awo_checks"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        event = request.query.get("event") or None
+        return web.json_response({"items": awo_checks_of(hass).get(event)})
 
 
 def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
@@ -243,5 +349,5 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
-    for view in (PairView(), PairQrView(), InfoView()):
+    for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), AwoChecksView()):
         hass.http.register_view(view)

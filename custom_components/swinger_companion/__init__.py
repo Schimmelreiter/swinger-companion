@@ -198,6 +198,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     clients = AppClients(hass)
     await clients.async_load()
     hass.data[DOMAIN]["app_clients"] = clients
+    # 0.10: Einstellungen je Person (config_v1) und Prüfdatensätze des AWO-Faktors
+    from .app_config import AppConfig, AwoChecks
+
+    app_cfg, awo_checks = AppConfig(hass), AwoChecks(hass)
+    await app_cfg.async_load()
+    await awo_checks.async_load()
+    hass.data[DOMAIN]["app_config"] = app_cfg
+    hass.data[DOMAIN]["awo_checks"] = awo_checks
     hass.data[DOMAIN]["version"] = str((await async_get_integration(hass, DOMAIN)).version or "")
     if hass.http is not None:
         async_register_views(hass)
@@ -362,6 +370,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SCConfigEntry) -> None:
+    if (cfg := hass.data.get(DOMAIN, {}).get("app_config")) is not None:
+        cfg.remove(entry.entry_id)
+    if (checks := hass.data.get(DOMAIN, {}).get("awo_checks")) is not None:
+        checks.remove(entry.entry_id)
     await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten").async_remove()
 
@@ -409,6 +421,18 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
             seit = 0
         ans = await hass.async_add_executor_job(ged.abgleichen, seit, payload.get("changes") or [], quelle)
         return web.json_response(encrypt(key, ans))
+    if payload.get("kind") == "cfg":
+        # 0.10: Einstellungen des Skripts für JOY+; zurück gehen Änderungen aus der App, die das Skript noch nicht kennt
+        cfg = payload.get("cfg") if isinstance(payload.get("cfg"), dict) else {}
+        try:
+            base = int(payload.get("base_rev") or 0)
+        except (TypeError, ValueError):
+            base = 0
+        ans = hass.data[DOMAIN]["app_config"].from_script(entry.entry_id, cfg, base, str(payload.get("script") or ""))
+        return web.json_response(encrypt(key, ans))
+    if payload.get("kind") == "awocheck":
+        ok = hass.data[DOMAIN]["awo_checks"].add(entry.entry_id, payload)
+        return web.json_response(encrypt(key, {"ok": ok}))
     platform = str(payload.get("platform") or "")
     acc = payload.get("account") if isinstance(payload.get("account"), dict) else {}
     uid, nick = str(acc.get(CONF_UID) or ""), str(acc.get(CONF_NICK) or "").strip()

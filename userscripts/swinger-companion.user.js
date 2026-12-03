@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.34
+// @version      0.8.35
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -5993,6 +5993,7 @@
         li.title = awoTitle(a);
         // speichern (für spätere Auswertung/Export)
         const id = eventIdOf(location.pathname);
+        if (id) awoCheckToHa(id, a);
         if (id && a.value != null) {
           const ev = getEvents();
           ev[id] = Object.assign(ev[id] || {}, { awo: Math.round(a.value * 1000) / 10, awoTs: Date.now() });
@@ -6118,14 +6119,16 @@
         try { renderGenderShares(); } catch (e) { console.warn('[Alter-Filter] Geschlechterverteilung', e); }
       }
       // ---- Geschlechterverteilung anzeigen: Diagramm (Detailkarte „Meine Event-Anmeldungen“), sonst Textzeile ----
-      const GV_COL = { f: '#e53935', p: '#e53935', m: '#fb8c00' };
+      // 0.8.35: Kreise in den Farben der JOYCE-App (wie JOY+, Deckkraft 0,76); die Textzeile ohne Kreis in helleren Tönen (lesbar auf Dunkel)
+      const GV_COL = { f: '#7d221a', p: '#972722', m: '#ca773c' };
+      const GV_TXT = { f: '#d9534a', p: '#e8736b', m: '#e39a5e' };
       const GV_SYM = { f: '♀', p: '⚤', m: '♂' };
       const gvPct = (gv) => { const n = gv.n || ((gv.m || 0) + (gv.f || 0) + (gv.p || 0)) || 1; return { f: Math.round((gv.f || 0) * 100 / n), p: Math.round((gv.p || 0) * 100 / n), m: Math.round((gv.m || 0) * 100 / n) }; };
       function gvTextHtml(gv) {
         const q = gvPct(gv);
-        return ['f', 'p', 'm'].map((k) => `<span style="color:${GV_COL[k]}">${GV_SYM[k]}</span> ${q[k]} %`).join(' · ');
+        return ['f', 'p', 'm'].map((k) => `<span style="color:${GV_TXT[k]}">${GV_SYM[k]}</span> ${q[k]} %`).join(' · ');
       }
-      // Blasen wie in der App: Fläche ∝ Anteil, überlappend, ♀ ⚤ rot, ♂ orange
+      // Blasen wie in der App: Fläche ∝ Anteil, überlappend, ♀ dunkelrot, ⚤ rot, ♂ orange-braun
       function gvBubblesSvg(gv, W = 160) {
         const q = gvPct(gv), keys = ['f', 'p', 'm'];
         const mx = Math.max(q.f, q.p, q.m, 1), Rmax = W * 0.30;
@@ -6136,7 +6139,7 @@
         let g = '';
         keys.forEach((k, i) => {
           const cx = xs[i] * sc, r = rs[i] * sc, cy = H / 2, fs = Math.max(9, Math.min(15, r * 0.42));
-          g += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${GV_COL[k]}" fill-opacity=".82"/>` +
+          g += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${GV_COL[k]}" fill-opacity=".76"/>` +
             `<text x="${cx.toFixed(1)}" y="${(cy - fs * 0.15).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" fill="#fff" font-family="system-ui,sans-serif">${GV_SYM[k]}</text>` +
             `<text x="${cx.toFixed(1)}" y="${(cy + fs * 1.05).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="bold" fill="#fff" font-family="system-ui,sans-serif">${q[k]}%</text>`;
         });
@@ -16216,6 +16219,7 @@
         try { ageWithMe(); } catch (e) { console.warn('[Alter-Filter] Grenzen altern', e); }
         await storeMigrationInit();
         if (await topGate()) return;
+        cfgHaInit();
         autoWhiteInit();
         try { ignByCheck(); } catch (e) { console.warn('[Alter-Filter] Wer ignoriert mich', e); }
         if (isSettingsPage()) { await waitFor(() => document.getElementById('c'), 10000); renderSettingsPage(); }
@@ -17709,6 +17713,115 @@
         return new Promise((resolve, reject) => GM_xmlhttpRequest({
           method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 60000,
           onload: (r) => resolve(r), onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
+      }
+      // ---------- 0.8.35: Einstellungen und AWO-Prüfdaten für JOY+ (über Home Assistant, config_v1 / awo_check_v1) ----------
+      // Home Assistant hält die Einstellungen je Person für die App JOY+. Das Skript schickt seine wirksamen Werte
+      // (globale Regeln, Schalter „Eigene Grenzen“, JOYclub-eigene Werte) und übernimmt, was in JOY+ geändert wurde.
+      const K_CFG_HA = 'jaf_cfg_ha';           // { sig, at, rev, lock }
+      const K_AWOCHECK = 'jaf_awocheck_sent';  // { <event-id>: { sig, at } }
+      async function haCall(obj) {
+        const a = haParse(SC.haUrl());
+        if (!a) return null;
+        const key = await haKey(a.key);
+        const payload = Object.assign({ format: 'swinger-companion', v: 1, platform: 'joyclub',
+          script: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '',
+          account: { uid: String(sessionId() || ''), nick: ownNick() || '' } }, obj);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
+        const r = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });
+        if (r.status < 200 || r.status >= 300) throw new Error('Home Assistant antwortet mit ' + r.status);
+        const env = JSON.parse(r.responseText || '{}');
+        return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
+      }
+      // JOYclub-eigene Werte, wie sie bei „Eigene Grenzen“ gelten (ohne die globalen Teile, ohne Ruhrgebiets-Namen)
+      function joyOwnSet() {
+        const st = storedSettings(), out = {};
+        for (const k of ['GROUPS', 'SOURCE_RANK', 'SHARED', 'WARN']) {
+          const e = st[k];
+          out[k] = cJ(e && e.src === JSON.stringify(SOURCE_DEFAULTS[k]) && e.value !== undefined ? e.value : SOURCE_DEFAULTS[k]);
+        }
+        completeGroups(out.GROUPS, SOURCE_DEFAULTS.GROUPS);
+        if (out.GROUPS.p && out.GROUPS.p.coupleMode !== 'any') out.GROUPS.p.coupleMode = 'all';
+        return out;
+      }
+      const cfgSnapshot = () => ({ general: SC.Regeln.load(), joyclub_special: jafOwn(), joyclub: joyOwnSet() });
+      // Änderungen aus JOY+ übernehmen (wie Speichern auf der Einstellungsseite, aber ohne Ignorierliste anzugleichen)
+      function cfgApply(ap) {
+        const what = [];
+        if (ap.general && typeof ap.general === 'object') { SC.Regeln.save(ap.general); what.push('allgemeine Grenzen'); }
+        if ('joyclub_special' in ap) { GM_setValue(K_OWN, !!ap.joyclub_special); what.push(ap.joyclub_special ? 'eigene JOYclub-Grenzen an' : 'eigene JOYclub-Grenzen aus'); }
+        if (ap.joyclub && typeof ap.joyclub === 'object') {
+          const v = {};
+          for (const k of ['GROUPS', 'SOURCE_RANK', 'SHARED', 'WARN']) if (k in ap.joyclub) v[k] = cJ(ap.joyclub[k]);
+          saveSettings(v);
+          for (const [k, x] of Object.entries(v)) CONFIG[k] = cJ(x);
+          if (v.GROUPS) { completeGroups(CONFIG.GROUPS, SOURCE_DEFAULTS.GROUPS); if (isRuhr()) ruhrNames(CONFIG.GROUPS); }
+          what.push('JOYclub-Grenzen');
+        }
+        if (!what.length) return;
+        applyGlobal();
+        try { resetScanMemory(); } catch (e) { /* egal */ }
+        try { flToast(`Einstellungen aus JOY+ übernommen: ${what.join(', ')}. Die Ignorierliste wird beim nächsten Scan angeglichen.`, 9000); } catch (e) { /* egal */ }
+      }
+      let cfgBusy = false;
+      async function cfgToHa(force = false) {
+        if (cfgBusy || IN_FRAME || window.top !== window || !haParse(SC.haUrl())) return;
+        const meta = GM_getValue(K_CFG_HA, {}) || {};
+        const sig = JSON.stringify(cfgSnapshot());
+        // unverändert: höchstens alle 30 Minuten nachfragen (dabei kommen Änderungen aus JOY+ zurück)
+        if (!force && sig === meta.sig && Date.now() - (meta.at || 0) < 30 * 60000) return;
+        if (Date.now() - (meta.lock || 0) < 20000) return; // ein anderer Tab fragt gerade
+        GM_setValue(K_CFG_HA, Object.assign({}, meta, { lock: Date.now() }));
+        cfgBusy = true;
+        try {
+          const ans = await haCall({ kind: 'cfg', cfg: JSON.parse(sig), base_rev: meta.rev || 0 });
+          if (!ans || !ans.ok) throw new Error((ans && ans.error) || 'abgelehnt (Swinger Companion ab 0.10.0 nötig)');
+          const ap = ans.apply || {};
+          if (Object.keys(ap).length) cfgApply(ap);
+          GM_setValue(K_CFG_HA, { sig: JSON.stringify(cfgSnapshot()), at: Date.now(), rev: ans.rev || 0 });
+        } catch (e) {
+          console.warn('[Alter-Filter] Einstellungen an Home Assistant', e);
+          GM_setValue(K_CFG_HA, Object.assign({}, meta, { lock: 0, at: Date.now(), err: String(e && e.message || e) }));
+        } finally { cfgBusy = false; }
+      }
+      function cfgHaInit() {
+        if (IN_FRAME || window.top !== window) return;
+        let t = 0;
+        const soon = () => { clearTimeout(t); t = setTimeout(() => cfgToHa(), 3000); };
+        for (const k of [K_SETTINGS, 'vaf2_settings', K_OWN]) { try { GM_addValueChangeListener(k, (n, o, v, remote) => { if (!remote) soon(); }); } catch (e) { /* egal */ } }
+        setTimeout(() => cfgToHa(), 8000);
+        setInterval(() => cfgToHa(), 10 * 60000);
+      }
+      // Prüfdatensatz einer Event-Seite: Gästeliste, Einstellungen und Ergebnis (je Event und Stand höchstens alle 6 Stunden)
+      async function sha1hex(t) { const h = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(t)); return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+      async function awoCheckToHa(eid, a) {
+        if (IN_FRAME || window.top !== window || !Array.isArray(guestAll) || !haParse(SC.haUrl())) return;
+        try {
+          const accType = (g) => { try { const x = g.path && bigGet1('jaf_accounts', g.path); return (x && x.type) || ''; } catch (e) { return ''; } };
+          const guests = guestAll.map((g) => ({ id: g.id || '', type: g.type || '', ages: g.ages || [], num: g.num || '', anon: !!g.anon,
+            extern: !!g.extern, nonProfile: !!g.nonProfile, acc_type: accType(g) }));
+          const cfg = { GROUPS: CONFIG.GROUPS, AWO: CONFIG.AWO, SHARED: !!CONFIG.SHARED, SOURCE_RANK: CONFIG.SOURCE_RANK, own: jafOwn() };
+          const hash = await sha1hex(guests.map((g) => g.id || `${g.type}|${g.ages.join('+')}`).sort().join(','));
+          const sig = hash + ':' + await sha1hex(JSON.stringify(cfg));
+          const sent = GM_getValue(K_AWOCHECK, {}) || {};
+          if (sent[eid] && sent[eid].sig === sig && Date.now() - sent[eid].at < 6 * 3600000) return;
+          // Reiter wie auf der Seite: Stufe je Gruppe (Paar mit einem Alter nach dem bekannten Alter); nicht zugeordnete Typen unter „rest“
+          const tabs = { m: [0, 0, 0], f: [0, 0, 0], p: [0, 0, 0], rest: { m: 0, f: 0, p: 0 } };
+          for (const g of guestAll) {
+            if (g.nonProfile) continue;
+            const assigned = isCoupleType(g.type) || g.num === '3' ? 'p' : groupOfType(g.type);
+            if (!assigned) { const o = g.num === '2' || /frau/i.test(g.type || '') ? 'f' : 'm'; tabs.rest[o]++; continue; }
+            tabs[assigned][guestStage(g, assigned, CONFIG, 'Party', { tab: true }) - 1]++;
+          }
+          const awo = { value: a.value, wsum: a.wsum, groups: a.groups };
+          const ans = await haCall({ kind: 'awocheck', event_id: String(eid), guest_hash: hash, guests, tabs, awo, cfg, computed_at: Date.now() });
+          if (ans && ans.ok) {
+            sent[eid] = { sig, at: Date.now() };
+            const keys = Object.keys(sent).sort((x, y) => sent[y].at - sent[x].at);
+            for (const k of keys.slice(200)) delete sent[k];
+            GM_setValue(K_AWOCHECK, sent);
+          }
+        } catch (e) { console.warn('[Alter-Filter] AWO-Prüfdaten an Home Assistant', e); }
       }
       // 2.14: Änderungen aus Home Assistant (Status, Anmerkung, neue Treffen) übernehmen; Quittung mit der nächsten Übertragung
       const K_HA_ACK = 'jaf_ha_ack';
