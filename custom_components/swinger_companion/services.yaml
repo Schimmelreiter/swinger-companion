@@ -84,3 +84,11 @@ import_joyclub:
       default: true
       selector:
         boolean:
+pair_app:
+  fields:
+    notify_target:
+      selector:
+        text:
+    label:
+      selector:
+        text:

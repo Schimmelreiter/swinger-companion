@@ -20,9 +20,10 @@
     "step": {
       "init": {
         "title": "Adresse für die Skripte",
-        "description": "In den Einstellungen des Skripts (JOYclub: Opa-Schutz › Allgemein › Home Assistant) diese Adresse eintragen – vollständig, mit dem Teil nach „#“:\n\n`{address}`\n\nDer Teil nach „#“ ist der Schlüssel; er verlässt den Browser nie, die Daten kommen verschlüsselt an. Die Adresse nicht weitergeben.",
+        "description": "In den Einstellungen des Skripts (JOYclub: Opa-Schutz › Allgemein › Home Assistant) diese Adresse eintragen – vollständig, mit dem Teil nach „#“:\n\n`{address}`\n\nDer Teil nach „#“ ist der Schlüssel; er verlässt den Browser nie, die Daten kommen verschlüsselt an. Die Adresse nicht weitergeben.\n\nGekoppelte JOY+-Geräte: {apps}",
         "data": {
-          "renew": "Neue Adresse erzeugen (die alte gilt dann nicht mehr)"
+          "renew": "Neue Adresse erzeugen (die alte gilt dann nicht mehr)",
+          "revoke_apps": "JOY+-Geräte entkoppeln"
         }
       }
     }
@@ -310,6 +311,20 @@
         "take_over_entity_ids": {
           "name": "Entitäts-IDs übernehmen",
           "description": "Der neue Kalender und die neuen Sensoren bekommen die IDs der alten, damit Dashboards und Verlauf bleiben."
+        }
+      }
+    },
+    "pair_app": {
+      "name": "JOY+ koppeln",
+      "description": "Erzeugt einen Einmal-Code (5 Minuten) und schickt den Kopplungslink aufs Handy; zusätzlich erscheint ein QR-Code als Meldung in Home Assistant.",
+      "fields": {
+        "notify_target": {
+          "name": "Benachrichtigungsdienst",
+          "description": "Notify-Dienst der Companion-App, z. B. mobile_app_s24_ultra."
+        },
+        "label": {
+          "name": "Bezeichnung",
+          "description": "Optionaler Name für das gekoppelte Gerät."
         }
       }
     }

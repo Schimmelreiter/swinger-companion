@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
@@ -125,18 +126,35 @@ class SwingerCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
         return {SUBENTRY_ACCOUNT: AccountFlow}
 
 
+def _app_label(client: dict[str, Any]) -> str:
+    seen = str(client.get("last_seen") or "")[:16].replace("T", " ")
+    name = client.get("device_name") or "JOY+"
+    if client.get("label"):
+        name = f"{name} ({client['label']})"
+    return f"{name} – zuletzt {seen} UTC" if seen else name
+
+
 class AddressFlow(OptionsFlow):
     """Shows the address for the userscripts; can also issue a new one (old scripts then stop sending)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        clients = self.hass.data.get(DOMAIN, {}).get("app_clients")
         if user_input is not None:
             if user_input.get("renew"):
                 self.hass.config_entries.async_update_entry(self.config_entry, data={
                     **self.config_entry.data, CONF_WEBHOOK_ID: webhook.async_generate_id(), CONF_KEY: new_key()})
+            if clients is not None and user_input.get("revoke_apps"):
+                clients.revoke(list(user_input["revoke_apps"]))
             return self.async_create_entry(data={})
+        schema: dict[Any, Any] = {vol.Optional("renew", default=False): bool}
+        apps = {cid: _app_label(c) for cid, c in (clients.clients if clients is not None else {}).items()}
+        if apps:
+            # 0.9: gekoppelte JOY+-Geräte, einzeln widerrufbar
+            schema[vol.Optional("revoke_apps", default=[])] = cv.multi_select(apps)
         return self.async_show_form(
-            step_id="init", data_schema=vol.Schema({vol.Optional("renew", default=False): bool}),
-            description_placeholders={"address": script_address(self.hass, self.config_entry)})
+            step_id="init", data_schema=vol.Schema(schema),
+            description_placeholders={"address": script_address(self.hass, self.config_entry),
+                                      "apps": ", ".join(apps.values()) or "–"})
 
 
 class AccountFlow(ConfigSubentryFlow):

@@ -20,9 +20,10 @@
     "step": {
       "init": {
         "title": "Address for the scripts",
-        "description": "Enter this address in the script's settings (JOYclub: Opa-Schutz › General › Home Assistant) – complete, including the part after “#”:\n\n`{address}`\n\nThe part after “#” is the key; it never leaves the browser, the data arrives encrypted. Do not share the address.",
+        "description": "Enter this address in the script's settings (JOYclub: Opa-Schutz › General › Home Assistant) – complete, including the part after “#”:\n\n`{address}`\n\nThe part after “#” is the key; it never leaves the browser, the data arrives encrypted. Do not share the address.\n\nPaired JOY+ devices: {apps}",
         "data": {
-          "renew": "Issue a new address (the old one stops working)"
+          "renew": "Issue a new address (the old one stops working)",
+          "revoke_apps": "Unpair JOY+ devices"
         }
       }
     }
@@ -310,6 +311,20 @@
         "take_over_entity_ids": {
           "name": "Take over entity IDs",
           "description": "The new calendar and sensors get the IDs of the old ones, so dashboards and history stay."
+        }
+      }
+    },
+    "pair_app": {
+      "name": "Pair JOY+",
+      "description": "Creates a one-time code (5 minutes) and sends the pairing link to the phone; a QR code also appears as a notification in Home Assistant.",
+      "fields": {
+        "notify_target": {
+          "name": "Notification service",
+          "description": "Companion app notify service, e.g. mobile_app_s24_ultra."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Optional name for the paired device."
         }
       }
     }

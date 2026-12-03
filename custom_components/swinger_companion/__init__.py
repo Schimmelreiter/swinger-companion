@@ -29,6 +29,7 @@ from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -190,6 +191,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         await sync.async_sync([(k, k) for k in alle_konten(hass)])
 
     hass.data[DOMAIN]["debouncer"] = Debouncer(hass, _LOGGER, cooldown=10, immediate=False, function=_run_sync)
+
+    # 0.9: Schnittstelle für die App JOY+ (Kopplung, /v1/info)
+    from .app_api import AppClients, async_pair_app, async_register_views
+
+    clients = AppClients(hass)
+    await clients.async_load()
+    hass.data[DOMAIN]["app_clients"] = clients
+    hass.data[DOMAIN]["version"] = str((await async_get_integration(hass, DOMAIN)).version or "")
+    if hass.http is not None:
+        async_register_views(hass)
+
+    async def pair_app(call: ServiceCall) -> ServiceResponse:
+        return await async_pair_app(hass, call.data.get("notify_target"), call.data.get("label"))
+
+    hass.services.async_register(DOMAIN, "pair_app", pair_app, schema=vol.Schema({
+        vol.Optional("notify_target"): cv.string, vol.Optional("label"): cv.string}),
+        supports_response=SupportsResponse.OPTIONAL)
 
     async def refresh(call: ServiceCall) -> None:
         for k in alle_konten(hass):
