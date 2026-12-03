@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -62,6 +63,11 @@ _LOGGER = logging.getLogger(__name__)
 DETAILS_MAX_AGE = timedelta(hours=24)
 CLUB_MAX_AGE = timedelta(days=7)
 ISSUE_COOKIE = "cookie_abgelaufen_{}"
+# A rejected login is often transient (e.g. right after a restart): retry
+# after 1, 5, 10, 15 minutes, then every 15 minutes. Report a repair only
+# when the first login and all four retries failed (about half an hour).
+LOGIN_RETRY_DELAYS = (60, 300, 600, 900)
+LOGIN_ISSUE_AFTER = len(LOGIN_RETRY_DELAYS) + 1
 
 
 @dataclass
@@ -116,6 +122,8 @@ class Konto:
         self.events: EventsCoordinator | None = None
         self.clubmail: ClubmailCoordinator | None = None
         self.login_problem = False
+        self._login_fehlschlaege = 0
+        self._login_retry = None
         self._on_change: list = []
 
     # ---------- Form für Kalender und Abgleich ----------
@@ -197,7 +205,7 @@ class Konto:
 
             sso = await reader() or sso
         if not sso:
-            self._pull_fehler("kein Login-Cookie (SSOAUTOID) eingetragen", login=True)
+            self._pull_fehler("kein Login-Cookie (SSOAUTOID) eingetragen", login=True, sofort=True)
             return
         session = async_create_clientsession(self.hass, cookie_jar=aiohttp.CookieJar())
         self.client = JoyclubClient(session, sso, self.options.get(CONF_FLARESOLVERR) or None, cookie_reader=reader)
@@ -205,6 +213,7 @@ class Konto:
             await self.client.login()
         except JoyclubAuthError as err:
             self._pull_fehler(f"Anmeldung abgelehnt: {err}", login=True)
+            self._login_erneut_versuchen()
             return
         except JoyclubError as err:
             self._pull_fehler(str(err))
@@ -213,17 +222,36 @@ class Konto:
         await self.events.async_refresh()
         await self.clubmail.async_refresh()
 
+    @callback
+    def _login_erneut_versuchen(self) -> None:
+        """Start the pull again after the next delay of LOGIN_RETRY_DELAYS."""
+        delay = LOGIN_RETRY_DELAYS[min(self._login_fehlschlaege, len(LOGIN_RETRY_DELAYS)) - 1]
+
+        @callback
+        def _retry(_now) -> None:
+            self._login_retry = None
+            self.entry.async_create_background_task(self.hass, self.async_pull_start(), f"{DOMAIN} pull {self.title}")
+
+        if self._login_retry is not None:
+            self._login_retry()
+        self._login_retry = async_call_later(self.hass, delay, _retry)
+
     async def async_pull_stop(self) -> None:
+        if self._login_retry is not None:
+            self._login_retry()
+            self._login_retry = None
         for c in (self.events, self.clubmail):
             if c is not None:
                 await c.async_shutdown()
 
     @callback
-    def _pull_fehler(self, text: str, login: bool = False) -> None:
+    def _pull_fehler(self, text: str, login: bool = False, sofort: bool = False) -> None:
         now = dt_util.utcnow()
         self.diag_pull = Diagnose(now, False, text, self.diag_pull.vollstaendig, self.diag_pull.termine, self.diag_pull.erfolg_at)
         if login:
             self.login_problem = True
+            self._login_fehlschlaege += 1
+        if login and (sofort or self._login_fehlschlaege >= LOGIN_ISSUE_AFTER):
             ir.async_create_issue(self.hass, DOMAIN, ISSUE_COOKIE.format(self.entry_id), is_fixable=False,
                                   severity=ir.IssueSeverity.WARNING, translation_key="cookie_abgelaufen",
                                   translation_placeholders={"konto": self.title})
@@ -240,9 +268,10 @@ class Konto:
                                 **{k: v for k, v in clubmail.items() if isinstance(v, (int, float))}}
             if events is None:
                 self.diag_pull = Diagnose(now, True, "", self.diag_pull.vollstaendig, self.diag_pull.termine, now)
-        if self.login_problem:
-            self.login_problem = False
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_COOKIE.format(self.entry_id))
+        # Also after a reload, when the problem flag of the old instance is gone
+        self.login_problem = False
+        self._login_fehlschlaege = 0
+        ir.async_delete_issue(self.hass, DOMAIN, ISSUE_COOKIE.format(self.entry_id))
         if self.client and self.client.ssoautoid and self.client.ssoautoid != self.options.get(CONF_SSOAUTOID):
             # aus der Cookie-Datei erneuert: merken (gilt auch, wenn die Datei später fehlt)
             self.hass.config_entries.async_update_subentry(self.entry, self.sub, data={**self.sub.data, CONF_SSOAUTOID: self.client.ssoautoid})
