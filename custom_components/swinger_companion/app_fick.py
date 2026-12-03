@@ -151,7 +151,7 @@ class AppFick:
         d = entry.runtime_data.data
         known = self.items.setdefault(entry.entry_id, {})
         out, seen, changed = [], set(), False
-        for p in d.persons:
+        for p in [*d.persons, *d.created()]:
             view = dict(d.view(p))
             c = d.changes.get(p["id"]) or {}
             view["_pending_meets"] = list(c.get("meets") or [])
@@ -227,6 +227,25 @@ class AppFick:
                 _LOGGER.debug("Swinger Companion %s: %s media hashed for the app", entry.title, n)
         finally:
             self._hashing.discard(entry.entry_id)
+
+
+def check_create(it: dict[str, Any]) -> dict[str, Any]:
+    """0.13: Block ``create`` einer neuen Person prüfen (vorerst nur JOYclub-Profile) → bereinigt."""
+    cr = it.get("create")
+    if not isinstance(cr, dict):
+        raise ValueError("create: Objekt erwartet")  # noqa: TRY004 - der Aufrufer meldet ValueError als 422
+    src, ext = str(cr.get("source") or ""), str(cr.get("ext_id") or "")
+    name = str(cr.get("name") or "").strip()[:80]
+    if src != "joyclub" or not ext.isdigit():
+        raise ValueError("create: vorerst nur JOYclub (source joyclub, ext_id = User-ID)")
+    if str(it.get("id")) != f"j:{ext}":
+        raise ValueError(f"create: id muss j:{ext} sein")
+    if not name:
+        raise ValueError("create: name fehlt")
+    url = str(cr.get("url") or "")
+    if url and not url.startswith("https://www.joyclub.de/"):
+        raise ValueError("create: url muss auf https://www.joyclub.de/ zeigen")
+    return {"source": src, "ext_id": ext, "name": name, "url": url or f"https://www.joyclub.de/profile/{ext}.html"}
 
 
 def apply_upsert(it: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:

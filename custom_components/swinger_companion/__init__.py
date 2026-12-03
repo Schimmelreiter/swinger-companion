@@ -437,6 +437,8 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         except (TypeError, ValueError):
             base = 0
         ans = hass.data[DOMAIN]["app_config"].from_script(entry.entry_id, cfg, base, str(payload.get("script") or ""))
+        # 0.13: warten Änderungen der Fickliste (aus HA oder JOY+) auf das Skript, holt es sie gleich ab
+        ans["fick_pending"] = len(entry.runtime_data.data.pending())
         return web.json_response(encrypt(key, ans))
     if payload.get("kind") == "awocheck":
         ok = hass.data[DOMAIN]["awo_checks"].add(entry.entry_id, payload)

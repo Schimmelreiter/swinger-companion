@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.35
+// @version      0.8.36
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -17778,6 +17778,8 @@
           if (!ans || !ans.ok) throw new Error((ans && ans.error) || 'abgelehnt (Swinger Companion ab 0.10.0 nötig)');
           const ap = ans.apply || {};
           if (Object.keys(ap).length) cfgApply(ap);
+          // 0.8.36: Änderungen der Fickliste aus Home Assistant/JOY+ warten → gleich abholen statt erst beim nächsten Abgleich
+          if (ans.fick_pending > 0) { try { haSend(true); } catch (e) { /* später */ } }
           GM_setValue(K_CFG_HA, { sig: JSON.stringify(cfgSnapshot()), at: Date.now(), rev: ans.rev || 0 });
         } catch (e) {
           console.warn('[Alter-Filter] Einstellungen an Home Assistant', e);
@@ -17830,7 +17832,18 @@
         let n = 0;
         for (const c of changes || []) {
           const x = persons.find((y) => y.id === c.id);
-          const q = x && flGet(x.__lid);
+          let q = x && flGet(x.__lid);
+          // 0.8.36: neue Person aus JOY+ (über Home Assistant) – JOYclub-Profil anlegen; Bilder sammelt das Skript beim Öffnen
+          const cr = c.create;
+          if (!q && cr && cr.source === 'joyclub' && /^\d+$/.test(String(cr.ext_id || '')) && c.id === 'j:' + cr.ext_id) {
+            const lid = flCreateFromX({ main: { pf: 'joyclub', uid: String(cr.ext_id), nick: String(cr.name || ''), url: String(cr.url || '') } });
+            q = flGet(lid);
+            if (q) {
+              q.xid = c.id; // dieselbe ID wie in Home Assistant, sonst entstünde dort ein zweiter Eintrag
+              flHist(q, 'Angelegt in JOY+ (über Home Assistant)');
+              flPut(q); n++;
+            }
+          }
           if (!q) continue;
           const what = [];
           if ('status' in c) {

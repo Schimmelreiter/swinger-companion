@@ -34,13 +34,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .app_config import ConfigError, app_config_of, awo_checks_of
-from .app_fick import THUMB_DIR, THUMB_SIZES, apply_upsert, make_thumb
+from .app_fick import THUMB_DIR, THUMB_SIZES, apply_upsert, check_create, make_thumb
 from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, PIC_DIR, SUBENTRY_ACCOUNT
 
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1"]
+CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "fickliste_write_v2"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -434,10 +434,31 @@ class FicklisteUpsertView(HomeAssistantView):
                 errors.append({"id": None, "message": "id fehlt"})
                 continue
             cand = [e for e in entries if not it.get("person_id") or e.entry_id == it["person_id"]]
-            entry = next((e for e in cand if e.runtime_data.data.person(str(it["id"]))), None)
+            entry = next((e for e in cand if e.runtime_data.data.person(str(it["id"]))
+                          or str(it["id"]) in {p["id"] for p in e.runtime_data.data.created()}), None)
+            create = None
+            if entry is None and "create" in it:
+                # 0.13: neue Person (fickliste_write_v2); Person in HA über person_id oder ?account=
+                try:
+                    create = check_create(it)
+                except ValueError as err:
+                    errors.append({"id": it["id"], "message": str(err)})
+                    continue
+                targets = cand if it.get("person_id") else _entries_for(hass, request)
+                if len(targets) != 1:
+                    errors.append({"id": it["id"], "message": "Person unklar: person_id oder ?account= angeben"})
+                    continue
+                entry = targets[0]
             if entry is None:
                 unknown.append(str(it["id"]))
                 continue
+            if create is not None:
+                try:
+                    apply_upsert(it, {"status": None, "note": "", "alias": "", "meets": []})
+                except ValueError as err:
+                    errors.append({"id": it["id"], "message": str(err)})
+                    continue
+                await async_changed(hass, entry, str(it["id"]), create=create)
             cur = next(i for i in fick.collect(entry) if i["id"] == it["id"])
             try:
                 kw = apply_upsert(it, cur)

@@ -292,6 +292,9 @@ class PersonData:
             c["alias"], c["aliasAt"] = kw["alias"], now_ms
         if "meet" in kw:
             c.setdefault("meets", []).append(kw["meet"])
+        if kw.get("create"):
+            # 0.13: neue Person aus der App JOY+ – das JOYclub-Skript legt sie an (Hauptprofil: create)
+            c["create"] = kw["create"]
 
     def ack(self, acks: Any) -> None:
         """The script applied these changes: [{id, rev}]. Later changes of the same person stay."""
@@ -301,7 +304,21 @@ class PersonData:
 
     def pending(self) -> list[dict[str, Any]]:
         ids = {p["id"] for p in self.persons}
-        return [dict(c, id=pid) for pid, c in self.changes.items() if pid in ids]
+        return [dict(c, id=pid) for pid, c in self.changes.items() if pid in ids or c.get("create")]
+
+    def created(self) -> list[dict[str, Any]]:
+        """0.13: Personen, die die App angelegt hat und die noch kein Skript gemeldet hat (Platzhalter)."""
+        ids = {p["id"] for p in self.persons}
+        out = []
+        for pid, c in self.changes.items():
+            cr = c.get("create")
+            if not cr or pid in ids:
+                continue
+            p = summarize({"id": pid, "main": {"pf": cr.get("source"), "uid": cr.get("ext_id"), "nick": cr.get("name"),
+                                               "url": cr.get("url") or ""}, "created": c.get("rev")})
+            if p is not None:
+                out.append(p)
+        return out
 
     def view(self, p: dict[str, Any]) -> dict[str, Any]:
         """A person as Home Assistant shows it: with its changes that the script has not taken over yet."""
