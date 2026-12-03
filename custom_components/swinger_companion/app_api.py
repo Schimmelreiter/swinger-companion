@@ -40,7 +40,7 @@ from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, PIC_DIR, SUBENTRY
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs"]
+CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -528,6 +528,52 @@ class MediaView(HomeAssistantView):
         return web.FileResponse(path, headers={**cache, "Content-Type": info.get("type") or "application/octet-stream"})
 
 
+def _app_update(hass: HomeAssistant) -> Any:
+    from .app_update import APP_DIR, AppUpdate
+
+    d = hass.data[DOMAIN]
+    if "app_update" not in d:
+        d["app_update"] = AppUpdate(Path(hass.config.path(DOMAIN, APP_DIR)))
+    return d["app_update"]
+
+
+class AppLatestView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/app/latest – Version der in HA abgelegten JOY+-APK."""
+
+    url = f"{API}/v1/app/latest"
+    name = "api:swinger_companion:v1_app_latest"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        info = await hass.async_add_executor_job(_app_update(hass).info)
+        if info is None:
+            return _error(HTTPStatus.NOT_FOUND, "no_app", "keine APK in Home Assistant abgelegt")
+        return web.json_response({k: v for k, v in info.items() if not k.startswith("_")})
+
+
+class AppDownloadView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/app/download – die JOY+-APK."""
+
+    url = f"{API}/v1/app/download"
+    name = "api:swinger_companion:v1_app_download"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.StreamResponse:
+        from .app_update import APK_MIME
+
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        upd = _app_update(hass)
+        if not await hass.async_add_executor_job(upd.apk.is_file):
+            return _error(HTTPStatus.NOT_FOUND, "no_app", "keine APK in Home Assistant abgelegt")
+        return web.FileResponse(upd.apk, headers={"Content-Type": APK_MIME, "Cache-Control": "no-store",
+                                                  "Content-Disposition": 'attachment; filename="JOY-Plus.apk"'})
+
+
 def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
     return web.json_response({"error": code, "message": message}, status=status)
 
@@ -535,5 +581,6 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
     for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), AwoChecksView(),
-                 FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView()):
+                 FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView(),
+                 AppLatestView(), AppDownloadView()):
         hass.http.register_view(view)
