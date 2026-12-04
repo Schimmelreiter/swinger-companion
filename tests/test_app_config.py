@@ -177,3 +177,125 @@ async def test_awo_checks(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert (await client.get("/api/swinger_companion/v1/awo_checks")).status == 401
     r = await client.get("/api/swinger_companion/v1/info", headers=auth)
     assert {"pair_v1", "config_v1", "awo_check_v1"} <= set((await r.json())["capabilities"])
+
+
+# ---------- 0.14: config_src_v1 ----------
+
+def _gv(g):
+    return ac.general_view(g, FIX["joyclub"])
+
+
+def test_general_shared_off_writes_changed_rows_only() -> None:
+    g = FIX["general"]
+    new = copy.deepcopy(_gv(g))
+    new["shared_limits"] = False
+    s = ac.apply_general(g, new)  # nur umgeschaltet, Zeilen unverändert: die alten Zeilen je Quelle bleiben
+    assert s["expert"]["sharedLimits"] is False
+    assert s["groups"]["m"]["src"] == g["groups"]["m"]["src"]
+    new["m"]["src"]["Besucher"] = [25, 40, 45]
+    s = ac.apply_general(g, new)
+    assert s["groups"]["m"]["src"]["besucher"] == [25, 40, 45]
+    assert s["groups"]["m"]["src"]["interaktionen"] == g["groups"]["m"]["src"]["interaktionen"]
+    assert s["groups"]["m"]["src"]["global"] == g["groups"]["m"]["src"]["global"]
+
+
+def test_general_shared_on_takes_first_row() -> None:
+    g = copy.deepcopy(FIX["general"])
+    g["expert"]["sharedLimits"] = False
+    new = copy.deepcopy(_gv(g))
+    new["shared_limits"] = True
+    for q in ac.SOURCES:
+        new["f"]["src"][q] = [33, 44, 55]
+    s = ac.apply_general(g, new)
+    assert s["expert"]["sharedLimits"] is True
+    assert s["groups"]["w"]["src"]["global"] == [33, 44, 55]
+    assert s["groups"]["w"]["src"]["suche"] == g["groups"]["w"]["src"]["suche"]
+    assert ac.general_view(s)["f"]["s"] == [33, 44] and ac.general_view(s)["f"]["ignore_from"] == 55
+
+
+def test_general_src_wins_over_s_and_validates() -> None:
+    g = copy.deepcopy(FIX["general"])
+    g["expert"]["sharedLimits"] = False
+    new = copy.deepcopy(_gv(g))
+    new["m"]["s"] = [20, 21]
+    new["m"]["src"]["Party"] = [30, 40, 50]
+    s = ac.apply_general(g, new)
+    assert s["groups"]["m"]["src"]["party"] == [30, 40, 50]
+    new["m"]["src"]["Suche"] = [30, "x", 50]
+    with pytest.raises(ac.ConfigError, match=r"m\.src\.Suche"):
+        ac.apply_general(g, new)
+
+
+def test_general_couples_separate_and_rows() -> None:
+    g = copy.deepcopy(FIX["general"])
+    g["expert"]["sharedLimits"] = False
+    new = copy.deepcopy(_gv(g))
+    new["p"]["src"]["Gruppen"] = {"f": [30, 40, 50], "m": [35, 45, 55]}
+    s = ac.apply_general(g, new)  # verschieden: automatisch getrennt
+    assert s["groups"]["p"]["separate"] is True
+    assert s["groups"]["p"]["srcW"]["gruppen"] == [30, 40, 50] and s["groups"]["p"]["srcM"]["gruppen"] == [35, 45, 55]
+    # zurück auf zusammen: separate ist jetzt schreibbar
+    new2 = copy.deepcopy(_gv(s))
+    new2["p"]["separate"] = False
+    s2 = ac.apply_general(s, new2)
+    assert s2["groups"]["p"]["separate"] is False and s2["groups"]["p"]["srcW"] == s["groups"]["p"]["srcW"]
+    # aus und trotzdem verschieden: 422
+    new2["p"]["src"]["Likes"] = {"f": [30, 40, 50], "m": [31, 40, 50]}
+    with pytest.raises(ac.ConfigError, match="separate"):
+        ac.apply_general(s, new2)
+    # zusammen, gleiche Werte: in src
+    new2["p"]["src"]["Likes"] = {"f": [30, 40, 50], "m": [30, 40, 50]}
+    s3 = ac.apply_general(s, new2)
+    assert s3["groups"]["p"]["src"]["interaktionen"] == [30, 40, 50]
+
+
+def test_joyclub_shared_and_rows() -> None:
+    joy, g = FIX["joyclub"], FIX["general"]
+    new = copy.deepcopy(ac.joyclub_view(joy, g))
+    new["m"]["src"]["Suche"] = [26, 41, 47]
+    j, _ = ac.apply_joyclub(joy, g, new)
+    assert j["GROUPS"]["m"]["src"]["Suche"] == [26, 41, 47]
+    assert j["GROUPS"]["m"]["src"]["Likes"] == joy["GROUPS"]["m"]["src"]["Likes"]
+    new = copy.deepcopy(ac.joyclub_view(joy, g))
+    new["shared_limits"] = True
+    for q in ac.SOURCES:
+        new["p"]["src"][q] = {"f": [30, 40, 50], "m": [32, 42, 52]}
+    j, _ = ac.apply_joyclub(joy, g, new)
+    assert j["SHARED"] is True
+    assert all(j["GROUPS"]["p"]["src"][q] == {"f": [30, 40, 50], "m": [32, 42, 52]} for q in ac.SOURCES)
+    assert all(j["GROUPS"]["m"]["src"][q] == joy["GROUPS"]["m"]["src"]["Likes"] for q in ac.SOURCES)
+
+
+def test_toggle_shared_keeps_rows_when_unchanged() -> None:
+    """Ausschalten mit unverändertem s/src lässt die Zeilen je Quelle stehen; Einschalten übernimmt die erste Zeile."""
+    g = copy.deepcopy(FIX["general"])
+    g["groups"]["m"]["src"]["global"] = [40, 60, 70]
+    g["groups"]["m"]["src"]["party"] = [22, 33, 44]
+    g["expert"]["sharedLimits"] = True
+    new = copy.deepcopy(_gv(g))
+    new["shared_limits"] = False
+    s = ac.apply_general(g, new)
+    assert s["groups"]["m"]["src"] == g["groups"]["m"]["src"]
+    g["expert"]["sharedLimits"] = False
+    new = copy.deepcopy(_gv(g))
+    new["shared_limits"] = True
+    s = ac.apply_general(g, new)
+    assert s["groups"]["m"]["src"] == {**g["groups"]["m"]["src"], "global": g["groups"]["m"]["src"]["interaktionen"]}
+    joy = copy.deepcopy(FIX["joyclub"])
+    joy["GROUPS"]["m"]["src"]["Party"] = [22, 33, 44]
+    new = copy.deepcopy(ac.joyclub_view(joy, FIX["general"]))
+    del new["m"]["src"]  # ältere App ohne src
+    new["shared_limits"] = True
+    j, _ = ac.apply_joyclub(joy, FIX["general"], new)
+    assert all(j["GROUPS"]["m"]["src"][q] == joy["GROUPS"]["m"]["src"]["Likes"] for q in ac.SOURCES)
+
+
+def test_general_separate_on_copies_src() -> None:
+    g = copy.deepcopy(FIX["general"])
+    g["groups"]["p"]["srcW"]["party"] = [20, 21, 22]
+    new = copy.deepcopy(_gv(g))
+    new["p"]["separate"] = True
+    s = ac.apply_general(g, new)
+    p = s["groups"]["p"]
+    assert p["separate"] is True and p["srcW"] == p["srcM"] == g["groups"]["p"]["src"]
+    assert ac.general_view(s)["p"]["src"] == _gv(g)["p"]["src"]  # JOY+ sieht dieselben Werte wie vorher

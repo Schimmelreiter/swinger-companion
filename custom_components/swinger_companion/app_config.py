@@ -1,4 +1,4 @@
-"""0.10: Einstellungen je Person für JOY+ (config_v1) und Prüfdatensätze des AWO-Faktors (awo_check_v1).
+"""0.10: Einstellungen je Person für JOY+ (config_v1, ab 0.14 config_src_v1) und Prüfdatensätze des AWO-Faktors (awo_check_v1).
 
 Quelle der Einstellungen ist das Userscript: es schickt seine wirksamen Werte (Webhook-Art ``cfg``) im eigenen Format –
 ``general`` = globale Regeln (``SC.Regeln.load()``), ``joyclub_special`` = Schalter ``jaf_own``, ``joyclub`` = die
@@ -201,11 +201,79 @@ def _changed(new: dict[str, Any], view: dict[str, Any], ag: str, key: str) -> An
     return g[key]
 
 
+def _row(v: Any) -> list[int]:
+    """Eine Quellen-Zeile ``[Stufe 1 bis, Stufe 2 bis, Ignorieren ab]``."""
+    if not isinstance(v, list) or len(v) != 3:
+        raise ConfigError("[Stufe 1 bis, Stufe 2 bis, Ignorieren ab] erwartet")
+    return _pair(v[:2]) + [_age(v[2])]
+
+
+def _src_rows(new: dict[str, Any], ag: str, base: dict[str, Any], first_only: bool) -> dict[str, Any]:
+    """0.14 (config_src_v1): geänderte Quellen-Zeilen aus ``<g>.src``, geprüft.
+
+    ``base`` ist der Stand, gegen den verglichen wird. Bei gemeinsamen Grenzen (``first_only``) zählt nur ``Likes``.
+    """
+    src = (new.get(ag) or {}).get("src")
+    if src is None:
+        return {}
+    if not isinstance(src, dict):
+        raise ConfigError(f"{ag}.src: Objekt erwartet")
+    cur = base[ag]["src"]
+    out: dict[str, Any] = {}
+    for q in SOURCES[:1] if first_only else SOURCES:
+        if q not in src or src[q] == cur[q]:
+            continue
+        try:
+            if ag == "p":
+                if not isinstance(src[q], dict):
+                    raise ConfigError("{f, m} erwartet")
+                out[q] = {w: _row(src[q].get(w, cur[q][w])) for w in ("f", "m")}
+            else:
+                out[q] = _row(src[q])
+        except ConfigError as e:
+            raise ConfigError(f"{ag}.src.{q}: {e}") from None
+        if out[q] == cur[q]:
+            del out[q]
+    return out
+
+
 def apply_general(general: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """App-Änderungen an den globalen Regeln übernehmen (nur abweichende Felder)."""
+    """App-Änderungen an den globalen Regeln übernehmen (nur abweichende Felder).
+
+    0.14 (config_src_v1): erst ``shared_limits`` und ``p.separate``, dann ``<g>.src``; eine geänderte
+    ``src``-Zeile geht vor ``s``/``ignore_from``.
+    """
     s = copy.deepcopy(general)
+    read = general_view(s)  # der Stand, den die App gelesen hat
+    if isinstance(sh := new.get("shared_limits"), bool) and sh != read["shared_limits"]:
+        s.setdefault("expert", {})["sharedLimits"] = sh
+    sep_set: bool | None = None
+    if (v := _changed(new, read, "p", "separate")) is not None:
+        sep_set = bool(v)
+        gp = s.setdefault("groups", {}).setdefault("p", {})
+        if sep_set:  # wie das Userscript beim Umschalten: die gemeinsamen Zeilen gelten für Frau und Mann
+            for key in ("srcW", "srcM"):
+                gp[key] = copy.deepcopy(gp.get("src") or {})
+        gp["separate"] = sep_set
     view = general_view(s)
-    row = "global" if view["shared_limits"] else "party"
+    shared = view["shared_limits"]
+    row = "global" if shared else "party"
+
+    def put_couple(g: dict[str, Any], key: str, f: list[int], m: list[int], where: str) -> None:
+        sep = bool(g.get("separate"))
+        if not sep and f != m:
+            if sep_set is False:
+                raise ConfigError(f"{where}: Frau und Mann verschieden, aber separate ist aus")
+            # verschiedene Werte für Frau und Mann: getrennt einstellen (wie in der Oberfläche)
+            g["separate"] = sep = True
+            for k in ("srcW", "srcM"):
+                g[k] = copy.deepcopy(g.get("src") or {})
+        if sep:
+            g.setdefault("srcW", {})[key] = f
+            g.setdefault("srcM", {})[key] = m
+        else:
+            g.setdefault("src", {})[key] = f
+
     for ag in APP_GROUPS:
         g = s.setdefault("groups", {}).setdefault(G_GLOBAL[ag], {})
         for key, field in (("visual", "visual"), ("ignore", "ignore"), ("age_visual", "ageVisual"), ("age_ignore", "ageIgnore")):
@@ -224,30 +292,30 @@ def apply_general(general: dict[str, Any], new: dict[str, Any]) -> dict[str, Any
             for key, field in (("sd", "sugarDaddy"), ("sm", "sugarMom")):
                 if (v := _changed(new, view, ag, key)) is not None:
                     g[field] = _sugar(v)
-            s_new, ign_new = _changed(new, view, ag, "s"), _changed(new, view, ag, "ignore_from")
-            if s_new is not None or ign_new is not None:
-                cur_s, cur_i = view["p"]["s"], view["p"]["ignore_from"]
-                sn = s_new if isinstance(s_new, dict) else cur_s
-                inn = ign_new if isinstance(ign_new, dict) else cur_i
-                f = _pair(sn.get("f", cur_s["f"])) + [_age(inn.get("f", cur_i["f"]))]
-                m = _pair(sn.get("m", cur_s["m"])) + [_age(inn.get("m", cur_i["m"]))]
-                sep = bool(g.get("separate"))
-                if not sep and f != m:
-                    # verschiedene Werte für Frau und Mann: getrennt einstellen (wie in der Oberfläche)
-                    g["separate"] = sep = True
-                    for key in ("srcW", "srcM"):
-                        g[key] = copy.deepcopy(g.get("src") or {})
-                if sep:
-                    g.setdefault("srcW", {})[row] = f
-                    g.setdefault("srcM", {})[row] = m
+        # shared: die erste Zeile gegen die jetzt gültige Zeile „global“; sonst jede Zeile gegen den gelesenen Stand.
+        # Eine geänderte Zeile in src geht vor s/ignore_from; unverändert mitgeschicktes src (ältere App) zählt nicht.
+        if rows_new := _src_rows(new, ag, view if shared else read, shared):
+            for q, val in rows_new.items():
+                key = "global" if shared else G_SRC[q]
+                if ag == "p":
+                    put_couple(g, key, val["f"], val["m"], f"p.src.{q}")
                 else:
-                    g.setdefault("src", {})[row] = f
+                    g.setdefault("src", {})[key] = val
+            continue
+        s_new, ign_new = _changed(new, read, ag, "s"), _changed(new, read, ag, "ignore_from")  # gegen den gelesenen Stand
+        if s_new is None and ign_new is None:
+            continue
+        if ag == "p":
+            cur_s, cur_i = view["p"]["s"], view["p"]["ignore_from"]
+            sn = s_new if isinstance(s_new, dict) else cur_s
+            inn = ign_new if isinstance(ign_new, dict) else cur_i
+            f = _pair(sn.get("f", cur_s["f"])) + [_age(inn.get("f", cur_i["f"]))]
+            m = _pair(sn.get("m", cur_s["m"])) + [_age(inn.get("m", cur_i["m"]))]
+            put_couple(g, row, f, m, "p.s")
         else:
-            s_new, ign_new = _changed(new, view, ag, "s"), _changed(new, view, ag, "ignore_from")
-            if s_new is not None or ign_new is not None:
-                cur = view[ag]
-                g.setdefault("src", {})[row] = _pair(s_new if s_new is not None else cur["s"]) + [
-                    _age(ign_new if ign_new is not None else cur["ignore_from"])]
+            cur = view[ag]
+            g.setdefault("src", {})[row] = _pair(s_new if s_new is not None else cur["s"]) + [
+                _age(ign_new if ign_new is not None else cur["ignore_from"])]
     awo = new.get("awo")
     if isinstance(awo, dict) and awo != view["awo"]:
         q, w = awo.get("quota"), awo.get("weight")
@@ -262,9 +330,18 @@ def apply_general(general: dict[str, Any], new: dict[str, Any]) -> dict[str, Any
 def apply_joyclub(joy: dict[str, Any], general: dict[str, Any], new: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """App-Änderungen an den JOYclub-eigenen Werten; Bezeichnungen, Altern und AWO gehen in die globalen Regeln."""
     j = copy.deepcopy(joy)
+    read = joyclub_view(j, general)  # der Stand, den die App gelesen hat
+    if isinstance(sh := new.get("shared_limits"), bool) and sh != read["shared_limits"]:
+        j["SHARED"] = sh
+        if sh:  # wie der Schalter im Skript: die erste Zeile gilt für alle Quellen
+            for ag in APP_GROUPS:
+                src = j.setdefault("GROUPS", {}).setdefault(ag, {}).setdefault("src", {})
+                if SOURCES[0] in src:
+                    for q in SOURCES[1:]:
+                        src[q] = copy.deepcopy(src[SOURCES[0]])
     view = joyclub_view(j, general)
     shared = view["shared_limits"]
-    rows = ("Likes", "Besucher", "Party", "Gruppen", "Suche") if shared else ("Party",)
+    rows = SOURCES if shared else ("Party",)
     for ag in APP_GROUPS:
         g = j.setdefault("GROUPS", {}).setdefault(ag, {})
         for key in ("visual", "ignore"):
@@ -280,7 +357,13 @@ def apply_joyclub(joy: dict[str, Any], general: dict[str, Any], new: dict[str, A
                     g[key] = _sugar(v)
             if (v := _changed(new, view, ag, "separate")) is not None:
                 g["split"] = bool(v)
-        s_new, ign_new = _changed(new, view, ag, "s"), _changed(new, view, ag, "ignore_from")
+        if rows_new := _src_rows(new, ag, view if shared else read, shared):
+            src = g.setdefault("src", {})
+            for q, val in rows_new.items():
+                for q2 in (SOURCES if shared else (q,)):
+                    src[q2] = copy.deepcopy(val)
+            continue
+        s_new, ign_new = _changed(new, read, ag, "s"), _changed(new, read, ag, "ignore_from")  # gegen den gelesenen Stand
         if s_new is None and ign_new is None:
             continue
         src = g.setdefault("src", {})
