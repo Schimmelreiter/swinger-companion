@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.36
+// @version      0.8.37
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -17834,13 +17834,15 @@
           const x = persons.find((y) => y.id === c.id);
           let q = x && flGet(x.__lid);
           // 0.8.36: neue Person aus JOY+ (über Home Assistant) – JOYclub-Profil anlegen; Bilder sammelt das Skript beim Öffnen
+          // 0.8.37: ebenso poppen-Profile aus POP+ (p:<uid>); ins poppen-Modul kommen sie über den Briefkasten
           const cr = c.create;
-          if (!q && cr && cr.source === 'joyclub' && /^\d+$/.test(String(cr.ext_id || '')) && c.id === 'j:' + cr.ext_id) {
-            const lid = flCreateFromX({ main: { pf: 'joyclub', uid: String(cr.ext_id), nick: String(cr.name || ''), url: String(cr.url || '') } });
+          const crPf = cr && { joyclub: 'j', poppen: 'p' }[cr.source];
+          if (!q && crPf && /^\d+$/.test(String(cr.ext_id || '')) && c.id === crPf + ':' + cr.ext_id) {
+            const lid = flCreateFromX({ id: c.id, main: { pf: cr.source, uid: String(cr.ext_id), nick: String(cr.name || ''), url: String(cr.url || '') } });
             q = flGet(lid);
             if (q) {
               q.xid = c.id; // dieselbe ID wie in Home Assistant, sonst entstünde dort ein zweiter Eintrag
-              flHist(q, 'Angelegt in JOY+ (über Home Assistant)');
+              flHist(q, cr.source === 'poppen' ? 'Angelegt in POP+ (über Home Assistant)' : 'Angelegt in JOY+ (über Home Assistant)');
               flPut(q); n++;
             }
           }

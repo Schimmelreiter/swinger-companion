@@ -12,7 +12,7 @@ from custom_components.swinger_companion import app_config as ac
 from custom_components.swinger_companion.const import CONF_KEY, CONF_WEBHOOK_ID, DOMAIN
 from custom_components.swinger_companion.data import decrypt, encrypt
 
-from .test_integration import _entry
+from .test_integration import _entry, _payload
 
 # Werkswerte, wie das Userscript sie liefert (SC.Regeln.load() und die JOYclub-Gruppen)
 FIX = json.loads((Path(__file__).parent / "cfg_fixture.json").read_text())
@@ -299,3 +299,58 @@ def test_general_separate_on_copies_src() -> None:
     p = s["groups"]["p"]
     assert p["separate"] is True and p["srcW"] == p["srcM"] == g["groups"]["p"]["src"]
     assert ac.general_view(s)["p"]["src"] == _gv(g)["p"]["src"]  # JOY+ sieht dieselben Werte wie vorher
+
+
+async def test_config_raw_for_popplus(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.15 (config_raw_v1): Regeln im Format des Skripts für POP+ lesen und schreiben."""
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    pid = entry.entry_id
+    raw_url = "/api/swinger_companion/v1/config/raw"
+
+    assert (await client.get(raw_url, params={"account": "123"})).status == 401
+    assert (await client.get(raw_url, headers=auth)).status == 400
+    assert (await client.get(raw_url, headers=auth, params={"account": "niemand"})).status == 404
+    # noch nichts vom Skript: general leer (das Konto kennt HA erst nach der ersten Meldung)
+    first = await (await client.get(raw_url, headers=auth, params={"person_id": pid})).json()
+    assert first == {"person_id": pid, "rev": 0, "general": None}
+
+    cfg = {"general": FIX["general"], "joyclub_special": True, "joyclub": FIX["joyclub"]}
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _cfg_payload(cfg)))).json())
+    rev = ans["rev"]
+    # Konto (JOYclub-ID) ist bekannt, sobald das Skript seine Daten gemeldet hat
+    assert (await client.post(url, json=encrypt(key, _payload()))).status == 200
+    await hass.async_block_till_done()
+    r = await client.get(raw_url, headers=auth, params={"account": "123"})
+    assert r.status == 200
+    body = await r.json()
+    assert body["general"] == FIX["general"] and body["rev"] == rev
+    assert (await client.get(raw_url, headers={**auth, "If-None-Match": r.headers["ETag"]},
+                             params={"person_id": pid})).status == 304
+
+    put = f"{raw_url}/{pid}"
+    assert (await client.put(put, headers=auth, json={"base_rev": rev, "general": "x"})).status == 400
+    assert (await client.put(f"{raw_url}/unbekannt", headers=auth, json={"base_rev": rev, "general": {}})).status == 404
+    g = copy.deepcopy(FIX["general"])
+    g["groups"]["m"]["src"]["global"] = [31, 50, 50]
+    # veralteter Stand → 409 mit dem aktuellen
+    r = await client.put(put, headers=auth, json={"base_rev": 0, "general": g})
+    assert r.status == 409 and (await r.json())["general"] == FIX["general"]
+    r = await client.put(put, headers=auth, json={"base_rev": rev, "general": g})
+    assert r.status == 200
+    after = await r.json()
+    assert after["general"] == g and after["rev"] > rev
+    # die App sieht die Änderung
+    p = (await (await client.get("/api/swinger_companion/v1/config", headers=auth)).json())["persons"][pid]
+    assert p["general"]["m"]["s"] == [31, 50]
+    # das Browser-Skript mit altem Stand überschreibt sie nicht, sondern bekommt sie zum Übernehmen
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _cfg_payload(cfg, rev)))).json())
+    assert ans["apply"]["general"] == g
+    assert hass.data[DOMAIN]["app_config"].persons[pid]["general"] == g
+    assert hass.data[DOMAIN]["app_config"].persons[pid]["script_version"] == "0.8.34"
+    # gleiche Regeln noch einmal: kein neuer Stand
+    r = await client.put(put, headers=auth, json={"base_rev": after["rev"], "general": g})
+    assert (await r.json())["rev"] == after["rev"]
+    info = await (await client.get("/api/swinger_companion/v1/info", headers=auth)).json()
+    assert "config_raw_v1" in info["capabilities"]

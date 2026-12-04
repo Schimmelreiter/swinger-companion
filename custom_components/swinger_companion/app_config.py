@@ -26,6 +26,8 @@ from .const import DOMAIN
 CFG_STORE = f"{DOMAIN}.config"
 AWO_STORE = f"{DOMAIN}.awo_checks"
 SECTIONS = ("general", "joyclub_special", "joyclub")
+# Wer außer den Browser-Skripten Einstellungen schreibt; deren Änderungen gehen per ``apply`` an die Skripte
+OTHER_WRITERS = ("app", "popplus")
 AGE_MIN, AGE_AUS = 18, 100
 AWO_KEEP_DAYS = 30
 AWO_MAX_EVENTS = 200
@@ -421,7 +423,7 @@ class AppConfig:
             val = bool(cfg[sec]) if sec == "joyclub_special" else cfg[sec]
             if sec != "joyclub_special" and not isinstance(val, dict):
                 continue
-            if (p.get("by") or {}).get(sec) == "app" and (p.get("sec_rev") or {}).get(sec, 0) > base_rev:
+            if (p.get("by") or {}).get(sec) in OTHER_WRITERS and (p.get("sec_rev") or {}).get(sec, 0) > base_rev:
                 apply[sec] = p.get(sec)
                 continue
             if p.get(sec) != val:
@@ -431,6 +433,28 @@ class AppConfig:
         p["script_seen"] = dt_util.utcnow().isoformat()
         self._save()
         return {"ok": True, "rev": p.get("rev", 0), "apply": apply}
+
+    def raw(self, pid: str) -> dict[str, Any]:
+        """0.15: Regeln im Format des Skripts (``general``) für das Skript in POP+."""
+        p = self.persons.get(pid) or {}
+        general = p.get("general")
+        return {"person_id": pid, "rev": p.get("rev", 0), "general": copy.deepcopy(general) if isinstance(general, dict) else None}
+
+    def raw_conflict(self, pid: str, base_rev: int) -> bool:
+        """Wurde ``general`` seit ``base_rev`` geändert (von wem auch immer)?"""
+        p = self.persons.get(pid) or {}
+        return (p.get("sec_rev") or {}).get("general", 0) > base_rev
+
+    def from_raw(self, pid: str, general: dict[str, Any]) -> dict[str, Any]:
+        """0.15: Regeln aus dem Skript in POP+. Gilt wie eine App-Änderung: Die Browser-Skripte bekommen sie
+        mit ``apply``, statt sie mit ihrem älteren Stand zu überschreiben (Konflikt prüft der Aufrufer)."""
+        p = self.persons.setdefault(pid, {})
+        if p.get("general") != general:
+            p["general"] = copy.deepcopy(general)
+            self._bump(p, "general", "popplus")
+        p["popplus_seen"] = dt_util.utcnow().isoformat()
+        self._save()
+        return self.raw(pid)
 
     def from_app(self, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         """PUT der App (Konflikt prüft der Aufrufer); wirft ConfigError bei ungültigen Werten."""

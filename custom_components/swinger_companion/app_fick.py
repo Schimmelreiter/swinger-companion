@@ -22,6 +22,7 @@ from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -230,23 +231,33 @@ class AppFick:
 
 
 def check_create(it: dict[str, Any]) -> dict[str, Any]:
-    """0.13: Block ``create`` einer neuen Person prüfen (vorerst nur JOYclub-Profile) → bereinigt."""
+    """Block ``create`` einer neuen Person prüfen → bereinigt.
+
+    0.13: JOYclub-Profile (``j:<User-ID>``); 0.15 (``fickliste_write_v3``): auch poppen (``p:<uid>``).
+    """
     cr = it.get("create")
     if not isinstance(cr, dict):
         raise ValueError("create: Objekt erwartet")  # noqa: TRY004 - der Aufrufer meldet ValueError als 422
     src, ext = str(cr.get("source") or ""), str(cr.get("ext_id") or "")
     name = str(cr.get("name") or "").strip()[:80]
-    if src != "joyclub" or not ext.isdigit():
-        raise ValueError("create: vorerst nur JOYclub (source joyclub, ext_id = User-ID)")
-    if str(it.get("id")) != f"j:{ext}":
-        raise ValueError(f"create: id muss j:{ext} sein")
+    if src not in CREATE_SOURCES or not ext.isdigit():
+        raise ValueError("create: source joyclub oder poppen, ext_id = User-ID (Zahl)")
+    prefix, site, default = CREATE_SOURCES[src]
+    if str(it.get("id")) != f"{prefix}:{ext}":
+        raise ValueError(f"create: id muss {prefix}:{ext} sein")
     if not name:
         raise ValueError("create: name fehlt")
     url = str(cr.get("url") or "")
-    if url and not url.startswith("https://www.joyclub.de/"):
-        raise ValueError("create: url muss auf https://www.joyclub.de/ zeigen")
-    return {"source": src, "ext_id": ext, "name": name, "url": url or f"https://www.joyclub.de/profile/{ext}.html"}
+    if url and not url.startswith(site):
+        raise ValueError(f"create: url muss auf {site} zeigen")
+    return {"source": src, "ext_id": ext, "name": name, "url": url or default(ext, name)}
 
+
+# source → (Kennungs-Präfix, Adresse der Seite, Profiladresse aus User-ID und Name)
+CREATE_SOURCES: dict[str, tuple[str, str, Any]] = {
+    "joyclub": ("j", "https://www.joyclub.de/", lambda ext, _name: f"https://www.joyclub.de/profile/{ext}.html"),
+    "poppen": ("p", "https://www.poppen.de/", lambda _ext, name: "https://www.poppen.de/p/" + quote(name.lower(), safe="")),
+}
 
 def apply_upsert(it: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     """Änderungen eines App-Eintrags → Änderungen für die Skripte. Nur abweichende Felder zählen."""

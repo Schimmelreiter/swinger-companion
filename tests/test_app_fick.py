@@ -131,7 +131,7 @@ async def test_create_from_app(hass: HomeAssistant, hass_client_no_auth) -> None
                                       "url": "https://www.joyclub.de/profile/4242.neuespaar.html"},
            "status": "want", "alias": "Die Neuen", "note": "aus JOY+"}
     # unvollständiges oder fremdes create → 422; unbekanntes Konto → Person unklar
-    bad = dict(new, create=dict(new["create"], source="poppen"))
+    bad = dict(new, create=dict(new["create"], source="xhamster"))
     assert (await client.post(up, headers=auth, params={"account": "123"}, json={"items": [bad]})).status == 422
     assert (await client.post(up, headers=auth, params={"account": "123"},
                               json={"items": [dict(new, create={"source": "joyclub", "ext_id": "4242"})]})).status == 422
@@ -159,3 +159,31 @@ async def test_create_from_app(hass: HomeAssistant, hass_client_no_auth) -> None
     assert [i["pending"] for i in items if i["id"] == "j:4242"] == [False]
     info = await (await client.get(f"{API}/info", headers=auth)).json()
     assert "fickliste_write_v2" in info["capabilities"]
+
+
+async def test_create_poppen_from_app(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.15 (fickliste_write_v3): poppen-Einträge aus POP+ anlegen (p:<uid>)."""
+    await async_setup_component(hass, "http", {})
+    entry = await _entry(hass)
+    clients = hass.data[DOMAIN]["app_clients"]
+    token, _cid = clients.redeem(clients.new_code(), {"device_name": "Test"})
+    auth = {"Authorization": f"Bearer {token}"}
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    assert (await client.post(url, json=encrypt(key, _payload()))).status == 200
+    await hass.async_block_till_done()
+    up = f"{API}/fickliste/upsert"
+    new = {"id": "p:8194027", "create": {"source": "poppen", "ext_id": "8194027", "name": "Neue Leute"}, "status": "want"}
+    for bad in (dict(new, id="j:8194027"), dict(new, create=dict(new["create"], ext_id="abc")),
+                dict(new, create=dict(new["create"], url="https://www.joyclub.de/x"))):
+        assert (await client.post(up, headers=auth, params={"account": "123"}, json={"items": [bad]})).status == 422
+    r = await client.post(up, headers=auth, params={"account": "123"}, json={"items": [new]})
+    assert r.status == 200
+    it = (await r.json())["items"][0]
+    assert it["id"] == "p:8194027" and it["source"] == "poppen" and it["ext_id"] == "8194027" and it["pending"] is True
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _payload()))).json())
+    ch = next(c for c in ans["changes"] if c["id"] == "p:8194027")
+    assert ch["create"] == {"source": "poppen", "ext_id": "8194027", "name": "Neue Leute",
+                            "url": "https://www.poppen.de/p/neue%20leute"}
+    info = await (await client.get(f"{API}/info", headers=auth)).json()
+    assert {"fickliste_write_v2", "fickliste_write_v3"} <= set(info["capabilities"])

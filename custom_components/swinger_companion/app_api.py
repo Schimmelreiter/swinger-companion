@@ -40,7 +40,8 @@ from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, PIC_DIR, SUBENTRY
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "fickliste_write_v2", "config_src_v1"]
+CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "fickliste_write_v2", "config_src_v1",
+                "config_raw_v1", "fickliste_write_v3"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -363,6 +364,60 @@ class AwoChecksView(HomeAssistantView):
         return web.json_response({"items": awo_checks_of(hass).get(event)})
 
 
+class ConfigRawView(HomeAssistantView):
+    """GET /api/swinger_companion/v1/config/raw?account=<Name oder JOYclub-ID>|person_id=<id> – Regeln im Format des Skripts (POP+)."""
+
+    url = f"{API}/v1/config/raw"
+    name = "api:swinger_companion:v1_config_raw"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        if not request.query.get("account") and not request.query.get("person_id"):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "account oder person_id angeben")
+        found = _entries_for(hass, request)
+        if not found:
+            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
+        if len(found) > 1:
+            return _error(HTTPStatus.BAD_REQUEST, "ambiguous", "Konto gehört zu mehreren Personen: person_id angeben")
+        raw = app_config_of(hass).raw(found[0].entry_id)
+        if request.headers.get("If-None-Match") == _etag(raw["rev"]):
+            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": _etag(raw["rev"])})
+        return web.json_response(raw, headers={"ETag": _etag(raw["rev"])})
+
+
+class ConfigRawPersonView(HomeAssistantView):
+    """PUT /api/swinger_companion/v1/config/raw/<person_id> – Regeln aus dem Skript in POP+ ({base_rev, general})."""
+
+    url = API + "/v1/config/raw/{person_id}"
+    name = "api:swinger_companion:v1_config_raw_person"
+    requires_auth = False
+
+    async def put(self, request: web.Request, person_id: str) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        if not any(e.entry_id == person_id for e in _entries(hass)):
+            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("general"), dict):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "{base_rev, general: {...}} erwartet")
+        base = body.get("base_rev")
+        if not isinstance(base, int) or isinstance(base, bool):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "base_rev: Zahl erwartet")
+        cfg = app_config_of(hass)
+        if cfg.raw_conflict(person_id, base):
+            return web.json_response({"error": "conflict", "message": "Regeln wurden inzwischen geändert",
+                                      **cfg.raw(person_id)}, status=HTTPStatus.CONFLICT)
+        raw = cfg.from_raw(person_id, body["general"])
+        return web.json_response(raw, headers={"ETag": _etag(raw["rev"])})
+
+
 def _entries_for(hass: HomeAssistant, request: web.Request) -> list[Any]:
     """Personen einer Anfrage: ?person_id=…, ?account=<JOYclub-ID oder Name> oder alle."""
     entries = [e for e in _entries(hass) if hasattr(e, "runtime_data")]
@@ -601,7 +656,7 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
-    for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), AwoChecksView(),
+    for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), ConfigRawView(), ConfigRawPersonView(), AwoChecksView(),
                  FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView(),
                  AppLatestView(), AppDownloadView()):
         hass.http.register_view(view)
