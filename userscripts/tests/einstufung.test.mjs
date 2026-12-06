@@ -62,3 +62,12 @@ test('Fickliste ändern: Wiederholung bei gleichzeitigem Schreiben, Verlauf, nic
   });
   assert.deepEqual(r, { versuche: 2, status: 'done', rev: 3, was: 'Status „Gefickt“ (Test)', unv: true, fehler: 'Fickliste: gleichzeitig geändert, bitte noch einmal' });
 });
+
+test('Whitelist je Plattform: ohne Zuordnung überall, mit Zuordnung nur dort, Präfixe überall', async () => {
+  const r = await page.evaluate(() => {
+    const R = window.__SC.Regeln;
+    const s = R.merge(R.DEFAULTS, { whitelist: { names: [{ n: 'Alt' }, 'Text', { n: 'NurPop', pf: 'poppen' }], prefixes: ['MOD-'] } });
+    return ['xhamster', 'poppen'].map((pf) => ['alt', 'text', 'nurpop', 'MOD-x', 'fremd'].map((n) => R.aufWhitelist(n, pf, s)));
+  });
+  assert.deepEqual(r, [['Whitelist', 'Whitelist', '', 'Whitelist (Präfix)', ''], ['Whitelist', 'Whitelist', 'Whitelist', 'Whitelist (Präfix)', '']]);
+});

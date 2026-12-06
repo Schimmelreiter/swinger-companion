@@ -421,6 +421,17 @@
     // Obergrenzen: 99 = offenes Ende (Stufen), „Ignorieren ab“ 100 = aus
     const openTop = (x) => (x >= AGE_MAX ? Infinity : x);
     const ignTop = (x) => (x >= AGE_AUS ? Infinity : x);
+    // 0.10.0: Whitelist je Plattform. Einträge { n, pf? }: ohne „pf“ gelten sie überall (alle Einträge bis 0.9),
+    // mit „pf“ nur auf dieser Plattform. Präfixe gelten weiter überall. Ergebnis: '' | 'Whitelist' | 'Whitelist (Präfix)'
+    const WL_PF = { '': 'alle Plattformen', poppen: 'poppen.de', xhamster: 'xHamster', eronity: 'eroNity' };
+    function aufWhitelist(nick, pf, s = load()) {
+      const n = String(nick || '').trim().toLowerCase();
+      if (!n) return '';
+      const wl = s.whitelist || {};
+      if ((wl.names || []).some((x) => { const e = typeof x === 'string' ? { n: x } : x || {}; return String(e.n || '').trim().toLowerCase() === n && (!e.pf || e.pf === pf); })) return 'Whitelist';
+      if ((wl.prefixes || []).some((p) => p && n.startsWith(String(p).trim().toLowerCase()))) return 'Whitelist (Präfix)';
+      return '';
+    }
     // 0.10.0: Einstufung für alle Seiten (vorher je eine Kopie in poppen, xHamster und eroNity).
     //  x = { gk: 'm'|'w'|'p', ages: [..] (Paare: [Frau, Mann]), g: ['w','m'] (für Sugar Daddy/Mom), einAlter: true
     //        (xHamster: ein Alter für beide Personen eines Paars) }, src = Quelle (SRC_KEYS)
@@ -510,7 +521,7 @@
       if (n) SC.gs(K, stored);
       return n;
     }
-    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
+    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
   })();
 
   // =====================================================================
@@ -18732,9 +18743,7 @@
     function manualWhite(nick, s = S()) {
       const n = norm(nick);
       if (!n) return '';
-      if ((s.whitelist.names || []).some((x) => norm(x.n) === n)) return 'Whitelist';
-      if ((s.whitelist.prefixes || []).some((p) => p && n.startsWith(norm(p)))) return 'Whitelist (Präfix)';
-      return '';
+      return R.aufWhitelist(nick, 'poppen', s);      // 0.10.0: je Plattform (Kern)
     }
     // automatische Whitelist: Mitarbeiter, Freunde, Favoriten, Gruppen-Leitungen, verwaltete Gruppen (mit Schonfrist)
     function autoWhite(m, s = S()) {
@@ -21087,7 +21096,7 @@
       const s = clone(S());
       const note = `Whitelist: ${why || 'von Hand'} am ${deDate(new Date())} um ${deTime(new Date())}`.slice(0, 500);
       const e = s.whitelist.names.find((x) => norm(x.n) === norm(nick));
-      if (e) { e.note = e.note || note; e.at = e.at || now(); } else s.whitelist.names.push({ n: nick, g: group, note, at: now() });
+      if (e) { e.note = e.note || note; e.at = e.at || now(); } else s.whitelist.names.push({ n: nick, g: group, note, at: now(), pf: 'poppen' });
       saveSettings(s);
     }
 
@@ -22080,18 +22089,19 @@
         m.body.innerHTML = `<h3>Eigene Whitelist-Gruppen</h3><div class="vaf-list">${groups.map((g) => `<div>${esc(g)} <a href="#" data-ren="${esc(g)}">✎</a> <a href="#" data-delg="${esc(g)}">✕</a></div>`).join('') || '<div>keine</div>'}</div>
           <div style="display:flex;gap:8px;margin-bottom:12px"><input class="vaf-in" id="vaf-ng" placeholder="Neue Gruppe"><button type="button" class="vaf-big" style="width:auto" id="vaf-ngb">Speichern</button></div>
           <h3>Präfixe</h3><input class="vaf-in" id="vaf-pre" value="${esc(wl.prefixes.join(', '))}" placeholder="z. B. Pop-MOD-">
-          ${['', ...groups].map((g) => `<h3>${g ? esc(g) : 'Ohne Gruppe'}</h3><div class="vaf-list">${byG(g).map((x) => `<div>${esc(x.n)} <a href="#" data-deln="${esc(x.n)}">✕</a></div>`).join('') || '<div>leer</div>'}</div>
+          ${['', ...groups].map((g) => `<h3>${g ? esc(g) : 'Ohne Gruppe'}</h3><div class="vaf-list">${byG(g).map((x) => `<div>${esc(x.n)} <select class="vaf-in" style="width:auto;padding:0 4px;height:22px" data-wlpf="${esc(x.n)}" title="gilt auf">${Object.entries(R.WL_PF).map(([k, t]) => `<option value="${k}"${(x.pf || '') === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select> <a href="#" data-deln="${esc(x.n)}">✕</a></div>`).join('') || '<div>leer</div>'}</div>
             <div style="display:flex;gap:8px;margin-bottom:6px"><input class="vaf-in" data-addin="${esc(g)}" placeholder="Name"><button type="button" class="vaf-big" style="width:auto" data-addbtn="${esc(g)}">Speichern</button></div>`).join('')}`;
         m.body.querySelector('#vaf-ngb').addEventListener('click', () => { const v = m.body.querySelector('#vaf-ng').value.trim(); if (!v) return; if (wl.groups.includes(v)) { W.alert('Diese Gruppe gibt es schon.'); return; } wl.groups.push(v); draw(); });
         m.body.querySelector('#vaf-pre').addEventListener('change', (e) => { wl.prefixes = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); });
         m.body.querySelectorAll('[data-ren]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); const o = a.dataset.ren; const n = (W.prompt('Neuer Name:', o) || '').trim(); if (!n || n === o) return; if (wl.groups.includes(n)) { W.alert('Diese Gruppe gibt es schon.'); return; } wl.groups = wl.groups.map((g) => (g === o ? n : g)); wl.names.forEach((x) => { if (x.g === o) x.g = n; }); draw(); }));
         m.body.querySelectorAll('[data-delg]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); const o = a.dataset.delg; wl.groups = wl.groups.filter((g) => g !== o); wl.names.forEach((x) => { if (x.g === o) x.g = ''; }); draw(); }));
+        m.body.querySelectorAll('[data-wlpf]').forEach((sel) => sel.addEventListener('change', () => { const x = wl.names.find((y) => y.n === sel.dataset.wlpf); if (x) { if (sel.value) x.pf = sel.value; else delete x.pf; } }));
         m.body.querySelectorAll('[data-deln]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); wl.names = wl.names.filter((x) => x.n !== a.dataset.deln); draw(); }));
         m.body.querySelectorAll('[data-addbtn]').forEach((b) => b.addEventListener('click', () => {
           const g = b.dataset.addbtn; const inp = m.body.querySelector(`[data-addin="${W.CSS.escape(g)}"]`); const v = inp.value.trim(); if (!v) return;
           const ex = wl.names.find((x) => norm(x.n) === norm(v));
           if (ex) { W.alert(`Steht schon in ${ex.g || '„Ohne Gruppe“'}.`); return; }
-          wl.names.push({ n: v, g }); draw();
+          wl.names.push({ n: v, g, pf: 'poppen' }); draw();
         }));
       };
       draw();
@@ -29940,8 +29950,7 @@
     const fickXhIds = () => new Set(gm('xh_fick_ids', []) || []);
     function whiteOf(p, s = rules()) {
       const n = norm(p.nick);
-      if (n && (s.whitelist.names || []).some((x) => norm(x && x.n) === n)) return 'Whitelist';
-      if (n && (s.whitelist.prefixes || []).some((x) => x && n.startsWith(norm(x)))) return 'Whitelist (Präfix)';
+      { const w = R.aufWhitelist(p.nick, 'xhamster', s); if (w) return w; }      // 0.10.0: je Plattform (Kern)
       const ow = gm('xh_white', null);
       if (ow && n && (ow.names || []).some((x) => norm(x) === n)) return 'Whitelist (xHamster)';
       const lists = gm(K.lists, {}) || {};
@@ -34194,8 +34203,7 @@
     // und alle Personen der Fickliste (auch mit gleichem Nick auf einer anderen Plattform)
     function aufNamensliste(nick, s = R.load()) {
       const n = nk(nick);
-      const wl = s.whitelist || {};
-      return !!n && ((wl.names || []).some((x) => nk(x && (x.n || x)) === n) || (wl.prefixes || []).some((p) => p && n.startsWith(nk(p))));
+      return !!n && !!R.aufWhitelist(nick, 'eronity', s);      // 0.10.0: je Plattform (Kern)
     }
     function schutzGrund(nick, s = R.load()) {
       const n = nk(nick);
@@ -35050,7 +35058,7 @@
 
       const a = sektion('Allgemein');
       const wl = (d.whitelist && d.whitelist.names) || [];
-      a.zeile('Whitelist', 'gemeinsam für alle Plattformen', [el('span', { text: `${wl.length} Mitglieder` }), knopf('Whitelist bearbeiten', { tun: (e) => { e.preventDefault(); whitelistPopupEcht(); } })]);
+      a.zeile('Whitelist', 'je Plattform; ältere Einträge überall', [el('span', { text: `${wl.length} Mitglieder` }), knopf('Whitelist bearbeiten', { tun: (e) => { e.preventDefault(); whitelistPopupEcht(); } })]);
       const ha = el('input', { type: 'text', placeholder: 'https://…/api/webhook/…#Schlüssel', style: 'flex:1 1 100%' });
       ha.value = SC.haUrl() ? '(eingetragen)' : '';
       ha.addEventListener('focus', () => { if (ha.value === '(eingetragen)') ha.value = ''; });
@@ -35071,12 +35079,12 @@
       const namen = ((s.whitelist && s.whitelist.names) || []).map((x) => (typeof x === 'string' ? { n: x } : x)).filter((x) => x && x.n);
       const liste = el('div', { style: 'max-height:40vh;overflow:auto;margin-top:8px' });
       const zeichnen = () => liste.replaceChildren(...(namen.length ? namen.map((x, i) => el('div', { style: 'display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #2e3036' },
-        el('span', { text: x.n }), el('a', { href: '#', text: 'entfernen', onclick: (e) => { e.preventDefault(); namen.splice(i, 1); zeichnen(); } })))
+        el('span', { text: x.n + (x.pf ? ` (nur ${R.WL_PF[x.pf] || x.pf})` : ' (alle Plattformen)') }), el('a', { href: '#', text: 'entfernen', onclick: (e) => { e.preventDefault(); namen.splice(i, 1); zeichnen(); } })))
         : [grau('Noch niemand auf der Whitelist.')]));
       const eing = txt('', 'Nickname …');
       zeichnen();
       const zu = popup('Whitelist', [
-        el('p', { class: 'ern-s-intro', text: 'Wer auf der Whitelist steht, wird nie eingestuft oder blockiert – auf allen Plattformen.' }),
+        el('p', { class: 'ern-s-intro', text: 'Wer auf der Whitelist steht, wird nie eingestuft oder blockiert. Neue Einträge gelten nur auf eroNity; ältere ohne Zuordnung überall (zuordnen in den poppen-Einstellungen).' }),
         el('div', { style: 'display:flex;gap:8px' }, eing, knopf('Hinzufügen', { tun: (e) => { e.preventDefault(); const n = eing.value.trim(); if (n && !namen.some((x) => nk(x.n) === nk(n))) { namen.push({ n, at: Date.now(), pf: 'eronity' }); eing.value = ''; zeichnen(); } } })),
         liste,
       ], [knopf('Abbrechen', { tun: () => zu() }), knopf('Speichern', { rot: true, tun: () => { R.patch({ 'whitelist.names': namen }); zu(); toastErn('Whitelist gespeichert'); } })]);
