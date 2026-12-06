@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.10 (06.12.2026)
+- eroNity: Entblocken bestätigt die Rückfrage („Ja, begnadigen!“, Formular mit Schlüssel); vorher wurde nur die
+  Rückfrage geöffnet und nichts entblockt
+
 0.9.9 (06.12.2026)
 - eroNity: die Ignorierliste wird richtig gelesen. Der Name steht im Kasten vor dem Eintrag; das Skript suchte ihn in den
   Elternelementen und fand für alle Einträge denselben ersten Link. Dadurch kannte das Skript fast keine ignorierten

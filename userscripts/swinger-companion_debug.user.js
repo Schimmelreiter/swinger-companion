@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.9
+// @version      0.9.10
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -34074,7 +34074,12 @@
       const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
       for (const { nick: n, del } of ignoreEintraege(d)) {
         if (nk(n) === nk(nick)) {
-          await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' });
+          // 0.9.10: der Link „Begnadigen“ führt nur zur Rückfrage; erst „Ja, begnadigen!“ schickt das Formular
+          // (POST ignore.php: job=ignoredelete, ignored_user, csrf_token; Aufbau geprüft 06.12.2026)
+          const q = new DOMParser().parseFromString(await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+          const f = [...q.querySelectorAll('form')].find((x) => x.querySelector('input[name="ignored_user"]'));
+          if (!f) throw new Error('Rückfrage „Begnadigen“ nicht gefunden');
+          await fetch(new URL(f.getAttribute('action') || 'ignore.php', location.href).href, { method: 'POST', body: new FormData(f), credentials: 'same-origin' });
           // 0.9.7: die Liste zeigt den Eintrag direkt danach noch an (Prüflauf 06.12.: später war er weg) – kurz nachsehen
           for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 2000)); if (!(nk(nick) in (await ignoreAbgleichen()))) return true; }
           return false;
