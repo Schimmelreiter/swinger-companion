@@ -1,0 +1,50 @@
+// node --test userscripts/tests: gemeinsame Einstufung im Kern (SC.Regeln.einstufen)
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, openPage, wait } from './harness.mjs';
+
+let browser, page, ctx;
+before(async () => {
+  browser = await launch();
+  ({ page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', init: 'window.__scTest = (SC) => { window.__SC = SC; };' }));
+  for (let i = 0; i < 50 && !(await page.evaluate(() => !!window.__SC)); i++) await wait(100);
+});
+after(async () => { await ctx.close(); await browser.close(); });
+
+const E = (x, src, patch) => page.evaluate(([x, src, patch]) => {
+  const R = window.__SC.Regeln; const s = R.merge(R.DEFAULTS, patch || {});
+  const r = R.einstufen(x, src, s); return { stage: r.stage, over: r.over, ignore: r.ignore, near: r.near, sugar: r.sugar, lim: r.lim };
+}, [x, src, patch]);
+
+test('Einzelperson: Stufen und Grenze (Werkswerte 29/48/50)', async () => {
+  assert.deepEqual(await E({ gk: 'm', ages: [25] }, 'suche'), { stage: 1, over: false, ignore: false, near: false, sugar: '', lim: [29, 48, 50] });
+  assert.equal((await E({ gk: 'm', ages: [40] }, 'suche')).stage, 2);
+  const r = await E({ gk: 'm', ages: [49] }, 'suche');
+  assert.equal(r.stage, 3); assert.equal(r.near, true); assert.equal(r.over, false);
+  const o = await E({ gk: 'm', ages: [55] }, 'suche', { groups: { m: { ignore: true } } });
+  assert.equal(o.over, true); assert.equal(o.ignore, true);
+  assert.equal((await E({ gk: 'm', ages: [55] }, 'suche')).ignore, false, 'Ignorieren aus');
+});
+
+test('99 = offenes Ende, 100 = aus', async () => {
+  const p = { groups: { m: { ignore: true, src: { global: [99, 99, 100] } } } };
+  const r = await E({ gk: 'm', ages: [104] }, 'suche', p);
+  assert.equal(r.stage, 1); assert.equal(r.over, false);
+});
+
+test('Paare: einer/beide, Sugar Daddy, getrennte Grenzen, ein Alter (xHamster)', async () => {
+  const any = await E({ gk: 'p', ages: [30, 55], g: ['w', 'm'] }, 'suche', { groups: { p: { ignore: true } } });
+  assert.equal(any.stage, 3); assert.equal(any.over, true); assert.equal(any.sugar, 'Sugar Daddy');
+  const all = await E({ gk: 'p', ages: [30, 55], g: ['w', 'm'] }, 'suche', { groups: { p: { coupleMode: 'all', sugarDaddy: { on: false } } } });
+  assert.equal(all.stage, 2); assert.equal(all.over, false); assert.equal(all.sugar, '');   // beide: die niedrigere Stufe (30 → Stufe 2)
+  const sep = { groups: { p: { separate: true, srcW: { global: [20, 30, 40] }, srcM: { global: [40, 50, 60] } } } };
+  assert.equal((await E({ gk: 'p', ages: [45] }, 'suche', sep)).lim.join(), [29, 48, 50].join(), 'ein Alter ohne einAlter: gemeinsame Grenzen');
+  assert.equal((await E({ gk: 'p', ages: [45], einAlter: true }, 'suche', sep)).lim.join(), [20, 30, 40].join(), 'einer darüber: die niedrigere');
+  assert.equal((await E({ gk: 'p', ages: [45], einAlter: true }, 'suche', { groups: { p: { ...sep.groups.p, coupleMode: 'all' } } })).lim.join(), [40, 50, 60].join());
+});
+
+test('Quellen: getrennte Grenzen je Quelle', async () => {
+  const p = { expert: { sharedLimits: false }, groups: { m: { src: { besucher: [20, 30, 40] } } } };
+  assert.equal((await E({ gk: 'm', ages: [35] }, 'besucher', p)).stage, 3);
+  assert.equal((await E({ gk: 'm', ages: [35] }, 'suche', p)).stage, 2);
+});

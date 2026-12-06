@@ -421,6 +421,46 @@
     // Obergrenzen: 99 = offenes Ende (Stufen), „Ignorieren ab“ 100 = aus
     const openTop = (x) => (x >= AGE_MAX ? Infinity : x);
     const ignTop = (x) => (x >= AGE_AUS ? Infinity : x);
+    // 0.10.0: Einstufung für alle Seiten (vorher je eine Kopie in poppen, xHamster und eroNity).
+    //  x = { gk: 'm'|'w'|'p', ages: [..] (Paare: [Frau, Mann]), g: ['w','m'] (für Sugar Daddy/Mom), einAlter: true
+    //        (xHamster: ein Alter für beide Personen eines Paars) }, src = Quelle (SRC_KEYS)
+    //  Ergebnis: { gk, stage 0–3, over, ignore, near, sugar, lim (Grenzen der maßgeblichen Person), per: [{ a, lim, stage, over }] }
+    //  Whitelist und Bezeichnungen macht die Seite (sie kennt Freunde, Gruppen, Region).
+    function einstufen(x, src, s = load()) {
+      const r = { gk: x.gk || null, stage: 0, over: false, ignore: false, near: false, sugar: '', lim: null, per: [] };
+      const ages = (x.ages || []).map(Number).filter((a) => a > 0);
+      if (!r.gk || !ages.length || !s.groups[r.gk]) return r;
+      const grp = s.groups[r.gk];
+      const key = s.expert && s.expert.sharedLimits ? 'global' : SRC_KEYS.includes(src) ? src : 'suche';
+      const aus = (set) => (set && (set[key] || set.interaktionen || set.global)) || [AGE_MAX, AGE_MAX, AGE_AUS];
+      const any = r.gk !== 'p' || grp.coupleMode !== 'all';
+      let lims;
+      if (r.gk === 'p' && grp.separate) {
+        const w = aus(grp.srcW), m = aus(grp.srcM);
+        // ein Alter für beide: „einer darüber“ = die niedrigere Grenze, „beide“ = die höhere
+        lims = x.einAlter ? [[0, 1, 2].map((i) => (any ? Math.min : Math.max)(w[i], m[i]))] : ages.length < 2 ? [aus(grp.src)] : [w, m];
+      } else lims = ages.map(() => aus(grp.src));
+      r.per = ages.slice(0, lims.length).map((a, i) => {
+        const lim = lims[i] || lims[0];
+        return { a, lim, stage: a <= openTop(lim[0]) ? 1 : a <= openTop(lim[1]) ? 2 : 3, over: a >= ignTop(lim[2]), near: a < ignTop(lim[2]) && a + (s.warnYears || 0) >= ignTop(lim[2]) };
+      });
+      const pick = (f) => (any ? r.per.some(f) : r.per.every(f));
+      r.stage = any ? Math.max(...r.per.map((p) => p.stage)) : Math.min(...r.per.map((p) => p.stage));
+      r.over = pick((p) => p.over);
+      r.near = !r.over && pick((p) => p.over || p.near) && !!s.watch;
+      r.lim = (r.per.find((p) => p.stage === r.stage) || r.per[0]).lim;
+      // Sugar Daddy / Sugar Mom: nur Paare aus Frau und Mann mit beiden Altersangaben
+      if (r.gk === 'p' && ages.length === 2 && x.g && x.g.length === 2) {
+        const iw = x.g.indexOf('w'), im = x.g.indexOf('m');
+        if (iw >= 0 && im >= 0) {
+          const gap = ages[im] - ages[iw];
+          if (grp.sugarDaddy && grp.sugarDaddy.on && gap >= grp.sugarDaddy.gap) r.sugar = 'Sugar Daddy';
+          else if (grp.sugarMom && grp.sugarMom.on && -gap >= grp.sugarMom.gap) r.sugar = 'Sugar Mom';
+        }
+      }
+      r.ignore = !!grp.ignore && (r.over || !!r.sugar);
+      return r;
+    }
     const isOn = () => load().on !== false;
     const setOn = (v) => patch({ on: !!v });
     const onChange = (fn) => { try { GM_addValueChangeListener(K, () => fn(load())); } catch (e) { /* egal */ } };
@@ -470,7 +510,7 @@
       if (n) SC.gs(K, stored);
       return n;
     }
-    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
+    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
   })();
 
   // =====================================================================
@@ -532,6 +572,24 @@
       if (window.top === window) try { GM_registerMenuCommand('Swinger Companion: Altdaten sichern und löschen', () => { if (sichern(offen())) location.reload(); }); } catch (e) { /* egal */ }
     };
   })();
+
+  // =====================================================================
+  // Kern: gemeinsame Bilder und Wörter (0.10.0; vorher je Seite eine gleiche Kopie)
+  // =====================================================================
+  SC.Gfx = Object.freeze({
+    OPA_PATH: 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z',           // Opa (SVG-Pfad)
+    OMA_PARTS: '<circle cx="9.6" cy="9.2" r="3.3"/><circle cx="15.2" cy="12.4" r="5"/><path d="M8.4 16.2 C5.6 19.6 5.8 26 8.2 32 L4.6 53 L22.8 53 L19 33 C20.6 29 21 24.6 19.2 20.4 C16.6 17.2 12.2 15.4 8.4 16.2Z"/><path d="M17.4 21.6 C20.6 23.4 23.2 26 25.4 29.2 L23.8 30.4 C21.4 28 19 26 16.4 24.6Z"/><path d="M24.8 29.6 L24.8 62" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M24.8 29.6 C24.8 26.4 28.8 26.4 28.8 29.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><rect x="9.6" y="52" width="3.2" height="9" rx="1"/><rect x="14.6" y="52" width="3.2" height="9" rx="1"/><path d="M8.2 60 h5.6 v2.6 h-6.6 z"/><path d="M13.6 60 h6 v2.6 h-6 z"/>',          // Oma (SVG-Teile)
+    FL_D: 'M65.9,26.7c0-13.6,11-24.6,24.6-24.6s24.6,11,24.6,24.6s-11,24.6-24.6,24.6S65.9,40.3,65.9,26.7z M254,191.2c0,8.7-7.1,15.8-15.8,15.8h-78.8c-8.7,0-15.8-7.1-15.8-15.8v-27.5H74.8v30.4c0,7.1-5.7,12.8-12.8,12.8H14.8c-7.1,0-12.8-5.7-12.8-12.8s5.7-12.8,12.8-12.8h34.5c0,0,0.1-36.7,0.1-37.3c-0.4-7.9,5.2-14.9,13.1-16.3l45.9-7.7c0,0,0-59.2,0-59.2c0-11.7,9.5-21.3,21.3-21.3c3.7,0,7.2,0.9,10.2,2.6c8.4,4.5,41.9,29.7,61.1,44c8.8,6.6,13.9,16.9,13.9,27.8l0.1,61.4h23.3C246.9,175.4,254,182.5,254,191.2z M183.5,175.4l-0.2-36c0-10.4-4.8-20.1-13-26.5L134,84.7v31.1l10.9-1.8c0,0,0.1,0,0.1,0c7.5-1.2,15.2,0.9,21,5.8c5.8,4.9,9.2,12.1,9.3,19.7c0,0.1,0,0.1,0,0.2v35.7h7.9H183.5z M16.5,140.3c12.4,5.6,26.3-0.3,32.6-12.3c8-15.5,4.5-33.1-2.4-42.9c0,0,0,0,0,0c-4.8,5.8-12.2,7.6-19.6,8.1C15.3,94,8.4,98.4,4.2,107.7C-1.4,120.1,4.1,134.7,16.5,140.3z',                   // Fickliste (SVG-Pfad)
+    XXL_ICON: { w: '<mask id="__ID__"><rect width="64" height="64" fill="#fff"/> <path d="M11.5 31.5 C14 36 22 37 28.5 34.5 C31 33.5 33 32 39.5 31.5" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/> <path d="M13.5 47.8 Q24 52 37 48.4" stroke="#000" stroke-width="1.5" fill="none" stroke-linecap="round"/> <path d="M22.8 23 C23.8 26 24.2 30 23.6 33.5" stroke="#000" stroke-width="0.9" fill="none" stroke-linecap="round"/> <path d="M31.7 52.5 L31.7 61" stroke="#000" stroke-width="1.2" stroke-linecap="round"/> <circle cx="21.5" cy="41" r="1" fill="#000"/> </mask> <path d="M30.5 4.5 C33.5 1 39.5 1.5 41 6 C42 9.5 41 12.5 43 15.5 C44.8 18 44.5 21.5 42.5 23.5 C42 20.5 40 18.5 38 17.5 C39.5 14 38.5 10 36 8.5 C34 7.3 31.5 7.2 30.5 4.5Z"/> <path d="M30.2 5.5 C33.5 4 37.5 5.5 38 9.5 C38.4 12.5 36.5 15 34 15.3 C31.5 15.6 29.5 14 29 11.5 C28.6 9.5 28.8 7 30.2 5.5Z"/> <path d="M31.8 14.8 L36 14.8 L36.6 18 L31.2 18Z"/> <path d="M41 19.5 C44.5 22 45.6 27 45.3 32 C45 36 44.5 39.5 42.5 42.5" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/> <g mask="url(#__ID__)"> <path d="M26 18 C31 16.6 37 16.8 40 18.5 C41.8 20 42 23 41.6 26.5 C41.3 29 40.5 30.5 39.5 31.5 C34 32 31 33.5 28.5 35 C22 38 13.5 37 11 33 C9.5 30 10.5 25.5 13.5 22.5 C16 19.5 21 18.5 26 18Z"/> <path d="M14 34 C20 36.5 26 36 30 34 L40.5 31.5 C42.5 35 43 40 41.5 44 C40.5 47 38.5 48.8 36 49.5 C30 51.5 18.5 51 13 48 C8.5 45.5 7.5 40 9.5 37 C10.8 35 12 34.2 14 34Z"/> <path d="M19 49.5 C18.5 53.5 19.8 57.5 21.5 61.5 L41 61.5 C41.8 57.5 42 53.5 40.5 48.5Z"/> </g> <path d="M21 62 L30 62 L29.5 63.6 L21.5 63.6Z"/><path d="M33.5 62 L41.5 62 L41 63.6 L33.5 63.6Z"/>', m: '<mask id="__ID__"><rect width="64" height="64" fill="#fff"/> <path d="M20.5 27 C23.5 30.5 28 30.8 31 28.5 M33 28.5 C36 30.8 40.5 30.5 43.5 27" stroke="#000" stroke-width="1.1" fill="none" stroke-linecap="round"/> <path d="M14.5 46 C22 51 42 51 49.5 46" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/> <circle cx="32" cy="41" r="1.1" fill="#000"/> <path d="M28.3 13.5 C30 15 34 15 35.7 13.5" stroke="#000" stroke-width="0.7" fill="none" stroke-linecap="round"/> <path d="M32 50.5 L32 61.5" stroke="#000" stroke-width="1.3" stroke-linecap="round"/> </mask> <path mask="url(#__ID__)" d="M27 8.5 C26.3 4.5 28.8 2.2 32 2.2 C35.2 2.2 37.7 4.5 37 8.5 C37.6 9.6 37.6 11 37 12 C36.8 15 34.8 17.3 32 17.3 C29.2 17.3 27.2 15 27 12 C26.4 11 26.4 9.6 27 8.5Z"/> <path d="M29.5 16 L34.5 16 L35 18.5 L29 18.5Z"/> <path d="M14 22.5 C10.5 26.5 9.5 33 10 39 C10.3 42.5 11 45 12 47" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/> <path d="M50 22.5 C53.5 26.5 54.5 33 54 39 C53.7 42.5 53 45 52 47" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/> <g mask="url(#__ID__)"> <path d="M22 18.5 C27 17.2 37 17.2 42 18.5 C46.5 19.8 49 22.5 49 26.5 C49 29 48.5 31 49 33 C51.5 37 52 42.5 49.5 46.5 C46.5 50.5 39 51.8 32 51.8 C25 51.8 17.5 50.5 14.5 46.5 C12 42.5 12.5 37 15 33 C15.5 31 15 29 15 26.5 C15 22.5 17.5 19.8 22 18.5Z"/> <path d="M16 48 C21 51.5 43 51.5 48 48 C48.5 52.5 47.5 57.5 46.5 62 L17.5 62 C16.5 57.5 15.5 52.5 16 48Z"/> </g>' },
+    RUHR: ['bochum', 'bottrop', 'dortmund', 'duisburg', 'essen', 'gelsenkirchen', 'hagen', 'hamm', 'herne', 'mülheim an der ruhr', 'mülheim',
+      'oberhausen', 'castrop-rauxel', 'datteln', 'dorsten', 'gladbeck', 'haltern am see', 'herten', 'marl', 'oer-erkenschwick', 'recklinghausen', 'waltrop',
+      'bergkamen', 'bönen', 'fröndenberg', 'holzwickede', 'kamen', 'lünen', 'schwerte', 'selm', 'unna', 'werne', 'breckerfeld', 'ennepetal', 'gevelsberg',
+      'hattingen', 'herdecke', 'schwelm', 'sprockhövel', 'wetter', 'witten', 'alpen', 'dinslaken', 'hamminkeln', 'hünxe', 'kamp-lintfort', 'moers',
+      'neukirchen-vluyn', 'rheinberg', 'schermbeck', 'sonsbeck', 'voerde', 'wesel', 'xanten'],                   // Orte, an denen es „Oppa“/„Omma“ heißt
+    REGIONAL: { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' },
+    STUFE_FARBE: [null, '#43a047', '#ffb74d', '#ef6c00'],      // Stufe 1–3 (grün, hellorange, dunkelorange)
+    FICK_STATUS: { want: 'Will ich', done: 'Gefickt', no: 'Nein, danke!', never: 'Nie wieder!' },
+  });
 
   // Gewinner zweier Stände desselben Eintrags (neuere Änderung gewinnt; bei gleicher Zeit fest nach Inhalt,
   // damit alle Seiten gleich entscheiden und nichts hin und her pendelt). Früher Teil der Briefkasten-Brücke.
@@ -1893,7 +1951,7 @@
       const ownRegion = () => regionRec().region || '';
       const isRuhr = () => ownRegion() === 'ruhr';
       // Standard-Bezeichnungen ↔ Ruhrgebiet (eigene Bezeichnungen bleiben unverändert)
-      const RUHR_WORDS = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
+      const RUHR_WORDS = SC.Gfx.REGIONAL;
       function ruhrNames(G, back = false) {
         const map = back ? Object.fromEntries(Object.entries(RUHR_WORDS).map(([a, b]) => [b, a])) : RUHR_WORDS;
         for (const g of Object.keys(G || {})) {
@@ -1938,6 +1996,10 @@
       function ruhrText(s) {
         return String(s).replace(/\bOpa(?![\wäöüß])/g, 'Oppa').replace(/\bOpas\b/g, 'Oppas').replace(/\bOma(?![\wäöüß])/g, 'Omma').replace(/\bOmas\b/g, 'Ommas');
       }
+      // 0.10.0: Testmodus ist der gemeinsame Schalter „expert.dryRun“ aller Seiten (vorher ein eigener JOYclub-Schalter)
+      Object.defineProperty(CONFIG, 'DRY_RUN', { enumerable: true, configurable: true,
+        get: () => { const e = (SC.gm(SC.Regeln.K, {}) || {})['expert.dryRun']; return !!(e && typeof e === 'object' && 'v' in e ? e.v : SC.Regeln.DEFAULTS.expert.dryRun); },
+        set: (v) => { if (!!v !== CONFIG.DRY_RUN) SC.Regeln.patch({ 'expert.dryRun': !!v }); } });
       const storedSettings = () => gmGet(K_SETTINGS, {}) || {};
       function saveSettings(values) {
         const st = storedSettings();
@@ -3775,8 +3837,8 @@
 
 
       // ---------- Kopfzeilen-Badge „blockierte Opas“ ----------
-      const OPA_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
-      const OMA_PARTS = '<circle cx="9.6" cy="9.2" r="3.3"/><circle cx="15.2" cy="12.4" r="5"/><path d="M8.4 16.2 C5.6 19.6 5.8 26 8.2 32 L4.6 53 L22.8 53 L19 33 C20.6 29 21 24.6 19.2 20.4 C16.6 17.2 12.2 15.4 8.4 16.2Z"/><path d="M17.4 21.6 C20.6 23.4 23.2 26 25.4 29.2 L23.8 30.4 C21.4 28 19 26 16.4 24.6Z"/><path d="M24.8 29.6 L24.8 62" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M24.8 29.6 C24.8 26.4 28.8 26.4 28.8 29.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><rect x="9.6" y="52" width="3.2" height="9" rx="1"/><rect x="14.6" y="52" width="3.2" height="9" rx="1"/><path d="M8.2 60 h5.6 v2.6 h-6.6 z"/><path d="M13.6 60 h6 v2.6 h-6 z"/>';
+      const OPA_PATH = SC.Gfx.OPA_PATH;
+      const OMA_PARTS = SC.Gfx.OMA_PARTS;
       // Symbole im 640×1280-Raster: Opa (Pfad) bzw. Oma (32×64, ×20 skaliert)
       const OPA_G = `<g transform="translate(0,1280) scale(0.1,-0.1)"><path d="${OPA_PATH}"/></g>`;
       const OMA_G = `<g transform="scale(20)">${OMA_PARTS}</g>`;
@@ -8593,7 +8655,7 @@
       // 0.8.0: Bezeichnungen und BMI-Stufen kommen aus den globalen Moppel-Einstellungen (alle Plattformen)
       function figCfg() {
         const mo = (SC.Regeln.load() || {}).moppel || {};
-        const b = Array.isArray(mo.bmi) && mo.bmi.length === 3 ? mo.bmi.map(Number) : [30, 35, 40];
+        const b = Array.isArray(mo.bmi) && mo.bmi.length === 3 ? mo.bmi.map(Number) : [...SC.Regeln.DEFAULTS.moppel.bmi];   // 0.10.0: Werkswerte aus dem Kern
         const l = Array.isArray(mo.labels) && mo.labels.length >= 5 ? mo.labels : ['Mollig', 'Mollige', 'Mastschwein', 'Mastschweine', 'Qualle', 'Quallen'];
         return { on: mo.on !== false, b, l: [l[0], l[2], l[4]] };
       }
@@ -10986,7 +11048,7 @@
             // 0.8.0: Moppel-Liebhaber global (alle Plattformen): Bezeichnungen und BMI-Stufen, sofort wirksam
             const mo = gl.moppel || {};
             const lb = Array.isArray(mo.labels) ? mo.labels.slice() : [];
-            const bm = Array.isArray(mo.bmi) ? mo.bmi.slice() : [30, 35, 40];
+            const bm = Array.isArray(mo.bmi) ? mo.bmi.slice() : [...SC.Regeln.DEFAULTS.moppel.bmi];
             // 0.8.14: Raster wie bei den Bezeichnungen der Altersstufen – je Stufe eine Spalte, untereinander ab BMI / Einzahl / Mehrzahl
             const box = document.createElement('div'); box.className = 'jaf-nm';
             const save = () => { SC.Regeln.patch({ 'moppel.labels': lb.slice(), 'moppel.bmi': bm.slice() }); };
@@ -11470,7 +11532,7 @@
       const flNewId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
       // ---- Symbole (Ficken-Icon; Quelle: SVG Repo „sex-doggy“) ----
-      const FL_D = 'M65.9,26.7c0-13.6,11-24.6,24.6-24.6s24.6,11,24.6,24.6s-11,24.6-24.6,24.6S65.9,40.3,65.9,26.7z M254,191.2c0,8.7-7.1,15.8-15.8,15.8h-78.8c-8.7,0-15.8-7.1-15.8-15.8v-27.5H74.8v30.4c0,7.1-5.7,12.8-12.8,12.8H14.8c-7.1,0-12.8-5.7-12.8-12.8s5.7-12.8,12.8-12.8h34.5c0,0,0.1-36.7,0.1-37.3c-0.4-7.9,5.2-14.9,13.1-16.3l45.9-7.7c0,0,0-59.2,0-59.2c0-11.7,9.5-21.3,21.3-21.3c3.7,0,7.2,0.9,10.2,2.6c8.4,4.5,41.9,29.7,61.1,44c8.8,6.6,13.9,16.9,13.9,27.8l0.1,61.4h23.3C246.9,175.4,254,182.5,254,191.2z M183.5,175.4l-0.2-36c0-10.4-4.8-20.1-13-26.5L134,84.7v31.1l10.9-1.8c0,0,0.1,0,0.1,0c7.5-1.2,15.2,0.9,21,5.8c5.8,4.9,9.2,12.1,9.3,19.7c0,0.1,0,0.1,0,0.2v35.7h7.9H183.5z M16.5,140.3c12.4,5.6,26.3-0.3,32.6-12.3c8-15.5,4.5-33.1-2.4-42.9c0,0,0,0,0,0c-4.8,5.8-12.2,7.6-19.6,8.1C15.3,94,8.4,98.4,4.2,107.7C-1.4,120.1,4.1,134.7,16.5,140.3z';
+      const FL_D = SC.Gfx.FL_D;
       const FL_RED = '#e01b1b';
       // kind: '' (Umriss dünn = inaktiv) | will | gef | nein | nie | trash; opt: { size, color, shadow }
       function flIcon(kind, opt = {}) {
@@ -18572,11 +18634,7 @@
 
     // ---------- eigenes Profil, Region ----------
     // Ruhrgebiet (Regionalverband Ruhr): kreisfreie Städte und Kreise
-    const RUHR = ['bochum', 'bottrop', 'dortmund', 'duisburg', 'essen', 'gelsenkirchen', 'hagen', 'hamm', 'herne', 'mülheim an der ruhr', 'mülheim',
-      'oberhausen', 'castrop-rauxel', 'datteln', 'dorsten', 'gladbeck', 'haltern am see', 'herten', 'marl', 'oer-erkenschwick', 'recklinghausen', 'waltrop',
-      'bergkamen', 'bönen', 'fröndenberg', 'holzwickede', 'kamen', 'lünen', 'schwerte', 'selm', 'unna', 'werne', 'breckerfeld', 'ennepetal', 'gevelsberg',
-      'hattingen', 'herdecke', 'schwelm', 'sprockhövel', 'wetter', 'witten', 'alpen', 'dinslaken', 'hamminkeln', 'hünxe', 'kamp-lintfort', 'moers',
-      'neukirchen-vluyn', 'rheinberg', 'schermbeck', 'sonsbeck', 'voerde', 'wesel', 'xanten'];
+    const RUHR = SC.Gfx.RUHR;
     const RHEINLAND = ['aachen', 'herzogenrath', 'alsdorf', 'würselen', 'stolberg', 'eschweiler', 'baesweiler', 'monschau', 'roetgen', 'simmerath',
       'köln', 'bonn', 'düsseldorf', 'neuss', 'mönchengladbach', 'krefeld', 'leverkusen', 'solingen', 'remscheid', 'wuppertal', 'düren', 'euskirchen',
       'heinsberg', 'viersen', 'kleve', 'bergheim', 'frechen', 'hürth', 'kerpen', 'pulheim', 'siegburg', 'troisdorf', 'jülich', 'geilenkirchen', 'erkelenz',
@@ -18606,7 +18664,7 @@
       if (Me.male()) return ruhr ? 'Omma' : 'Oma';
       return ruhr ? 'Oppa' : 'Opa';
     }
-    const REGIONAL = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
+    const REGIONAL = SC.Gfx.REGIONAL;
     function labelsOf(gk, s = S()) {
       const l = [...(s.groups[gk].labels || DEFAULTS.groups[gk].labels)];
       if (Me.region() === 'ruhr') for (const i of [4, 5]) if (REGIONAL[l[i]]) l[i] = REGIONAL[l[i]];
@@ -18663,32 +18721,12 @@
       r.gk = groupOf(x.g, s);
       r.white = whiteReason(x, x.nick);
       if (!ages.length || !r.gk) return r;
-      const grp = s.groups[r.gk];
-      const sk = srcKeyOf(src);
-      const mode = r.gk === 'p' ? grp.coupleMode : 'any';
-      const per = ages.map((a, i) => {
-        const lim = limitsOf(r.gk, sk, ages.length > 1 ? i : -1, s);
-        const stage = a <= openTop(lim[0]) ? 1 : a <= openTop(lim[1]) ? 2 : 3;
-        const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
-        return { a, lim, stage, over: a >= ig, near: a < ig && a + (s.warnYears || 0) >= ig };
-      });
-      const pick = (f) => (mode === 'all' ? per.every(f) : per.some(f));
-      r.stage = mode === 'all' ? Math.min(...per.map((p) => p.stage)) : Math.max(...per.map((p) => p.stage));
-      const over = pick((p) => p.over);
-      r.near = !over && pick((p) => p.over || p.near) && s.watch;
-      // Sugar Daddy / Sugar Mom (nur Paare: [Frau, Mann])
-      if (r.gk === 'p' && ages.length === 2 && x.g && x.g.length === 2) {
-        const iw = x.g.indexOf('w'), im = x.g.indexOf('m');
-        if (iw >= 0 && im >= 0) {
-          const gap = ages[im] - ages[iw];
-          if (grp.sugarDaddy.on && gap >= grp.sugarDaddy.gap) r.sugar = 'Sugar Daddy';
-          else if (grp.sugarMom.on && -gap >= grp.sugarMom.gap) r.sugar = 'Sugar Mom';
-        }
-      }
+      const e = R.einstufen({ gk: r.gk, ages, g: x.g }, srcKeyOf(src), s);      // 0.10.0: Einstufung aus dem Kern
+      r.stage = e.stage; r.near = e.near; r.sugar = e.sugar;
       const lbl = labelsOf(r.gk, s);
       r.label = r.sugar || lbl[(Math.max(1, r.stage) - 1) * 2];
-      r.ignore = !!grp.ignore && (over || !!r.sugar) && !r.white;
-      if (r.ignore) r.reason = r.sugar ? r.sugar : `über der Grenze (${per.map((p) => p.a).join('/')} ≥ ${per.map((p) => p.lim[2]).join('/')})`;
+      r.ignore = e.ignore && !r.white;
+      if (r.ignore) r.reason = r.sugar ? r.sugar : `über der Grenze (${e.per.map((p) => p.a).join('/')} ≥ ${e.per.map((p) => p.lim[2]).join('/')})`;
       if (r.white) { r.near = false; r.reason = r.white; }
       return r;
     }
@@ -20098,9 +20136,9 @@
     // =====================================================================================
     // Oberfläche: Stile, Popups im poppen-Stil, Markierungen
     // =====================================================================================
-    const OLD_MAN_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
+    const OLD_MAN_PATH = SC.Gfx.OPA_PATH;
     // Oma-Symbol (Fassung A1 aus dem JOYclub-Skript, 32×64, ×20 auf das 640×1280-Raster skaliert)
-    const OMA_PARTS = '<circle cx="9.6" cy="9.2" r="3.3"/><circle cx="15.2" cy="12.4" r="5"/><path d="M8.4 16.2 C5.6 19.6 5.8 26 8.2 32 L4.6 53 L22.8 53 L19 33 C20.6 29 21 24.6 19.2 20.4 C16.6 17.2 12.2 15.4 8.4 16.2Z"/><path d="M17.4 21.6 C20.6 23.4 23.2 26 25.4 29.2 L23.8 30.4 C21.4 28 19 26 16.4 24.6Z"/><path d="M24.8 29.6 L24.8 62" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M24.8 29.6 C24.8 26.4 28.8 26.4 28.8 29.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><rect x="9.6" y="52" width="3.2" height="9" rx="1"/><rect x="14.6" y="52" width="3.2" height="9" rx="1"/><path d="M8.2 60 h5.6 v2.6 h-6.6 z"/><path d="M13.6 60 h6 v2.6 h-6 z"/>';
+    const OMA_PARTS = SC.Gfx.OMA_PARTS;
     // Opa bzw. Oma (eigenes Männer-Profil → „Oma“) als <g> im 640×1280-Raster
     const figG = () => (typeof Me !== 'undefined' && Me.male() ? `<g transform="scale(20)">${OMA_PARTS}</g>` : `<g transform="translate(0,1280) scale(0.1,-0.1)"><path d="${OLD_MAN_PATH}"></path></g>`);
     const oldManSvg = (scale = 1.25) => `<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 640 1280" preserveAspectRatio="xMidYMid meet" fill="currentColor" style="transform:scale(${scale})">${figG()}</svg>`;
@@ -22655,7 +22693,7 @@
       never: { label: 'Nie wieder!', i: 4 },
     };
     // Symbole wie beim JOYclub-Skript (Ficken-Icon; Quelle: SVG Repo „sex-doggy“)
-    const FL_D = 'M65.9,26.7c0-13.6,11-24.6,24.6-24.6s24.6,11,24.6,24.6s-11,24.6-24.6,24.6S65.9,40.3,65.9,26.7z M254,191.2c0,8.7-7.1,15.8-15.8,15.8h-78.8c-8.7,0-15.8-7.1-15.8-15.8v-27.5H74.8v30.4c0,7.1-5.7,12.8-12.8,12.8H14.8c-7.1,0-12.8-5.7-12.8-12.8s5.7-12.8,12.8-12.8h34.5c0,0,0.1-36.7,0.1-37.3c-0.4-7.9,5.2-14.9,13.1-16.3l45.9-7.7c0,0,0-59.2,0-59.2c0-11.7,9.5-21.3,21.3-21.3c3.7,0,7.2,0.9,10.2,2.6c8.4,4.5,41.9,29.7,61.1,44c8.8,6.6,13.9,16.9,13.9,27.8l0.1,61.4h23.3C246.9,175.4,254,182.5,254,191.2z M183.5,175.4l-0.2-36c0-10.4-4.8-20.1-13-26.5L134,84.7v31.1l10.9-1.8c0,0,0.1,0,0.1,0c7.5-1.2,15.2,0.9,21,5.8c5.8,4.9,9.2,12.1,9.3,19.7c0,0.1,0,0.1,0,0.2v35.7h7.9H183.5z M16.5,140.3c12.4,5.6,26.3-0.3,32.6-12.3c8-15.5,4.5-33.1-2.4-42.9c0,0,0,0,0,0c-4.8,5.8-12.2,7.6-19.6,8.1C15.3,94,8.4,98.4,4.2,107.7C-1.4,120.1,4.1,134.7,16.5,140.3z';
+    const FL_D = SC.Gfx.FL_D;
     const FL_RED = '#e01b1b';
     const FL_KIND = ['', 'will', 'gef', 'nein', 'nie'];
     // kind: '' (Umriss dünn = inaktiv) | will | gef | nein | nie | trash; opt: { size, color, shadow, redGef }
@@ -27489,7 +27527,7 @@
     // XXL: Hintergrund-Suche (letzte Quelle im Opa-Scan) und eigene Seite unter „Entdecken“
     //  Beides nur bei „Benutzer ist Moppel-Liebhaber“.
     // =====================================================================================
-    const XXL_ICON = { w: '<mask id="__ID__"><rect width="64" height="64" fill="#fff"/> <path d="M11.5 31.5 C14 36 22 37 28.5 34.5 C31 33.5 33 32 39.5 31.5" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/> <path d="M13.5 47.8 Q24 52 37 48.4" stroke="#000" stroke-width="1.5" fill="none" stroke-linecap="round"/> <path d="M22.8 23 C23.8 26 24.2 30 23.6 33.5" stroke="#000" stroke-width="0.9" fill="none" stroke-linecap="round"/> <path d="M31.7 52.5 L31.7 61" stroke="#000" stroke-width="1.2" stroke-linecap="round"/> <circle cx="21.5" cy="41" r="1" fill="#000"/> </mask> <path d="M30.5 4.5 C33.5 1 39.5 1.5 41 6 C42 9.5 41 12.5 43 15.5 C44.8 18 44.5 21.5 42.5 23.5 C42 20.5 40 18.5 38 17.5 C39.5 14 38.5 10 36 8.5 C34 7.3 31.5 7.2 30.5 4.5Z"/> <path d="M30.2 5.5 C33.5 4 37.5 5.5 38 9.5 C38.4 12.5 36.5 15 34 15.3 C31.5 15.6 29.5 14 29 11.5 C28.6 9.5 28.8 7 30.2 5.5Z"/> <path d="M31.8 14.8 L36 14.8 L36.6 18 L31.2 18Z"/> <path d="M41 19.5 C44.5 22 45.6 27 45.3 32 C45 36 44.5 39.5 42.5 42.5" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/> <g mask="url(#__ID__)"> <path d="M26 18 C31 16.6 37 16.8 40 18.5 C41.8 20 42 23 41.6 26.5 C41.3 29 40.5 30.5 39.5 31.5 C34 32 31 33.5 28.5 35 C22 38 13.5 37 11 33 C9.5 30 10.5 25.5 13.5 22.5 C16 19.5 21 18.5 26 18Z"/> <path d="M14 34 C20 36.5 26 36 30 34 L40.5 31.5 C42.5 35 43 40 41.5 44 C40.5 47 38.5 48.8 36 49.5 C30 51.5 18.5 51 13 48 C8.5 45.5 7.5 40 9.5 37 C10.8 35 12 34.2 14 34Z"/> <path d="M19 49.5 C18.5 53.5 19.8 57.5 21.5 61.5 L41 61.5 C41.8 57.5 42 53.5 40.5 48.5Z"/> </g> <path d="M21 62 L30 62 L29.5 63.6 L21.5 63.6Z"/><path d="M33.5 62 L41.5 62 L41 63.6 L33.5 63.6Z"/>', m: '<mask id="__ID__"><rect width="64" height="64" fill="#fff"/> <path d="M20.5 27 C23.5 30.5 28 30.8 31 28.5 M33 28.5 C36 30.8 40.5 30.5 43.5 27" stroke="#000" stroke-width="1.1" fill="none" stroke-linecap="round"/> <path d="M14.5 46 C22 51 42 51 49.5 46" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/> <circle cx="32" cy="41" r="1.1" fill="#000"/> <path d="M28.3 13.5 C30 15 34 15 35.7 13.5" stroke="#000" stroke-width="0.7" fill="none" stroke-linecap="round"/> <path d="M32 50.5 L32 61.5" stroke="#000" stroke-width="1.3" stroke-linecap="round"/> </mask> <path mask="url(#__ID__)" d="M27 8.5 C26.3 4.5 28.8 2.2 32 2.2 C35.2 2.2 37.7 4.5 37 8.5 C37.6 9.6 37.6 11 37 12 C36.8 15 34.8 17.3 32 17.3 C29.2 17.3 27.2 15 27 12 C26.4 11 26.4 9.6 27 8.5Z"/> <path d="M29.5 16 L34.5 16 L35 18.5 L29 18.5Z"/> <path d="M14 22.5 C10.5 26.5 9.5 33 10 39 C10.3 42.5 11 45 12 47" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/> <path d="M50 22.5 C53.5 26.5 54.5 33 54 39 C53.7 42.5 53 45 52 47" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/> <g mask="url(#__ID__)"> <path d="M22 18.5 C27 17.2 37 17.2 42 18.5 C46.5 19.8 49 22.5 49 26.5 C49 29 48.5 31 49 33 C51.5 37 52 42.5 49.5 46.5 C46.5 50.5 39 51.8 32 51.8 C25 51.8 17.5 50.5 14.5 46.5 C12 42.5 12.5 37 15 33 C15.5 31 15 29 15 26.5 C15 22.5 17.5 19.8 22 18.5Z"/> <path d="M16 48 C21 51.5 43 51.5 48 48 C48.5 52.5 47.5 57.5 46.5 62 L17.5 62 C16.5 57.5 15.5 52.5 16 48Z"/> </g>' };
+    const XXL_ICON = SC.Gfx.XXL_ICON;
     let xxlIconN = 0;
     const xxlIconSvg = (g) => { const id = 'vaf-xxlm' + (xxlIconN++); return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1em" height="1em" fill="currentColor" aria-hidden="true">${XXL_ICON[g === 'm' ? 'm' : 'w'].replace(/__ID__/g, id)}</svg>`; };
     const xxlName = () => mopLabel(3, true) || 'XXL';
@@ -29832,12 +29870,8 @@
       return s;
     }
     // Ruhrgebiet: „Oppa“ statt „Opa“ (wie im poppen-Skript; Wohnorte aus dessen eigenem Profil)
-    const RUHR = ['bochum', 'bottrop', 'dortmund', 'duisburg', 'essen', 'gelsenkirchen', 'hagen', 'hamm', 'herne', 'mülheim an der ruhr', 'mülheim',
-      'oberhausen', 'castrop-rauxel', 'datteln', 'dorsten', 'gladbeck', 'haltern am see', 'herten', 'marl', 'oer-erkenschwick', 'recklinghausen', 'waltrop',
-      'bergkamen', 'bönen', 'fröndenberg', 'holzwickede', 'kamen', 'lünen', 'schwerte', 'selm', 'unna', 'werne', 'breckerfeld', 'ennepetal', 'gevelsberg',
-      'hattingen', 'herdecke', 'schwelm', 'sprockhövel', 'wetter', 'witten', 'alpen', 'dinslaken', 'hamminkeln', 'hünxe', 'kamp-lintfort', 'moers',
-      'neukirchen-vluyn', 'rheinberg', 'schermbeck', 'sonsbeck', 'voerde', 'wesel', 'xanten'];
-    const REGIONAL = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
+    const RUHR = SC.Gfx.RUHR;
+    const REGIONAL = SC.Gfx.REGIONAL;
     const norm = (s) => String(s || '').trim().toLowerCase();
     const ruhrOf = (cities) => (cities || []).some((c) => RUHR.includes(norm(c).replace(/\s*\(.*\)$/, '')));
     let rulesCache = null;
@@ -29886,34 +29920,24 @@
       r.white = whiteOf(p, s);
       if (p.age == null || !r.gk) return r;
       const grp = s.groups[r.gk];
-      const pick = (set) => (set ? (s.expert.sharedLimits ? set.global : set[src]) || set.interaktionen : null);
-      let lim = pick(grp.src);
-      // 0.8.15: Paare mit getrenntem Alter – xHamster zeigt nur ein Alter je Profil; das gilt für beide Personen.
-      // Paar-Regel „einer über der Grenze“ = jeweils die niedrigere der beiden Grenzen, „beide“ = die höhere.
-      if (r.gk === 'p' && grp.separate) {
-        const w = pick(grp.srcW), mm = pick(grp.srcM);
-        if (w && mm) lim = [0, 1, 2].map((i) => (grp.coupleMode === 'all' ? Math.max : Math.min)(w[i], mm[i]));
-      }
-      r.lim = lim;
-      r.stage = p.age <= openTop(lim[0]) ? 1 : p.age <= openTop(lim[1]) ? 2 : 3;
-      const ig = R.ignTop(lim[2]);   // 0.8.0: 100 = aus
-      const over = p.age >= ig;
-      r.near = !over && p.age + (s.warnYears || 0) >= ig && !!s.watch;
+      // 0.10.0: Einstufung aus dem Kern; xHamster zeigt nur ein Alter je Profil, das gilt bei Paaren für beide Personen
+      const e = R.einstufen({ gk: r.gk, ages: [p.age], einAlter: true }, src, s);
+      r.lim = e.lim; r.stage = e.stage; r.near = e.near;
       r.label = labelsOf(r.gk, s)[(r.stage - 1) * 2];
-      r.ignore = !!grp.ignore && over && !r.white;
-      if (r.ignore) r.reason = `über der Grenze (${p.age} ≥ ${lim[2]})`;
+      r.ignore = e.ignore && !r.white;
+      if (r.ignore) r.reason = `über der Grenze (${p.age} ≥ ${e.lim[2]})`;
       if (r.white) { r.near = false; r.reason = r.white; }
       r.visual = !!grp.visual;
       return r;
     }
-    const STAGE_COL = { 1: '#43a047', 2: '#ffb74d', 3: '#ef6c00' };
+    const STAGE_COL = SC.Gfx.STUFE_FARBE;
     // Wort wie im poppen-Skript: Männer schützen sich vor „Omas“, alle anderen vor „Opas“; Ruhrgebiet „Omma“/„Oppa“
     // (Geschlecht aus dem eigenen xHamster-Profil)
     function OW() { const male = gm('xh_me_gender', '') === 'male'; const ruhr = !!rules().ruhr; return male ? (ruhr ? 'Omma' : 'Oma') : (ruhr ? 'Oppa' : 'Opa'); }
     const OWs = () => OW() + 's';
     // 0.3.2: Opa-/Oma-Figur wie im JOYclub- und poppen-Skript (eigener Mann → Oma, sonst Opa)
-    const OPA_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
-    const OMA_PARTS = '<circle cx="9.6" cy="9.2" r="3.3"/><circle cx="15.2" cy="12.4" r="5"/><path d="M8.4 16.2 C5.6 19.6 5.8 26 8.2 32 L4.6 53 L22.8 53 L19 33 C20.6 29 21 24.6 19.2 20.4 C16.6 17.2 12.2 15.4 8.4 16.2Z"/><path d="M17.4 21.6 C20.6 23.4 23.2 26 25.4 29.2 L23.8 30.4 C21.4 28 19 26 16.4 24.6Z"/><path d="M24.8 29.6 L24.8 62" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M24.8 29.6 C24.8 26.4 28.8 26.4 28.8 29.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><rect x="9.6" y="52" width="3.2" height="9" rx="1"/><rect x="14.6" y="52" width="3.2" height="9" rx="1"/><path d="M8.2 60 h5.6 v2.6 h-6.6 z"/><path d="M13.6 60 h6 v2.6 h-6 z"/>';
+    const OPA_PATH = SC.Gfx.OPA_PATH;
+    const OMA_PARTS = SC.Gfx.OMA_PARTS;
     const owFigure = () => (gm('xh_me_gender', '') === 'male' ? `<g transform="scale(20)">${OMA_PARTS}</g>` : `<g transform="translate(0,1280) scale(0.1,-0.1)"><path d="${OPA_PATH}"/></g>`);
 
     // =====================================================================
@@ -29981,7 +30005,7 @@
     // =====================================================================
     // Gemeinsame Fickliste (ab 0.2.0)
     // =====================================================================
-    const FSTAT = { want: 'Will ich', done: 'Gefickt', no: 'Nein, danke!', never: 'Nie wieder!' };
+    const FSTAT = SC.Gfx.FICK_STATUS;
     const FCOL = { want: '#ffb74d', done: '#43a047', no: '#9e9e9e', never: '#e53935' };
     let fickCache = null, fickAt = 0;
     async function fickAll(force = false) {
@@ -30334,7 +30358,7 @@
     // Fickliste-Knopf in der Knopfleiste fremder Profile (ab 0.2.4), hinter „Friend/Unfriend“, mit den Symbolen
     // des JOYclub-Skripts: Will ich (Umriss gefüllt), Gefickt (rot), Nie wieder!, Nein, danke! (durchgestrichen)
     // =====================================================================
-    const FL_D = 'M65.9,26.7c0-13.6,11-24.6,24.6-24.6s24.6,11,24.6,24.6s-11,24.6-24.6,24.6S65.9,40.3,65.9,26.7z M254,191.2c0,8.7-7.1,15.8-15.8,15.8h-78.8c-8.7,0-15.8-7.1-15.8-15.8v-27.5H74.8v30.4c0,7.1-5.7,12.8-12.8,12.8H14.8c-7.1,0-12.8-5.7-12.8-12.8s5.7-12.8,12.8-12.8h34.5c0,0,0.1-36.7,0.1-37.3c-0.4-7.9,5.2-14.9,13.1-16.3l45.9-7.7c0,0,0-59.2,0-59.2c0-11.7,9.5-21.3,21.3-21.3c3.7,0,7.2,0.9,10.2,2.6c8.4,4.5,41.9,29.7,61.1,44c8.8,6.6,13.9,16.9,13.9,27.8l0.1,61.4h23.3C246.9,175.4,254,182.5,254,191.2z M183.5,175.4l-0.2-36c0-10.4-4.8-20.1-13-26.5L134,84.7v31.1l10.9-1.8c0,0,0.1,0,0.1,0c7.5-1.2,15.2,0.9,21,5.8c5.8,4.9,9.2,12.1,9.3,19.7c0,0.1,0,0.1,0,0.2v35.7h7.9H183.5z M16.5,140.3c12.4,5.6,26.3-0.3,32.6-12.3c8-15.5,4.5-33.1-2.4-42.9c0,0,0,0,0,0c-4.8,5.8-12.2,7.6-19.6,8.1C15.3,94,8.4,98.4,4.2,107.7C-1.4,120.1,4.1,134.7,16.5,140.3z';
+    const FL_D = SC.Gfx.FL_D;
     const FL_RED = '#e01b1b';
     // gemeinsamer Status ↔ Symbol
     const FL_KIND = { want: 'will', done: 'gef', never: 'nie', no: 'nein' };
@@ -31081,7 +31105,7 @@
     // Moppel-Liebhaber“ (poppen-Einstellung) vor „Pornstars“ der Link zur Moppel-Suche, Name wie im poppen-Skript
     // (Bezeichnung der Stufe 3, Mehrzahl)
     // =====================================================================
-    const XXL_ICON = { w: '<mask id="__ID__"><rect width="64" height="64" fill="#fff"/> <path d="M11.5 31.5 C14 36 22 37 28.5 34.5 C31 33.5 33 32 39.5 31.5" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/> <path d="M13.5 47.8 Q24 52 37 48.4" stroke="#000" stroke-width="1.5" fill="none" stroke-linecap="round"/> <path d="M22.8 23 C23.8 26 24.2 30 23.6 33.5" stroke="#000" stroke-width="0.9" fill="none" stroke-linecap="round"/> <path d="M31.7 52.5 L31.7 61" stroke="#000" stroke-width="1.2" stroke-linecap="round"/> <circle cx="21.5" cy="41" r="1" fill="#000"/> </mask> <path d="M30.5 4.5 C33.5 1 39.5 1.5 41 6 C42 9.5 41 12.5 43 15.5 C44.8 18 44.5 21.5 42.5 23.5 C42 20.5 40 18.5 38 17.5 C39.5 14 38.5 10 36 8.5 C34 7.3 31.5 7.2 30.5 4.5Z"/> <path d="M30.2 5.5 C33.5 4 37.5 5.5 38 9.5 C38.4 12.5 36.5 15 34 15.3 C31.5 15.6 29.5 14 29 11.5 C28.6 9.5 28.8 7 30.2 5.5Z"/> <path d="M31.8 14.8 L36 14.8 L36.6 18 L31.2 18Z"/> <path d="M41 19.5 C44.5 22 45.6 27 45.3 32 C45 36 44.5 39.5 42.5 42.5" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/> <g mask="url(#__ID__)"> <path d="M26 18 C31 16.6 37 16.8 40 18.5 C41.8 20 42 23 41.6 26.5 C41.3 29 40.5 30.5 39.5 31.5 C34 32 31 33.5 28.5 35 C22 38 13.5 37 11 33 C9.5 30 10.5 25.5 13.5 22.5 C16 19.5 21 18.5 26 18Z"/> <path d="M14 34 C20 36.5 26 36 30 34 L40.5 31.5 C42.5 35 43 40 41.5 44 C40.5 47 38.5 48.8 36 49.5 C30 51.5 18.5 51 13 48 C8.5 45.5 7.5 40 9.5 37 C10.8 35 12 34.2 14 34Z"/> <path d="M19 49.5 C18.5 53.5 19.8 57.5 21.5 61.5 L41 61.5 C41.8 57.5 42 53.5 40.5 48.5Z"/> </g> <path d="M21 62 L30 62 L29.5 63.6 L21.5 63.6Z"/><path d="M33.5 62 L41.5 62 L41 63.6 L33.5 63.6Z"/>', m: '<mask id="__ID__"><rect width="64" height="64" fill="#fff"/> <path d="M20.5 27 C23.5 30.5 28 30.8 31 28.5 M33 28.5 C36 30.8 40.5 30.5 43.5 27" stroke="#000" stroke-width="1.1" fill="none" stroke-linecap="round"/> <path d="M14.5 46 C22 51 42 51 49.5 46" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/> <circle cx="32" cy="41" r="1.1" fill="#000"/> <path d="M28.3 13.5 C30 15 34 15 35.7 13.5" stroke="#000" stroke-width="0.7" fill="none" stroke-linecap="round"/> <path d="M32 50.5 L32 61.5" stroke="#000" stroke-width="1.3" stroke-linecap="round"/> </mask> <path mask="url(#__ID__)" d="M27 8.5 C26.3 4.5 28.8 2.2 32 2.2 C35.2 2.2 37.7 4.5 37 8.5 C37.6 9.6 37.6 11 37 12 C36.8 15 34.8 17.3 32 17.3 C29.2 17.3 27.2 15 27 12 C26.4 11 26.4 9.6 27 8.5Z"/> <path d="M29.5 16 L34.5 16 L35 18.5 L29 18.5Z"/> <path d="M14 22.5 C10.5 26.5 9.5 33 10 39 C10.3 42.5 11 45 12 47" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/> <path d="M50 22.5 C53.5 26.5 54.5 33 54 39 C53.7 42.5 53 45 52 47" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/> <g mask="url(#__ID__)"> <path d="M22 18.5 C27 17.2 37 17.2 42 18.5 C46.5 19.8 49 22.5 49 26.5 C49 29 48.5 31 49 33 C51.5 37 52 42.5 49.5 46.5 C46.5 50.5 39 51.8 32 51.8 C25 51.8 17.5 50.5 14.5 46.5 C12 42.5 12.5 37 15 33 C15.5 31 15 29 15 26.5 C15 22.5 17.5 19.8 22 18.5Z"/> <path d="M16 48 C21 51.5 43 51.5 48 48 C48.5 52.5 47.5 57.5 46.5 62 L17.5 62 C16.5 57.5 15.5 52.5 16 48Z"/> </g>' };
+    const XXL_ICON = SC.Gfx.XXL_ICON;
     let xxlIconN = 0;
     const xxlIconSvg = (g) => { const id = 'xhsc-xxlm' + (xxlIconN++); return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="20" height="20" fill="currentColor" aria-hidden="true">${XXL_ICON[g === 'm' ? 'm' : 'w'].replace(/__ID__/g, id)}</svg>`; };
     function navCss() {
@@ -31432,7 +31456,7 @@
       const wa = q('#xhsc-set-watch'); if (wa) wa.onchange = (e) => rulesPatch({ watch: !!e.target.checked });
       // 0.8.15: Moppel-Einstellungen hier auch bearbeiten (gemeinsam für alle Plattformen) – das Skript muss auch nur mit xHamster nutzbar sein
       const mo = q('#xhsc-set-mop'); if (mo) mo.onchange = (e) => { rulesPatch({ 'moppel.on': !!e.target.checked }); setFill(box); };
-      for (const inp of box.querySelectorAll('input[data-mopbmi]')) inp.onchange = () => { const b = [...(rules().moppel.bmi || [30, 35, 40])]; const v = Math.round(+inp.value); if (v >= 20 && v <= 80) { b[+inp.dataset.mopbmi] = v; rulesPatch({ 'moppel.bmi': b }); } else inp.value = b[+inp.dataset.mopbmi]; };
+      for (const inp of box.querySelectorAll('input[data-mopbmi]')) inp.onchange = () => { const b = [...(rules().moppel.bmi || SC.Regeln.DEFAULTS.moppel.bmi)]; const v = Math.round(+inp.value); if (v >= 20 && v <= 80) { b[+inp.dataset.mopbmi] = v; rulesPatch({ 'moppel.bmi': b }); } else inp.value = b[+inp.dataset.mopbmi]; };
       for (const inp of box.querySelectorAll('input[data-moplab]')) inp.onchange = () => { const l = [...(rules().moppel.labels || [])]; const v = inp.value.trim().slice(0, 30); if (v) { l[+inp.dataset.moplab] = v; rulesPatch({ 'moppel.labels': l }); setFill(box); } else inp.value = l[+inp.dataset.moplab] || ''; };
     }
     function setFill(box) { box.innerHTML = setPanelHtml(); setBind(box); }
@@ -33711,7 +33735,7 @@
     // ------------------------------------------------------------------ 4. Opa-Schutz: Platzhalter (noch ohne Funktion)
     // Zeigt, wo die Teile des Opa-Schutzes hinkommen (wie bei JOYclub/poppen): Menue, Zaehler im Banner, "Opa-Scan starten",
     // Badges an Gruppen/Events, Schild + Kreuz an Mitgliedern, Leiste im fremden Profil. Alles mit Musterwerten.
-    const OPA_PATH = 'M3408 12790 c-235 -43 -487 -227 -651 -477 -33 -50 -47 -63 -67 -63 -37 0 -119 -24 -168 -49 -102 -52 -148 -120 -201 -298 -48 -164 -73 -337 -69 -483 3 -112 6 -131 30 -180 15 -30 41 -64 58 -75 29 -19 30 -23 30 -92 0 -39 -3 -74 -8 -77 -4 -2 -86 -1 -182 4 -273 12 -411 -7 -566 -80 -227 -105 -387 -276 -518 -551 -127 -266 -203 -574 -253 -1019 -22 -199 -25 -1016 -5 -1265 20 -240 60 -603 82 -750 12 -82 15 -131 9 -133 -6 -3 -6 -8 0 -16 7 -8 -3 -51 -30 -136 -109 -339 -191 -737 -235 -1140 -22 -191 -25 -693 -6 -845 33 -258 72 -434 158 -699 234 -721 431 -1986 554 -3566 12 -145 22 -265 23 -266 1 -1 52 -16 114 -34 98 -29 113 -36 121 -59 45 -127 347 -276 743 -366 622 -140 1209 -69 1131 137 l-10 28 168 0 c273 0 423 30 492 100 62 62 50 120 -43 204 -59 53 -250 150 -377 191 l-84 27 6 77 c35 439 116 2702 166 4611 15 587 12 548 44 595 65 94 130 255 161 400 9 44 19 87 21 97 4 13 23 4 102 -49 201 -134 411 -220 617 -252 109 -16 209 -22 222 -14 18 13 32 57 39 126 l6 64 69 -35 69 -36 0 -156 c0 -170 4 -186 60 -215 37 -19 64 -19 104 0 55 26 61 45 66 214 l5 155 28 7 27 7 0 -2924 c0 -3216 -5 -2965 60 -2999 62 -32 136 -10 164 49 15 31 16 279 16 3052 l0 3017 25 64 c99 246 -33 525 -286 604 -33 10 -83 19 -110 19 -27 0 -60 6 -72 14 -37 24 -132 36 -367 46 -124 6 -272 15 -330 20 -98 9 -467 74 -476 83 -3 2 -9 91 -14 198 -27 543 -53 829 -125 1389 l-6 45 53 35 c141 94 296 282 422 513 20 37 42 67 49 67 7 0 46 -17 87 -38 59 -29 78 -45 93 -74 30 -59 36 -140 25 -308 -13 -195 -6 -359 17 -424 26 -71 104 -148 178 -175 200 -73 369 48 421 302 9 42 16 81 16 86 0 17 -87 71 -148 92 -72 26 -220 28 -308 5 -34 -9 -66 -16 -72 -16 -5 0 -11 71 -15 173 -4 137 -9 186 -26 239 -28 89 -88 155 -173 193 -35 15 -65 29 -66 31 -2 1 10 39 27 83 40 105 106 337 122 433 11 69 16 78 40 88 77 32 105 336 42 457 -16 31 -21 68 -27 190 -4 84 -14 199 -21 255 -14 100 -13 104 6 120 23 19 35 74 25 113 -6 24 -10 26 -39 21 l-32 -6 -19 82 c-10 46 -35 137 -57 203 -171 527 -466 883 -824 994 -79 25 -249 36 -327 21z';
+    const OPA_PATH = SC.Gfx.OPA_PATH;
     const OPA_SVG = (h, extra = '') => `<svg class="ern-opa-ic" viewBox="0 0 640 1280" width="${Math.round(h * 0.5)}" height="${h}" style="fill:currentColor;flex:none" aria-hidden="true"${extra}>` +
       `${OPA_G()}</svg>`;
     // Symbole wie auf poppen.de: Figur mit Stift (Einstellungen) und Figur im Kreis (Schalter; an = mit Schrägstrich)
@@ -33720,7 +33744,7 @@
       `<svg viewBox="0 0 640 1280" width="${h / 2}" height="${h}" fill="currentColor">${OPA_G()}</svg>` +
       `<svg viewBox="0 0 25 24" width="${Math.round(h * 0.62)}" height="${Math.round(h * 0.62)}" style="position:absolute;right:-3px;bottom:-2px;overflow:visible"><path d="${PEN_PATH_E}" fill="none" stroke="#24262b" stroke-width="5" stroke-linejoin="round"/><path d="${PEN_PATH_E}" fill="currentColor"/></svg></span>`;
     // eigenes Männerprofil: Oma-Schutz (Symbol und Texte), wie bei JOYclub
-    const OMA_PARTS = '<circle cx="9.6" cy="9.2" r="3.3"/><circle cx="15.2" cy="12.4" r="5"/><path d="M8.4 16.2 C5.6 19.6 5.8 26 8.2 32 L4.6 53 L22.8 53 L19 33 C20.6 29 21 24.6 19.2 20.4 C16.6 17.2 12.2 15.4 8.4 16.2Z"/><path d="M17.4 21.6 C20.6 23.4 23.2 26 25.4 29.2 L23.8 30.4 C21.4 28 19 26 16.4 24.6Z"/><path d="M24.8 29.6 L24.8 62" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M24.8 29.6 C24.8 26.4 28.8 26.4 28.8 29.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><rect x="9.6" y="52" width="3.2" height="9" rx="1"/><rect x="14.6" y="52" width="3.2" height="9" rx="1"/><path d="M8.2 60 h5.6 v2.6 h-6.6 z"/><path d="M13.6 60 h6 v2.6 h-6 z"/>';
+    const OMA_PARTS = SC.Gfx.OMA_PARTS;
     // 0.8.15: eigenes Geschlecht je Konto (vorher eins für alle – nach einem Kontowechsel stand im Männerprofil weiter „Opa“)
     const ichTyp = (nick) => { const m = SC.gm('ern_ich_typen', {}) || {}; return m[nk(nick || ichNick())] || ''; };
     const ichMann = () => ichTyp() === 'm';
@@ -33774,7 +33798,7 @@
       #thebody .ern-muster { opacity: .55 !important; font: italic 11px Roboto, Arial, sans-serif !important; }
     `;
     // Fickliste (Symbol wie im Swinger Companion; Quelle: SVG Repo "sex-doggy")
-    const FL_D = 'M65.9,26.7c0-13.6,11-24.6,24.6-24.6s24.6,11,24.6,24.6s-11,24.6-24.6,24.6S65.9,40.3,65.9,26.7z M254,191.2c0,8.7-7.1,15.8-15.8,15.8h-78.8c-8.7,0-15.8-7.1-15.8-15.8v-27.5H74.8v30.4c0,7.1-5.7,12.8-12.8,12.8H14.8c-7.1,0-12.8-5.7-12.8-12.8s5.7-12.8,12.8-12.8h34.5c0,0,0.1-36.7,0.1-37.3c-0.4-7.9,5.2-14.9,13.1-16.3l45.9-7.7c0,0,0-59.2,0-59.2c0-11.7,9.5-21.3,21.3-21.3c3.7,0,7.2,0.9,10.2,2.6c8.4,4.5,41.9,29.7,61.1,44c8.8,6.6,13.9,16.9,13.9,27.8l0.1,61.4h23.3C246.9,175.4,254,182.5,254,191.2z M183.5,175.4l-0.2-36c0-10.4-4.8-20.1-13-26.5L134,84.7v31.1l10.9-1.8c0,0,0.1,0,0.1,0c7.5-1.2,15.2,0.9,21,5.8c5.8,4.9,9.2,12.1,9.3,19.7c0,0.1,0,0.1,0,0.2v35.7h7.9H183.5z M16.5,140.3c12.4,5.6,26.3-0.3,32.6-12.3c8-15.5,4.5-33.1-2.4-42.9c0,0,0,0,0,0c-4.8,5.8-12.2,7.6-19.6,8.1C15.3,94,8.4,98.4,4.2,107.7C-1.4,120.1,4.1,134.7,16.5,140.3z';
+    const FL_D = SC.Gfx.FL_D;
     const FL_SVG = (size, voll, farbe) => `<svg viewBox="${voll ? '-4 -4 264 217' : '-8 -8 272 225'}" width="${size}" height="${size}" style="flex:none;vertical-align:middle;color:${farbe || 'currentColor'}" aria-hidden="true">` +
       (voll ? `<path fill="currentColor" d="${FL_D}"/>` : `<path fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" d="${FL_D}"/>`) + '</svg>';
     const muster = () => toastErn('Opa-Schutz: Platzhalter, noch ohne Funktion');
@@ -34058,7 +34082,7 @@
     const K_BLOCK_FREI = 'ern_block_frei';   // 0.8.15: freigegeben (Probelauf-Treffer am 01.12.2026 geprüft); false = gesperrt
     const QUELLEN_E = [['interaktionen', 'Interaktionen', 'Posteingang, Fans, Ereignisse'], ['party', 'Events', ''], ['gruppen', 'Gruppen', ''], ['suche', 'Mitgliedersuche', 'auch „Alle Mitglieder“ und Online-Liste']];
     const TYPEN_E = [['m', 'Mann'], ['w', 'Frau'], ['p', 'Paar'], ['ts', 'Transsexuell'], ['tv', 'Transvestit']];
-    const STUFE_FARBE = [null, '#43a047', '#ffb74d', '#ef6c00'];
+    const STUFE_FARBE = SC.Gfx.STUFE_FARBE;
     const heute = () => Math.floor(Date.now() / 864e5);
     const nk = (n) => String(n || '').trim().toLowerCase();
     const ichNick = () => (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
@@ -34137,21 +34161,12 @@
       const g = ['m', 'w', 'p'].find((k) => (s.groups[k].types || [k]).includes(typ));
       if (!g || !alter || !alter.length) return null;
       const G = s.groups[g];
-      const key = s.expert && s.expert.sharedLimits ? 'global' : quelle;
-      const lim = (src) => ((src && (src[key] || src.global)) || [99, 99, 100]);
-      let stufe, ign;
-      const auswerten = (a, l) => ({ st: a <= l[0] ? 1 : a <= l[1] ? 2 : 3, ign: l[2] < R.AGE_AUS && a >= l[2] });
-      if (g === 'p' && alter.length > 1) {
-        const [w, m] = [auswerten(alter[0], lim(G.separate ? G.srcW : G.src)), auswerten(alter[1], lim(G.separate ? G.srcM : G.src))];
-        const einer = G.coupleMode !== 'all';
-        stufe = einer ? Math.max(w.st, m.st) : Math.min(w.st, m.st);
-        ign = einer ? (w.ign || m.ign) : (w.ign && m.ign);
-      } else {
-        const r = auswerten(alter[0], lim(G.src));
-        stufe = r.st; ign = r.ign;
-      }
+      // 0.10.0: Einstufung aus dem Kern (Paare: [Frau, Mann]; jetzt auch mit „99 = offenes Ende“ wie überall).
+      // Sugar Daddy/Mom gibt es hier weiter nicht: eroNity nennt nicht, welches Alter zu wem gehört.
+      const e = R.einstufen({ gk: g, ages: alter }, quelle, s);
+      const stufe = e.stage;
       const lab = (G.labels || R.DEFAULTS.groups[g].labels)[(stufe - 1) * 2];
-      return { g, stufe, ign: ign && !!G.ignore, sichtbar: !!G.visual, label: lab, farbe: STUFE_FARBE[stufe] };
+      return { g, stufe, ign: !!G.ignore && e.over, sichtbar: !!G.visual, label: lab, farbe: STUFE_FARBE[stufe] };
     }
     // Nie einstufen oder blockieren (wie auf xHamster „immer ausgenommen“): ich selbst, Whitelist, Kontakte (Freundschaft)
     // und alle Personen der Fickliste (auch mit gleichem Nick auf einer anderen Plattform)
@@ -34642,7 +34657,7 @@
     const QU_SEX = { w: 'Frau', p: 'Paar' };
     const QU_KB = { 10: 'Mollig', 11: 'Übergewichtig' };
     function quStufe(x, s = R.load()) {
-      const b = (s.moppel && s.moppel.bmi) || [30, 35, 40];
+      const b = (s.moppel && s.moppel.bmi) || SC.Regeln.DEFAULTS.moppel.bmi;
       if (x.bmi) return x.bmi >= b[2] ? 3 : x.bmi >= b[1] ? 2 : x.bmi >= b[0] ? 1 : 0;
       return x.kb === 11 ? 2 : x.kb === 10 ? 1 : 0;
     }
@@ -34853,7 +34868,7 @@
     }
 
     // ---- Fickliste (gemeinsame Ablage „fick“)
-    const FL_STATUS = { want: 'Will ich', done: 'Gefickt', no: 'Nein, danke!', never: 'Nie wieder!' };
+    const FL_STATUS = SC.Gfx.FICK_STATUS;
     const flId = (nick) => 'er:' + nk(nick);
     const flUrl = (nick) => location.origin + '/profil.php?n=' + encodeURIComponent(nick);
     const istEr = (pr, nick) => !!pr && pr.pf === 'eronity' && nk(pr.nick) === nk(nick);
