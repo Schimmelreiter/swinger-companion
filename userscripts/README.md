@@ -1,6 +1,6 @@
 # Swinger Companion – ein Skript für alle Seiten
 
-Stand: Version 0.9.0 – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Version 0.9.1 – Änderungen siehe [changelog.txt](changelog.txt)
 
 Ein Tampermonkey-Userscript für JOYclub, poppen.de, xHamster und eroNity:
 [`swinger-companion.user.js`](swinger-companion.user.js)
@@ -28,6 +28,34 @@ Updates holt Tampermonkey automatisch.
   stehen; dann gibt es den Menüpunkt „Swinger Companion: Altdaten sichern und löschen“.
 
 Jedes Seitenmodul meldet sich mit `SC.seite(name, titel, passt(host), start)` an.
+
+## Debug-Version
+
+[`swinger-companion_debug.user.js`](swinger-companion_debug.user.js) ist dasselbe Skript mit eingeschaltetem
+Debug-Schalter. Name und Namensraum sind gleich, Tampermonkey führt sie also als dasselbe Skript mit demselben Speicher.
+Zum Wechseln den Inhalt im Tampermonkey-Editor des installierten Skripts ersetzen und speichern. Danach kommen die
+Updates von der Debug-Adresse.
+
+- **Rekorder:** Alle Rekorder laufen immer. Fehler, Warnungen, Schritte der Prüfläufe und Entscheidungen des Skripts
+  gehen alle 5 Minuten (bei Fehlern sofort) als Rekorder-Daten an Home Assistant
+  (`<Bilderordner>/.rekorder/`).
+- **Prüflauf (Nur lesen):** ruft auf jeder Seite die Lesewege des Skripts einmal auf (Schnittstellen, Listen,
+  Fickliste) und schickt jeden Schritt mit Ergebnis an Home Assistant. Danach öffnet der Tab die nächste Plattform
+  und läuft dort weiter: poppen.de, JOYclub, xHamster, eroNity.
+- **Prüflauf (Mit Schreiben):** läuft als Paar zweier eigener Konten derselben Plattform, die in Home Assistant als
+  Geräte geführt sind (zwei Browser-Profile). Wer zuerst startet, ist A. Ablauf: beide halten ihren Ausgangsstand fest;
+  A handelt, B prüft gegen, A nimmt zurück; dann umgekehrt; am Ende vergleicht jeder seinen Stand mit dem
+  Ausgangsstand („alles wieder gleich“). Der Stand des Paars liegt in Home Assistant. Fremde Konten fasst der Lauf
+  nicht an, Nachrichten schickt er keine.
+  - poppen.de: Sperren mit Notiz (Gegenprobe: „wer blockiert mich“), verborgener Profilbesuch mit Premium
+    (Gegenprobe: Besucherliste nach gut 3 Minuten), Prüfgruppe 704: Rauswurf durch die Leitung, Wiederbeitritt,
+    Moderator wieder ernennen
+  - JOYclub: Ignorieren (Gegenprobe nur beobachtet), Profilnotiz (alte Notiz bleibt nur lokal und wird
+    zurückgeschrieben)
+  - xHamster, eroNity: Blockieren und Entblocken (die Sperre ist für das andere Konto nicht lesbar: nur beobachtet)
+- **Prüfkette abbrechen** im Menü beendet die Kette.
+
+Nach jeder Änderung am Skript: `node userscripts/build-debug.mjs` (ein Test prüft, dass beide Dateien zusammenpassen).
 
 ## Tests
 

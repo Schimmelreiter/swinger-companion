@@ -208,6 +208,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await awo_checks.async_load()
     hass.data[DOMAIN]["app_config"] = app_cfg
     hass.data[DOMAIN]["awo_checks"] = awo_checks
+    # 0.18.1: Prüfläufe der Debug-Version des Userscripts (Paare zweier eigener Konten)
+    from .pruef import PruefStore
+
+    pruef = PruefStore(hass)
+    await pruef.async_load()
+    hass.data[DOMAIN]["pruef"] = pruef
     # 0.11: Fickliste und Medien für JOY+
     from .app_fick import AppFick
 
@@ -423,6 +429,8 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         return await _handle_vidresume(hass, entry, payload)
     if payload.get("kind") == "rec":
         return await _handle_rec(hass, entry, payload)
+    if payload.get("kind") == "pruef":
+        return web.json_response(encrypt(key, hass.data[DOMAIN]["pruef"].handle(payload)))
     if payload.get("kind") == "mem":
         ged = hass.data[DOMAIN]["gedaechtnis"]
         quelle = f"{payload.get('platform') or ''}:{(payload.get('account') or {}).get('nick') or ''} {payload.get('script') or ''}".strip()

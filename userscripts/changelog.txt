@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.1 (06.12.2026)
+- Debug-Version (swinger-companion_debug.user.js): alle Rekorder immer an, Fehler, Warnungen und Schritte gehen
+  an Home Assistant; im Menü „Prüflauf (Nur lesen)“ und „Prüflauf (Mit Schreiben)“ über alle vier Plattformen
+  hintereinander. Der Schreib-Lauf prüft zwei eigene Konten gegeneinander, nimmt alles zurück und vergleicht am Ende
+  den Stand mit dem Ausgangsstand (braucht Integration 0.18.1)
+
 0.9.0 (06.12.2026)
 - Großes Aufräumen: alle Übergangs- und Umzugswege der alten Einzelskripte und des Briefkastens entfernt; die alten
   Einzelskripte und das Bau-Skript sind aus dem Repo verschwunden. Beim ersten Start löscht das Skript einmalig alte

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.0
+// @version      0.9.1
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -41,6 +41,8 @@
   // je Ablage eine Tabelle { Schlüssel: Eintrag }. Die Schnittstelle SC.SH.call(op, args) ist dieselbe wie beim
   // früheren Briefkasten (get/all/put/del/count, Versionszähler „rev“ und „expect“ gegen gleichzeitiges Schreiben),
   // damit die Seitenmodule unverändert bleiben.
+  // Debug-Version (0.9.1): build-debug.mjs setzt diesen Schalter in swinger-companion_debug.user.js auf true
+  const SC_DEBUG = false;
   const SC = (() => {
     const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -297,7 +299,7 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+    return { DEBUG: SC_DEBUG, W, VER, TAB_ID, now, sleep, gm, gs, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();
 
   // =====================================================================
@@ -7473,7 +7475,7 @@
       // Läuft nur, wenn eines dieser Konten angemeldet ist (Nicks als SHA-256-Kürzel, nicht im Klartext), schickt seinen Stand
       // regelmäßig an Home Assistant (Swinger Companion ab 0.6.3, Nachrichtenart „rec“) und bietet einen Scan-Lauf an.
       const REC_ACC = ['f3b089c35fe3edb1', '3335eb505cd61f71', '70f6d322f35464f9'];
-      const recGate = () => !!GM_getValue('jaf_rec_gate', false);
+      const recGate = () => SC.DEBUG || !!GM_getValue('jaf_rec_gate', false);
       const recSha16 = SC.sha16;
       let recMenuDone = false;
       async function recGateUpdate() {
@@ -17621,6 +17623,51 @@
         let lastPath = location.pathname;
         setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; safeInit(); } }, 1000);
       })();
+      // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto: das andere eigene JOYclub-Konto in Home Assistant)
+      const GROUPS_OF_USER_Q = `query GroupsOfUser($userId: Int!, $limit: Int!, $nextPageCursor: String) { profile(user_id: $userId) { result { group_members(pagination: { first: $limit after: $nextPageCursor }) { result { totalCount edges { node { group { result { id name memberCount: member_count } } } } } } } } }`;
+      const ignoriert = async (id) => { await syncIgnoreList(true); return Object.values(getIgnored()).some((e) => String(e.id) === String(id)) || Object.keys(getIgnored()).some((k) => idOf(k) === String(id)); };
+      const notizHash = async (id) => { const r = await apiNoteGet(id); if (!r.ok) throw new Error('Notiz nicht lesbar: ' + (r.err || '')); return SC.sha16(String(r.v || '')); };
+      SC.pruefung('joyclub', {
+        konto: () => (sessionId() ? { uid: String(sessionId()), nick: ownNick() || '' } : null),
+        lesen: [
+          { name: 'Zugang Schnittstelle (apiv2)', fn: async () => !!(await api2Token(true)) },
+          { name: 'Eigene Profildaten', fn: async () => { const m = await apiUserInfo([sessionId()]); return m.size ? 'lesbar' : { status: 'fehler', info: 'leer' }; } },
+          { name: 'Profilbesucher (GraphQL)', fn: async () => (await apiMyJoy('Besucher', 50, '')).length },
+          { name: '„Mögen mich“ (GraphQL)', fn: async () => (await apiMyJoy('Likes', 50, '')).length },
+          { name: 'ClubMail-Übersicht', fn: async () => { const l = await apiClubMail(25, ''); return l ? l.length : { status: 'fehler', info: 'Schnittstelle antwortet nicht' }; } },
+          { name: 'Eigene Gruppen (GraphQL)', fn: async () => { const r = await api2('POST', '/graph/', { operationName: 'GroupsOfUser', query: GROUPS_OF_USER_Q, variables: { userId: Number(sessionId()), limit: 50 } }); const g = r && r.data && r.data.profile && r.data.profile.result && r.data.profile.result.group_members && r.data.profile.result.group_members.result; if (!g) throw new Error('nicht lesbar'); return g.totalCount; } },
+          { name: 'Ignorierliste', fn: async () => { await syncIgnoreList(true); return Object.keys(getIgnored()).length; } },
+          { name: 'Textvorlagen', fn: async () => (await tplApiList()).length },
+          { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
+        ],
+        stand: async (p) => ({ ignoriert: await ignoriert(p.uid), notiz: await notizHash(p.uid) }),
+        aktionen: [
+          { name: 'Ignorieren',
+            tun: async (p) => { const r = await apiIgnore(p.uid, true); if (!r.ok) throw new Error(r.err || 'Ignorieren gescheitert'); return { at: Date.now() }; },
+            pruefen: async (p, info) => {
+              if (!info) return { status: 'übersprungen', info: 'Gegenkonto hat nicht ignoriert' };
+              const m = await apiUserInfo([String(p.uid)]);           // Beobachtung: sieht das ignorierte Konto das andere noch?
+              return { status: 'beobachtet', info: { profildaten_lesbar: m.has(String(p.uid)) } };
+            },
+            zurueck: async (p) => { const r = await apiIgnore(p.uid, false); if (!r.ok) throw new Error(r.err || 'Entsperren gescheitert'); return 'nicht mehr ignoriert'; } },
+          { name: 'Profilnotiz',
+            tun: async (p) => {
+              const alt = await apiNoteGet(p.uid); if (!alt.ok) throw new Error('Notiz nicht lesbar');
+              const neu = 'Prüflauf ' + new Date().toISOString();
+              const w = await apiNoteSet(p.uid, neu); if (!w.ok) throw new Error('Notiz nicht schreibbar');
+              const z = await apiNoteGet(p.uid);
+              GM_setValue('jaf_pruef_notiz_alt', { uid: String(p.uid), alt: String(alt.v || '') });   // nur lokal, nicht in Rekorder oder HA
+              return { status: z.ok && String(z.v || '').includes(neu) ? 'ok' : 'fehler', info: { gesichert: true } };
+            },
+            pruefen: async () => ({ status: 'übersprungen', info: 'Notizen sieht nur, wer sie schreibt' }),
+            zurueck: async (p) => {
+              const g = GM_getValue('jaf_pruef_notiz_alt', null);
+              if (!g || g.uid !== String(p.uid)) throw new Error('gesicherte Notiz fehlt');
+              const w = await apiNoteSet(p.uid, g.alt); if (!w.ok) throw new Error('alte Notiz nicht zurückgeschrieben');
+              GM_deleteValue('jaf_pruef_notiz_alt'); return 'alte Notiz zurück';
+            } },
+        ],
+      });
       if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
@@ -18293,7 +18340,7 @@
     // nicht im Klartext. Schickt seinen Stand regelmäßig an Home Assistant (Swinger Companion ab 0.6.3, Nachrichtenart „rec“)
     // und bietet einen Scan-Lauf an, der die wichtigsten Seitenarten aufruft.
     const REC_ACC = ['f3b089c35fe3edb1', '3335eb505cd61f71'];
-    const recGate = () => !!G.get('rec_gate', false);
+    const recGate = () => SC.DEBUG || !!G.get('rec_gate', false);
     const sha16 = SC.sha16;
     async function recGateUpdate() {
       const me = Me.get();
@@ -28877,6 +28924,76 @@
       ensureUi();
       Bus.on('settings', () => { headerButton(); updateRecorderMenu(); });
       Bus.on('on', () => headerButton());
+      // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto: das andere eigene Konto in Home Assistant)
+      const PRUEF_GRUPPE = () => String(G.get('pruef_gruppe', '704'));
+      const meineGruppe = async () => { const d = await apiGet('group/profile', { _version: 2, cms_id: PRUEF_GRUPPE() }); return d || {}; };
+      const modNicks = async () => { const d = await apiPost('group/moderator/list', { cms_id: PRUEF_GRUPPE() }); return findUsers(d, null).map((u) => norm(u.nick || u.nickname || '')).filter(Boolean).sort(); };
+      const sperrtMich = async () => { const d = await apiGet('ignore/be-ignored/uid/list', { _version: 2 }); return ((d && d.list) || []).map(String); };
+      SC.pruefung('poppen', {
+        konto: () => scKonto(),
+        lesen: [
+          { name: 'Eigenes Konto', fn: async () => { const d = await apiGet('user/session/info', { _version: 2 }); return { premium: !!(d && d.account && d.account.membership === 'premium'), zweitwohnsitz: !!(d && d.account && d.account.secondary_location_status) }; } },
+          { name: 'Sichtbarkeit', fn: () => Vis.state() },
+          { name: 'Besuch verbergen möglich', fn: async () => Footprint.premium() },
+          { name: 'Blockierliste', fn: async () => (await BL.uids()).length },
+          { name: 'Wer blockiert mich', fn: async () => (await sperrtMich()).length },
+          { name: 'Profilbesucher', fn: async () => { const d = await apiGet('profile/visitors', { _version: 2, sort_by: 0, page: 1, limit: 20 }); return ((d && d.users) || []).length; } },
+          { name: 'Likes', fn: async () => { const d = await apiGet('rates', { _version: 2 }); return d ? 'lesbar' : 'leer'; } },
+          { name: 'Sticker', fn: async () => { const d = await apiGet('my/received/gift', { _version: 2 }); return d ? 'lesbar' : 'leer'; } },
+          { name: 'Unterhaltungen', fn: async () => { const d = await apiPost('messenger/group/list', { offset: 0, filter: 0 }); return d ? 'lesbar' : 'leer'; } },
+          { name: 'Eigene Gruppen (verwaltet)', fn: async () => (await myGroups('managed')).map((g) => ({ cms: g.cms, offen: g.pending })) },
+          { name: 'Eigene Gruppen (Mitglied)', fn: async () => (await myGroups('attended')).length },
+          { name: 'Offene Beitrittsanfragen der Prüfgruppe', fn: async () => (await gaPending(PRUEF_GRUPPE()).catch(() => [])).length },
+          { name: 'Freunde', fn: async () => { const d = await apiPost('friends/list', { sort: 'online', page: 1 }); return ((d && d.users) || []).length; } },
+          { name: 'Favoriten', fn: async () => { const d = await apiPost('favourite/list', { sort: 'online', page: 1 }); return ((d && d.users) || []).length; } },
+          { name: 'Zweiter Wohnort', fn: async () => { G.set('second_at', 0); await loadSecondHome(); return !!((Me.get() || {}).cities || [])[1]; } },
+          { name: 'Fickliste (gemeinsame Ablage)', fn: async () => (await Fick.all()).length },
+          { name: 'Gedächtnis', fn: async () => Members.cached().size },
+        ],
+        stand: async (p) => {
+          const g = await meineGruppe().catch(() => null);
+          return { ich_sperre: (await BL.uids()).includes(String(p.uid)), sperrt_mich: (await sperrtMich()).includes(String(p.uid)),
+            gruppe_status: g ? String(g.attendee_status || '') : '?', gruppe_mods: await modNicks().catch(() => ['?']) };
+        },
+        aktionen: [
+          { name: 'Sperren mit Notiz',
+            tun: async (p) => { await BL.add(p.uid, p.nick); await BL.note(p.uid, 'Prüflauf ' + new Date().toISOString()); return { at: now() }; },
+            pruefen: async (p, info) => { if (!info) return { status: 'übersprungen', info: 'Gegenkonto hat nicht gesperrt' }; const l = await sperrtMich(); return l.includes(String(p.uid)) ? 'Sperre sichtbar' : { status: 'fehler', info: 'Sperre des Gegenkontos nicht in be-ignored' }; },
+            zurueck: async (p) => { await BL.del(p.uid, p.nick); return 'entsperrt'; } },
+          { name: 'Verborgener Profilbesuch',
+            tun: async (p) => {
+              if (!Footprint.premium()) return { status: 'übersprungen', info: { skip: 'kein Premium' } };
+              const at = now(); await Footprint.userInfo(p.nick);
+              return Footprint.premium() ? { at } : { status: 'fehler', info: { skip: 'Verbergen gescheitert', at } };
+            },
+            pruefen: async (p, info) => {
+              if (!info || info.skip) return { status: 'übersprungen', info: (info && info.skip) || 'Gegenkonto hat nicht besucht' };
+              const warten = info.at + G.get('pruef_besuch_ms', 200000) - now(); if (warten > 0) await sleep(warten);   // Besucherliste zeigt Besuche erst nach etwa 75 s
+              const d = await apiGet('profile/visitors', { _version: 2, sort_by: 0, page: 1, limit: 20 });
+              const r = ((d && d.users) || []).find((u) => String(u.uid) === String(p.uid));
+              const ts = r ? Number(r.timestamp || (r.histories && r.histories[0]) || 0) : 0;
+              const ms = ts > 1e12 ? ts : ts * 1000;
+              return r && ms >= info.at - 5000 ? { status: 'fehler', info: 'Besuch trotz Verbergen sichtbar' } : 'kein sichtbarer Besuch';
+            } },
+          { name: 'Prüfgruppe: rauswerfen und wieder beitreten',
+            tun: async (p) => {
+              const g = await meineGruppe();
+              const leiter = findUsers(g, /creator|owner|besitzer/i).some((u) => String(u.uid) === String(scKonto().uid));
+              if (!leiter) return { status: 'übersprungen', info: { skip: 'nicht Leiter der Prüfgruppe' } };
+              const mod = (await modNicks()).includes(norm(p.nick));
+              await apiPost('group/attendee/kick', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 });
+              return { mod };
+            },
+            pruefen: async (p, info) => {
+              if (!info || info.skip) return { status: 'übersprungen', info: (info && info.skip) || 'Gegenkonto hat nicht rausgeworfen' };
+              const vorher = String((await meineGruppe()).attendee_status || '');
+              const d = await apiPost(`group/${PRUEF_GRUPPE()}/attend`, { visible: true }, { _version: 2 });
+              const nachher = String((d && d.attendee_status) || '');
+              return { status: nachher === 'visible_member' ? 'ok' : 'fehler', info: { vorher, nachher } };
+            },
+            zurueck: async (p, info) => { if (info && info.mod) { await apiPost('group/moderator/promote', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 }); return 'wieder Moderator'; } return 'nichts zu tun'; } },
+        ],
+      });
       if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure });   // nur für die Tests
       if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, Fick, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, bkMergePerson, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, FickStore, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, fickImportForeign, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
@@ -29026,7 +29143,7 @@
     // 0.1.13: Rekorder nur für die Testkonten des Entwicklers (Nicks als SHA-256-Kürzel); der Menü-Schalter kann ihn
     // zusätzlich ein- oder ausschalten
     const REC_ACC = ['f3b089c35fe3edb1', '3335eb505cd61f71', 'c419378fba25fd78'];
-    const recGate = () => !!gm('xh_rec_gate', false);
+    const recGate = () => SC.DEBUG || !!gm('xh_rec_gate', false);
     const recOn = () => { const v = gm(K.recOn, null); return v === null ? recGate() : !!v; };
     async function recGateUpdate(nick) {
       if (!nick) return;
@@ -32729,6 +32846,25 @@
     // 0.8.0: Fickliste an Home Assistant auch von xHamster (einmal für alle Plattformen)
     const xhKonto = () => { const m = me(); return m && m.id ? { uid: String(m.id), nick: m.nick || '' } : null; };
     if (window.top === window) { setTimeout(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 30000); setInterval(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 15 * 60000); }
+    // 0.9.1: Prüfläufe der Debug-Version. Ob ein Konto ein anderes blockiert hat, lässt sich bei xHamster nicht lesen:
+    // Gegenprobe und Gleichstand stützen sich auf die Antworten der Sperr-Aufrufe (Beziehung laut Server).
+    let xhPruefRel = '';
+    SC.pruefung('xhamster', {
+      konto: () => xhKonto(),
+      lesen: [
+        { name: 'Eigenes Konto', fn: async () => (xhKonto() ? 'erkannt' : { status: 'fehler', info: 'nicht angemeldet?' }) },
+        { name: 'Kopfzeilen der Seite für /x-api', fn: async () => Object.keys(apiHdr || {}).length },
+        { name: 'Bilder und Videos (Stand)', fn: async () => Object.keys(media()).length },
+        { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
+      ],
+      stand: async () => ({ beziehung_nach_letzter_sperre: xhPruefRel || 'unbekannt' }),
+      aktionen: [
+        { name: 'Blockieren',
+          tun: async (p) => { const r = await blockUser(p.uid, true); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); return { rel: r.rel }; },
+          pruefen: async () => ({ status: 'beobachtet', info: 'Sperre ist für das gesperrte Konto nicht lesbar' }),
+          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); xhPruefRel = r.rel || 'nicht blockiert'; return xhPruefRel; } },
+      ],
+    });
     // 0.8.15: ein Scan-Eintrag – Probelauf oder Blockieren im Popup wählen (wie auf poppen.de und eroNity)
     function scanWahl() {
       document.getElementById('xhsc-scanwahl')?.remove();
@@ -33926,6 +34062,31 @@
     const heute = () => Math.floor(Date.now() / 864e5);
     const nk = (n) => String(n || '').trim().toLowerCase();
     const ichNick = () => (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+    // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; eroNity kennt hier keine uid)
+    async function entblocke(nick) {
+      const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      for (const del of d.querySelectorAll('.content_box a[href*="job=igdel"]')) {
+        let b = del, a = null;
+        for (let i = 0; i < 5 && b && !a; i++) { b = b.parentElement; a = b && b.querySelector('a[href^="profil.php?n="]'); }
+        if (a && nk(a.textContent) === nk(nick)) { await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' }); await ignoreAbgleichen(); return !(nk(nick) in ignoriert()); }
+      }
+      return false;
+    }
+    setTimeout(() => SC.pruefung('eronity', {
+      konto: () => (ichNick() ? { uid: '', nick: ichNick() } : null),
+      lesen: [
+        { name: 'Eigenes Konto', fn: async () => (ichNick() ? 'angemeldet' : { status: 'fehler', info: 'nicht angemeldet?' }) },
+        { name: 'Ignorierliste', fn: async () => Object.keys(await ignoreAbgleichen()).length },
+        { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
+      ],
+      stand: async (p) => ({ gesperrt: nk(p.nick) in (await ignoreAbgleichen()) }),
+      aktionen: [
+        { name: 'Blocken',
+          tun: async (p) => { const r = await blockiere(p.nick); if (!r.ok) throw new Error(r.msg || 'nicht geblockt'); return { at: Date.now() }; },
+          pruefen: async () => ({ status: 'beobachtet', info: 'Sperre ist für das gesperrte Konto nicht lesbar' }),
+          zurueck: async (p) => { if (!(await entblocke(p.nick))) throw new Error('nicht entblockt'); return 'entblockt'; } },
+      ],
+    }), 0);
     function typCode(t) {
       t = String(t || '').toLowerCase();
       if (/paar/.test(t)) return 'p';
@@ -35600,6 +35761,223 @@
   // =====================================================================
   // Start
   // =====================================================================
+  // =====================================================================
+  // Kern: Debug-Version (0.9.1) – alles an den HA-Rekorder, Prüfläufe
+  // =====================================================================
+  // Nur in swinger-companion_debug.user.js (SC.DEBUG). Ereignisse aller Seiten (Fehler, Warnungen, Schritte der
+  // Prüfläufe, Entscheidungen) sammeln sich im Speicher „sc_dbg_q“ und gehen alle 5 Minuten, bei Fehlern sofort und am
+  // Ende eines Prüflaufs als Rekorder-Daten (kind „rec“) an Home Assistant. Die Rekorder der Seitenmodule laufen
+  // in der Debug-Version immer (recGate). Nachrichtentexte und Zugangsdaten schreibt hier niemand hinein.
+  SC.Dbg = (() => {
+    const K = 'sc_dbg_q', MAX = 3000;
+    let t = null, sendet = false;
+    const kurz = (v) => { try { const x = JSON.stringify(v); return x && x.length > 4000 ? x.slice(0, 4000) + '…' : v; } catch (e) { return String(v); } };
+    function add(pf, art, daten, sofort = false) {
+      if (!SC.DEBUG) return;
+      const q = SC.gm(K, []) || [];
+      q.push({ t: SC.now(), pf: pf || '', art, seite: location.hostname + location.pathname, d: kurz(daten) });
+      SC.gs(K, q.slice(-MAX));
+      clearTimeout(t); t = setTimeout(() => senden().catch(() => {}), sofort ? 3000 : 5 * 60000);
+    }
+    async function senden() {
+      if (!SC.DEBUG || sendet) return null;
+      const q = SC.gm(K, []) || [];
+      if (!q.length || !SC.haAdresse(SC.haUrl())) return null;
+      sendet = true;
+      try {
+        const r = await SC.haFrage(SC.haUrl(), { kind: 'rec', platform: q[q.length - 1].pf || 'debug', account: { nick: 'debug' }, data: { debug: true, ereignisse: q } });
+        if (r && r.ok) { const rest = (SC.gm(K, []) || []).filter((e) => e.t > q[q.length - 1].t); SC.gs(K, rest); }
+        return r;
+      } finally { sendet = false; }
+    }
+    if (SC.DEBUG) {
+      const pf = () => location.hostname.replace(/^www\./, '').split('.')[0];
+      try { window.addEventListener('error', (e) => add(pf(), 'Fehler', { msg: String(e.message || ''), wo: `${e.filename || ''}:${e.lineno || ''}` }, true)); } catch (e) { /* egal */ }
+      try { window.addEventListener('unhandledrejection', (e) => add(pf(), 'Fehler', { msg: String((e.reason && e.reason.message) || e.reason || '') }, true)); } catch (e) { /* egal */ }
+      for (const k of ['warn', 'error']) {
+        const orig = console[k].bind(console);
+        console[k] = (...a) => { orig(...a); try { add(pf(), k === 'warn' ? 'Warnung' : 'Fehler', a.map((x) => (x && x.message) || (typeof x === 'string' ? x : kurz(x))).join(' ').slice(0, 1000), k === 'error'); } catch (e) { /* egal */ } };
+      }
+    }
+    return { add, senden };
+  })();
+
+  // ---------- Prüfläufe (nur Debug-Version) ----------
+  // SC.pruefung(pf, adapter) meldet je Seite zwei Menüpunkte an. adapter:
+  //  konto()                       → { uid, nick } des angemeldeten Kontos
+  //  lesen: [{ name, fn() }]       → Schritte ohne Schreiben; Rückgabe = kurzes Ergebnis (wird festgehalten)
+  //  stand(partner)                → Zustand zwischen beiden Konten aus eigener Sicht (für „alles wieder gleich?“)
+  //  aktionen: [{ name, tun(partner) → info, pruefen(partner, infoDerAnderen) → Ergebnis, zurueck(partner, info) }]
+  // „Mit Schreiben“ läuft als Paar zweier eigener Konten derselben Plattform (in Home Assistant geführt). Der Stand liegt
+  // in Home Assistant (kind „pruef“). Rolle A = wer zuerst startet. Ablauf:
+  //  A: Stand → [B Stand] → tun → [B prüft] → zurück → [B tut] → prüft B → [B zurück] → Gleichstand
+  //  B: Stand → [A tut] → prüft A → tun → [A prüft] → zurück → [A zurück] → Gleichstand
+  SC.pruefung = (() => {
+    const WARTE_MAX = 45 * 60000;
+    const TAKT = () => SC.gm('sc_pruef_takt', 15000);       // Abfragetakt beim Warten (Tests: kürzer)
+    let box = null;
+    function zeige(titel, zeile) {
+      if (!box) {
+        box = document.createElement('div');
+        box.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483646;max-width:420px;max-height:50vh;overflow:auto;background:#1e1e1e;color:#eee;font:12px/1.4 system-ui,sans-serif;padding:10px 12px;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.5)';
+        document.body.appendChild(box);
+      }
+      if (titel) { const h = document.createElement('b'); h.textContent = titel; box.appendChild(h); box.appendChild(document.createElement('br')); }
+      if (zeile) { const d = document.createElement('div'); d.textContent = zeile; box.appendChild(d); box.scrollTop = box.scrollHeight; }
+    }
+    const ha = (obj) => SC.haFrage(SC.haUrl(), Object.assign({ kind: 'pruef' }, obj));
+    async function schritt(pf, lauf, name, fn) {
+      const t0 = SC.now();
+      let r;
+      try { const v = await fn(); r = { name, ergebnis: v && v.status ? v.status : 'ok', info: v && v.info !== undefined ? v.info : v, ms: SC.now() - t0 }; }
+      catch (e) { r = { name, ergebnis: 'fehler', info: String((e && e.message) || e), ms: SC.now() - t0 }; }
+      lauf.schritte.push(r);
+      SC.Dbg.add(pf, 'Prüfschritt', r, r.ergebnis === 'fehler');
+      zeige('', `${r.ergebnis === 'ok' ? '✓' : r.ergebnis === 'fehler' ? '✗' : '•'} ${name}${r.ergebnis !== 'ok' ? ': ' + (typeof r.info === 'string' ? r.info : JSON.stringify(r.info)).slice(0, 160) : ''}`);
+      return r;
+    }
+    async function lesen(pf, ad) {
+      const lauf = { pf, art: 'lesen', start: SC.now(), konto: ad.konto(), schritte: [] };
+      zeige(`Prüflauf ${pf} (nur lesen)`);
+      for (const st of ad.lesen || []) await schritt(pf, lauf, st.name, st.fn);
+      lauf.ende = SC.now();
+      SC.Dbg.add(pf, 'Prüflauf', lauf, true);
+      await SC.Dbg.senden().catch(() => {});
+      zeige('', `Fertig: ${lauf.schritte.filter((x) => x.ergebnis === 'fehler').length} Fehler – an Home Assistant geschickt.`);
+      return lauf;
+    }
+    // Abweichungen zweier Stände (flach)
+    function vergleich(a, b) {
+      const out = [];
+      for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) if (SC.stable((a || {})[k]) !== SC.stable((b || {})[k])) out.push({ k, vorher: (a || {})[k], jetzt: (b || {})[k] });
+      return out;
+    }
+    async function warte(paar, feld, text) {
+      const t0 = SC.now();
+      zeige('', `warte: ${text} …`);
+      while (SC.now() - t0 < WARTE_MAX) {
+        const r = await ha({ op: 'get', id: paar.id });
+        if (r && r.paar && r.paar.felder && r.paar.felder[feld] !== undefined) return r.paar;
+        await SC.sleep(TAKT());
+      }
+      throw new Error(`Zeitüberschreitung beim Warten auf ${text}`);
+    }
+    async function schreiben(pf, ad) {
+      const me = ad.konto();
+      if (!me || !me.uid) throw new Error('eigenes Konto nicht erkannt');
+      const kt = await ha({ op: 'konten', platform: pf });
+      const partner = ((kt && kt.konten) || []).find((k) => String(k.uid) !== String(me.uid));
+      if (!partner) throw new Error('kein zweites eigenes Konto dieser Plattform in Home Assistant');
+      const st = await ha({ op: 'start', platform: pf, ich: me, partner });
+      const paar = st.paar, R = st.rolle, O = R === 'A' ? 'B' : 'A';
+      const lauf = { pf, art: 'schreiben', paar: paar.id, rolle: R, start: SC.now(), konto: me, partner: { uid: partner.uid, nick: partner.nick }, schritte: [] };
+      const setz = (feld, wert) => ha({ op: 'set', id: paar.id, feld, wert });
+      zeige(`Prüflauf ${pf} (mit Schreiben) – Rolle ${R}, Gegenkonto ${partner.nick || partner.uid}`);
+      const aktionen = ad.aktionen || [];
+      const tun = async () => {
+        const infos = [];
+        for (const a of aktionen) { const r = await schritt(pf, lauf, 'tun: ' + a.name, () => a.tun(partner)); infos.push(r.ergebnis === 'fehler' ? null : r.info); }
+        await setz(R + '_getan', infos);
+        return infos;
+      };
+      const pruefe = async (p) => {
+        const infos = p.felder[O + '_getan'] || [];
+        for (let i = 0; i < aktionen.length; i++) await schritt(pf, lauf, 'Gegenprobe: ' + aktionen[i].name, () => aktionen[i].pruefen(partner, infos[i]));
+        await setz(R + '_geprueft', SC.now());
+      };
+      const zurueck = async (infos) => {
+        for (let i = aktionen.length - 1; i >= 0; i--) if (aktionen[i].zurueck) await schritt(pf, lauf, 'zurück: ' + aktionen[i].name, () => aktionen[i].zurueck(partner, infos[i]));
+        await setz(R + '_zurueck', SC.now());
+      };
+      let vorher = null, infos = [];
+      try {
+        const s0 = await schritt(pf, lauf, 'Ausgangsstand', () => ad.stand(partner));
+        vorher = s0.info; await setz(R + '_stand', vorher);
+        if (R === 'A') {
+          await warte(paar, 'B_stand', 'Start des Gegenkontos');      // dessen Ausgangsstand muss vor unseren Aktionen liegen
+          infos = await tun();
+          await warte(paar, 'B_geprueft', 'Gegenprobe des Gegenkontos');
+          await zurueck(infos); infos = null;
+          await pruefe(await warte(paar, 'B_getan', 'Aktionen des Gegenkontos'));
+          await warte(paar, 'B_zurueck', 'Rücknahme des Gegenkontos');
+        } else {
+          await pruefe(await warte(paar, 'A_getan', 'Aktionen des Gegenkontos'));
+          infos = await tun();
+          await warte(paar, 'A_geprueft', 'Gegenprobe des Gegenkontos');
+          await zurueck(infos); infos = null;
+          await warte(paar, 'A_zurueck', 'Rücknahme des Gegenkontos');
+        }
+      } catch (e) {
+        lauf.abbruch = String((e && e.message) || e);
+        zeige('', 'Abbruch: ' + lauf.abbruch);
+        if (infos) await zurueck(infos).catch(() => {});      // eigene Aktionen in jedem Fall zurücknehmen
+      }
+      // Gleichstand: eigener Stand jetzt gegen vorher
+      const s1 = await schritt(pf, lauf, 'Stand danach', () => ad.stand(partner));
+      const diff = vorher ? vergleich(vorher, s1.info) : [{ k: 'Ausgangsstand fehlt' }];
+      lauf.gleich = !diff.length; lauf.abweichungen = diff;
+      await setz(R + '_gleich', { gleich: lauf.gleich, abweichungen: diff }).catch(() => {});
+      zeige('', lauf.gleich ? 'Alles wieder gleich.' : `NICHT gleich: ${diff.map((d) => d.k).join(', ')}`);
+      lauf.ende = SC.now();
+      SC.Dbg.add(pf, 'Prüflauf', lauf, true);
+      await SC.Dbg.senden().catch(() => {});
+      return lauf;
+    }
+    let laeuft = false;
+    const starte = (fn) => async () => {
+      if (laeuft) { zeige('', 'Es läuft schon ein Prüflauf.'); return; }
+      laeuft = true;
+      try { await fn(); } catch (e) { zeige('', 'Prüflauf nicht möglich: ' + ((e && e.message) || e)); SC.Dbg.add('', 'Fehler', String((e && e.message) || e), true); } finally { laeuft = false; }
+    };
+    // Kette über alle vier Seiten: der Menüpunkt startet auf der aktuellen Seite, danach öffnet der Tab die nächste
+    // Plattform und läuft dort von selbst weiter (Stand „sc_pruef_kette“). „Mit Schreiben“ läuft in fester Reihenfolge,
+    // damit beide Konten (zwei Browser-Profile) dieselbe Plattform zur selben Zeit prüfen.
+    const K_KETTE = 'sc_pruef_kette';
+    const REIHE = ['poppen', 'joyclub', 'xhamster', 'eronity'];
+    const START = { poppen: 'https://www.poppen.de/', joyclub: 'https://www.joyclub.de/', xhamster: 'https://xhamster.com/', eronity: 'https://www.eronity.com/' };
+    function weiter(k) {
+      k.i++; SC.gs(K_KETTE, k.i < k.reihe.length ? k : null);
+      if (k.i < k.reihe.length) { zeige('', `weiter mit ${k.reihe[k.i]} …`); setTimeout(() => { location.href = START[k.reihe[k.i]]; }, 4000); }
+      else { zeige('', 'Prüfkette fertig.'); SC.Dbg.senden().catch(() => {}); }
+    }
+    const lauf = (art, pf, ad) => (art === 'lesen' ? lesen(pf, ad) : schreiben(pf, ad));
+    function kette(art, pf) {
+      const reihe = art === 'lesen' ? [pf, ...REIHE.filter((x) => x !== pf)] : REIHE;
+      const k = { art, reihe, i: 0, start: SC.now() };
+      SC.gs(K_KETTE, k);
+      if (reihe[0] !== pf) { location.href = START[reihe[0]]; return; }
+      SC.Dbg.add(pf, 'Prüfkette', { art, reihe });
+      ausfuehren(k);
+    }
+    const adapter = {};
+    function ausfuehren(k) {
+      const pf = k.reihe[k.i];
+      starte(async () => { try { await lauf(k.art, pf, adapter[pf]); } finally { weiter(k); } })();
+    }
+    // Startet das Modul einer Seite nicht (abgemeldet, anderes Konto), hängt die Kette nicht fest
+    if (SC.DEBUG && window.top === window) setTimeout(() => {
+      const k = SC.gm(K_KETTE, null);
+      if (!k || SC.now() - k.start > 6 * 3600000) return;
+      const pf = k.reihe[k.i];
+      if (adapter[pf] || !location.hostname.endsWith(new URL(START[pf]).hostname.replace(/^www\./, ''))) return;
+      SC.Dbg.add(pf, 'Prüflauf', { pf, art: k.art, abbruch: 'Seitenmodul hat sich nicht gemeldet (abgemeldet oder anderes Konto?)' }, true);
+      zeige(`Prüflauf ${pf}`, 'Seitenmodul hat sich nicht gemeldet – weiter.');
+      weiter(k);
+    }, 90000);
+    return function pruefung(pf, ad) {
+      if (!SC.DEBUG || window.top !== window) return null;
+      adapter[pf] = ad;
+      try {
+        GM_registerMenuCommand('Prüflauf (Nur lesen)', () => kette('lesen', pf));
+        GM_registerMenuCommand('Prüflauf (Mit Schreiben)', () => kette('schreiben', pf));
+        GM_registerMenuCommand('Prüfkette abbrechen', () => { SC.gs(K_KETTE, null); zeige('', 'Prüfkette abgebrochen.'); });
+      } catch (e) { /* egal */ }
+      const k = SC.gm(K_KETTE, null);
+      if (k && k.reihe[k.i] === pf && SC.now() - k.start < 6 * 3600000) setTimeout(() => ausfuehren(k), 8000);   // Seite fertig laden lassen
+      return { lesen: () => lesen(pf, ad), schreiben: () => schreiben(pf, ad), vergleich };
+    };
+  })();
+
   SC.aufraeumen();
   SC.starten();
   if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC);   // nur für die Tests
