@@ -1,6 +1,9 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.5 (06.12.2026)
+- 0.9.4 war wegen eines Syntaxfehlers nicht lauffähig (xHamster-Prüflauf); behoben
+
 0.9.4 (06.12.2026)
 - Prüflauf: eroNity prüft das Entblocken gegen die frisch gelesene Ignorierliste; xHamster wertet „blocked-by“ nach
   dem eigenen Entsperren nicht mehr als Fehler (das Gegenkonto sperrt in dem Moment selbst)

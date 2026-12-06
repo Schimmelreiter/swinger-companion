@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.4
+// @version      0.9.5
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -32862,7 +32862,7 @@
         { name: 'Blockieren',
           tun: async (p) => { const r = await blockUser(p.uid, true); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); return { rel: r.rel }; },
           pruefen: async () => ({ status: 'beobachtet', info: 'Sperre ist für das gesperrte Konto nicht lesbar' }),
-          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); if (/block/i.test(r.rel || '') && r.rel !== 'blocked-by') throw new Error('Beziehung nach dem Entsperren: ' + r.rel);   // „blocked-by“: das Gegenkonto sperrt gerade selbst return r.rel || 'nicht blockiert'; } },
+          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); if (/block/i.test(r.rel || '') && r.rel !== 'blocked-by') throw new Error('Beziehung nach dem Entsperren: ' + r.rel); /* „blocked-by“: das Gegenkonto sperrt gerade selbst */ return r.rel || 'nicht blockiert'; } },
       ],
     });
     // 0.8.15: ein Scan-Eintrag – Probelauf oder Blockieren im Popup wählen (wie auf poppen.de und eroNity)

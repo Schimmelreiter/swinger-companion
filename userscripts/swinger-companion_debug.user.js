@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.3
+// @version      0.9.5
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -32862,7 +32862,7 @@
         { name: 'Blockieren',
           tun: async (p) => { const r = await blockUser(p.uid, true); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); return { rel: r.rel }; },
           pruefen: async () => ({ status: 'beobachtet', info: 'Sperre ist für das gesperrte Konto nicht lesbar' }),
-          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); if (/block/i.test(r.rel || '')) throw new Error('Beziehung nach dem Entsperren: ' + r.rel); return r.rel || 'nicht blockiert'; } },
+          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); if (/block/i.test(r.rel || '') && r.rel !== 'blocked-by') throw new Error('Beziehung nach dem Entsperren: ' + r.rel); /* „blocked-by“: das Gegenkonto sperrt gerade selbst */ return r.rel || 'nicht blockiert'; } },
       ],
     });
     // 0.8.15: ein Scan-Eintrag – Probelauf oder Blockieren im Popup wählen (wie auf poppen.de und eroNity)
@@ -34075,7 +34075,7 @@
       for (const del of d.querySelectorAll('.content_box a[href*="job=igdel"]')) {
         let b = del, a = null;
         for (let i = 0; i < 5 && b && !a; i++) { b = b.parentElement; a = b && b.querySelector('a[href^="profil.php?n="]'); }
-        if (a && nk(a.textContent) === nk(nick)) { await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' }); await ignoreAbgleichen(); return !(nk(nick) in ignoriert()); }
+        if (a && nk(a.textContent) === nk(nick)) { await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' }); return !(nk(nick) in (await ignoreAbgleichen())); }
       }
       return false;
     }
