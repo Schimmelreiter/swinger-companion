@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.11.1 (06.12.2026)
+- JOYclub: Bezüge gehen aus der gemeinsamen Ablage an Home Assistant (vorher aus der lokalen Kopie, die älter sein
+  konnte: Home Assistant sah einen Bezug dann nur auf einer Seite; gefunden in der Gegenprobe mit JOY+)
+
 0.11.0 (06.12.2026)
 - Personen-Modell (Format 2 der gemeinsamen Ablage, docs/FORMAT.md):
   - Dieselbe Person mit weiteren Konten (auf derselben oder einer anderen Plattform) steht in einem Eintrag

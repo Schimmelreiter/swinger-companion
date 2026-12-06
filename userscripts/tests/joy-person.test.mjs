@@ -56,3 +56,12 @@ test('Durchsicht: ein Profil wird Bezug (eigener Eintrag), der Rest bleibt diese
   assert.ok(store.jaf_durchsicht_011);
   await ctx.close();
 });
+
+test('Export an Home Assistant: Bezug aus der gemeinsamen Ablage, nicht aus der alten Kopie', async () => {
+  const gm = { ...GM, jaf_fl_groups: {}, jaf_fl: { 101: { ...P('101', 'Frau', 'want', 1000), xid: 'j:101', xfer: { bezug: [] } } },
+    sc_db_fick: { 'j:101': { id: 'j:101', main: { pf: 'joyclub', uid: '101' }, rev: 2, bezug: [{ id: 'j:7', art: 'stamm', text: '', at: 5 }] } } };
+  const { page, ctx } = await joy(gm);
+  const ex = await page.evaluate(() => window.__joy.flExportPersons());
+  assert.deepEqual(ex[0].bezug.map((b) => [b.id, b.art]), [['j:7', 'stamm']]);
+  await ctx.close();
+});

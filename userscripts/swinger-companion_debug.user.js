@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.11.0
+// @version      0.11.1
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13569,6 +13569,9 @@
             .filter((pr) => !pr.__haupt);
           x.meets = [];
           for (const id of ids) for (const m of fl[id].meets || []) x.meets.push(flMeetOut(m, fl[id]));
+          // 0.11.1: Bezüge stehen maßgeblich in der gemeinsamen Ablage (SC.Person schreibt dort beide Einträge); die Kopie
+          // in xfer kann älter sein – sonst sähe Home Assistant einen Bezug nur auf einer Seite
+          try { const ab = SC.tabelle('fick')[flSid(prim.id)]; if (ab && !ab.deleted && Array.isArray(ab.bezug)) x.bezug = ab.bezug; } catch (e) { /* Kopie bleibt */ }
           x.history = (prim.hist || []).map((h) => ({ at: h.ts, what: h.why }));
           x.pics = flPicsOut([...ids.map((id) => fl[id].pics), ...ids.map((id) => fl[id].xfer && fl[id].xfer.pics)], new Set(ids.flatMap((id) => fl[id].picsDrop || [])));
           if (!x.pics.length) delete x.pics;
