@@ -48,3 +48,17 @@ test('Quellen: getrennte Grenzen je Quelle', async () => {
   assert.equal((await E({ gk: 'm', ages: [35] }, 'besucher', p)).stage, 3);
   assert.equal((await E({ gk: 'm', ages: [35] }, 'suche', p)).stage, 2);
 });
+
+test('Fickliste ändern: Wiederholung bei gleichzeitigem Schreiben, Verlauf, nichts zu tun', async () => {
+  const r = await page.evaluate(async () => {
+    const SC = window.__SC; let rev = 1, versuche = 0;
+    const eintrag = () => ({ id: 'x:1', status: 'want', rev, history: [] });
+    const o = { seite: 'Test', alle: async () => [eintrag()], finden: (l) => l[0], neu: () => null, was: 'Status „Gefickt“',
+      anpassen: (v) => { v.status = 'done'; }, schreiben: async (v, expect) => { versuche++; if (versuche === 1) { rev = 2; return { ok: false, conflict: true }; } return { ok: true, v: Object.assign({}, v, { rev: expect + 1 }) }; } };
+    const a = await SC.Fick.aendern(o);
+    const b = await SC.Fick.aendern(Object.assign({}, o, { anpassen: () => false }));
+    let fehler = ''; try { await SC.Fick.aendern(Object.assign({}, o, { schreiben: async () => ({ ok: false }) })); } catch (e) { fehler = e.message; }
+    return { versuche, status: a.v.status, rev: a.v.rev, was: a.v.history[0].what, unv: b.unveraendert, fehler };
+  });
+  assert.deepEqual(r, { versuche: 2, status: 'done', rev: 3, was: 'Status „Gefickt“ (Test)', unv: true, fehler: 'Fickliste: gleichzeitig geändert, bitte noch einmal' });
+});

@@ -591,6 +591,71 @@
     FICK_STATUS: { want: 'Will ich', done: 'Gefickt', no: 'Nein, danke!', never: 'Nie wieder!' },
   });
 
+  // =====================================================================
+  // Kern: Fickliste ändern (0.10.0; vorher je Seite eine eigene Schleife)
+  // =====================================================================
+  // Liest die Liste, sucht den Eintrag, ändert ihn (oder legt ihn an), schreibt mit Versionsprüfung („expect“) und
+  // versucht es bei gleichzeitigem Schreiben bis zu dreimal. Der Verlauf bekommt eine Zeile „<was> (<Seite>)“.
+  //  o = { alle() → Liste, finden(liste) → Eintrag|null, neu(at) → neuer Eintrag|null (null: nichts anlegen),
+  //        anpassen(v, cur, at) → false = nichts zu tun, was: Text, seite: 'xHamster' …, schreiben(v, expect) → { ok, v } }
+  SC.Fick = {
+    async aendern(o) {
+      for (let i = 0; i < 3; i++) {
+        const cur = o.finden(await o.alle());
+        const at = SC.now();
+        let v, expect;
+        if (cur) {
+          v = JSON.parse(JSON.stringify(cur)); expect = cur.rev || 0;
+          if (o.anpassen(v, cur, at) === false) return { ok: true, v: cur, unveraendert: true };
+        } else {
+          v = o.neu(at); expect = null;
+          if (!v) return { ok: true };
+        }
+        v.history = (v.history || []).concat([{ at, what: `${typeof o.was === 'function' ? o.was(v) : o.was} (${o.seite})` }]).slice(-200);
+        const r = await o.schreiben(v, expect);
+        if (r && r.ok) return r;
+      }
+      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
+    },
+  };
+
+  // =====================================================================
+  // Kern: Warteliste im Tampermonkey-Speicher (0.10.0; JOYclub und xHamster hatten je eine gleiche Kopie)
+  // =====================================================================
+  // SC.Warteliste(schluessel, feld, eintrag) → { all, set, add(liste, quelle), remove(wert), clear }
+  //  feld: eindeutiges Feld der Einträge ('path', 'id' …); eintrag(x, quelle) baut den gespeicherten Eintrag.
+  SC.Warteliste = (schluessel, feld, eintrag) => {
+    const L = {
+      all: () => SC.gm(schluessel, []) || [],
+      set: (l) => SC.gs(schluessel, l),
+      add(liste, quelle) {
+        const q = L.all(), have = new Set(q.map((x) => x[feld]));
+        let n = 0;
+        for (const x of liste || []) {
+          if (!x || !x[feld] || have.has(x[feld])) continue;
+          q.push(eintrag(x, quelle)); have.add(x[feld]); n++;
+        }
+        if (n) L.set(q);
+        return n;
+      },
+      remove(wert) { const q = L.all(); const r = q.filter((x) => x[feld] !== wert); if (r.length !== q.length) L.set(r); },
+      clear() { L.set([]); },
+    };
+    return L;
+  };
+
+  // Gehört die gemeinsame Ablage diesem Browser? Ja, wenn jede in den Textvorlagen eingetragene Eigentümer-Kennung
+  // („<pf>:<uid>“) unter den eigenen Konten („ich“) steht. 0.10.0: vorher je eine Kopie in JOYclub und poppen.
+  //  eigene: Kennungen des angemeldeten Kontos, die evtl. noch nicht in „ich“ stehen (frisch installiert)
+  SC.ablageGehoertMir = async (tpl = null, eigene = []) => {
+    const remote = tpl || (await SC.SH.call('all', { s: 'tpl' })) || [];
+    const owners = [...new Set(remote.map((r) => r && r.owner).filter(Boolean))];
+    if (!owners.length) return true;
+    const ich = (await SC.SH.call('all', { s: 'ich' })) || [];
+    const ids = new Set([...ich.map((i) => i.id || `${i.pf}:${i.uid}`), ...eigene.filter(Boolean)]);
+    return owners.every((o) => ids.has(o));
+  };
+
   // Gewinner zweier Stände desselben Eintrags (neuere Änderung gewinnt; bei gleicher Zeit fest nach Inhalt,
   // damit alle Seiten gleich entscheiden und nichts hin und her pendelt). Früher Teil der Briefkasten-Brücke.
   SC.waehle = (() => {
@@ -15143,23 +15208,7 @@
       // ein Tab arbeitet sie im Hintergrund ab (Notiz + Ignorieren über die Schnittstelle, Limit/Verdrängung wie im Scan).
       const K_QUEUE = 'jaf_queue';      // [{ path, url, name, type, ages, source, added }]
       const AUTO_KEY = { Besucher: 'besucher', Likes: 'interaktionen', ClubMail: 'interaktionen', Suche: 'suche', Party: 'party' };
-      const Queue = {
-        all: () => gmGet(K_QUEUE, []) || [],
-        set: (l) => gmSet(K_QUEUE, l),
-        add(list, source) {
-          const q = Queue.all(), have = new Set(q.map((x) => x.path));
-          let n = 0;
-          for (const c of list) {
-            if (!c || !c.path || have.has(c.path)) continue;
-            q.push({ path: c.path, url: c.url || location.origin + c.path, name: c.name || '', type: c.type || '', ages: c.ages || [], source, added: Date.now() });
-            have.add(c.path); n++;
-          }
-          if (n) Queue.set(q);
-          return n;
-        },
-        remove(path) { const q = Queue.all(); const r = q.filter((x) => x.path !== path); if (r.length !== q.length) Queue.set(r); },
-        clear() { Queue.set([]); },
-      };
+      const Queue = SC.Warteliste(K_QUEUE, 'path', (c, source) => ({ path: c.path, url: c.url || location.origin + c.path, name: c.name || '', type: c.type || '', ages: c.ages || [], source, added: Date.now() }));
       const autoOn = (src) => { const s = SC.Regeln.load(); return s.on !== false && !!(s.auto || {})[AUTO_KEY[src] || '']; };
       // Treffer einer Liste auf die Warteliste (nur ohne laufenden Scan, nur oberstes Fenster)
       function autoQueue(cards, src) {
@@ -16552,10 +16601,7 @@
         return { ids, list: l };
       }
       async function shCheckOwner(remoteTpl) {
-        const owners = [...new Set((remoteTpl || []).map((r) => r && r.owner).filter(Boolean))];
-        if (!owners.length) { shOwnerOk = true; return true; }
-        const { ids } = await shIchIds();
-        shOwnerOk = owners.every((o) => ids.has(o));
+        shOwnerOk = await SC.ablageGehoertMir(remoteTpl || [], [shMyIch()]);
         if (!shOwnerOk) bkStat({ err: 'Die gemeinsame Ablage gehört einem anderen Konto – kein Abgleich' });
         return shOwnerOk;
       }
@@ -27988,13 +28034,8 @@
       if (!force && !remoteTpl && Owner.sharedAt && now() - Owner.sharedAt < 10 * 60000) return Owner.sharedOk !== false;
       let remote = remoteTpl;
       if (!remote) { try { remote = await SC.SH.call('all', { s: 'tpl' }, 20000); } catch { return Owner.sharedOk !== false; } }
-      const owners = [...new Set((remote || []).map((r) => r && r.owner).filter(Boolean))];
-      let ok = true;
-      if (owners.length) {
-        const ich = await ichList();
-        const ids = new Set(ich.map((i) => i.id || `${i.pf}:${i.uid}`));
-        ok = owners.every((o) => ids.has(o));
-      }
+      const me = Me.get();
+      const ok = await SC.ablageGehoertMir(remote || [], [me && me.uid ? 'poppen:' + me.uid : '']);
       if (!ok && Owner.sharedOk !== false) warn(SHARED_BLOCK_MSG);
       Owner.sharedOk = ok; Owner.sharedAt = now();
       return ok;
@@ -29860,7 +29901,6 @@
     const POP_SRC = R.LIM_KEYS;
     const POP_DEFAULTS = R.DEFAULTS;
     const AGE_MAX = R.AGE_MAX;
-    const openTop = R.openTop;
     const clone = (o) => JSON.parse(JSON.stringify(o));
     function popRules() {
       const s = R.load();
@@ -30027,28 +30067,20 @@
     }
     // Status setzen (status null = ohne Status); legt die Person bei Bedarf neu an (Hauptprofil xHamster)
     async function fickSetStatus(p, status) {
-      for (let i = 0; i < 3; i++) {
-        const list = await fickAll(true);
-        const cur = fickFind(list, p);
-        const at = now();
-        let v, expect;
-        if (cur) {
-          v = clone(cur); expect = cur.rev || 0;
+      const r = await SC.Fick.aendern({
+        seite: 'xHamster', alle: () => fickAll(true), finden: (list) => fickFind(list, p), schreiben: fickPut,
+        was: status ? 'Status „' + FSTAT[status] + '“' : 'Status entfernt',
+        neu: (at) => (status ? { id: 'xh:' + p.id, main: { pf: 'xhamster', uid: p.id, nick: p.nick, url: p.url || profileUrl(p.nick) }, profiles: [], status, statusAt: at, created: at, history: [] } : null),
+        anpassen: (v, cur, at) => {
           v.status = status; v.statusAt = at;
           const prof = (v.profiles || []).find((x) => isXh(x, p));
           if (prof && prof.status !== undefined && !prof.sync) { prof.status = status; prof.statusAt = at; }
           // 0.7.9: jedes passende xHamster-Profil bekommt Kennung und Nick, nicht nur das zuerst angelegte
           for (const x of [v.main, ...(v.profiles || [])]) if (x && x.pf === 'xhamster' && isXh(x, p) && p.id) Object.assign(x, { uid: p.id, nick: p.nick, url: p.url || x.url });
-        } else {
-          if (!status) return { ok: true };
-          expect = null;
-          v = { id: 'xh:' + p.id, main: { pf: 'xhamster', uid: p.id, nick: p.nick, url: p.url || profileUrl(p.nick) }, profiles: [], status, statusAt: at, created: at, history: [] };
-        }
-        v.history = (v.history || []).concat([{ at, what: `${status ? 'Status „' + FSTAT[status] + '“' : 'Status entfernt'} (xHamster)` }]).slice(-200);
-        const r = await fickPut(v, expect);
-        if (r && r.ok) { fickThumb(r.v, p).catch(() => {}); return r; }
-      }
-      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
+        },
+      });
+      if (r && r.v) fickThumb(r.v, p).catch(() => {});
+      return r;
     }
     // 0.7.9: löschen darf xHamster nur Personen, die ausschließlich xHamster-Profile haben (egal, welches zuerst kam)
     const nurXh = (r) => [r.main, ...(r.profiles || [])].filter(Boolean).every((x) => x.pf === 'xhamster');
@@ -32797,17 +32829,7 @@
     // Dating-Suche und Interaktions-Seiten: Treffer beim Ansehen auf die Warteliste, ein Tab blockiert im Hintergrund.
     // =====================================================================
     const QUEUE_K = 'xh_queue';
-    const Q = {
-      all: () => gm(QUEUE_K, []) || [],
-      add(list, source) {
-        const q = Q.all(), have = new Set(q.map((x) => x.id)); let n = 0;
-        for (const p of list) { if (!p || !p.id || have.has(p.id)) continue; q.push({ id: p.id, nick: p.nick || '', age: p.age, gender: p.gender || '', bday: p.bday != null ? p.bday : null, relation: p.relation || '', source, added: now() }); have.add(p.id); n++; }
-        if (n) gs(QUEUE_K, q);
-        return n;
-      },
-      remove(id) { const q = Q.all(); const r = q.filter((x) => x.id !== id); if (r.length !== q.length) gs(QUEUE_K, r); },
-      clear() { gs(QUEUE_K, []); },
-    };
+    const Q = SC.Warteliste(QUEUE_K, 'id', (p, source) => ({ id: p.id, nick: p.nick || '', age: p.age, gender: p.gender || '', bday: p.bday != null ? p.bday : null, relation: p.relation || '', source, added: now() }));
     const mainOn = () => rules().on !== false;
     const autoOnXh = (src) => mainOn() && !!(rules().auto || {})[src];
     function xhAutoQueue() {
@@ -34877,29 +34899,25 @@
     // gleicher Nick auf einer anderen Plattform gilt als dieselbe Person (eroNity-Profil wird angehängt statt doppelt angelegt)
     function flPerson(liste, nick) { return flFinden(liste, nick) || liste.find((r) => [r.main, ...(r.profiles || [])].some((x) => x && !x.dead && nk(x.nick) === nk(nick))) || null; }
     async function flStatus(nick, status, warum) {
-      for (let i = 0; i < 3; i++) {
-        const liste = await flAlle();
-        const cur = flPerson(liste, nick);
-        const at = Date.now();
-        let v, expect;
-        if (cur) {
-          v = R.clone(cur); expect = cur.rev || 0;
+      const r = await SC.Fick.aendern({
+        seite: 'eroNity', alle: flAlle, finden: (liste) => flPerson(liste, nick),
+        schreiben: (v, expect) => SC.SH.call('put', { s: 'fick', v, expect, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } }),
+        was: warum || (status ? `Status „${FL_STATUS[status]}“` : 'Status entfernt'),
+        neu: (at) => (status ? { id: flId(nick), main: { pf: 'eronity', nick, url: flUrl(nick) }, profiles: [], status, statusAt: at, created: at, history: [] } : null),
+        anpassen: (v, cur, at) => {
           const neuProfil = !flFinden([cur], nick);
           if (neuProfil) v.profiles = (v.profiles || []).concat([{ pf: 'eronity', nick, url: flUrl(nick), added: at }]);
-          if (!neuProfil && (v.status || null) === (status || null)) return { ok: true, v };
+          if (!neuProfil && (v.status || null) === (status || null)) return false;
           if (status !== undefined && (v.status || null) !== (status || null) && !(neuProfil && !status)) { v.status = status; v.statusAt = at; }
-        }
-        else { if (!status) return { ok: true }; expect = null; v = { id: flId(nick), main: { pf: 'eronity', nick, url: flUrl(nick) }, profiles: [], status, statusAt: at, created: at, history: [] }; }
-        v.history = (v.history || []).concat([{ at, what: (warum || (status ? `Status „${FL_STATUS[status]}“` : 'Status entfernt')) + ' (eroNity)' }]).slice(-200);
-        const r = await SC.SH.call('put', { s: 'fick', v, expect, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } });
-        if (r && r.ok) {
-          try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (e) { /* egal */ }
-          flNicksMerken().catch(() => {});
-          if (status === 'want' || status === 'done') medienSofort(nick).catch(() => {});
-          return r;
-        }
+          return true;
+        },
+      });
+      if (r && r.v && !r.unveraendert) {
+        try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (e) { /* egal */ }
+        flNicksMerken().catch(() => {});
+        if (status === 'want' || status === 'done') medienSofort(nick).catch(() => {});
       }
-      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
+      return r;
     }
 
     // ---- Seite: Opa-Schutz-Einstellungen mit Leben (gemeinsame Regeln)
