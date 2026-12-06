@@ -546,9 +546,22 @@ Hinter „Freunde“ steht der Reiter „Fickliste“; über „Account“ ein K
 
 <img src="../../docs/fickliste-extern.png" width="640" alt="Externer Fick im Profil-Aussehen"> <img src="../../docs/fickliste-extern-bearbeiten.png" width="300" alt="Suchkriterien bearbeiten">
 
-### Verknüpfte Profile
+### Personen-Modell (seit 0.11): dieselbe Person oder Bezug
 
-Gehört eine Person zu mehreren Profilen (z. B. Paarprofil, ihr eigenes und sein eigenes), verknüpfst du sie über „Verknüpfte Profile …“ in der Eintragung: Profil-Link einfügen oder Nick suchen (ab 2 Zeichen; erst Treffer aus der Fickliste, dann „Weitere bekannte Profile“ aus allem, was das Skript kennt – mit Typ und Alter). Der echte Nick wird aus bekannten Daten oder der Profilseite gelesen. Ein Status setzen oder zurücksetzen hebt die Verknüpfung nicht auf. Eines ist **primär**: In „Meine Fickliste“ und auf Party-Seiten steht die Person unter dem primären Nick und Status; Treffen eines anderen Profils tragen „(als …)“. Ist auf einer Party nicht das primäre, aber ein verknüpftes Profil angemeldet, steht ebenfalls „(als …)“ dahinter. „Status mit primärem Profil synchron halten“ übernimmt Statuswechsel des primären Profils (z. B. nicht beim Mann, mit dem nichts lief). Die Einträge werden nicht zusammengelegt – jede Verknüpfung lässt sich wieder lösen.
+- **Dieselbe Person** mit weiteren JOYclub-Konten verknüpfst du über „Auch als … (JOYclub)“, Konten auf anderen
+  Plattformen über „Auch als … (andere Plattformen)“. Dieselbe Person hat **einen** Status: Ein Statuswechsel gilt für
+  alle verknüpften Konten.
+- **Andere Personen mit Bezug** (Paarprofil, Partner, Stammstecher …) haben einen eigenen Eintrag mit eigenem Status und
+  werden unter „Bezug zu:“ verknüpft („+ Bezug …“: Person aus der Fickliste wählen, Art und freier Zusatz). Der Bezug
+  steht auf beiden Einträgen und gilt auf allen Plattformen und in Home Assistant.
+- Ein verknüpftes JOYclub-Konto lässt sich im Popup per Auswahl auf „Bezug: …“ umstellen; es wird dann ein eigener
+  Eintrag.
+- **Durchsicht:** Nach dem Update auf 0.11 öffnet sich einmal „Fickliste: Verknüpfungen durchsehen“ mit allen bisherigen
+  Verknüpfungen; je Profil „dieselbe Person“ (Voreinstellung) oder eine Bezugsart. Später über das Tampermonkey-Menü.
+
+### Verknüpfte Profile (bis 0.10)
+
+Gehört eine Person zu mehreren Profilen (z. B. Paarprofil, ihr eigenes und sein eigenes), verknüpfst du sie über „Verknüpfte Profile …“ in der Eintragung: Profil-Link einfügen oder Nick suchen (ab 2 Zeichen; erst Treffer aus der Fickliste, dann „Weitere bekannte Profile“ aus allem, was das Skript kennt – mit Typ und Alter). Der echte Nick wird aus bekannten Daten oder der Profilseite gelesen. Ein Status setzen oder zurücksetzen hebt die Verknüpfung nicht auf. Eines ist **primär**: In „Meine Fickliste“ und auf Party-Seiten steht die Person unter dem primären Nick und Status; Treffen eines anderen Profils tragen „(als …)“. Ist auf einer Party nicht das primäre, aber ein verknüpftes Profil angemeldet, steht ebenfalls „(als …)“ dahinter. „Status mit primärem Profil synchron halten“ gibt es seit 0.11 nicht mehr (dieselbe Person hat immer einen Status). Die Einträge werden nicht zusammengelegt – jede Verknüpfung lässt sich wieder lösen.
 
 <img src="../../docs/fickliste-verknuepfen.png" width="420" alt="Popup Verknüpfte Profile">
 

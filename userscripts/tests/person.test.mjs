@@ -1,0 +1,72 @@
+// node --test userscripts/tests: Personen-Modell 0.11 (Format 2) – Bezug zwischen Einträgen (SC.Person)
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, openPage, wait } from './harness.mjs';
+
+const E = (id, nick, extra = {}) => ({ id, main: { pf: 'joyclub', uid: id.slice(2), nick }, status: 'want', statusAt: 1, rev: 1, updatedAt: 1, ...extra });
+const FICK = { 'j:1': E('j:1', 'Erste'), 'j:2': E('j:2', 'Zweiter'), 'j:3': E('j:3', 'BeidePaar', { bezug: [{ id: 'j:1', art: 'paar', text: '', at: 5 }] }) };
+
+let browser, page, ctx, store;
+before(async () => {
+  browser = await launch();
+  ({ page, ctx, store } = await openPage(browser, { url: 'https://xhamster.com/', gm: { sc_db_fick: FICK }, init: 'window.__scTest = (SC) => { window.__SC = SC; };' }));
+  for (let i = 0; i < 50 && !(await page.evaluate(() => !!window.__SC)); i++) await wait(100);
+});
+after(async () => { await ctx.close(); await browser.close(); });
+const get = (id) => page.evaluate((id) => window.__SC.SH.call('get', { s: 'fick', k: id }), id);
+
+test('Bezug setzen schreibt beide Einträge, Status bleibt je Eintrag', async () => {
+  await page.evaluate(() => window.__SC.Person.setzen('j:1', 'j:2', 'partner', ' ihr Freund ', 'Test'));
+  const a = await get('j:1'), b = await get('j:2');
+  assert.equal(a.bezug.length, 1); assert.equal(b.bezug.length, 1);
+  assert.deepEqual([a.bezug[0].id, a.bezug[0].art, a.bezug[0].text], ['j:2', 'partner', 'ihr Freund']);
+  assert.equal(b.bezug[0].id, 'j:1'); assert.equal(a.bezug[0].at, b.bezug[0].at);
+  assert.equal(a.status, 'want'); assert.match(a.history.at(-1).what, /Bezug Partner: Zweiter \(Test\)/);
+  const meta = await page.evaluate(() => window.__SC.SH.call('get', { s: 'meta', k: 'schema' }));
+  assert.equal(meta.schema, 2);
+  // unbekannte Art → sonst; auf sich selbst → Fehler
+  await page.evaluate(() => window.__SC.Person.setzen('j:2', 'j:3', 'kumpel', '', 'Test'));
+  assert.equal((await get('j:3')).bezug.find((x) => x.id === 'j:2').art, 'sonst');
+  const err = await page.evaluate(() => window.__SC.Person.setzen('j:2', 'j:2', 'paar', '', 'Test').then(() => '', (e) => e.message));
+  assert.match(err, /zwei verschiedene/);
+});
+
+test('Lösen markiert beide Seiten, Mischen nimmt den jüngeren Stand', async () => {
+  await page.evaluate(() => window.__SC.Person.loesen('j:2', 'j:1', 'Test'));
+  const a = await get('j:1');
+  assert.equal(a.bezug.find((x) => x.id === 'j:2').deleted, true);
+  assert.deepEqual(await page.evaluate(() => window.__SC.Person.sichtbar({ id: 'j:1', bezug: [{ id: 'j:2', deleted: true }, { id: 'j:9' }] }).map((x) => x.id)), ['j:9']);
+  const m = await page.evaluate(() => window.__SC.Person.mischen([{ id: 'x', art: 'paar', at: 5 }, { id: 'y', at: 1 }], [{ id: 'x', deleted: true, at: 9 }, { id: 'y', art: 'stamm', at: 0 }]));
+  assert.deepEqual(m.map((x) => [x.id, x.deleted || x.art]), [['x', true], ['y', undefined]]);
+});
+
+test('Reparieren ergänzt einseitige Bezüge', async () => {
+  // j:3 → j:1 (paar) stand nur bei j:3
+  const n = await page.evaluate(() => window.__SC.Person.reparieren('Test'));
+  assert.ok(n >= 1);
+  const a = await get('j:1');
+  assert.equal(a.bezug.find((x) => x.id === 'j:3').art, 'paar');
+  assert.equal(await page.evaluate(() => window.__SC.Person.reparieren('Test')), 0, 'beim zweiten Mal nichts mehr');
+});
+
+test('Dialog: Eintrag aus der Liste wählen und verknüpfen', async () => {
+  const p = page.evaluate(() => window.__SC.Person.dialog('j:1', 'Test'));
+  await page.waitForSelector('#sc-bezug-dl', { state: 'attached' });
+  const labels = await page.evaluate(() => [...document.querySelectorAll('#sc-bezug-dl option')].map((o) => o.value));
+  assert.ok(labels.includes('Zweiter (joyclub)') && !labels.some((l) => l.startsWith('Erste')));
+  await page.fill('input[list="sc-bezug-dl"]', 'Zweiter (joyclub)');
+  await page.selectOption('select', 'stamm');
+  await page.click('text=Verknüpfen');
+  assert.equal(await p, true);
+  assert.equal((await get('j:2')).bezug.find((x) => x.id === 'j:1').art, 'stamm');
+  assert.equal(store.sc_db_fick['j:1'].bezug.find((x) => x.id === 'j:2').deleted, undefined);
+});
+
+test('Format 2: Status je Konto wird zum Status des Eintrags (der jüngste) und fällt weg', async () => {
+  await page.evaluate(() => window.__SC.SH.call('put', { s: 'fick', v: { id: 'p:7', main: { pf: 'poppen', uid: '7', nick: 'Sieben' }, status: 'want', statusAt: 10,
+    profiles: [{ pf: 'joyclub', url: 'https://www.joyclub.de/profile/7.x.html', status: 'done', statusAt: 20, sync: false }, { pf: 'xhamster', name: 'y', status: 'no', statusAt: 5 }] }, expect: null }));
+  await page.evaluate(() => window.__SC.Person.reparieren('Test'));
+  const v = await get('p:7');
+  assert.equal(v.status, 'done'); assert.equal(v.statusAt, 20);
+  for (const pr of v.profiles) { assert.equal(pr.status, undefined); assert.equal(pr.sync, undefined); assert.equal(pr.statusAt, undefined); }
+});

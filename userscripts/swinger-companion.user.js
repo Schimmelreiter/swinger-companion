@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.10.3
+// @version      0.11.0
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -629,6 +629,176 @@
       throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
     },
   };
+
+  // =====================================================================
+  // Kern: Personen-Modell (0.11, Format 2, docs/FORMAT.md): Bezug zwischen Einträgen
+  // =====================================================================
+  // Dieselbe Person (weitere Konten) steht im selben Eintrag unter profiles[] und hat einen Status. Andere Personen mit
+  // Bezug (Paarprofil, Partner, Stammstecher …) haben einen eigenen Eintrag; verknüpft über bezug[] auf BEIDEN Einträgen:
+  // { id, art: paar|partner|stamm|sonst, text, at, deleted? }. Wer setzt oder löst, schreibt beide; der jüngere „at“ gewinnt.
+  SC.Person = (() => {
+    const ARTEN = { paar: 'Paar', partner: 'Partner', stamm: 'Stamm', sonst: 'Bezug' };
+    const ARTEN_LANG = { paar: 'Paar (Paarprofil ↔ Person darin)', partner: 'Partner (Freund/Freundin, Ehemann/Ehefrau)', stamm: 'Stamm (Stammstecher/Stammstute)', sonst: 'Sonstiger Bezug' };
+    const clone = (v) => JSON.parse(JSON.stringify(v));
+    const art = (a) => (ARTEN[a] ? a : 'sonst');
+    const name = (v) => (v ? String(v.alias || (v.main && (v.main.nick || v.main.name)) || (v.ext && v.ext.name) || v.id || '') : '');
+    const sichtbar = (v) => ((v && v.bezug) || []).filter((b) => b && b.id && !b.deleted && b.id !== v.id);
+    // b in die Liste von v eintragen (ersetzt den alten Stand derselben id, wenn b nicht älter ist); false = nichts geändert
+    function eintragen(v, b) {
+      const l = Array.isArray(v.bezug) ? v.bezug.filter((x) => x && x.id) : [];
+      const alt = l.find((x) => x.id === b.id);
+      if (alt && (alt.at || 0) > (b.at || 0)) return false;
+      if (alt && JSON.stringify(alt) === JSON.stringify(b)) return false;
+      v.bezug = l.filter((x) => x.id !== b.id).concat([b]);
+      return true;
+    }
+    // zwei Stände derselben Person zusammenführen (Import, Konflikt): je id gewinnt der jüngere „at“
+    function mischen(a, b) {
+      const out = new Map();
+      for (const x of [...(a || []), ...(b || [])]) if (x && x.id && (!out.has(x.id) || (x.at || 0) > (out.get(x.id).at || 0))) out.set(x.id, Object.assign({}, x));
+      return [...out.values()];
+    }
+    async function schemaZwei() {
+      try { const m = await SC.SH.call('get', { s: 'meta', k: 'schema' }); if (!m || Number(m.schema || 0) < 2) await SC.SH.call('put', { s: 'meta', v: Object.assign({}, m || { k: 'schema' }, { schema: 2 }) }); } catch (e) { /* egal */ }
+    }
+    async function aendern(id, fn, was, seite) {
+      for (let i = 0; i < 3; i++) {
+        const cur = await SC.SH.call('get', { s: 'fick', k: id });
+        if (!cur || cur.deleted) throw new Error('Eintrag nicht in der Fickliste');
+        const v = clone(cur);
+        if (fn(v) === false) return cur;
+        v.history = (v.history || []).concat([{ at: SC.now(), what: `${was} (${seite})` }]).slice(-200);
+        const r = await SC.SH.call('put', { s: 'fick', v, expect: cur.rev || 0, by: { pf: String(seite || '').toLowerCase(), ver: SC.VER } });
+        if (r && r.ok) return r.v;
+      }
+      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
+    }
+    async function beide(aId, bId, b0, wasA, wasB, seite) {
+      if (!aId || !bId || aId === bId) throw new Error('Bezug braucht zwei verschiedene Einträge');
+      const [A, B] = await Promise.all([SC.SH.call('get', { s: 'fick', k: aId }), SC.SH.call('get', { s: 'fick', k: bId })]);
+      if (!A || A.deleted || !B || B.deleted) throw new Error('Eintrag nicht in der Fickliste');
+      await schemaZwei();
+      await aendern(aId, (v) => eintragen(v, Object.assign({ id: bId }, b0)), wasA(B), seite);
+      await aendern(bId, (v) => eintragen(v, Object.assign({ id: aId }, b0)), wasB(A), seite);
+    }
+    const setzen = (aId, bId, a, text, seite) => {
+      const b0 = { art: art(a), text: String(text || '').trim().slice(0, 60), at: SC.now() };
+      return beide(aId, bId, b0, (B) => `Bezug ${ARTEN[b0.art]}: ${name(B)}`, (A) => `Bezug ${ARTEN[b0.art]}: ${name(A)}`, seite);
+    };
+    // ein Bezug aus Home Assistant (JOY+): b = { id, art, text, at, deleted? } mit dessen eigener Zeit; der jüngere gewinnt
+    async function uebernehmen(aId, b, seite) {
+      const at = Number(b && b.at) || SC.now();
+      const b0 = b.deleted ? { at, deleted: true } : { art: art(b.art), text: String(b.text || '').trim().slice(0, 60), at };
+      try { await beide(aId, b.id, b0, () => 'Bezug aus Home Assistant', () => 'Bezug aus Home Assistant', seite); return true; } catch (e) { return false; }
+    }
+    const loesen = (aId, bId, seite) => beide(aId, bId, { at: SC.now(), deleted: true }, (B) => `Bezug gelöst: ${name(B)}`, (A) => `Bezug gelöst: ${name(A)}`, seite);
+    // Einseitige Bezüge ergänzen (z. B. nach einem Import oder einer Änderung aus Home Assistant). Rückgabe: Anzahl
+    async function reparieren(seite) {
+      const alle = (await SC.SH.call('all', { s: 'fick' })) || [];
+      const by = new Map(alle.filter((v) => v && v.id && !v.deleted).map((v) => [v.id, v]));
+      let n = 0;
+      // Format 2: kein Status je Konto mehr – ein jüngerer Konto-Status wird zum Status des Eintrags, dann fällt er weg
+      for (const v of by.values()) {
+        const pr = [v.main, ...(v.profiles || [])].filter((x) => x && ('status' in x || 'statusAt' in x || 'sync' in x));
+        if (!pr.length) continue;
+        try {
+          await aendern(v.id, (x) => {
+            const ps = [x.main, ...(x.profiles || [])].filter(Boolean);
+            const j = ps.filter((y) => y.status && (y.statusAt || 0) > (x.statusAt || 0)).sort((a, b) => (b.statusAt || 0) - (a.statusAt || 0))[0];
+            if (j) { x.status = j.status; x.statusAt = j.statusAt; }
+            for (const y of ps) { delete y.status; delete y.statusAt; delete y.sync; }
+          }, 'Format 2: Status je Konto zusammengeführt', seite);
+          n++;
+        } catch (e) { /* später */ }
+      }
+      for (const v of by.values()) {
+        for (const b of v.bezug || []) {
+          const o = b && by.get(b.id);
+          if (!o || o.id === v.id) continue;
+          const g = (o.bezug || []).find((x) => x && x.id === v.id);
+          if (g && (g.at || 0) >= (b.at || 0)) continue;
+          const neu = Object.assign({}, b, { id: v.id });
+          try { await aendern(o.id, (x) => eintragen(x, neu), `Bezug ergänzt: ${name(v)}`, seite); n++; o.bezug = mischen(o.bezug, [neu]); } catch (e) { /* später */ }
+        }
+      }
+      return n;
+    }
+    // ---------- Bedienung: Liste „Bezug zu …“ und Dialog „Bezug hinzufügen“ ----------
+    const h = (t, st, txt) => { const e = document.createElement(t); if (st) e.style.cssText = st; if (txt != null) e.textContent = txt; return e; };
+    const KNOPF = 'cursor:pointer;border:1px solid #666;border-radius:6px;background:transparent;color:inherit;padding:2px 8px;font:inherit;font-size:12px';
+    // Ein Block für den Eintrag id; oeffne(v) öffnet einen anderen Eintrag (je Seite), fertig() nach jeder Änderung
+    // Adresse des Hauptprofils (Standard für „oeffne“): main.url, sonst bei poppen.de aus dem Nick
+    const adresse = (o) => (o && o.main && (o.main.url || (o.main.pf === 'poppen' && o.main.nick ? 'https://www.poppen.de/p/' + encodeURIComponent(o.main.nick) : ''))) || '';
+    async function bereich(id, seite, { oeffne = (o) => { const u = adresse(o); if (u) window.open(u, '_blank', 'noopener'); }, fertig } = {}) {
+      const box = h('div', 'margin-top:8px;font-size:13px');
+      const zeichnen = async () => {
+        box.replaceChildren();
+        const v = await SC.SH.call('get', { s: 'fick', k: id });
+        if (!v || v.deleted) return;
+        const alle = new Map(((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted).map((x) => [x.id, x]));
+        const kopf = h('div', 'display:flex;gap:8px;align-items:center;flex-wrap:wrap');
+        kopf.append(h('span', 'opacity:.75', 'Bezug zu:'));
+        const liste = sichtbar(v).filter((b) => alle.has(b.id));
+        if (!liste.length) kopf.append(h('span', 'opacity:.6', '–'));
+        for (const b of liste) {
+          const o = alle.get(b.id);
+          const z = h('span', 'display:inline-flex;gap:4px;align-items:center');
+          const a = h('a', 'cursor:pointer;text-decoration:underline', name(o));
+          a.addEventListener('click', (e) => { e.preventDefault(); if (oeffne) oeffne(o); });
+          z.append(a, h('span', 'opacity:.75', `(${ARTEN[art(b.art)]}${b.text ? ', ' + b.text : ''})`));
+          const x = h('button', KNOPF + ';padding:0 6px', '✕'); x.title = 'Bezug lösen';
+          x.addEventListener('click', async () => { if (!confirm(`Bezug zu ${name(o)} lösen?`)) return; try { await loesen(id, b.id, seite); } catch (e) { alert(e.message); } await zeichnen(); if (fertig) fertig(); });
+          z.append(x); kopf.append(z);
+        }
+        const plus = h('button', KNOPF, '+ Bezug …');
+        plus.addEventListener('click', () => dialog(id, seite).then(async (ok) => { if (ok) { await zeichnen(); if (fertig) fertig(); } }));
+        kopf.append(plus);
+        box.append(kopf);
+      };
+      await zeichnen();
+      return box;
+    }
+    function dialog(id, seite) {
+      return new Promise(async (fertig) => {
+        const alle = ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted && x.id !== id);
+        const v = await SC.SH.call('get', { s: 'fick', k: id });
+        const hg = h('div', 'position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center');
+        const box = h('div', 'background:#1f2024;color:#eee;border-radius:10px;padding:16px;width:min(420px,calc(100vw - 32px));font:14px system-ui;box-shadow:0 8px 30px rgba(0,0,0,.5)');
+        box.append(h('div', 'font-weight:bold;font-size:17px;margin-bottom:4px', 'Bezug hinzufügen'));
+        box.append(h('div', 'opacity:.75;font-size:12.5px;margin-bottom:10px', `${name(v)} – eine andere Person aus der Fickliste (nicht dieselbe Person; deren Konten gehören unter „Auch als …“).`));
+        const inp = h('input', 'width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:8px');
+        inp.placeholder = 'Name aus der Fickliste …'; inp.setAttribute('list', 'sc-bezug-dl');
+        const dl = h('datalist'); dl.id = 'sc-bezug-dl';
+        const nach = new Map();
+        for (const x of alle.sort((a, b) => name(a).localeCompare(name(b), 'de'))) {
+          let lab = name(x) + (x.main && x.main.pf ? ` (${x.main.pf})` : '');
+          while (nach.has(lab)) lab += ' ·';
+          nach.set(lab, x.id);
+          const o = h('option'); o.value = lab; dl.append(o);
+        }
+        const sel = h('select', 'width:100%;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:8px');
+        for (const [k, t] of Object.entries(ARTEN_LANG)) { const o = h('option', '', t); o.value = k; sel.append(o); }
+        const txt = h('input', 'width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:10px');
+        txt.placeholder = 'Zusatz, z. B. „ihr Freund“ (freiwillig)'; txt.maxLength = 60;
+        const msg = h('div', 'color:#ffb020;font-size:12.5px;min-height:1.2em;margin-bottom:6px');
+        const zeile = h('div', 'display:flex;gap:8px;justify-content:flex-end');
+        const ab = h('button', KNOPF + ';font-size:14px;padding:4px 12px', 'Abbrechen');
+        const ok = h('button', KNOPF + ';font-size:14px;padding:4px 12px;background:#c2185b;border-color:#c2185b;color:#fff', 'Verknüpfen');
+        const zu = (r) => { hg.remove(); fertig(r); };
+        ab.addEventListener('click', () => zu(false));
+        hg.addEventListener('click', (e) => { if (e.target === hg) zu(false); });
+        ok.addEventListener('click', async () => {
+          const ziel = nach.get(inp.value);
+          if (!ziel) { msg.textContent = 'Bitte einen Eintrag aus der Liste wählen.'; return; }
+          try { await setzen(id, ziel, sel.value, txt.value, seite); zu(true); } catch (e) { msg.textContent = e.message; }
+        });
+        zeile.append(ab, ok);
+        box.append(inp, dl, sel, txt, msg, zeile);
+        hg.append(box); document.body.append(hg); inp.focus();
+      });
+    }
+    return Object.freeze({ ARTEN, ARTEN_LANG, name, sichtbar, eintragen, mischen, setzen, loesen, uebernehmen, reparieren, adresse, bereich, dialog });
+  })();
 
   // =====================================================================
   // Kern: Warteliste im Tampermonkey-Speicher (0.10.0; JOYclub und xHamster hatten je eine gleiche Kopie)
@@ -12665,17 +12835,34 @@
         flSetGroups(G);
         const q = flGet(pid); if (q) { flHist(q, 'Verknüpfung gelöst'); flPut(q); }
       }
-      // Statuswechsel des primären Profils an synchron gehaltene Profile weitergeben
+      // 0.11: verknüpfte Profile sind dieselbe Person und haben einen Status – ein Statuswechsel gilt für alle
+      // (vorher nur vom primären Profil an Profile mit „synchron halten“)
       function flSyncStatus(pid) {
         const G = flGroups();
         const x = flGroupOf(pid, G);
-        if (!x || x.g.primary !== pid) return;
+        if (!x) return;
         const st = (flGet(pid) || {}).status || '';
-        for (const [id, o] of Object.entries(x.g.members)) {
-          if (id === pid || !o.sync) continue;
+        for (const id of Object.keys(x.g.members)) {
+          if (id === pid) continue;
           const q = flGet(id);
           if (q && q.status !== st) { flHist(q, `Fickstatus: ${q.status ? flLabel(q.status) : '–'} → ${st ? flLabel(st) : 'zurückgesetzt'} (synchron mit ${(flGet(pid) || {}).nick || ''})`); q.status = st; flPut(q); }
         }
+      }
+      // 0.11: Kennung eines lokalen Eintrags in der gemeinsamen Ablage (wie shFickSync sie vergibt)
+      function flSid(lid) {
+        const ids = GM_getValue('jaf_sh_ids', {}) || {};
+        const q = flGet(lid) || {};
+        return ids[lid] || q.xid || (flIsExt(lid) ? 'x:' : 'j:') + lid;
+      }
+      // 0.11: Profil aus der Gruppe (dieselbe Person) lösen und als eigene Person mit Bezug verknüpfen
+      async function flZuBezug(prim, mem, art) {
+        flLinkRemove(mem);
+        for (let i = 0; i < 20 && shFickBusy; i++) await sleep(500);
+        await shFickSync();   // beide stehen danach als eigene Einträge in der gemeinsamen Ablage
+        const a = flSid(prim), b = flSid(mem);
+        if (!(await SC.SH.call('get', { s: 'fick', k: b }))) throw new Error('Der Abgleich mit der gemeinsamen Ablage läuft nicht (Testmodus oder Ablage eines anderen Kontos?) – Bezug nicht gesetzt.');
+        await SC.Person.setzen(a, b, art, '', 'JOYclub');
+        for (const x of [prim, mem]) { const q = flGet(x); if (q) { flHist(q, `Bezug (${SC.Person.ARTEN[art] || art}) statt dieselbe Person`); flPut(q); } }
       }
       // Popup „Verknüpfte Profile“
       function flLinkPopup(pid) {
@@ -12685,7 +12872,8 @@
           const render = () => {
             box.innerHTML = '';
             box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Verknüpfte Profile'));
-            box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Mehrere Profile derselben Person (z. B. Paar, Frau, Mann). In der Fickliste steht die Person unter dem primären Profil; jedes Profil behält seine Einträge.'));
+            box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', '0.11: Hier stehen nur Konten derselben Person; sie haben einen gemeinsamen Status. Ist ein Profil eine andere Person (Partner, Paarprofil, Stammstecher …), stelle es auf „Bezug“ um: Es bekommt einen eigenen Eintrag und wird verknüpft. ' +
+              'Bisher: Mehrere Profile derselben Person (z. B. Paar, Frau, Mann). In der Fickliste steht die Person unter dem primären Profil; jedes Profil behält seine Einträge.'));
             const G = flGroups();
             const x = flGroupOf(pid, G);
             const ids = x ? Object.keys(x.g.members) : [pid];
@@ -12698,11 +12886,17 @@
               row.appendChild(r);
               row.appendChild(flEl('span', 'flex:1;min-width:120px', `${flNickHtml(q)} <span style="opacity:.6;font-size:12px">${escHtml(q.type || '')}</span> ${flIcon(q.status, { size: 15, redGef: true })}${prim ? ' <span style="font-size:11px;opacity:.7">(primär)</span>' : ''}`));
               if (x && !prim) {
-                const lb = flEl('label', 'display:flex;gap:5px;align-items:center;font-size:12.5px;cursor:pointer');
-                const c = flEl('input'); c.type = 'checkbox'; c.checked = !!x.g.members[id].sync;
-                c.addEventListener('change', () => { const G2 = flGroups(); G2[x.gid].members[id].sync = c.checked; flSetGroups(G2); if (c.checked) flSyncStatus(G2[x.gid].primary); });
-                lb.appendChild(c); lb.appendChild(flEl('span', '', 'Status mit primärem Profil synchron halten'));
-                row.appendChild(lb);
+                const sel = flEl('select', FL_INPUT_CSS + ';font-size:12.5px;padding:3px 6px');
+                for (const [k, t] of [['same', 'dieselbe Person'], ...Object.entries(SC.Person.ARTEN_LANG).map(([k, t]) => ['bz:' + k, 'Bezug: ' + t])]) { const o = flEl('option', '', escHtml(t)); o.value = k; sel.appendChild(o); }
+                sel.title = 'dieselbe Person (gemeinsamer Status) oder eine andere Person mit Bezug (eigener Eintrag)';
+                sel.addEventListener('change', async () => {
+                  if (sel.value === 'same') return;
+                  sel.disabled = true;
+                  const prim0 = x.g.primary;
+                  try { await flZuBezug(prim0, id, sel.value.slice(3)); } catch (e) { alert(e.message); }
+                  render();
+                });
+                row.appendChild(sel);
               }
               if (x) row.appendChild(flBtn('Verknüpfung lösen', () => { flLinkRemove(id); render(); }));
               box.appendChild(row);
@@ -12757,6 +12951,60 @@
             box.appendChild(row);
           };
           render();
+        });
+      }
+      // 0.11: einmalige Durchsicht aller Gruppen – je Profil „dieselbe Person“ (Voreinstellung, gemeinsamer Status)
+      // oder eine Bezugsart (eigener Eintrag, verknüpft). Auch später über das Tampermonkey-Menü.
+      function flDurchsicht() {
+        return new Promise((resolve) => {
+          const G = flGroups();
+          const gruppen = Object.entries(G).filter(([, g]) => g && g.members && Object.keys(g.members).length > 1);
+          const { ov, box } = flOverlay('jaf-fl-durchsicht');
+          ov.style.zIndex = '2147483647';
+          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste: Verknüpfungen durchsehen'));
+          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Neu in 0.11: Verknüpfte Profile sind <b>dieselbe Person</b> (weitere Konten, ein gemeinsamer Status). ' +
+            'Andere Personen (Partner, Paarprofil, Stammstecher …) bekommen einen eigenen Eintrag und werden als <b>Bezug</b> verknüpft. Bitte je Profil wählen.'));
+          if (!gruppen.length) box.appendChild(flEl('div', 'opacity:.7;margin:10px 0', 'Keine verknüpften Profile vorhanden.'));
+          const wahl = [];
+          for (const [gid, g] of gruppen) {
+            const pq = flGet(g.primary) || { id: g.primary, nick: g.primary };
+            const k = flEl('div', 'border:1px solid #3a3d43;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#24262a');
+            k.appendChild(flEl('div', 'font-weight:bold;margin-bottom:4px', flNickHtml(pq)));
+            for (const id of Object.keys(g.members)) {
+              if (id === g.primary) continue;
+              const q = flGet(id) || { id, nick: id };
+              const row = flEl('div', 'display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:4px 0');
+              row.appendChild(flEl('span', '', flNickHtml(q)));
+              const sel = flEl('select', FL_INPUT_CSS + ';font-size:13px;padding:3px 6px');
+              for (const [v, t] of [['same', 'dieselbe Person'], ...Object.entries(SC.Person.ARTEN).map(([v2, t2]) => ['bz:' + v2, 'Bezug: ' + (v2 === 'sonst' ? 'sonst' : t2)])]) { const o = flEl('option', '', escHtml(t)); o.value = v; sel.appendChild(o); }
+              row.appendChild(sel);
+              k.appendChild(row);
+              wahl.push({ gid, prim: g.primary, id, sel });
+            }
+            box.appendChild(k);
+          }
+          const msg = flEl('div', 'font-size:13px;min-height:1.3em;margin:6px 0;color:#ffb020');
+          box.appendChild(msg);
+          const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end');
+          row.appendChild(flBtn('Später', () => { ov.remove(); resolve(false); }));
+          row.appendChild(flBtn('Übernehmen', async () => {
+            let fehler = 0, bz = 0;
+            for (const w of wahl) {
+              if (w.sel.value === 'same') continue;
+              msg.textContent = `Bezug wird angelegt … (${++bz})`;
+              try { await flZuBezug(w.prim, w.id, w.sel.value.slice(3)); } catch (e) { fehler++; msg.textContent = e.message; }
+            }
+            // dieselbe Person: ein Status – der zuletzt gesetzte gilt für alle verbliebenen Profile
+            for (const [, g] of Object.entries(flGroups())) {
+              const ids = Object.keys(g.members || {});
+              const neu = ids.map((i) => flGet(i)).filter(Boolean).sort((a, b) => (flStatusAt(b) || 0) - (flStatusAt(a) || 0))[0];
+              if (neu) flSyncStatus(neu.id);
+            }
+            GM_setValue('jaf_durchsicht_011', Date.now());
+            if (fehler) { msg.textContent = `${fehler} Bezug/Bezüge nicht angelegt: ${msg.textContent}`; return; }
+            ov.remove(); flToast(`Verknüpfungen übernommen${bz ? ` (${bz} als Bezug)` : ''}.`, 6000); resolve(true); try { flRefreshAll(); } catch (e) { /* egal */ }
+          }, true));
+          box.appendChild(row);
         });
       }
       // „verknüpft mit: A [Profil-Archiv] · B [Profil-Archiv]“
@@ -13285,8 +13533,10 @@
           const x = Object.assign({}, prim.xfer || {});
           x.id = prim.xid || prim.id;
           Object.defineProperty(x, '__lid', { value: prim.id, enumerable: false }); // lokale ID (nur intern)
-          x.status = FL_X_ST[prim.status] || null;
-          x.statusAt = flStatusAt(prim);
+          // 0.11 (Format 2): dieselbe Person hat einen Status – der zuletzt gesetzte aller verknüpften Profile
+          const neuest = ids.map((id) => fl[id]).filter(Boolean).sort((a, b) => (flStatusAt(b) || 0) - (flStatusAt(a) || 0))[0] || prim;
+          x.status = FL_X_ST[neuest.status] || null;
+          x.statusAt = flStatusAt(neuest);
           x.main = flMainOf(prim);
           if (flIsExt(prim.id)) x.ext = true; else delete x.ext;
           const g = flGroupOf(prim.id, G);
@@ -13294,12 +13544,12 @@
           for (const id of ids) {
             if (id === prim.id) continue;
             const q = fl[id], mo = flMainOf(q);
-            const pr = { pf: mo.pf, url: mo.url, name: q.nick, status: FL_X_ST[q.status] || null, statusAt: flStatusAt(q), sync: !!(g && g.g.members[id] && g.g.members[id].sync) };
+            const pr = { pf: mo.pf, url: mo.url, name: q.nick };   // 0.11: kein Status je Konto mehr
             if (mo.uid != null) pr.uid = mo.uid;
             if (mo.dead) pr.dead = true;
             x.profiles.push(pr);
           }
-          for (const id of ids) for (const pr of fl[id].profiles || []) x.profiles.push(Object.assign({}, pr));
+          for (const id of ids) for (const pr of fl[id].profiles || []) { const c = Object.assign({}, pr); delete c.status; delete c.statusAt; delete c.sync; x.profiles.push(c); }
           x.profiles = flProfDedupe(x.profiles);
           // 0.7.7: Hauptprofil ist das, wo die Person zuerst angelegt wurde. Hier intern übernommene Einträge (JOYclub-Profil
           // dazugekommen) tragen ihr ursprüngliches Hauptprofil als „main: true“ in profiles – in der Ablage bleibt es vorn.
@@ -13830,7 +14080,9 @@
           lkShow();
           lk.appendChild(lkInfo); lk.appendChild(lkBtns);
           const ensure = () => { if (!flGet(p.id)) { const q0 = Object.assign({}, p, { meets: [] }); flPut(q0); } };
-          if (!flIsExt(p.id) || p.wasJoy) lkBtns.appendChild(flBtn('Verknüpfte Profile …', async () => {
+          // 0.11: Bezug zu anderen Personen (Kern-Baustein, schreibt direkt in die gemeinsame Ablage)
+          SC.Person.bereich(flSid(flPrimaryId(p.id)), 'JOYclub').then((b) => lk.appendChild(b)).catch(() => {});
+          if (!flIsExt(p.id) || p.wasJoy) lkBtns.appendChild(flBtn('Auch als … (JOYclub)', async () => {
             ensure();
             await flLinkPopup(p.id);
             // neu verknüpfte Profile: deren Treffen mit anzeigen
@@ -13842,7 +14094,7 @@
             lkShow();
             renderMeets();
           }));
-          lkBtns.appendChild(flBtn('Auch auf …', async () => {
+          lkBtns.appendChild(flBtn('Auch als … (andere Plattformen)', async () => {
             ensure();
             await flProfilesPopup(p.id);
             // zusammengeführte Einträge (z. B. importierter poppen-Eintrag): deren Treffen übernehmen
@@ -15833,9 +16085,14 @@
       // Tampermonkey-Menü: nur noch Rekorder (der Export enthält auch alle Diagnose-Daten)
       try {
         GM_registerMenuCommand('Swinger Companion: Rekorder exportieren', () => { apiRecDownload(); });
+        GM_registerMenuCommand('Fickliste: Verknüpfungen durchsehen', () => { flDurchsicht(); });
         GM_registerMenuCommand('Swinger Companion: Rekorder leeren', () => { if (confirm('Alle Rekorder-Daten löschen (auch Fehlschläge und Typen-Info)?')) apiRecClear(); });
         // 0.8.0: Prüflauf steht in den Einstellungen (Tampermonkey-Menü nur noch für Fehlersuche)
       } catch (e) { /* ältere Tampermonkey-Version */ }
+      // 0.11: Durchsicht einmal von selbst, wenn es verknüpfte Profile gibt (nicht im Testmodus und nicht in Rahmen)
+      if (window.top === window && !GM_getValue('jaf_durchsicht_011', 0) && !CONFIG.DRY_RUN) {
+        setTimeout(() => { try { if (Object.keys(flGroups()).length && !document.getElementById('jaf-fl-durchsicht')) flDurchsicht(); else if (!Object.keys(flGroups()).length) GM_setValue('jaf_durchsicht_011', Date.now()); } catch (e) { /* egal */ } }, 6000);
+      }
 
       // Sperre erneuern, solange dieser Tab arbeitet; sonst freigeben
       setInterval(() => {
@@ -17348,7 +17605,9 @@
               flHist(q, 'Wiederhergestellt: jüngere Änderung aus Home Assistant'); flPut(q); n++;
             }
           }
-          if (!q) continue;
+          // 0.11: Bezüge aus JOY+ (über Home Assistant) gelten in der gemeinsamen Ablage, für beide Einträge
+          for (const b of c.bezug || []) { n++; SC.Person.uebernehmen(c.id, Object.assign({}, b, { at: at(b.at) || Date.now() }), 'Home Assistant').catch(() => {}); }
+          if (!q) { if ((c.bezug || []).length && !acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev }); continue; }
           const what = [];
           // 0.8.39: in JOY+ gelöscht → Papierkorb (Bilder und Archiv bleiben), außer der Eintrag wurde seither hier geändert
           if (c.deleteAt && at(c.deleteAt) > Math.max(q.updated || 0, flStatusAt(q) || 0, q.notesAt || 0, q.aliasAt || 0)) {
@@ -17849,7 +18108,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests, flDurchsicht, flExportPersons, flGroups, getFl, flSid, shFickSync, shCheckOwner });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
@@ -23355,11 +23614,13 @@
           <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px"><a href="#" data-a="add">+ Treffen eintragen</a></div>
           ${aliasBlock(p)}
           ${notesBlock(p)}
-          <div class="vaf-also" style="margin-bottom:6px"><span style="color:#8c8c8c">Auch auf:</span>${(p.profiles || []).filter((x) => !(x.pf === 'poppen' && x.uid === String(uid))).map(profLink).map((h) => `<span class="vaf-also-i">${h}</span>`).join('')}<button type="button" class="vaf-plus" data-a="prof" title="Profil auf einer anderen Plattform zufügen">+</button></div>
+          <div class="vaf-also" style="margin-bottom:6px"><span style="color:#8c8c8c" title="Weitere Konten derselben Person">Auch als:</span>${(p.profiles || []).filter((x) => !(x.pf === 'poppen' && x.uid === String(uid))).map(profLink).map((h) => `<span class="vaf-also-i">${h}</span>`).join('')}<button type="button" class="vaf-plus" data-a="prof" title="Profil auf einer anderen Plattform zufügen">+</button></div>
           <div style="display:flex;gap:16px"><a href="/setting/profile#archiv=${encodeURIComponent(uid)}" target="_blank">Profil-Archiv</a><a href="/setting/profile#fickliste" target="_blank">Zu meiner Fickliste</a></div>
         </div>`;
       if (!sec.isConnected || sec.previousElementSibling !== (ref ? host : null)) { if (ref) host.after(sec); else host.before(sec); }
       sec.querySelector('[data-a=add]').addEventListener('click', (e) => { e.preventDefault(); editMeet(p, null); });
+      // 0.11: Bezug zu anderen Personen (Partner, Paarprofil …), Kern-Baustein
+      SC.Person.bereich(p.id, 'poppen').then((b) => { b.className = 'sc-bezug'; b.style.marginBottom = '6px'; const alt = sec.querySelector('.sc-bezug'); if (alt) alt.replaceWith(b); else sec.querySelector('.vaf-also').after(b); }).catch(() => {});
       sec.querySelector('[data-a=prof]').addEventListener('click', (e) => { e.preventDefault(); addProfileDialog(p); });
       sec.querySelector('[data-a=notes]').addEventListener('click', (e) => { e.preventDefault(); editNotes(p); });
       sec.querySelector('[data-a=alias]').addEventListener('click', (e) => { e.preventDefault(); editAlias(p); });
@@ -23848,6 +24109,7 @@
       if (typeof b.alias === 'string' && (b.aliasAt || 0) > (a.aliasAt || 0)) { a.alias = b.alias; a.aliasAt = b.aliasAt; }
       if (b.pics && b.pics.length) { const have = new Set((a.pics || []).map((x) => x.k)); a.pics = [...(a.pics || []), ...b.pics.filter((x) => x && x.k && !have.has(x.k))]; }
       if ((b.statusAt || 0) > (a.statusAt || 0)) { a.status = b.status; a.statusAt = b.statusAt; }
+      if (a.bezug || b.bezug) a.bezug = SC.Person.mischen(a.bezug, b.bezug);   // 0.11: je Bezug gewinnt der jüngere
       const mk = (t) => `${t.pf || ''}|${t.uid || ''}|${t.date || ''}|${norm(t.where)}|${norm(t.club)}|${linkKey({ url: t.link })}`;
       const seenM = new Set((a.meets || []).map(mk));
       a.meets = [...(a.meets || [])];
@@ -30743,7 +31005,7 @@
 
     // =====================================================================
     // Fickliste bearbeiten (ab 0.4.0): Dialog im xHamster-Stil mit allem, was poppen- und JOYclub-Skript können –
-    // Status, eigener Name, „Auch auf …“ (je Profil eigener Status, folgt der Person, gelöscht, Hauptprofil),
+    // Status, eigener Name, „Auch als …“ (Konten derselben Person: gelöscht, Hauptprofil; 0.11: kein Status je Konto),
     // Treffen (auch mit Link zu einer JOYclub- oder poppen-Party), Anmerkung, Externe ohne Profil, Medien, Verlauf.
     // Geschrieben wird nur, was sich im Dialog geändert hat; bei gleichzeitiger Änderung auf den neuen Stand gemischt.
     // =====================================================================
@@ -30838,13 +31100,11 @@
       ov.querySelector('[data-a=close]').onclick = close;
       const ext = d.ext ? Object.assign({}, d.ext) : null;
       function profRow(pr, i) {
-        const own = pr.sync ? 'sync' : (pr.status || '');
         return `<div class="row" data-pi="${i}">
           <label title="${i === mainIdx ? 'Hauptprofil: hier wurde die Person zuerst angelegt' : 'zum Hauptprofil machen'}" style="min-width:96px;cursor:pointer;${i === mainIdx ? 'font-weight:700' : 'opacity:.7'}"><input type="radio" name="xhsc-main" value="${i}" ${i === mainIdx ? 'checked' : ''} style="appearance:auto;-webkit-appearance:radio;width:15px;height:15px;accent-color:#e34449"> ${i === mainIdx ? 'Hauptprofil' : 'als Haupt'}</label>
           <select data-k="pf" style="width:120px">${optList(PF_CODES.map((c) => [c, PF_LABEL[c] || c]), pr.pf || 'other')}</select>
           <input type="text" data-k="link" placeholder="Link oder Benutzername" value="${esc(pr.url || pr.text || '')}" style="flex:2 1 220px">
           <input type="text" data-k="name" placeholder="Name" value="${esc(pr.name || pr.nick || '')}" style="flex:1 1 120px">
-          <select data-k="st" title="Status dieses Profils">${optList([['', 'wie die Person'], ['sync', 'folgt der Person'], ...FL_ORDER.map((k) => [k, FSTAT[k]])], own)}</select>
           <label title="Profil gibt es nicht mehr"><input type="checkbox" data-k="dead" ${isDead(pr) ? 'checked' : ''}> gelöscht</label>
           ${i === mainIdx ? '' : '<button type="button" class="x" data-a="prm" title="Entfernen">✕</button>'}</div>`;
       }
@@ -30872,8 +31132,6 @@
           const nm = q('name').value.trim();
           // Hauptprofile und poppen/xHamster führen „nick“, weitere Profile „name“ (FORMAT.md)
           if (pr.nick != null || pr.pf === 'poppen' || pr.pf === 'xhamster') { if (nm) pr.nick = nm; } else if (nm) pr.name = nm; else delete pr.name;
-          const st = q('st').value;
-          if (st === 'sync') { pr.sync = true; delete pr.status; } else if (st) { pr.status = st; delete pr.sync; } else { delete pr.status; delete pr.sync; }
           if (q('dead').checked) pr.dead = true; else { delete pr.dead; delete pr.deleted; delete pr.gone; }
         }
         const mr = bd.querySelector('input[name=xhsc-main]:checked');
@@ -30901,14 +31159,18 @@
             <label>Kurz</label><input type="text" data-x="short" value="${esc(ext.short || '')}" placeholder="kurze Beschreibung">
             <label>Bild</label><div class="row" style="margin:0">${ext.img ? `<img src="${esc(ext.img)}" alt="" style="width:60px;height:60px;object-fit:cover;border-radius:6px">` : ''}<input type="file" accept="image/*" data-x="img"></div>
           </div></fieldset>` : ''}
-          <fieldset><legend>Profile („Auch auf …“)</legend>${profs.map(profRow).join('') || '<div class="muted">Noch kein Profil.</div>'}
+          <fieldset><legend title="Weitere Konten derselben Person – sie hat immer einen Status">Auch als … (dieselbe Person)</legend>${profs.map(profRow).join('') || '<div class="muted">Noch kein Profil.</div>'}
             <div class="row"><button type="button" class="lnk" data-a="padd">+ Profil hinzufügen</button></div></fieldset>
+          ${rec ? '<fieldset data-bz><legend title="Andere Personen: Partner, Paarprofil, Stammstecher … (eigener Eintrag, eigener Status)">Bezug zu …</legend></fieldset>' : ''}
           <fieldset><legend>Treffen (${d.meets.length})</legend>${meets.map(([m, i]) => meetRow(m, i)).join('') || '<div class="muted">Noch keine Treffen.</div>'}
             <div class="row"><button type="button" class="lnk" data-a="madd">+ Treffen eintragen</button></div></fieldset>
           <fieldset><legend>Anmerkung</legend><textarea data-k="notes" maxlength="8000">${esc(d.notes || '')}</textarea><div class="muted" data-nc></div></fieldset>
           ${rec ? flMediaHtml(rec, true) : ''}
           ${hist.length ? `<fieldset><legend>Verlauf</legend><div class="hist">${hist.map((h) => `<div>${esc(new Date(h.at).toLocaleString())} – ${esc(h.what)}</div>`).join('')}</div></fieldset>` : ''}`;
         const nc = bd.querySelector('[data-nc]'), ta = bd.querySelector('[data-k=notes]');
+        // 0.11: Bezug zu anderen Personen (Kern-Baustein; schreibt sofort, unabhängig vom Speichern des Dialogs)
+        const bzf = bd.querySelector('[data-bz]');
+        if (bzf) SC.Person.bereich(rec.id, 'xhamster').then((b) => { b.style.marginTop = '0'; bzf.append(b); }).catch(() => {});
         const cnt = () => { nc.textContent = `${ta.value.length} / 8000 Zeichen`; };
         ta.oninput = cnt; cnt();
         bd.querySelector('[data-a=padd]').onclick = () => { read(); profs.push({ pf: 'other' }); if (mainIdx < 0 && !ext) mainIdx = profs.length - 1; draw(); };
@@ -30966,13 +31228,10 @@
             if ('main' in ch) { if (ch.main) v.main = ch.main; else delete v.main; }
             if ('profiles' in ch) v.profiles = ch.profiles;
             if ('status' in ch) { v.status = ch.status; v.statusAt = at; }
-            // Profile mit „folgt der Person“ tragen den Status der Person
-            for (const p of [v.main, ...(v.profiles || [])]) if (p && p.sync && p.status !== (v.status || undefined)) { if (v.status) p.status = v.status; else delete p.status; p.statusAt = at; }
             if ('alias' in ch) { if (ch.alias) v.alias = ch.alias; else delete v.alias; v.aliasAt = at; }
             if ('meets' in ch) v.meets = ch.meets;
             if ('notes' in ch) { v.notes = ch.notes; v.notesAt = at; v.notesBy = { pf: 'xhamster', acc: (me() || {}).nick || '' }; }
             if ('ext' in ch) { v.ext = ch.ext; if (!v.main && ch.ext.img) v.thumb = ch.ext.img; }
-            for (const p of [v.main, ...(v.profiles || [])]) if (p && p.status && !p.sync && p.statusAt == null) p.statusAt = at;
             return true;
           }, rec ? what.join(', ') + ' geändert' : 'angelegt');
           close();
@@ -31084,7 +31343,8 @@
       const html = `<div class="heading-container"><h4 class="heading pull-left" style="display:flex;align-items:center;gap:8px">${flIcon(cur.status ? FL_KIND[cur.status] : '', { size: 20, redGef: true })}Fickliste</h4><span class="xhsc-flb-edit" data-a="edit">Bearbeiten</span></div>
         <div class="content-container" style="clear:both">
           <div><b style="color:${FCOL[cur.status] || 'inherit'}">${esc(FSTAT[cur.status] || 'ohne Status')}</b>${cur.alias ? ` · ${esc(cur.alias)}` : ''}</div>
-          ${others.length ? `<div class="sub">Auch auf</div>${others.map((x) => { const u = profUrl(x); const lab = esc(x.pf === 'other' ? (x.pfName || 'Sonstige') : (PF_LABEL[x.pf] || x.pf)) + (x.nick || x.name ? ': ' + esc(x.nick || x.name) : x.text ? ': ' + esc(x.text) : ''); return `<div${isDead(x) ? ' style="opacity:.5;text-decoration:line-through"' : ''}>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${lab}</a>` : lab}</div>`; }).join('')}` : ''}
+          ${others.length ? `<div class="sub" title="Weitere Konten derselben Person">Auch als</div>${others.map((x) => { const u = profUrl(x); const lab = esc(x.pf === 'other' ? (x.pfName || 'Sonstige') : (PF_LABEL[x.pf] || x.pf)) + (x.nick || x.name ? ': ' + esc(x.nick || x.name) : x.text ? ': ' + esc(x.text) : ''); return `<div${isDead(x) ? ' style="opacity:.5;text-decoration:line-through"' : ''}>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${lab}</a>` : lab}</div>`; }).join('')}` : ''}
+          <div data-bz></div>
           ${meets.length ? `<div class="sub">Treffen (${meets.length})</div>${meets.slice(0, 5).map(meetLine).join('')}${meets.length > 5 ? `<details><summary style="cursor:pointer;opacity:.8">alle ${meets.length} anzeigen</summary>${meets.slice(5).map(meetLine).join('')}</details>` : ''}` : ''}
           ${notes ? `<div class="sub">Anmerkung</div><div class="xhsc-fl-note" style="white-space:pre-wrap;max-height:7.5em;overflow:hidden;cursor:pointer" title="Klicken: ganz anzeigen">${esc(notes)}</div>` : ''}
           ${flMediaHtml(cur, false)}
@@ -31096,6 +31356,8 @@
       bl.innerHTML = html;
       bl.querySelector('[data-a=edit]').onclick = () => flEdit(cur, null, () => flButton(true));
       const an = bl.querySelector('[data-a=arch]'); if (an) an.onclick = () => archShow(p.id, flName(cur));
+      // 0.11: Bezug zu anderen Personen (Kern-Baustein)
+      const bzp = bl.querySelector('[data-bz]'); if (bzp) SC.Person.bereich(cur.id, 'xhamster', { fertig: () => { bl.dataset.sig = ''; } }).then((b) => bzp.replaceWith(b)).catch(() => {});
       const n = bl.querySelector('.xhsc-fl-note'); if (n) n.onclick = () => { n.style.maxHeight = n.style.maxHeight ? '' : '7.5em'; };
       flMediaBind(bl);
     }
@@ -34162,6 +34424,10 @@
               standText.textContent = s2 ? FL_STATUS[s2] + (gefickt && s2 === 'done' ? ' (eroNity: \u201ehaben schon miteinander gefickt\u201c)' : '') : 'Nicht auf der Fickliste';
               wk.querySelector('span').textContent = (s2 ? FL_STATUS[s2] : 'Ficken?') + ' \u25be';
               f.querySelector('span').innerHTML = FL_SVG(26, s2 === 'done' || s2 === 'never', s2 === 'done' ? '#e01b1b' : '#c9cbd1');
+              // 0.11: Bezug zu anderen Personen (Kern-Baustein), nur für Personen der Fickliste
+              const alt = f.nextElementSibling && f.nextElementSibling.classList.contains('ern-bezug') ? f.nextElementSibling : null;
+              if (r) SC.Person.bereich(r.id, 'eronity').then((b) => { b.className = 'ern-opa-profil ern-bezug'; if (alt) alt.replaceWith(b); else f.after(b); }).catch(() => {});
+              else if (alt) alt.remove();
             } catch (e) { standText.textContent = 'Fickliste nicht lesbar'; }
           };
           flStand();
@@ -36194,5 +36460,9 @@
 
   SC.aufraeumen();
   SC.starten();
+  // 0.11: einseitige Bezüge (z. B. aus Home Assistant oder einem Import) einmal am Tag ergänzen
+  if (window.top === window && SC.now() - (SC.gm('sc_bezug_rep_at', 0) || 0) > 864e5) {
+    setTimeout(() => SC.Person.reparieren(location.hostname.replace(/^www\./, '').split('.')[0]).then(() => SC.gs('sc_bezug_rep_at', SC.now())).catch(() => {}), 20000);
+  }
   if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC);   // nur für die Tests
 })();
