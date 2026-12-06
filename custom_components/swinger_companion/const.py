@@ -35,6 +35,7 @@ PIC_DIR = "swinger_companion"  # below the configuration directory
 
 # ---------- 0.7: Termine, Nachrichten, Abruf durch Home Assistant (aus ha-joyclub) ----------
 PLATFORM_NAMES.setdefault("xhamster", "xHamster")
+PLATFORM_NAMES.setdefault("eronity", "eroNity")  # 0.18.2: eroNity-Konten werden Geräte (Prüfläufe, Fickliste)
 
 # Einstellungen je Konto (Untereintrag)
 CONF_MODE = "mode"  # push | pull | both (nur JOYclub; sonst immer push)

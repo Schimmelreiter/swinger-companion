@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.2 (06.12.2026)
+- Prüflauf mit Schreiben (Befunde des ersten echten Laufs): poppen.de besucht verborgen vor dem Sperren (ein
+  gesperrtes Profil antwortet mit 21525); xHamster meldet keinen Schein-Unterschied mehr; eroNity-Konten werden über
+  den Nick gepaart (braucht Integration 0.18.2); Fehler im Rekorder mit Fundstelle
+
 0.9.1 (06.12.2026)
 - Debug-Version (swinger-companion_debug.user.js): alle Rekorder immer an, Fehler, Warnungen und Schritte gehen
   an Home Assistant; im Menü „Prüflauf (Nur lesen)“ und „Prüflauf (Mit Schreiben)“ über alle vier Plattformen

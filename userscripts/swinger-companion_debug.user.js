@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.1
+// @version      0.9.2
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -28956,10 +28956,7 @@
             gruppe_status: g ? String(g.attendee_status || '') : '?', gruppe_mods: await modNicks().catch(() => ['?']) };
         },
         aktionen: [
-          { name: 'Sperren mit Notiz',
-            tun: async (p) => { await BL.add(p.uid, p.nick); await BL.note(p.uid, 'Prüflauf ' + new Date().toISOString()); return { at: now() }; },
-            pruefen: async (p, info) => { if (!info) return { status: 'übersprungen', info: 'Gegenkonto hat nicht gesperrt' }; const l = await sperrtMich(); return l.includes(String(p.uid)) ? 'Sperre sichtbar' : { status: 'fehler', info: 'Sperre des Gegenkontos nicht in be-ignored' }; },
-            zurueck: async (p) => { await BL.del(p.uid, p.nick); return 'entsperrt'; } },
+          // zuerst: ein gesperrtes Profil liefert kein user/info mehr (Code 21525, Prüflauf 06.12.2026)
           { name: 'Verborgener Profilbesuch',
             tun: async (p) => {
               if (!Footprint.premium()) return { status: 'übersprungen', info: { skip: 'kein Premium' } };
@@ -28975,6 +28972,10 @@
               const ms = ts > 1e12 ? ts : ts * 1000;
               return r && ms >= info.at - 5000 ? { status: 'fehler', info: 'Besuch trotz Verbergen sichtbar' } : 'kein sichtbarer Besuch';
             } },
+          { name: 'Sperren mit Notiz',
+            tun: async (p) => { await BL.add(p.uid, p.nick); await BL.note(p.uid, 'Prüflauf ' + new Date().toISOString()); return { at: now() }; },
+            pruefen: async (p, info) => { if (!info) return { status: 'übersprungen', info: 'Gegenkonto hat nicht gesperrt' }; const l = await sperrtMich(); return l.includes(String(p.uid)) ? 'Sperre sichtbar' : { status: 'fehler', info: 'Sperre des Gegenkontos nicht in be-ignored' }; },
+            zurueck: async (p) => { await BL.del(p.uid, p.nick); return 'entsperrt'; } },
           { name: 'Prüfgruppe: rauswerfen und wieder beitreten',
             tun: async (p) => {
               const g = await meineGruppe();
@@ -32848,7 +32849,6 @@
     if (window.top === window) { setTimeout(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 30000); setInterval(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 15 * 60000); }
     // 0.9.1: Prüfläufe der Debug-Version. Ob ein Konto ein anderes blockiert hat, lässt sich bei xHamster nicht lesen:
     // Gegenprobe und Gleichstand stützen sich auf die Antworten der Sperr-Aufrufe (Beziehung laut Server).
-    let xhPruefRel = '';
     SC.pruefung('xhamster', {
       konto: () => xhKonto(),
       lesen: [
@@ -32857,12 +32857,12 @@
         { name: 'Bilder und Videos (Stand)', fn: async () => Object.keys(media()).length },
         { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
       ],
-      stand: async () => ({ beziehung_nach_letzter_sperre: xhPruefRel || 'unbekannt' }),
+      stand: async () => ({ sperre: 'nicht lesbar' }),        // Rücknahme wird über die Antwort des Entsperrens geprüft
       aktionen: [
         { name: 'Blockieren',
           tun: async (p) => { const r = await blockUser(p.uid, true); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); return { rel: r.rel }; },
           pruefen: async () => ({ status: 'beobachtet', info: 'Sperre ist für das gesperrte Konto nicht lesbar' }),
-          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); xhPruefRel = r.rel || 'nicht blockiert'; return xhPruefRel; } },
+          zurueck: async (p) => { const r = await blockUser(p.uid, false); if (!r.ok) throw new Error(r.msg || ('HTTP ' + r.status)); if (/block/i.test(r.rel || '')) throw new Error('Beziehung nach dem Entsperren: ' + r.rel); return r.rel || 'nicht blockiert'; } },
       ],
     });
     // 0.8.15: ein Scan-Eintrag – Probelauf oder Blockieren im Popup wählen (wie auf poppen.de und eroNity)
@@ -35792,8 +35792,10 @@
     }
     if (SC.DEBUG) {
       const pf = () => location.hostname.replace(/^www\./, '').split('.')[0];
-      try { window.addEventListener('error', (e) => add(pf(), 'Fehler', { msg: String(e.message || ''), wo: `${e.filename || ''}:${e.lineno || ''}` }, true)); } catch (e) { /* egal */ }
-      try { window.addEventListener('unhandledrejection', (e) => add(pf(), 'Fehler', { msg: String((e.reason && e.reason.message) || e.reason || '') }, true)); } catch (e) { /* egal */ }
+      // Fundstelle: die ersten Zeilen des Stapels; „userscript“ darin heißt: aus diesem Skript (sonst von der Seite)
+      const stapel = (x) => String((x && x.stack) || '').split('\n').slice(0, 4).map((z) => z.trim().replace(/\?[^\s)]*/g, '')).join(' | ').slice(0, 600);
+      try { window.addEventListener('error', (e) => add(pf(), 'Fehler', { msg: String(e.message || ''), wo: `${e.filename || ''}:${e.lineno || ''}:${e.colno || ''}`, stapel: stapel(e.error) }, true)); } catch (e) { /* egal */ }
+      try { window.addEventListener('unhandledrejection', (e) => add(pf(), 'Fehler', { msg: String((e.reason && e.reason.message) || e.reason || ''), stapel: stapel(e.reason) }, true)); } catch (e) { /* egal */ }
       for (const k of ['warn', 'error']) {
         const orig = console[k].bind(console);
         console[k] = (...a) => { orig(...a); try { add(pf(), k === 'warn' ? 'Warnung' : 'Fehler', a.map((x) => (x && x.message) || (typeof x === 'string' ? x : kurz(x))).join(' ').slice(0, 1000), k === 'error'); } catch (e) { /* egal */ } };
@@ -35864,9 +35866,11 @@
     }
     async function schreiben(pf, ad) {
       const me = ad.konto();
-      if (!me || !me.uid) throw new Error('eigenes Konto nicht erkannt');
+      const schl = (k) => (k && k.uid ? String(k.uid) : 'nick:' + String((k && k.nick) || '').trim().toLowerCase());
+      if (!me || schl(me) === 'nick:') throw new Error('eigenes Konto nicht erkannt');
       const kt = await ha({ op: 'konten', platform: pf });
-      const partner = ((kt && kt.konten) || []).find((k) => String(k.uid) !== String(me.uid));
+      // eroNity kennt nur Nicks: dann über den Nick vergleichen
+      const partner = ((kt && kt.konten) || []).find((k) => (me.uid && k.uid ? String(k.uid) !== String(me.uid) : schl({ nick: k.nick }) !== schl({ nick: me.nick })));
       if (!partner) throw new Error('kein zweites eigenes Konto dieser Plattform in Home Assistant');
       const st = await ha({ op: 'start', platform: pf, ich: me, partner });
       const paar = st.paar, R = st.rolle, O = R === 'A' ? 'B' : 'A';
