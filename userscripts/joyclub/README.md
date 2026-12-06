@@ -586,7 +586,7 @@ Unter poppen.de schlägt die Verwaltung importierte poppen-Einträge vor; ein Kl
 
 ### Automatischer Abgleich (gemeinsame Ablage)
 
-Ist auch das Skript für poppen.de installiert, nutzen beide **dieselbe Fickliste und dieselben Textvorlagen** – ohne Export/Import. Sie liegen genau einmal in der gemeinsamen Ablage `opa-gemeinsam` (Browser-Datenbank der unsichtbar eingebetteten, leeren Seite `https://schimmelreiter.github.io/joyclub-opa-scan/briefkasten.html`). Die Seiten von JOYclub und poppen.de kommen an diese Ablage nicht heran; die Daten verlassen den Browser nie. Das Format ist in [FORMAT.md](https://github.com/Schimmelreiter/poppen-opa-scan/blob/main/FORMAT.md) festgelegt (für alle Skripte gleich).
+Ist auch das Skript für poppen.de installiert, nutzen beide **dieselbe Fickliste und dieselben Textvorlagen** – ohne Export/Import. Sie liegen genau einmal in der gemeinsamen Ablage `opa-gemeinsam` (Browser-Datenbank der unsichtbar eingebetteten, leeren Seite `https://schimmelreiter.github.io/joyclub-opa-scan/briefkasten.html`). Die Seiten von JOYclub und poppen.de kommen an diese Ablage nicht heran; die Daten verlassen den Browser nie. Das Format ist in [FORMAT.md](../../docs/FORMAT.md) festgelegt (für alle Skripte gleich).
 
 > **Abgleich zwischen den Seiten (ab 2.06):** Chrome trennt den Speicher eingebetteter Seiten nach der besuchten Seite. Der Briefkasten hat deshalb unter joyclub.de und unter poppen.de je eine eigene Ablage. Das JOYclub-Skript gleicht beide über eine Kopie im Tampermonkey-Speicher ab (je Eintrag gewinnt der neuere Stand). Damit der Abgleich klappt, muss das JOYclub-Skript installiert sein; offene Tabs bekommen Änderungen sofort, andere beim nächsten Seitenaufruf.
 
