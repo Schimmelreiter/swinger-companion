@@ -1,6 +1,6 @@
 # Swinger Companion – ein Skript für alle Seiten
 
-Stand: Version 0.9.1 – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Version 0.9.6 – Änderungen siehe [changelog.txt](changelog.txt)
 
 Ein Tampermonkey-Userscript für JOYclub, poppen.de, xHamster und eroNity:
 [`swinger-companion.user.js`](swinger-companion.user.js)
@@ -54,6 +54,8 @@ Updates von der Debug-Adresse.
     zurückgeschrieben)
   - xHamster, eroNity: Blockieren und Entblocken (die Sperre ist für das andere Konto nicht lesbar: nur beobachtet)
 - **Prüfkette abbrechen** im Menü beendet die Kette.
+- **Nur Unbestätigtes:** Was einmal gelaufen ist, steht in Home Assistant als bestätigt und wird ausgelassen (Lese-Schritte
+  je Konto, Aktionen je Richtung). „Prüflauf: Bestätigungen zurücksetzen“ prüft wieder alles.
 
 Nach jeder Änderung am Skript: `node userscripts/build-debug.mjs` (ein Test prüft, dass beide Dateien zusammenpassen).
 

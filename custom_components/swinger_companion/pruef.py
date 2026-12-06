@@ -36,17 +36,21 @@ class PruefStore:
         self.hass = hass
         self._store: Store[dict[str, Any]] | None = Store(hass, 1, PRUEF_STORE) if hass is not None else None
         self.paare: dict[str, dict[str, Any]] = {}
+        # 0.18.3: Bestätigungen „läuft“ je Schritt bzw. je Aktion und Richtung: { key: { teil: ergebnis, "at": … } }
+        self.bestaetigt: dict[str, dict[str, Any]] = {}
 
     async def async_load(self) -> None:
         if self._store is not None:
-            self.paare = (await self._store.async_load() or {}).get("paare", {})
+            d = await self._store.async_load() or {}
+            self.paare = d.get("paare", {})
+            self.bestaetigt = d.get("bestaetigt", {})
 
     def _speichern(self) -> None:
         if len(self.paare) > MAX_PAARE:
             for pid in sorted(self.paare, key=lambda p: self.paare[p]["start"])[: len(self.paare) - MAX_PAARE]:
                 del self.paare[pid]
         if self._store is not None:
-            self._store.async_delay_save(lambda: {"paare": self.paare}, 2)
+            self._store.async_delay_save(lambda: {"paare": self.paare, "bestaetigt": self.bestaetigt}, 2)
 
     def konten(self, platform: str) -> list[dict[str, str]]:
         """Alle in Home Assistant geführten Konten einer Plattform (Geräte unter allen Personen)."""
@@ -90,8 +94,42 @@ class PruefStore:
     def _aussen(pid: str, p: dict[str, Any]) -> dict[str, Any]:
         return {"id": pid, "platform": p["platform"], "start": int(p["start"] * 1000), "felder": p["felder"]}
 
+    @staticmethod
+    def _gilt(teile: dict[str, Any]) -> bool:
+        """Lesen: „ok“. Aktion: tun „ok“, Gegenprobe und Rücknahme gelaufen und nicht gescheitert."""
+        if "lesen" in teile:
+            return teile["lesen"] == "ok"
+        return (teile.get("tun") == "ok" and teile.get("gegenprobe") not in (None, "fehler")
+                and teile.get("zurueck") not in (None, "fehler"))
+
+    def melden(self, platform: str, eintraege: list[Any]) -> dict[str, Any]:
+        jetzt = time.time()
+        for e in eintraege:
+            if not isinstance(e, dict):
+                continue
+            key, teil, erg = str(e.get("key") or ""), str(e.get("teil") or ""), str(e.get("ergebnis") or "")
+            if not key.startswith(platform + "|") or teil not in ("lesen", "tun", "gegenprobe", "zurueck"):
+                continue
+            t = self.bestaetigt.setdefault(key, {})
+            t[teil] = erg              # jeder Teil kommt von dem Konto, das ihn ausgeführt hat; der neueste zählt
+            t["at"] = jetzt
+        self._speichern()
+        return {"ok": True}
+
+    def keys(self, platform: str) -> list[str]:
+        return sorted(k for k, t in self.bestaetigt.items() if k.startswith(platform + "|") and self._gilt(t))
+
     def handle(self, payload: dict[str, Any]) -> dict[str, Any]:
         op = payload.get("op")
+        if op == "melden":
+            e = payload.get("eintraege")
+            return self.melden(str(payload.get("platform") or ""), e if isinstance(e, list) else [])
+        if op == "bestaetigt":
+            return {"ok": True, "keys": self.keys(str(payload.get("platform") or ""))}
+        if op == "zuruecksetzen":
+            self.bestaetigt.clear()
+            self._speichern()
+            return {"ok": True}
         if op == "konten":
             return {"ok": True, "konten": self.konten(str(payload.get("platform") or ""))}
         if op == "start":

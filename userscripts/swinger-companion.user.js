@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.5
+// @version      0.9.6
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -35845,10 +35845,22 @@
       zeige('', `${r.ergebnis === 'ok' ? '✓' : r.ergebnis === 'fehler' ? '✗' : '•'} ${name}${r.ergebnis !== 'ok' ? ': ' + (typeof r.info === 'string' ? r.info : JSON.stringify(r.info)).slice(0, 160) : ''}`);
       return r;
     }
+    const schl = (k) => (k && k.uid ? String(k.uid) : 'nick:' + String((k && k.nick) || '').trim().toLowerCase());
     async function lesen(pf, ad) {
       const lauf = { pf, art: 'lesen', start: SC.now(), konto: ad.konto(), schritte: [] };
       zeige(`Prüflauf ${pf} (nur lesen)`);
-      for (const st of ad.lesen || []) await schritt(pf, lauf, st.name, st.fn);
+      // 0.9.6: nur prüfen, was noch nicht als laufend bestätigt ist (Bestätigungen in Home Assistant)
+      const kk = schl(lauf.konto);
+      const best = new Set(((await ha({ op: 'bestaetigt', platform: pf }).catch(() => null)) || {}).keys || []);
+      const melden = [];
+      for (const st of ad.lesen || []) {
+        const key = `${pf}|lesen|${kk}|${st.name}`;
+        if (best.has(key)) { lauf.schritte.push({ name: st.name, ergebnis: 'bestätigt' }); continue; }
+        const r = await schritt(pf, lauf, st.name, st.fn);
+        melden.push({ key, teil: 'lesen', ergebnis: r.ergebnis });
+      }
+      if (melden.length) await ha({ op: 'melden', platform: pf, eintraege: melden }).catch(() => {});
+      zeige('', `${lauf.schritte.filter((x) => x.ergebnis === 'bestätigt').length} Schritte schon bestätigt, ausgelassen.`);
       lauf.ende = SC.now();
       SC.Dbg.add(pf, 'Prüflauf', lauf, true);
       await SC.Dbg.senden().catch(() => {});
@@ -35873,7 +35885,6 @@
     }
     async function schreiben(pf, ad) {
       const me = ad.konto();
-      const schl = (k) => (k && k.uid ? String(k.uid) : 'nick:' + String((k && k.nick) || '').trim().toLowerCase());
       if (!me || schl(me) === 'nick:') throw new Error('eigenes Konto nicht erkannt');
       const kt = await ha({ op: 'konten', platform: pf });
       // eroNity kennt nur Nicks: dann über den Nick vergleichen
@@ -35885,19 +35896,40 @@
       const setz = (feld, wert) => ha({ op: 'set', id: paar.id, feld, wert });
       zeige(`Prüflauf ${pf} (mit Schreiben) – Rolle ${R}, Gegenkonto ${partner.nick || partner.uid}`);
       const aktionen = ad.aktionen || [];
+      // 0.9.6: eine Aktion gilt je Richtung (ich → Gegenkonto) als bestätigt, wenn tun „ok“ war und weder die Gegenprobe
+      // des Gegenkontos noch die Rücknahme scheiterte. Bestätigte Richtungen werden ausgelassen.
+      const best = new Set(((await ha({ op: 'bestaetigt', platform: pf }).catch(() => null)) || {}).keys || []);
+      const hin = (a) => `${pf}|${a.name}|${schl(me)}>${schl(partner)}`, her = (a) => `${pf}|${a.name}|${schl(partner)}>${schl(me)}`;
+      const BEST = { skip: 'bestätigt' };
+      const melden = [];
       const tun = async () => {
         const infos = [];
-        for (const a of aktionen) { const r = await schritt(pf, lauf, 'tun: ' + a.name, () => a.tun(partner)); infos.push(r.ergebnis === 'fehler' ? null : r.info); }
+        for (const a of aktionen) {
+          if (best.has(hin(a))) { lauf.schritte.push({ name: 'tun: ' + a.name, ergebnis: 'bestätigt' }); infos.push(BEST); continue; }
+          const r = await schritt(pf, lauf, 'tun: ' + a.name, () => a.tun(partner));
+          melden.push({ key: hin(a), teil: 'tun', ergebnis: r.ergebnis });
+          infos.push(r.ergebnis === 'fehler' ? null : r.info);
+        }
         await setz(R + '_getan', infos);
         return infos;
       };
       const pruefe = async (p) => {
         const infos = p.felder[O + '_getan'] || [];
-        for (let i = 0; i < aktionen.length; i++) await schritt(pf, lauf, 'Gegenprobe: ' + aktionen[i].name, () => aktionen[i].pruefen(partner, infos[i]));
+        for (let i = 0; i < aktionen.length; i++) {
+          const inf = infos[i];
+          if (inf && inf.skip === 'bestätigt') { lauf.schritte.push({ name: 'Gegenprobe: ' + aktionen[i].name, ergebnis: 'bestätigt' }); continue; }
+          const r = await schritt(pf, lauf, 'Gegenprobe: ' + aktionen[i].name, () => aktionen[i].pruefen(partner, inf));
+          melden.push({ key: her(aktionen[i]), teil: 'gegenprobe', ergebnis: r.ergebnis });
+        }
         await setz(R + '_geprueft', SC.now());
       };
       const zurueck = async (infos) => {
-        for (let i = aktionen.length - 1; i >= 0; i--) if (aktionen[i].zurueck) await schritt(pf, lauf, 'zurück: ' + aktionen[i].name, () => aktionen[i].zurueck(partner, infos[i]));
+        for (let i = aktionen.length - 1; i >= 0; i--) {
+          if (infos[i] && infos[i].skip === 'bestätigt') continue;
+          if (!aktionen[i].zurueck) { melden.push({ key: hin(aktionen[i]), teil: 'zurueck', ergebnis: 'ok' }); continue; }
+          const r = await schritt(pf, lauf, 'zurück: ' + aktionen[i].name, () => aktionen[i].zurueck(partner, infos[i]));
+          melden.push({ key: hin(aktionen[i]), teil: 'zurueck', ergebnis: r.ergebnis });
+        }
         await setz(R + '_zurueck', SC.now());
       };
       let vorher = null, infos = [];
@@ -35927,6 +35959,7 @@
       const s1 = await schritt(pf, lauf, 'Stand danach', () => ad.stand(partner));
       const diff = vorher ? vergleich(vorher, s1.info) : [{ k: 'Ausgangsstand fehlt' }];
       lauf.gleich = !diff.length; lauf.abweichungen = diff;
+      if (melden.length) await ha({ op: 'melden', platform: pf, eintraege: melden }).catch(() => {});
       await setz(R + '_gleich', { gleich: lauf.gleich, abweichungen: diff }).catch(() => {});
       zeige('', lauf.gleich ? 'Alles wieder gleich.' : `NICHT gleich: ${diff.map((d) => d.k).join(', ')}`);
       lauf.ende = SC.now();
@@ -35982,6 +36015,7 @@
         GM_registerMenuCommand('Prüflauf (Nur lesen)', () => kette('lesen', pf));
         GM_registerMenuCommand('Prüflauf (Mit Schreiben)', () => kette('schreiben', pf));
         GM_registerMenuCommand('Prüfkette abbrechen', () => { SC.gs(K_KETTE, null); zeige('', 'Prüfkette abgebrochen.'); });
+        GM_registerMenuCommand('Prüflauf: Bestätigungen zurücksetzen (alles neu prüfen)', () => ha({ op: 'zuruecksetzen' }).then(() => zeige('Prüflauf', 'Bestätigungen gelöscht – der nächste Lauf prüft alles.')).catch((e) => zeige('Prüflauf', 'nicht möglich: ' + e.message)));
       } catch (e) { /* egal */ }
       const k = SC.gm(K_KETTE, null);
       if (k && k.reihe[k.i] === pf && SC.now() - k.start < 6 * 3600000) setTimeout(() => ausfuehren(k), 8000);   // Seite fertig laden lassen

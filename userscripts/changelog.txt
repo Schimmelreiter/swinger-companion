@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.6 (06.12.2026)
+- Prüfläufe prüfen nur noch, was nicht schon als laufend bestätigt ist: Lese-Schritte je Konto, Aktionen je Richtung
+  (tun „ok“, Gegenprobe und Rücknahme ohne Fehler). Menü „Prüflauf: Bestätigungen zurücksetzen“ prüft wieder alles
+  (braucht Integration 0.18.3)
+
 0.9.5 (06.12.2026)
 - 0.9.4 war wegen eines Syntaxfehlers nicht lauffähig (xHamster-Prüflauf); behoben
 

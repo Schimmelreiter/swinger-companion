@@ -21,7 +21,7 @@ test('Debug-Datei ist aktuell (node userscripts/build-debug.mjs)', () => {
 const KEY = Buffer.alloc(32, 7).toString('base64url');              // 43 Zeichen
 const HA_URL = 'https://ha.test/api/webhook/abc';
 function fakeHa(konten) {
-  const paare = {}, rec = [];
+  const paare = {}, rec = [], best = {};
   let n = 0;
   const key = wc.subtle.importKey('raw', Buffer.from(KEY, 'base64url'), 'AES-GCM', false, ['encrypt', 'decrypt']);
   async function handle(p) {
@@ -38,6 +38,13 @@ function fakeHa(konten) {
     }
     if (p.op === 'set') { paare[p.id].felder[p.feld] = p.wert; return { ok: true }; }
     if (p.op === 'get') return { ok: true, paar: { id: p.id, felder: paare[p.id].felder } };
+    // Bestätigungen wie pruef.py
+    if (p.op === 'melden') { for (const e of p.eintraege || []) { (best[e.key] = best[e.key] || {})[e.teil] = e.ergebnis; } return { ok: true }; }
+    if (p.op === 'bestaetigt') {
+      const gilt = (t) => ('lesen' in t ? t.lesen === 'ok' : t.tun === 'ok' && t.gegenprobe && t.gegenprobe !== 'fehler' && t.zurueck && t.zurueck !== 'fehler');
+      return { ok: true, keys: Object.keys(best).filter((k) => k.startsWith(p.platform + '|') && gilt(best[k])) };
+    }
+    if (p.op === 'zuruecksetzen') { for (const k of Object.keys(best)) delete best[k]; return { ok: true }; }
     return { ok: false };
   }
   async function http(url, data) {
@@ -50,7 +57,7 @@ function fakeHa(konten) {
     const ct = await wc.subtle.encrypt({ name: 'AES-GCM', iv }, k, Buffer.from(JSON.stringify(ans)));
     return { status: 200, text: JSON.stringify({ iv: Buffer.from(iv).toString('base64'), data: Buffer.from(ct).toString('base64') }) };
   }
-  return { http, paare, rec };
+  return { http, paare, rec, best };
 }
 
 // ---------- nachgebaute poppen-Welt: zwei Konten, Sperren, Prüfgruppe 704 (Leiter: Konto 1) ----------
@@ -139,5 +146,13 @@ test('Debug-Version: Prüfpaar „Mit Schreiben“ – Gegenproben, Rücknahme, 
     assert.ok(gp.find((s) => s.name.includes('Sperren')).ergebnis === 'ok', `${l.rolle}: Sperre gegengeprüft`);
     assert.ok(!l.schritte.some((s) => s.ergebnis === 'fehler'), `${l.rolle}: keine Fehler – ` + JSON.stringify(l.schritte.filter((s) => s.ergebnis === 'fehler')));
   }
+  // zweiter Lauf: Sperren und Gruppe sind in beide bzw. eine Richtung bestätigt und werden ausgelassen
+  const n0 = W.log.length;
+  for (const x of [A, B]) await x.page.evaluate(() => { window.__menuFn['Prüflauf (Mit Schreiben)'](); });
+  const t1 = Date.now();
+  while (Date.now() - t1 < 90000 && Object.values(ha.paare).filter((p) => p.felder.A_gleich && p.felder.B_gleich).length < 2) await wait(300);
+  assert.equal(Object.values(ha.paare).filter((p) => p.felder.A_gleich && p.felder.B_gleich).length, 2, 'zweites Paar fertig');
+  const neu = W.log.slice(n0).filter((l) => / POST (ignore\/(add|delete)|group\/attendee\/kick|group\/\d+\/attend|group\/moderator\/promote)/.test(l));
+  assert.deepEqual(neu, [], 'bestätigte Aktionen nicht wiederholt');
   await A.ctx.close(); await B.ctx.close();
 });

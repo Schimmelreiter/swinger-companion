@@ -28,3 +28,19 @@ def test_plattform_und_nick_schluessel():
     assert b["rolle"] == "B" and b["paar"]["id"] == a["paar"]["id"]
     assert not s.handle({"op": "start", "platform": "eronity", "ich": {"nick": "x"}, "partner": {"nick": "X"}})["ok"]
     assert s.handle({"op": "konten", "platform": "poppen"}) == {"ok": True, "konten": []}
+
+
+def test_bestaetigungen():
+    s = PruefStore(None)
+    k = "poppen|Sperren|1>2"
+    s.handle({"op": "melden", "platform": "poppen", "eintraege": [{"key": k, "teil": "tun", "ergebnis": "ok"}, {"key": k, "teil": "zurueck", "ergebnis": "ok"}]})
+    assert s.handle({"op": "bestaetigt", "platform": "poppen"})["keys"] == []          # Gegenprobe fehlt noch
+    s.handle({"op": "melden", "platform": "poppen", "eintraege": [{"key": k, "teil": "gegenprobe", "ergebnis": "beobachtet"}]})
+    assert s.handle({"op": "bestaetigt", "platform": "poppen"})["keys"] == [k]
+    s.handle({"op": "melden", "platform": "poppen", "eintraege": [{"key": k, "teil": "gegenprobe", "ergebnis": "fehler"}]})
+    assert s.handle({"op": "bestaetigt", "platform": "poppen"})["keys"] == []
+    s.handle({"op": "melden", "platform": "poppen", "eintraege": [{"key": "poppen|lesen|1|Likes", "teil": "lesen", "ergebnis": "ok"},
+                                                                  {"key": "joyclub|lesen|1|X", "teil": "lesen", "ergebnis": "ok"}]})
+    assert s.handle({"op": "bestaetigt", "platform": "poppen"})["keys"] == ["poppen|lesen|1|Likes"]   # fremde Plattform ignoriert
+    s.handle({"op": "zuruecksetzen"})
+    assert s.handle({"op": "bestaetigt", "platform": "poppen"})["keys"] == []
