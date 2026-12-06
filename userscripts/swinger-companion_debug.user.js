@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.2
+// @version      0.9.3
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -34062,6 +34062,13 @@
     const heute = () => Math.floor(Date.now() / 864e5);
     const nk = (n) => String(n || '').trim().toLowerCase();
     const ichNick = () => (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+    // 0.9.3: Konto in Home Assistant bekannt machen (wird dort ein Gerät; nötig u. a. für die Prüfläufe). Ohne das schickte
+    // eroNity nur nach eigenen Änderungen, und meist übernahm der JOYclub-Teil das Senden – das Konto tauchte nie auf.
+    setTimeout(() => {
+      const nick = ichNick();
+      if (!nick || window.top !== window || Date.now() - (SC.gm('ern_ha_konto_at', 0) || 0) < 7 * 86400000) return;
+      SC.haFickliste('eronity', { nick }, { force: true }).then((r) => { if (r && r.ok) SC.gs('ern_ha_konto_at', Date.now()); }).catch(() => {});
+    }, 15000);
     // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; eroNity kennt hier keine uid)
     async function entblocke(nick) {
       const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');

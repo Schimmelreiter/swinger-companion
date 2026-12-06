@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.3 (06.12.2026)
+- eroNity meldet sein Konto einmal je Woche an Home Assistant (Fickliste, erzwungen); vorher tauchte es dort nie als
+  Gerät auf, und der Prüflauf mit Schreiben fand kein Gegenkonto
+
 0.9.2 (06.12.2026)
 - Prüflauf mit Schreiben (Befunde des ersten echten Laufs): poppen.de besucht verborgen vor dem Sperren (ein
   gesperrtes Profil antwortet mit 21525); xHamster meldet keinen Schein-Unterschied mehr; eroNity-Konten werden über
