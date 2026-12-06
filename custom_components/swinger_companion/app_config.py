@@ -400,6 +400,8 @@ class AppConfig:
         self._store: Store[dict[str, Any]] = Store(hass, 1, CFG_STORE)
         self.rev = 0
         self.persons: dict[str, dict[str, Any]] = {}
+        # 0.17 (sync_v1): (person_id, Abschnitt, neuer Wert, von wem) nach jeder Änderung eines Abschnitts
+        self.on_change: list[Any] = []
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -409,12 +411,29 @@ class AppConfig:
     def _save(self) -> None:
         self._store.async_delay_save(lambda: {"rev": self.rev, "persons": self.persons}, 2)
 
-    def _bump(self, p: dict[str, Any], section: str, by: str) -> None:
+    def _bump(self, p: dict[str, Any], section: str, by: str, pid: str = "", who: str = "") -> None:
         self.rev += 1
         p.setdefault("sec_rev", {})[section] = self.rev
         p.setdefault("by", {})[section] = by
         p["rev"] = self.rev
         p["updated_at"] = dt_util.utcnow().isoformat()
+        for fn in self.on_change:
+            fn(pid, section, p.get(section), who or by)
+
+    def set_section(self, pid: str, sec: str, value: Any, by: str, who: str = "") -> bool:
+        """0.17: ein Abschnitt aus dem Abgleich je Einstellung (sync_v1). ``by`` "script" oder "app" (für ``apply``
+        an ältere Skripte), ``who`` die volle Angabe des Partners."""
+        p = self.persons.setdefault(pid, {})
+        if sec == "joyclub_special":
+            value = bool(value)
+        elif not isinstance(value, dict):
+            return False
+        if p.get(sec) == value:
+            return False
+        p[sec] = copy.deepcopy(value)
+        self._bump(p, sec, by, pid, who)
+        self._save()
+        return True
 
     def from_script(self, pid: str, cfg: dict[str, Any], base_rev: int, version: str) -> dict[str, Any]:
         """Übertragung des Skripts: neue Werte übernehmen, App-Änderungen, die das Skript noch nicht kennt, zurückgeben."""
@@ -431,7 +450,7 @@ class AppConfig:
                 continue
             if p.get(sec) != val:
                 p[sec] = copy.deepcopy(val)
-                self._bump(p, sec, "script")
+                self._bump(p, sec, "script", pid)
         p["script_version"] = str(version or "")[:20]
         p["script_seen"] = dt_util.utcnow().isoformat()
         self._save()
@@ -454,7 +473,7 @@ class AppConfig:
         p = self.persons.setdefault(pid, {})
         if p.get("general") != general:
             p["general"] = copy.deepcopy(general)
-            self._bump(p, "general", "popplus")
+            self._bump(p, "general", "popplus", pid)
         p["popplus_seen"] = dt_util.utcnow().isoformat()
         self._save()
         return self.raw(pid)
@@ -486,7 +505,7 @@ class AppConfig:
                 changes["general"] = new_g
         for sec, val in changes.items():
             p[sec] = val
-            self._bump(p, sec, "app")
+            self._bump(p, sec, "app", pid)
         self._save()
         return p
 

@@ -35,13 +35,15 @@ from homeassistant.util import dt as dt_util
 
 from .app_config import AWO_MAX_GUESTS, AWO_MAX_LATEST, AWO_SOURCES, ConfigError, app_config_of, awo_checks_of
 from .app_fick import THUMB_DIR, THUMB_SIZES, apply_upsert, check_create, make_thumb
-from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, PIC_DIR, SUBENTRY_ACCOUNT
+from .app_sync import CLOCK_TOLERANCE_MS, MAX_CHANGES, MAX_UNIT_BYTES, NAMESPACES, clock_offset, sync_of
+from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, MAX_PIC, MAX_VIDEO, PIC_DIR, SUBENTRY_ACCOUNT
+from .data import pic_rel
 
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "fickliste_write_v2", "config_src_v1",
-                "config_raw_v1", "fickliste_write_v3", "awo_write_v1"]
+                "config_raw_v1", "fickliste_write_v3", "awo_write_v1", "sync_v1", "media_upload_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -258,6 +260,9 @@ class InfoView(HomeAssistantView):
         return web.json_response({
             "schema_version": SCHEMA_VERSION, "capabilities": CAPABILITIES,
             "version": hass.data[DOMAIN].get("version", ""), "rev": app_config_of(hass).rev,
+            # 0.17 (sync_v1, docs/SYNC.md)
+            "sync": {"seq": sync_of(hass).seq, "namespaces": list(NAMESPACES), "max_unit_bytes": MAX_UNIT_BYTES,
+                     "max_changes": MAX_CHANGES, "clock_tolerance_ms": CLOCK_TOLERANCE_MS},
         })
 
 
@@ -508,6 +513,10 @@ class FicklisteView(HomeAssistantView):
         entries = _entries_for(hass, request)
         fick = app_fick_of(hass)
         items = [i for e in entries for i in fick.collect(e) if i["rev"] > since]
+        hub = sync_of(hass)
+        for i in items:  # 0.17 (sync_v1): Änderungszeit je Feld
+            if not i.get("deleted"):
+                i["field_ts"] = {f: (hub.get(i["person_id"], f"fick/{i['id']}/{f}") or {}).get("ts") for f in ("status", "note", "alias")}
         _hash_soon(hass, entries)
         etag = f'"{fick.rev}"'
         if request.headers.get("If-None-Match") == etag:
@@ -613,7 +622,153 @@ class FicklisteDeleteView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         if clients_of(hass).client_for(request) is None:
             return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        return _error(HTTPStatus.NOT_IMPLEMENTED, "not_supported", "Löschen aus der App kommt mit fickliste_v2")
+        return _error(HTTPStatus.NOT_IMPLEMENTED, "not_supported", "Löschen über POST /v1/sync: {unit: \"fick/<id>\", ts, deleted: true}")
+
+
+
+def _one_person(hass: HomeAssistant, person_id: Any, account: Any) -> tuple[Any, web.Response | None]:
+    """Genau eine Person über ``person_id`` oder ``account`` (JOYclub-ID oder Name eines Kontos)."""
+    entries = [e for e in _entries(hass) if hasattr(e, "runtime_data")]
+    if person_id:
+        found = [e for e in entries if e.entry_id == str(person_id)]
+    elif account not in (None, ""):
+        a = str(account).strip().lower()
+        found = [e for e in entries if any(str(v).lower() == a for vs in _accounts(e).values()
+                                           for v in (vs if isinstance(vs, list) else [vs]))
+                 or a in {str(v).lower() for v in _joyclub_accounts(e)}]
+    else:
+        return None, _error(HTTPStatus.BAD_REQUEST, "bad_request", "person_id oder account angeben")
+    if len(found) != 1:
+        return None, _error(HTTPStatus.UNPROCESSABLE_ENTITY, "unknown_account",
+                            "Person unbekannt" if not found else "Konto gehört zu mehreren Personen: person_id angeben")
+    return found[0], None
+
+
+def _who(hass: HomeAssistant, client_id: str, body: dict[str, Any]) -> str:
+    c = clients_of(hass).clients.get(client_id) or {}
+    by = _text(body.get("by")) or f"joyplus {c.get('app_version') or ''} {c.get('device_name') or ''}"
+    return " ".join(by.split())[:80]
+
+
+class SyncView(HomeAssistantView):
+    """Abgleich je Einheit nach docs/SYNC.md (sync_v1).
+
+    GET  /api/swinger_companion/v1/sync?since=<seq>[&prefix=cfg/,fick/][&person_id=…|account=…] – alles mit größerer
+         laufender Nummer (je Einheit der gültige Stand: ``value`` oder ``deleted``, ``ts``, ``by``).
+    POST /api/swinger_companion/v1/sync – ``{person_id|account, now, changes: [{unit, ts, value} | {unit, ts, deleted: true}]}``;
+         Antwort je Einheit ``accepted`` (sonst der gültige, jüngere Stand) und ``clock_offset_ms``.
+    """
+
+    url = f"{API}/v1/sync"
+    name = "api:swinger_companion:v1_sync"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        try:
+            since = int(request.query.get("since") or 0)
+        except ValueError:
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "since: Zahl erwartet")
+        prefixes = tuple(p.strip() for p in (request.query.get("prefix") or "").split(",") if p.strip())
+        if any(p.split("/", 1)[0] not in NAMESPACES for p in prefixes):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", f"prefix: {', '.join(n + '/' for n in NAMESPACES)}")
+        pids = None
+        if request.query.get("account") or request.query.get("person_id"):
+            pids = {e.entry_id for e in _entries_for(hass, request)}
+        items, seq, more = sync_of(hass).since(since, pids, prefixes)
+        return web.json_response({"seq": seq, "more": more, "items": items})
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        client = clients_of(hass).client_for(request)
+        if client is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("changes"), list):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "{person_id|account, now, changes: [...]} erwartet")
+        if len(body["changes"]) > MAX_CHANGES:
+            return _error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large", f"höchstens {MAX_CHANGES} Änderungen je Anfrage")
+        entry, err = _one_person(hass, body.get("person_id"), body.get("account"))
+        if err is not None:
+            return err
+        hub = sync_of(hass)
+        offset = clock_offset(body.get("now"))
+        results = hub.put(entry.entry_id, body["changes"], _who(hass, client, body), offset)
+        return web.json_response({"ok": True, "person_id": entry.entry_id, "seq": hub.seq, "clock_offset_ms": offset,
+                                  "results": results})
+
+
+MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "video/mp4", "video/quicktime", "video/webm"}
+
+
+def _media_of(entry: Any, sha: str) -> tuple[str, str] | None:
+    for pid, pics in entry.runtime_data.data.pics.items():
+        for k, info in pics.items():
+            if info.get("sha") == sha:
+                return pid, k
+    return None
+
+
+class SyncAnnounceView(HomeAssistantView):
+    """POST /api/swinger_companion/v1/sync/announce – große Daten erst ankündigen (docs/SYNC.md 3.2).
+
+    ``{person_id|account, items: [{unit: "fick/<id>/media/<sha256>", ts, bytes, sha256, mime}]}`` →
+    je Eintrag ``have``: ``same`` (liegt schon in HA) oder ``older`` mit ``send: true`` und ``upload`` (PUT dorthin).
+    """
+
+    url = f"{API}/v1/sync/announce"
+    name = "api:swinger_companion:v1_sync_announce"
+    requires_auth = False
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "{person_id|account, items: [...]} erwartet")
+        entry, err = _one_person(hass, body.get("person_id"), body.get("account"))
+        if err is not None:
+            return err
+        d = entry.runtime_data.data
+        out = []
+        for it in body["items"][:200]:
+            unit = str((it or {}).get("unit") or "") if isinstance(it, dict) else ""
+            parts = unit.split("/")
+            res: dict[str, Any] = {"unit": unit}
+            out.append(res)
+            sha = str(it.get("sha256") or (parts[3] if len(parts) == 4 else "")).lower() if isinstance(it, dict) else ""
+            if len(parts) != 4 or parts[0] != "fick" or parts[2] != "media" or parts[3].lower() != sha \
+                    or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+                res.update(error="unit fick/<id>/media/<sha256> und sha256 nötig")
+                continue
+            fid = parts[1]
+            if d.person(fid) is None and fid not in {p["id"] for p in d.created()}:
+                res.update(error=f"{fid}: Eintrag unbekannt")
+                continue
+            mime = str(it.get("mime") or "")
+            if mime not in MEDIA_TYPES:
+                res.update(error=f"mime: {', '.join(sorted(MEDIA_TYPES))}")
+                continue
+            size = it.get("bytes")
+            limit = MAX_VIDEO if mime.startswith("video/") else MAX_PIC
+            if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= limit:
+                res.update(error=f"bytes: 1 bis {limit}")
+                continue
+            if _media_of(entry, sha) is not None:
+                res.update(have="same")
+                continue
+            res.update(have="older", send=True,
+                       upload=f"{API}/v1/media/{sha}?" + urlencode({"person_id": entry.entry_id, "id": fid, "mime": mime}))
+        return web.json_response({"ok": True, "person_id": entry.entry_id, "items": out})
 
 
 class MediaView(HomeAssistantView):
@@ -655,6 +810,55 @@ class MediaView(HomeAssistantView):
         if not await hass.async_add_executor_job(path.is_file):
             return _error(HTTPStatus.NOT_FOUND, "not_found", "Datei fehlt")
         return web.FileResponse(path, headers={**cache, "Content-Type": info.get("type") or "application/octet-stream"})
+
+    async def put(self, request: web.Request, sha: str) -> web.Response:
+        """0.17 (media_upload_v1): ein angekündigtes Bild/Video aus JOY+ hochladen (Rohdaten im Body)."""
+        from . import pic_dir  # noqa: PLC0415
+
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        sha = sha.lower()
+        mime = request.query.get("mime") or request.headers.get("Content-Type", "").split(";")[0].strip()
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha) or mime not in MEDIA_TYPES:
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "SHA-256 und mime (Bild oder Video) nötig")
+        entry, err = _one_person(hass, request.query.get("person_id"), request.query.get("account"))
+        if err is not None:
+            return err
+        d = entry.runtime_data.data
+        fid = request.query.get("id") or ""
+        if d.person(fid) is None and fid not in {p["id"] for p in d.created()}:
+            return _error(HTTPStatus.NOT_FOUND, "unknown_item", "Eintrag der Fickliste unbekannt")
+        if (hit := _media_of(entry, sha)) is not None:
+            return web.json_response({"ok": True, "have": "same", "id": hit[0], "key": hit[1]})
+        limit = MAX_VIDEO if mime.startswith("video/") else MAX_PIC
+        key = "a" + sha[:20]
+        rel = pic_rel(fid, key, mime)
+        dst = pic_dir(hass, entry) / rel
+        tmp = dst.with_name(dst.name + ".upload")
+        h = hashlib.sha256()
+        size = 0
+        await hass.async_add_executor_job(lambda: tmp.parent.mkdir(parents=True, exist_ok=True))
+        fh = await hass.async_add_executor_job(tmp.open, "wb")
+        try:
+            async for chunk in request.content.iter_chunked(1 << 20):
+                size += len(chunk)
+                if size > limit:
+                    raise ValueError("too_large")
+                h.update(chunk)
+                await hass.async_add_executor_job(fh.write, chunk)
+        except ValueError:
+            await hass.async_add_executor_job(fh.close)
+            await hass.async_add_executor_job(lambda: tmp.unlink(missing_ok=True))
+            return _error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large", f"höchstens {limit} Bytes")
+        await hass.async_add_executor_job(fh.close)
+        if h.hexdigest() != sha or not size:
+            await hass.async_add_executor_job(lambda: tmp.unlink(missing_ok=True))
+            return _error(HTTPStatus.UNPROCESSABLE_ENTITY, "sha_mismatch", "Inhalt passt nicht zum SHA-256")
+        await hass.async_add_executor_job(tmp.replace, dst)
+        d.add_pic(fid, key, mime, size, dt_util.utcnow(), sha=sha, by="joyplus")
+        entry.runtime_data.store.async_delay_save(d.as_dict, 2)
+        return web.json_response({"ok": True, "have": "stored", "id": fid, "key": key, "bytes": size})
 
 
 def _app_update(hass: HomeAssistant) -> Any:
@@ -710,6 +914,6 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
     for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), ConfigRawView(), ConfigRawPersonView(), AwoChecksView(),
-                 FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView(),
+                 FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView(), SyncView(), SyncAnnounceView(),
                  AppLatestView(), AppDownloadView()):
         hass.http.register_view(view)

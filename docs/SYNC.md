@@ -1,6 +1,6 @@
 # Abgleich über Home Assistant – „Letzte Änderung gewinnt“
 
-Stand: Entwurf vom 06.12.2026 (Grundsatzentscheidung). Gilt für alles, was Home Assistant zwischen
+Stand: 06.12.2026 (Grundsatzentscheidung), umgesetzt mit Integration 0.17.0 und Userscript 0.8.39. Gilt für alles, was Home Assistant zwischen
 Userscript-Instanzen, JOY+-Instanzen und dem Userscript und JOY+ abgleicht: Einstellungen, Fickliste,
 interne Ignorierliste, AWO-Faktoren, Gedächtnis, Medien, auch für Daten, die künftig dazukommen.
 
@@ -89,22 +89,61 @@ Nummer seines letzten Abgleichs). HA liefert kleine Einheiten direkt, große nur
 
 Faustregel für Neues: **unter 16 KB je Einheit direkt, darüber ankündigen.**
 
-## 5. Stand heute und Umstellung
+## 5. Stand heute (Integration 0.17.0, Userscript 0.8.39)
 
-| Bereich | heute | was fehlt |
-|---|---|---|
-| Gedächtnis (`mem`) | `t` je Eintrag, neuere gewinnen, `since` | Uhrabgleich (`now`), Ankündigung beim Erstabgleich |
-| AWO (`awo_check_v1`/`awo_write_v1`, 0.16) | **umgestellt:** gültig ist je Event und Person der jüngste `computed_at`, gleich aus welcher Quelle; Antwort `accepted`/`current`; Uhrabgleich über `now` | Gästeliste erst nach Ankündigung (heute: Prüfdatensatz komplett, gedrosselt alle 6 h) |
-| Einstellungen (`cfg`, `config_v1`, `config_src_v1`) | Stand-Nummer (`rev`/`base_rev`), Abweisen mit 409, Vergleich mit dem gelesenen Stand | `ts` je Einstellung statt `rev` je Satz, Antwort je Einstellung |
-| Fickliste (Webhook, `fickliste_v1`/`write_v3`) | `rev` je Eintrag und Feld, Konflikt bei geändertem Feld | `ts` je Feld statt Konflikt-Abweisung, Medien ankündigen |
-| Interne Ignorierliste | wird nicht über HA abgeglichen | ganz neu (die der Plattform bleibt außen vor) |
+| Bereich | Einheit | Schnittstelle | Stand |
+|---|---|---|---|
+| AWO (`awo_check_v1`/`awo_write_v1`) | je Event und Person | `/v1/awo_checks`, Webhook `awocheck`/`awoget` | umgestellt (0.16): gültig ist der jüngste `computed_at` |
+| Einstellungen | je Einstellung: `cfg/general/<pfad>`, `cfg/joyclub/<pfad>`, `cfg/joyclub_special` | `sync_v1`, Webhook `sync` | umgestellt (0.17) |
+| Fickliste | je Feld: `fick/<id>/status`, `…/note`, `…/alias`; Treffen `fick/<id>/meet/<treffen-id>`; neu `fick/<id>/create`; Löschen `fick/<id>` | `sync_v1`; Skript wie bisher über die Übertragung der Liste | umgestellt (0.17) |
+| Fickliste: Bilder, Videos | je Medium `fick/<id>/media/<sha256>` | `POST /v1/sync/announce`, dann `PUT /v1/media/<sha256>` (`media_upload_v1`) | neu (0.17), nur JOY+ → HA |
+| Interne Ignorierliste | je Profil: `ign/<plattform>/<schlüssel>` | `sync_v1`, Webhook `sync` | neu (0.17) |
+| Ausnahmen der internen Ignorierliste | je Eintrag: `white/<plattform>/<schlüssel>` | `sync_v1`, Webhook `sync` | neu (0.17) |
+| Gedächtnis (`mem`) | je Eintrag (`t`) | Webhook `mem` | Uhrabgleich über `now`, beim ersten Abgleich vorab `gesamt`/`bytes` (0.17) |
 
-**Reihenfolge (Vorschlag):**
-1. AWO (0.16, erledigt): gültig ist der jüngste `computed_at`; Schreiben antwortet mit `accepted` und dem gültigen Stand.
-2. Einstellungen: `ts` je Einstellung, alte Aufrufe (`rev`) bleiben bis alle Partner umgestellt sind.
-3. Fickliste: `ts` je Feld, Medien mit Ankündigung.
-4. Interne Ignorierliste: neu.
-5. Gedächtnis: Uhrabgleich und Ankündigung beim Erstabgleich.
+Die bisherigen Wege bleiben, bis alle Partner umgestellt sind: `config_v1`/`config_src_v1`/`config_raw_v1` (mit `rev`),
+`fickliste_v1`/`fickliste_write_v3` (mit `rev`, 409). Was über sie geschrieben wird, trägt HA mit der Zeit des Eingangs
+in den Abgleich ein; was über `sync_v1` kommt, sehen sie mit neuem `rev`.
 
-Jede Stufe bekommt eine eigene Fähigkeit in `/info` (`caps`), damit Partner erst umstellen, wenn HA sie kann,
-und alte Partner weiterlaufen.
+## 6. `sync_v1` im Einzelnen
+
+**Einheiten.** Pfade in `cfg/…` und Schlüssel in `ign/…`/`white/…` wie JSON Pointer: `/` trennt, im Schlüssel steht
+`~1` für `/` und `~0` für `~`. Einstellungen werden bis zu den Blättern zerlegt (Objekte zerlegt, Listen und leere
+Objekte sind ein Blatt). Ein Blatt behält seinen Typ, eine Liste aus einfachen Werten ihre Länge.
+
+**Schreiben** (`POST /api/swinger_companion/v1/sync`, Webhook-Art `sync`):
+
+```
+{"person_id": "…" | "account": "<JOYclub-ID oder Name>", "now": 1796540000123,
+ "changes": [{"unit": "cfg/general/awo/weight", "ts": 1796540000000, "value": [50, 10, 40]},
+             {"unit": "ign/joyclub/~1profile~1123.x.html", "ts": 1796540000000, "deleted": true}]}
+→ {"ok": true, "seq": 812, "clock_offset_ms": 0,
+   "results": [{"unit": "…", "accepted": true, "ts": …, "seq": …},
+               {"unit": "…", "accepted": false, "ts": 1796540012000, "value": …, "by": "script 0.8.39 …"},
+               {"unit": "…", "accepted": false, "error": "…"}]}
+```
+
+- Höchstens 2000 Änderungen je Anfrage, je Einheit höchstens 16 KB (größer: ankündigen).
+- `accepted: false` mit `value`/`deleted`: HA hat einen jüngeren (oder gleich alten) Stand, der Partner übernimmt ihn.
+- `accepted: false` mit `error`: ungültig, nur diese Einheit.
+
+**Lesen** (`GET /api/swinger_companion/v1/sync?since=<seq>[&prefix=cfg/,fick/][&person_id=…|account=…]`):
+`{"seq", "more", "items": [{"person_id", "unit", "ts", "by", "seq", "value" | "deleted": true}]}`, aufsteigend nach
+`seq`, höchstens 1000 je Antwort (`more`: gleich noch einmal mit dem neuen `seq`).
+
+**Fickliste.** Eine angenommene Änderung geht wie bisher als Änderung aus HA an das Skript – mit ihrem eigenen
+Zeitpunkt. Das Skript übernimmt je Feld nur, was jünger ist als sein Stand; ein Löschen nur, wenn der Eintrag seither
+nicht geändert wurde, und dann in seinen Papierkorb (Bilder und Archiv bleiben; eine jüngere Änderung holt ihn zurück).
+Das Skript meldet seine Felder mit seinen Zeitpunkten (`statusAt`, `notesAt`, `aliasAt`) bei jeder Übertragung;
+Einträge, die es nicht mehr meldet, gelten als gelöscht. `/v1/fickliste` liefert je Eintrag `field_ts`.
+Einzelne Felder oder Treffen lassen sich nicht löschen.
+
+**Medien aus JOY+.** `POST /v1/sync/announce` mit `{person_id|account, items: [{unit: "fick/<id>/media/<sha256>", ts,
+bytes, sha256, mime}]}` → je Eintrag `have: "same"` oder `have: "older", send: true, upload: "<adresse>"`. Hochladen mit
+`PUT <adresse>` (Rohdaten im Body, Bild bis 8 MB, Video bis 4 GB); HA prüft den SHA-256. Die Bilder erscheinen in HA und
+in `/v1/fickliste` (`media`), nicht im Userscript.
+
+**Userscript (0.8.39).** Gleicht alle 5 Minuten und 3 s nach jeder eigenen Änderung ab. Es merkt sich je Einheit einen
+Fingerabdruck und den Zeitpunkt der letzten Änderung und schickt nur Geändertes. Beim ersten Abgleich gelten seine
+Einstellungen als alt (`ts` 1): Was HA schon hat, bleibt. Einträge der Ignorierliste haben ihren eigenen Zeitpunkt.
+Antwortet HA nicht auf `sync` (vor 0.17.0), schickt es die Einstellungen wie bisher als Ganzes.

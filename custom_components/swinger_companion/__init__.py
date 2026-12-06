@@ -57,6 +57,7 @@ from .konto import Konto
 from .sync import CalendarSync
 from . import video_parts
 from .app_config import AWO_MAX_LATEST
+from .app_sync import clock_offset, observe_fick
 from .media_import import _remux_ts, import_dir
 
 _LOGGER = logging.getLogger(__name__)
@@ -213,6 +214,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     app_fick = AppFick(hass)
     await app_fick.async_load()
     hass.data[DOMAIN]["app_fick"] = app_fick
+    # 0.17: Abgleich je Einheit nach docs/SYNC.md (sync_v1)
+    from .app_sync import SyncHub, setup_bridges
+
+    hub = SyncHub(hass)
+    await hub.async_load()
+    hass.data[DOMAIN]["app_sync"] = hub
+    setup_bridges(hass, hub)
     hass.data[DOMAIN]["version"] = str((await async_get_integration(hass, DOMAIN)).version or "")
     if hass.http is not None:
         async_register_views(hass)
@@ -383,6 +391,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: SCConfigEntry) -> None:
         checks.remove(entry.entry_id)
     if (fick := hass.data.get(DOMAIN, {}).get("app_fick")) is not None:
         fick.items.pop(entry.entry_id, None)
+    if (hub := hass.data.get(DOMAIN, {}).get("app_sync")) is not None:
+        hub.remove(entry.entry_id)
     await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.konten").async_remove()
 
@@ -428,8 +438,11 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
             seit = int(payload.get("since") or 0)
         except (TypeError, ValueError):
             seit = 0
-        ans = await hass.async_add_executor_job(ged.abgleichen, seit, payload.get("changes") or [], quelle)
+        ans = await hass.async_add_executor_job(ged.abgleichen, seit, payload.get("changes") or [], quelle,
+                                                clock_offset(payload.get("now")))
         return web.json_response(encrypt(key, ans))
+    if payload.get("kind") == "sync":
+        return web.json_response(encrypt(key, _handle_sync(hass, entry, payload)))
     if payload.get("kind") == "cfg":
         # 0.10: Einstellungen des Skripts für JOY+; zurück gehen Änderungen aus der App, die das Skript noch nicht kennt
         cfg = payload.get("cfg") if isinstance(payload.get("cfg"), dict) else {}
@@ -469,6 +482,9 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         need = rt.data.apply(payload, akey, dt_util.utcnow())
     except ValueError:
         return web.json_response({"error": "persons"}, status=HTTPStatus.BAD_REQUEST)
+    # 0.17 (sync_v1): Felder der Fickliste mit ihrer Änderungszeit in den Abgleich (neuere gewinnen)
+    observe_fick(hass.data[DOMAIN]["app_sync"], entry, clock_offset(payload.get("now")),
+                 f"script {str(payload.get('script') or '')[:12]} {nick or uid}@{platform}".strip())
     if sub is None:
         _LOGGER.info("Swinger Companion %s: new account %s@%s (first data), added as a device", entry.title, nick or uid, PLATFORM_NAMES[platform])
         # first data of this account: it becomes a device of this person (the entry reloads, so save now)
@@ -483,6 +499,31 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     back = await _pics_back(hass, entry, payload)
     return web.json_response(encrypt(key, {"ok": True, "count": len(rt.data.persons), "need": need, "needPics": rt.data.need_pics(),
                                             "changes": rt.data.pending(), "picsBack": back}))
+
+
+SYNC_SCRIPT_PREFIXES = ("cfg/", "ign/", "white/")  # die Fickliste bekommt das Skript wie bisher als „changes“
+
+
+def _handle_sync(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any]) -> dict[str, Any]:
+    """0.17 (sync_v1, docs/SYNC.md): Änderungen je Einheit vom Skript; zurück das Ergebnis je Einheit und alles,
+    was seit ``since`` neu ist (Einstellungen, interne Ignorierliste, Ausnahmen)."""
+    hub = hass.data[DOMAIN]["app_sync"]
+    acc = payload.get("account") if isinstance(payload.get("account"), dict) else {}
+    who = f"script {str(payload.get('script') or '')[:12]} {acc.get(CONF_NICK) or acc.get(CONF_UID) or ''}@{payload.get('platform') or ''}"
+    offset = clock_offset(payload.get("now"))
+    changes = [c for c in payload.get("changes") or [] if isinstance(c, dict)
+               and str(c.get("unit") or "").startswith(SYNC_SCRIPT_PREFIXES)]
+    results = hub.put(entry.entry_id, changes, who.strip(), offset)
+    try:
+        since = int(payload.get("since") or 0)
+    except (TypeError, ValueError):
+        since = 0
+    mine = {r["unit"] for r in results if r.get("accepted")}
+    items, seq, more = hub.since(since, {entry.entry_id}, SYNC_SCRIPT_PREFIXES)
+    return {"ok": True, "seq": seq, "more": more, "clock_offset_ms": offset,
+            "fick_pending": len(entry.runtime_data.data.pending()),
+            "results": [r for r in results if not r.get("accepted")] + [{"unit": u, "accepted": True} for u in sorted(mine)],
+            "items": [{k: v for k, v in i.items() if k != "person_id"} for i in items if i["unit"] not in mine]}
 
 
 PICS_BACK_MAX = 10  # small pictures sent back per transfer

@@ -1,0 +1,260 @@
+"""0.17.0: Abgleich je Einheit nach docs/SYNC.md (sync_v1, media_upload_v1)."""
+
+import copy
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.swinger_companion import app_sync as sy
+from custom_components.swinger_companion.const import CONF_KEY, CONF_WEBHOOK_ID, DOMAIN
+from custom_components.swinger_companion.data import decrypt, encrypt
+
+from .test_app_config import _setup
+from .test_integration import _payload
+
+FIX = json.loads((Path(__file__).parent / "cfg_fixture.json").read_text())
+API = "/api/swinger_companion/v1"
+
+
+def _hub() -> sy.SyncHub:
+    return sy.SyncHub(None)
+
+
+def test_flatten_roundtrip_and_escape() -> None:
+    g = copy.deepcopy(FIX["general"])
+    g["a/b~c"] = {"x": [1, 2], "leer": {}}
+    leaves = sy.flatten(g, "cfg/general")
+    assert leaves["cfg/general/a~1b~0c/x"] == [1, 2] and leaves["cfg/general/a~1b~0c/leer"] == {}
+    assert sy.unflatten(leaves, "cfg/general") == g
+    assert sy.unflatten({}, "cfg/general") is None
+
+
+def test_lww_per_unit() -> None:
+    hub = _hub()
+    seen = []
+    hub.listeners.append(lambda pid, units, by: seen.append((pid, units, by)))
+    now = sy.now_ms()
+    r = hub.put("p", [{"unit": "ign/joyclub/1", "ts": now - 5000, "value": {"why": "Opa"}}], "joyplus x")
+    assert r[0]["accepted"] and seen == [("p", ["ign/joyclub/1"], "joyplus x")]
+    # älter oder gleich alt: HA behält seinen Stand und schickt ihn mit
+    r = hub.put("p", [{"unit": "ign/joyclub/1", "ts": now - 6000, "value": {"why": "alt"}},
+                      {"unit": "ign/joyclub/1", "ts": now - 5000, "value": {"why": "gleich"}}], "script")
+    assert [x["accepted"] for x in r] == [False, False]
+    assert r[0]["value"] == {"why": "Opa"} and r[0]["ts"] == now - 5000 and r[0]["by"] == "joyplus x"
+    # jünger gewinnt; Löschen ist eine Änderung wie jede andere
+    assert hub.put("p", [{"unit": "ign/joyclub/1", "ts": now - 1000, "deleted": True}], "script")[0]["accepted"]
+    assert hub.get("p", "ign/joyclub/1")["del"] is True and hub.values("p", "ign") == {}
+    # Zeitpunkt aus der Zukunft wird gekappt, Uhrabweichung umgerechnet
+    r = hub.put("p", [{"unit": "white/joyclub/x", "ts": now + 60000, "value": {}}], "a", offset=-60000)
+    assert r[0]["accepted"] and abs(r[0]["ts"] - now) < 2000
+    r = hub.put("p", [{"unit": "white/joyclub/y", "ts": now + 999999, "value": {}}], "a")
+    assert r[0]["ts"] <= sy.now_ms()
+    # ungültig: nur diese Einheit abgelehnt
+    r = hub.put("p", [{"unit": "foo/x", "ts": 1, "value": 1}, {"unit": "ign/joyclub/2", "ts": 5},
+                      {"unit": "ign/joyclub/3", "ts": now, "value": "x" * 20000}, {"unit": "ign/joyclub/4", "ts": now, "value": 1}], "a")
+    assert [x["accepted"] for x in r] == [False, False, False, True]
+    assert all("error" in x for x in r[:3])
+
+
+def test_since_paging() -> None:
+    hub = _hub()
+    now = sy.now_ms()
+    hub.put("p", [{"unit": f"ign/joyclub/{i}", "ts": now, "value": {"i": i}} for i in range(5)], "a")
+    hub.put("q", [{"unit": "cfg/joyclub_special", "ts": now, "value": True}], "a")
+    items, seq, more = hub.since(0, limit=3)
+    assert len(items) == 3 and more and seq == items[-1]["seq"]
+    items2, seq2, more2 = hub.since(seq, limit=3)
+    assert [i["unit"] for i in items2] == ["ign/joyclub/3", "ign/joyclub/4", "cfg/joyclub_special"] and not more2 and seq2 == hub.seq
+    assert [i["unit"] for i in hub.since(0, {"q"})[0]] == ["cfg/joyclub_special"]
+    assert [i["unit"] for i in hub.since(0, prefixes=("cfg/",))[0]] == ["cfg/joyclub_special"]
+    assert hub.since(hub.seq)[0] == []
+
+
+def test_check_cfg() -> None:
+    assert sy.check_cfg("cfg/general/awo/weight", [1, 2, 3], [0, 0, 0], True) == [1, 2, 3]
+    with pytest.raises(sy.SyncError):
+        sy.check_cfg("cfg/general/awo/weight", [1, 2], [0, 0, 0], True)
+    with pytest.raises(sy.SyncError):
+        sy.check_cfg("cfg/general/x", "a", 3, True)
+    with pytest.raises(sy.SyncError):
+        sy.check_cfg("cfg/general/x", {"a": 1}, None, False)
+    with pytest.raises(sy.SyncError):
+        sy.check_cfg("cfg/joyclub_special", 1, None, False)
+    with pytest.raises(sy.SyncError):
+        sy.check_cfg("cfg/other/x", 1, None, False)
+
+
+def _sync(changes, since=0, **kw):
+    return {"format": "swinger-companion", "v": 1, "kind": "sync", "platform": "joyclub", "script": "0.8.39",
+            "account": {"uid": "123", "nick": "TestNick"}, "changes": changes, "since": since, "now": int(time.time() * 1000), **kw}
+
+
+async def test_settings_sync_script_app_legacy(hass: HomeAssistant, hass_client_no_auth) -> None:
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    pid = entry.entry_id
+    cfg = hass.data[DOMAIN]["app_config"]
+    hub = hass.data[DOMAIN]["app_sync"]
+    assert (await client.post(url, json=encrypt(key, _payload()))).status == 200  # Konto TestNick der Person zuordnen
+
+    # Erstabgleich des Skripts: alle Einstellungen mit ts 1 (alt) – HA kennt noch nichts, also gilt der Stand des Skripts
+    leaves = {**sy.flatten(FIX["general"], "cfg/general"), **sy.flatten(FIX["joyclub"], "cfg/joyclub"), "cfg/joyclub_special": False}
+    ch = [{"unit": u, "ts": 1, "value": v} for u, v in leaves.items()]
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync(ch)))).json())
+    assert ans["ok"] and all(r["accepted"] for r in ans["results"]) and ans["items"] == [] and ans["fick_pending"] == 0
+    assert cfg.persons[pid]["general"] == FIX["general"] and cfg.persons[pid]["joyclub"] == FIX["joyclub"]
+    seq = ans["seq"]
+    rev = cfg.persons[pid]["rev"]
+
+    # JOY+ ändert eine Einstellung (offline vor 10 s): gilt, die alte Schnittstelle sieht sie (rev), das Skript bekommt sie
+    now = int(time.time() * 1000)
+    r = await client.post(f"{API}/sync", headers=auth, json={"account": "TestNick", "now": now,
+                                                             "changes": [{"unit": "cfg/general/awo/weight", "ts": now - 10000, "value": [50, 10, 40]}]})
+    body = await r.json()
+    assert r.status == 200 and body["results"][0]["accepted"] and body["person_id"] == pid
+    assert cfg.persons[pid]["general"]["awo"]["weight"] == [50, 10, 40] and cfg.persons[pid]["rev"] > rev
+    assert cfg.persons[pid]["by"]["general"] == "app"
+    view = (await (await client.get(f"{API}/config/persons/{pid}", headers=auth)).json())
+    assert view["general"]["awo"]["weight"] == {"m": 50, "f": 10, "p": 40}
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([], since=seq)))).json())
+    assert [(i["unit"], i["value"]) for i in ans["items"]] == [("cfg/general/awo/weight", [50, 10, 40])]
+    assert ans["items"][0]["by"].startswith("joyplus")
+
+    # Skript hat dieselbe Einstellung vorher geändert (älter): abgelehnt, HA schickt den gültigen Stand mit
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync(
+        [{"unit": "cfg/general/awo/weight", "ts": now - 20000, "value": [1, 1, 1]}], since=ans["seq"])))).json())
+    res = ans["results"][0]
+    assert res["accepted"] is False and res["value"] == [50, 10, 40]
+    # falscher Typ / falsche Länge
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "changes": [
+        {"unit": "cfg/general/awo/weight", "ts": now, "value": [1, 2]}, {"unit": "cfg/general/awo", "ts": now, "value": {"a": 1}}]})
+    assert [x["accepted"] for x in (await r.json())["results"]] == [False, False]
+
+    # alter Weg (PUT der App mit rev) wird je Blatt eingetragen, mit der Zeit des Eingangs
+    v = view["general"]
+    v["m"]["s"] = [31, 50]
+    r = await client.put(f"{API}/config/persons/{pid}", headers=auth, json={"base_rev": view["rev"], "general": v})
+    assert r.status == 200
+    assert hub.get(pid, "cfg/general/groups/m/src/global")["v"] == [31, 50, 50]
+    items = (await (await client.get(f"{API}/sync", headers=auth, params={"since": seq, "prefix": "cfg/"})).json())["items"]
+    assert {i["unit"] for i in items} >= {"cfg/general/awo/weight", "cfg/general/groups/m/src/global"}
+    assert (await client.get(f"{API}/sync", headers=auth, params={"prefix": "x/"})).status == 400
+    r = await client.post(f"{API}/sync", headers=auth, json={"account": "Fremd", "changes": []})
+    assert r.status == 422
+    info = await (await client.get(f"{API}/info", headers=auth)).json()
+    assert {"sync_v1", "media_upload_v1"} <= set(info["capabilities"]) and info["sync"]["namespaces"] == ["cfg", "fick", "ign", "white"]
+
+
+async def test_ignore_list_and_exceptions(hass: HomeAssistant, hass_client_no_auth) -> None:
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    now = int(time.time() * 1000)
+    ch = [{"unit": "ign/joyclub/~1profile~15.a.html", "ts": now - 5000, "value": {"name": "A", "method": "Party"}},
+          {"unit": "white/joyclub/b", "ts": now - 5000, "value": {"name": "B", "reasons": ["VIP"]}},
+          {"unit": "fick/j:1/status", "ts": now, "value": "done"}]  # Fickliste geht beim Skript den bisherigen Weg
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync(ch)))).json())
+    assert [r["unit"] for r in ans["results"]] == ["ign/joyclub/~1profile~15.a.html", "white/joyclub/b"]
+    # JOY+ nimmt A von der Liste, legt eine Ausnahme an; ungültig ohne Objekt
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": entry.entry_id, "now": now, "changes": [
+        {"unit": "ign/joyclub/~1profile~15.a.html", "ts": now - 1000, "deleted": True},
+        {"unit": "white/joyclub/c", "ts": now - 1000, "value": {"name": "C"}},
+        {"unit": "white/joyclub/d", "ts": now - 1000, "value": "C"}, {"unit": "ign/x", "ts": now, "value": {}}]})
+    assert [x["accepted"] for x in (await r.json())["results"]] == [True, True, False, False]
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([], since=ans["seq"])))).json())
+    assert {(i["unit"], i.get("deleted", False)) for i in ans["items"]} == {("ign/joyclub/~1profile~15.a.html", True), ("white/joyclub/c", False)}
+
+
+async def test_fickliste_fields_lww_delete_and_media(hass: HomeAssistant, hass_client_no_auth) -> None:
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    pid = entry.entry_id
+    hub = hass.data[DOMAIN]["app_sync"]
+    now = int(time.time() * 1000)
+    p = _payload(now=now)
+    p["persons"][0].update(statusAt=now - 60000, notes="alt", notesAt=now - 60000)
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    # Felder mit der Zeit des Skripts im Abgleich
+    assert hub.get(pid, "fick/j:1/status")["ts"] == now - 60000 and hub.get(pid, "fick/j:1/note")["v"] == "alt"
+    assert hub.get(pid, "fick/p:7/status")["ts"] == 1  # ohne Zeitpunkt: alt
+    items = (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"]
+    assert next(i for i in items if i["id"] == "j:1")["field_ts"]["status"] == now - 60000
+
+    # JOY+ ändert Status (jünger) und Anmerkung (älter als die des Skripts) → nur der Status gilt und geht ans Skript
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/j:1/status", "ts": now - 30000, "value": "done"},
+        {"unit": "fick/j:1/note", "ts": now - 90000, "value": "älter"},
+        {"unit": "fick/j:1/status", "ts": now - 20000, "value": "kaputt"},
+        {"unit": "fick/j:99/status", "ts": now, "value": "want"},
+        {"unit": "fick/j:1/meet/m1", "ts": now - 10000, "value": {"date": "2026-12-05", "club": "Club Y"}}]})
+    res = (await r.json())["results"]
+    assert [x["accepted"] for x in res] == [True, False, False, False, True]
+    c = entry.runtime_data.data.changes["j:1"]
+    assert c["status"] == "done" and c["statusAt"] == now - 30000 and "notes" not in c
+    assert c["meets"][0]["id"] == "m1" and c["meets"][0]["club"] == "Club Y"
+    # das Skript schickt danach seinen älteren Stand: ändert nichts
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    assert hub.get(pid, "fick/j:1/status")["v"] == "done"
+    # ein Skript-Stand, der jünger ist, gewinnt
+    p2 = copy.deepcopy(p)
+    p2["persons"][0].update(status="no", statusAt=now - 5000)
+    assert (await client.post(url, json=encrypt(key, p2))).status == 200
+    assert hub.get(pid, "fick/j:1/status")["v"] == "no"
+
+    # Löschen aus JOY+: geht als deleteAt ans Skript; einzelne Felder lassen sich nicht löschen
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/j:3", "ts": now - 1000, "deleted": True}, {"unit": "fick/j:3/note", "ts": now, "deleted": True}]})
+    assert [x["accepted"] for x in (await r.json())["results"]] == [True, False]
+    assert entry.runtime_data.data.changes["j:3"]["deleteAt"] == now - 1000
+    # solange das Skript ihn noch meldet (Änderung offen), bleibt die Löschmarke
+    assert (await client.post(url, json=encrypt(key, p2))).status == 200
+    assert hub.get(pid, "fick/j:3")["del"] is True
+    # das Skript hat ihn in den Papierkorb gelegt (Quittung, nicht mehr in der Liste)
+    p3 = copy.deepcopy(p2)
+    p3["persons"] = [x for x in p3["persons"] if x["id"] != "j:3"]
+    p3["ack"] = [{"id": "j:3", "rev": entry.runtime_data.data.changes["j:3"]["rev"]}]
+    assert (await client.post(url, json=encrypt(key, p3))).status == 200
+    assert "j:3" not in entry.runtime_data.data.changes and hub.get(pid, "fick/j:3")["del"] is True
+    # ein Eintrag, den das Skript nicht mehr meldet, wird gelöscht gemeldet
+    p4 = copy.deepcopy(p3)
+    p4["persons"] = [x for x in p4["persons"] if x["id"] != "p:7"]
+    assert (await client.post(url, json=encrypt(key, p4))).status == 200
+    assert hub.get(pid, "fick/p:7")["del"] is True
+
+    # Medien aus JOY+: ankündigen, hochladen, danach „same“
+    raw = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+    sha = hashlib.sha256(raw).hexdigest()
+    r = await client.post(f"{API}/sync/announce", headers=auth, json={"person_id": pid, "items": [
+        {"unit": f"fick/j:1/media/{sha}", "ts": now, "bytes": len(raw), "sha256": sha, "mime": "image/png"},
+        {"unit": "fick/j:1/media/abc", "ts": now, "bytes": 1, "sha256": "abc", "mime": "image/png"},
+        {"unit": f"fick/j:1/media/{sha}", "ts": now, "bytes": len(raw), "sha256": sha, "mime": "text/html"}]})
+    ann = (await r.json())["items"]
+    assert ann[0]["have"] == "older" and ann[0]["send"] and "error" in ann[1] and "error" in ann[2]
+    r = await client.put(ann[0]["upload"], headers=auth, data=b"falsch")
+    assert r.status == 422
+    r = await client.put(ann[0]["upload"], headers=auth, data=raw)
+    body = await r.json()
+    assert r.status == 200 and body["have"] == "stored" and entry.runtime_data.data.pics["j:1"][body["key"]]["sha"] == sha
+    r = await client.post(f"{API}/sync/announce", headers=auth, json={"person_id": pid, "items": [
+        {"unit": f"fick/j:1/media/{sha}", "ts": now, "bytes": len(raw), "sha256": sha, "mime": "image/png"}]})
+    assert (await r.json())["items"][0]["have"] == "same"
+    r = await client.get(f"{API}/media/{sha}", headers=auth)
+    assert r.status == 200 and await r.read() == raw
+
+
+def test_gedaechtnis_clock(tmp_path) -> None:
+    from custom_components.swinger_companion.gedaechtnis import Gedaechtnis
+
+    g = Gedaechtnis(tmp_path / "g.db")
+    a = g.abgleichen(0, [{"s": "fick", "id": "1", "t": 1000, "data": {"x": 1}}], "a", versatz=500)
+    assert a["clock_offset_ms"] == 500 and a["gesamt"] == 1 and a["bytes"] > 0
+    b = g.abgleichen(0, [], "b")
+    assert b["items"][0]["t"] == 1500
+    assert "gesamt" not in g.abgleichen(1, [], "b")
+    g.schliessen()

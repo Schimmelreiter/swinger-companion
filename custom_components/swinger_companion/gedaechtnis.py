@@ -43,8 +43,11 @@ class Gedaechtnis:
                 self._db.close()
                 self._db = None
 
-    def abgleichen(self, seit: int, aenderungen: list[dict[str, Any]], quelle: str) -> dict[str, Any]:
-        """Änderungen übernehmen (neuere gewinnen), dann alles seit „seit“ liefern (ohne das gerade Geschickte)."""
+    def abgleichen(self, seit: int, aenderungen: list[dict[str, Any]], quelle: str, versatz: int = 0) -> dict[str, Any]:
+        """Änderungen übernehmen (neuere gewinnen), dann alles seit „seit“ liefern (ohne das gerade Geschickte).
+
+        0.17 (docs/SYNC.md): ``versatz`` = Abweichung der Uhr des Senders (ms, aus ``now``); seine ``t`` werden
+        umgerechnet. Beim ersten Abgleich (``seit`` 0) sagt die Antwort vorab, wie viel kommt (``gesamt``, ``bytes``)."""
         with self._lock:
             db = self._verbinden()
             seq = db.execute("SELECT COALESCE(MAX(seq), 0) FROM eintrag").fetchone()[0]
@@ -58,6 +61,7 @@ class Gedaechtnis:
                     if ablage not in ABLAGEN or not eid or not isinstance(t, (int, float)) or "data" not in a:
                         continue
                     gesehen.add((ablage, eid))
+                    t = int(t) + versatz if t > 0 else int(t)
                     alt = db.execute("SELECT t FROM eintrag WHERE ablage=? AND id=?", (ablage, eid)).fetchone()
                     if alt is not None and alt[0] >= t:
                         continue
@@ -79,8 +83,12 @@ class Gedaechtnis:
                 items.append({"s": ablage, "id": eid, "t": t, "data": json.loads(daten)})
                 groesse += len(daten)
                 letzte = s
-            return {"ok": True, "seq": letzte if mehr else max(letzte, seq), "items": items, "more": mehr,
-                    "angenommen": len(angenommen)}
+            out = {"ok": True, "seq": letzte if mehr else max(letzte, seq), "items": items, "more": mehr,
+                   "angenommen": len(angenommen), "clock_offset_ms": versatz}
+            if not seit:
+                n, b = db.execute("SELECT COUNT(*), COALESCE(SUM(LENGTH(daten)), 0) FROM eintrag").fetchone()
+                out["gesamt"], out["bytes"] = n, b
+            return out
 
     def zaehlen(self) -> dict[str, int]:
         with self._lock:

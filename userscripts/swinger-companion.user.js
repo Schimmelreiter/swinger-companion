@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.38
+// @version      0.8.39
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -17755,7 +17755,7 @@
       }
       const cfgSnapshot = () => ({ general: SC.Regeln.load(), joyclub_special: jafOwn(), joyclub: joyOwnSet() });
       // Änderungen aus JOY+ übernehmen (wie Speichern auf der Einstellungsseite, aber ohne Ignorierliste anzugleichen)
-      function cfgApply(ap) {
+      function cfgApply(ap, from = 'JOY+') {
         const what = [];
         if (ap.general && typeof ap.general === 'object') { SC.Regeln.save(ap.general); what.push('allgemeine Grenzen'); }
         if ('joyclub_special' in ap) { GM_setValue(K_OWN, !!ap.joyclub_special); what.push(ap.joyclub_special ? 'eigene JOYclub-Grenzen an' : 'eigene JOYclub-Grenzen aus'); }
@@ -17770,7 +17770,7 @@
         if (!what.length) return;
         applyGlobal();
         try { resetScanMemory(); } catch (e) { /* egal */ }
-        try { flToast(`Einstellungen aus JOY+ übernommen: ${what.join(', ')}. Die Ignorierliste wird beim nächsten Scan angeglichen.`, 9000); } catch (e) { /* egal */ }
+        try { flToast(`Einstellungen aus ${from} übernommen: ${what.join(', ')}. Die Ignorierliste wird beim nächsten Scan angeglichen.`, 9000); } catch (e) { /* egal */ }
       }
       let cfgBusy = false;
       async function cfgToHa(force = false) {
@@ -17798,10 +17798,11 @@
       function cfgHaInit() {
         if (IN_FRAME || window.top !== window) return;
         let t = 0;
-        const soon = () => { clearTimeout(t); t = setTimeout(() => cfgToHa(), 3000); };
-        for (const k of [K_SETTINGS, 'vaf2_settings', K_OWN]) { try { GM_addValueChangeListener(k, (n, o, v, remote) => { if (!remote) soon(); }); } catch (e) { /* egal */ } }
-        setTimeout(() => cfgToHa(), 8000);
-        setInterval(() => cfgToHa(), 10 * 60000);
+        // 0.8.39: Abgleich je Einheit (Einstellungen, interne Ignorierliste, Ausnahmen); ältere Integration: wie bisher
+        const soon = () => { clearTimeout(t); t = setTimeout(() => syncToHa(), 3000); };
+        for (const k of [K_SETTINGS, 'vaf2_settings', K_OWN, K_LOG, K_WHITE]) { try { GM_addValueChangeListener(k, (n, o, v, remote) => { if (!remote) soon(); }); } catch (e) { /* egal */ } }
+        setTimeout(() => syncToHa(), 8000);
+        setInterval(() => syncToHa(), 5 * 60000);
       }
       // Prüfdatensatz einer Event-Seite: Gästeliste, Einstellungen und Ergebnis (je Event und Stand höchstens alle 6 Stunden)
       async function sha1hex(t) { const h = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(t)); return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
@@ -17870,8 +17871,159 @@
           if (changed) { gmSet(K_EVENTS, m); try { updateEventBadges(); } catch (e) { /* egal */ } }
         } catch (e) { console.warn('[Alter-Filter] AWO-Werte aus Home Assistant', e); } finally { awoGetBusy = false; }
       }
+      // ---------- 0.8.39: Abgleich je Einheit über Home Assistant (sync_v1, docs/SYNC.md „Letzte Änderung gewinnt“) ----------
+      // Einstellungen (je Einstellung), interne Ignorierliste (jaf_log, je Profil) und Ausnahmen (jaf_whitelist, je Eintrag).
+      // Das Skript merkt sich je Einheit einen Fingerabdruck und den Zeitpunkt der letzten Änderung und schickt nur, was sich
+      // geändert hat (auch Löschen). HA antwortet je Einheit; ein jüngerer Stand aus HA (anderer Browser, JOY+) wird übernommen.
+      const K_SYNC = 'jaf_sync'; // { v, seq, off, units: { unit: [fingerabdruck | '-', ts] }, pend: { unit: ts }, at, err, lock, legacy }
+      const SY_OWN = /^(cfg\/|ign\/joyclub\/|white\/joyclub\/)/;
+      const syEsc = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
+      const syUnesc = (k) => String(k).replace(/~1/g, '/').replace(/~0/g, '~');
+      function syFlat(v, prefix, out) {
+        if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) { for (const [k, x] of Object.entries(v)) syFlat(x, prefix + '/' + syEsc(k), out); }
+        else out[prefix] = v === undefined ? null : cJ(v);
+        return out;
+      }
+      function syUnflat(leaves, prefix) {
+        if (prefix in leaves) return cJ(leaves[prefix]);
+        const out = {};
+        for (const u of Object.keys(leaves).sort()) {
+          if (!u.startsWith(prefix + '/')) continue;
+          const parts = u.slice(prefix.length + 1).split('/').map(syUnesc);
+          let o = out;
+          for (const k of parts.slice(0, -1)) { if (!o[k] || typeof o[k] !== 'object' || Array.isArray(o[k])) o[k] = {}; o = o[k]; }
+          o[parts[parts.length - 1]] = cJ(leaves[u]);
+        }
+        return out;
+      }
+      function syFp(v) {
+        const t = JSON.stringify(v === undefined ? null : v);
+        let h = 2166136261;
+        for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+        return (h >>> 0).toString(36) + ':' + t.length;
+      }
+      function syCollect() {
+        const out = {}, c = cfgSnapshot();
+        syFlat(c.general || {}, 'cfg/general', out);
+        syFlat(c.joyclub || {}, 'cfg/joyclub', out);
+        out['cfg/joyclub_special'] = !!c.joyclub_special;
+        for (const [k, e] of Object.entries(getLog() || {})) if (e && typeof e === 'object') out['ign/joyclub/' + syEsc(k)] = e;
+        for (const [k, e] of Object.entries(getDynWhite() || {})) if (e && typeof e === 'object') out['white/joyclub/' + syEsc(k)] = e;
+        return out;
+      }
+      // Zeitpunkt einer Einheit, die das Skript zum ersten Mal sieht: beim ersten Abgleich gilt der Stand als alt
+      // (HA kennt ihn aus der bisherigen Übertragung schon); Einträge der Ignorierliste/Ausnahmen haben ihren eigenen Zeitpunkt
+      function syFirstTs(u, v, init) {
+        if (u.startsWith('ign/') && Number(v && v.ts) > 1e11) return Number(v.ts);
+        if (u.startsWith('white/')) { const t = Date.parse(v && v.since); if (Number.isFinite(t)) return t; }
+        return init ? 1 : Date.now();
+      }
+      // Stände aus HA übernehmen: { unit: { v, del } }
+      function syApply(rem) {
+        const units = Object.keys(rem);
+        const cfgU = units.filter((u) => u.startsWith('cfg/'));
+        if (cfgU.length) {
+          const c = cfgSnapshot(), leaves = {};
+          syFlat(c.general || {}, 'cfg/general', leaves); syFlat(c.joyclub || {}, 'cfg/joyclub', leaves);
+          leaves['cfg/joyclub_special'] = !!c.joyclub_special;
+          for (const u of cfgU) { if (rem[u].del) delete leaves[u]; else leaves[u] = rem[u].v; }
+          const ap = {};
+          if (cfgU.some((u) => u.startsWith('cfg/general/'))) ap.general = syUnflat(leaves, 'cfg/general');
+          if (cfgU.some((u) => u.startsWith('cfg/joyclub/'))) ap.joyclub = syUnflat(leaves, 'cfg/joyclub');
+          if (cfgU.includes('cfg/joyclub_special')) ap.joyclub_special = !!leaves['cfg/joyclub_special'];
+          cfgApply(ap, 'Home Assistant');
+        }
+        const ign = units.filter((u) => u.startsWith('ign/joyclub/'));
+        if (ign.length) {
+          const log = getLog();
+          for (const u of ign) { const k = syUnesc(u.slice(12)); if (rem[u].del) delete log[k]; else log[k] = rem[u].v; }
+          gmSet(K_LOG, log);
+        }
+        const wh = units.filter((u) => u.startsWith('white/joyclub/'));
+        if (wh.length) {
+          const w = getDynWhite();
+          for (const u of wh) { const k = syUnesc(u.slice(14)); if (rem[u].del) delete w[k]; else w[k] = rem[u].v; }
+          gmSet(K_WHITE, w);
+          _wIdCache.t = 0;
+        }
+      }
+      let syBusy = false;
+      async function syncToHa(force = false) {
+        if (syBusy || IN_FRAME || window.top !== window || !haParse(SC.haUrl())) return;
+        let st = GM_getValue(K_SYNC, null) || {};
+        // Swinger Companion vor 0.17.0: Einstellungen wie bisher als Ganzes (alle 6 Stunden neu versuchen)
+        if (st.legacy && Date.now() - (st.legacyAt || 0) < 6 * 3600000) return cfgToHa(force);
+        if (Date.now() - (st.lock || 0) < 30000) return;   // ein anderer Tab gleicht gerade ab
+        GM_setValue(K_SYNC, Object.assign({}, st, { lock: Date.now() }));
+        syBusy = true;
+        let applied = 0;
+        try {
+          const init = !st.v;
+          st = Object.assign({ v: 1, seq: 0, off: 0, units: {}, pend: {} }, st);
+          // 1. eigene Änderungen erkennen (neu, geändert, gelöscht)
+          const t0 = Date.now();
+          let cur = syCollect();
+          for (const [u, v] of Object.entries(cur)) {
+            const fp = syFp(v), old = st.units[u];
+            if (old && old[0] === fp) continue;
+            const ts = old && old[0] !== '-' ? t0 : old ? Math.max(t0, old[1] + 1) : syFirstTs(u, v, init);
+            st.units[u] = [fp, ts]; st.pend[u] = ts;
+          }
+          for (const [u, old] of Object.entries(st.units)) if (!(u in cur) && old[0] !== '-') { st.units[u] = ['-', Math.max(t0, old[1] + 1)]; st.pend[u] = st.units[u][1]; }
+          GM_setValue(K_SYNC, Object.assign({}, st, { lock: Date.now() }));
+          // 2. schicken und abholen, gebündelt
+          for (let round = 0, more = true; round < 40; round++) {
+            const keys = Object.keys(st.pend).slice(0, 400);
+            if (!keys.length && !more) break;
+            const changes = keys.map((u) => (st.units[u] && st.units[u][0] === '-') ? { unit: u, ts: st.pend[u], deleted: true }
+              : { unit: u, ts: st.pend[u], value: u in cur ? cur[u] : null });
+            let ans;
+            try { ans = await haCall({ kind: 'sync', changes, since: st.seq || 0, now: Date.now() }); } catch (e) {
+              if (/ 400$/.test(String(e && e.message))) ans = null; else throw e;
+            }
+            if (!ans || !ans.ok) { st.legacy = true; st.legacyAt = Date.now(); break; }
+            st.legacy = false;
+            st.off = Number(ans.clock_offset_ms) || 0;
+            const rem = {};
+            for (const r of ans.results || []) {
+              if (!r || !r.unit) continue;
+              if (keys.includes(r.unit)) delete st.pend[r.unit];
+              if (r.accepted) continue;
+              if (r.error) { console.warn('[Alter-Filter] Abgleich: von Home Assistant abgelehnt', r.unit, r.error); continue; }
+              rem[r.unit] = { v: r.value, del: !!r.deleted, ts: Number(r.ts) - st.off };   // HA hat einen jüngeren Stand
+            }
+            for (const it of ans.items || []) {
+              if (!it || !SY_OWN.test(String(it.unit || ''))) continue;
+              const ts = Number(it.ts) - st.off, mine = st.units[it.unit], fp = it.deleted ? '-' : syFp(it.value);
+              if (st.pend[it.unit] && st.pend[it.unit] >= ts) continue;      // eigene Änderung ist jünger
+              if (mine && mine[0] === fp) { mine[1] = Math.max(mine[1], ts); continue; }
+              if (mine && mine[1] >= ts) continue;
+              rem[it.unit] = { v: it.value, del: !!it.deleted, ts };
+            }
+            const n = Object.keys(rem).length;
+            if (n) {
+              syApply(rem); applied += n;
+              for (const [u, x] of Object.entries(rem)) { st.units[u] = [x.del ? '-' : syFp(x.v), x.ts]; delete st.pend[u]; }
+              cur = syCollect();
+              // was beim Übernehmen ergänzt oder umgerechnet wird (z. B. Werksgruppen), ist keine eigene Änderung
+              for (const [u, v] of Object.entries(cur)) { const fp = syFp(v); if (!st.pend[u] && (!st.units[u] || st.units[u][0] !== fp)) st.units[u] = [fp, (st.units[u] && st.units[u][1]) || 1]; }
+            }
+            st.seq = Number(ans.seq) || st.seq || 0;
+            more = !!ans.more;
+            if (ans.fick_pending > 0) { try { haSend(true); } catch (e) { /* später */ } }
+            GM_setValue(K_SYNC, Object.assign({}, st, { lock: Date.now() }));
+            if (!Object.keys(st.pend).length && !more) break;
+          }
+          st.at = Date.now(); st.err = '';
+        } catch (e) {
+          console.warn('[Alter-Filter] Abgleich mit Home Assistant', e);
+          st.err = String((e && e.message) || e); st.errAt = Date.now();
+        } finally { syBusy = false; st.lock = 0; GM_setValue(K_SYNC, st); }
+        if (applied) { try { flToast(`Aus Home Assistant übernommen: ${applied} Änderung${applied === 1 ? '' : 'en'} (Einstellungen, interne Ignorierliste, Ausnahmen).`, 7000); } catch (e) { /* egal */ } }
+      }
       // 2.14: Änderungen aus Home Assistant (Status, Anmerkung, neue Treffen) übernehmen; Quittung mit der nächsten Übertragung
       const K_HA_ACK = 'jaf_ha_ack';
+      const K_FL_TRASH = 'jaf_fl_trash'; // 0.8.39: in JOY+ gelöschte Einträge { pid: { at, p } } – Bilder und Archiv bleiben
       function haApplyChanges(changes, persons) {
         const acks = GM_getValue(K_HA_ACK, []) || [];
         let n = 0;
@@ -17891,21 +18043,46 @@
               flPut(q); n++;
             }
           }
+          // 0.8.39 (docs/SYNC.md): ein in JOY+ gelöschter Eintrag lebt wieder, wenn eine jüngere Änderung kommt
+          const off = Number((GM_getValue(K_SYNC, {}) || {}).off) || 0;
+          const at = (t) => (Number(t) ? Number(t) - off : 0);  // Zeit aus HA → Uhr dieses Geräts
+          if (!q) {
+            const tr = GM_getValue(K_FL_TRASH, {}) || {};
+            const tk = Object.keys(tr).find((k) => k === c.id || (tr[k] && tr[k].cid === c.id)), tq = tk && tr[tk];
+            const newest = Math.max(0, at(c.statusAt), at(c.notesAt), at(c.aliasAt), ...(c.meets || []).map((m) => at(m.at)));
+            if (tq && tq.p && newest > (tq.at || 0) && !c.deleteAt) {
+              q = tq.p; delete tr[tk]; GM_setValue(K_FL_TRASH, tr);
+              flHist(q, 'Wiederhergestellt: jüngere Änderung aus Home Assistant'); flPut(q); n++;
+            }
+          }
           if (!q) continue;
           const what = [];
-          if ('status' in c) {
+          // 0.8.39: in JOY+ gelöscht → Papierkorb (Bilder und Archiv bleiben), außer der Eintrag wurde seither hier geändert
+          if (c.deleteAt && at(c.deleteAt) > Math.max(q.updated || 0, flStatusAt(q) || 0, q.notesAt || 0, q.aliasAt || 0)) {
+            const tr = GM_getValue(K_FL_TRASH, {}) || {};
+            flHist(q, 'In JOY+ gelöscht (über Home Assistant), in den Papierkorb gelegt');
+            tr[q.id] = { at: at(c.deleteAt), p: q, cid: c.id };
+            for (const k of Object.keys(tr).sort((a, b) => tr[a].at - tr[b].at).slice(0, -500)) delete tr[k];
+            GM_setValue(K_FL_TRASH, tr);
+            const m = getFl(); delete m[q.id]; setFl(m);
+            n++;
+            if (!acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev });
+            continue;
+          }
+          // 0.8.39 (docs/SYNC.md): je Feld gewinnt die jüngere Änderung – eine neuere hier bleibt, auch wenn HA etwas schickt
+          if ('status' in c && at(c.statusAt) > (flStatusAt(q) || 0)) {
             const st = c.status ? FL_X_ST_R[c.status] || null : null;
             if ((q.status || null) !== st) {
               what.push(`Status: ${q.status ? flLabel(q.status) : '–'} → ${st ? flLabel(st) : '–'}`);
-              q.status = st; q.statusAt = c.statusAt || Date.now(); q.__keepStatusAt = true;
+              q.status = st; q.statusAt = at(c.statusAt) || Date.now(); q.__keepStatusAt = true;
             }
           }
-          if ('alias' in c && (q.alias || '') !== String(c.alias || '')) {
-            q.alias = String(c.alias || '').slice(0, 60); q.aliasAt = c.aliasAt || Date.now();
+          if ('alias' in c && at(c.aliasAt) > (q.aliasAt || 0) && (q.alias || '') !== String(c.alias || '')) {
+            q.alias = String(c.alias || '').slice(0, 60); q.aliasAt = at(c.aliasAt) || Date.now();
             what.push(q.alias ? `Eigener Name: ${q.alias}` : 'Eigener Name entfernt');
           }
-          if ('notes' in c && (q.notes || '') !== String(c.notes || '')) {
-            q.notes = String(c.notes || '').slice(0, 8000); q.notesAt = c.notesAt || Date.now(); q.notesBy = { pf: 'ha', acc: 'Home Assistant' };
+          if ('notes' in c && at(c.notesAt) > (q.notesAt || 0) && (q.notes || '') !== String(c.notes || '')) {
+            q.notes = String(c.notes || '').slice(0, 8000); q.notesAt = at(c.notesAt) || Date.now(); q.notesBy = { pf: 'ha', acc: 'Home Assistant' };
             what.push('Anmerkung geändert');
           }
           for (const m of c.meets || []) {
@@ -18026,7 +18203,7 @@
             const ack = GM_getValue(K_HA_ACK, []) || [];
             const dropQ = GM_getValue(K_HA_DROP, []) || [];
             const dropPics = dropQ.map(([lid, k]) => { const x = persons.find((y) => y.__lid === lid) || persons.find((y) => y.id === lid); return [x ? x.id : lid, k]; });
-            const payload = { format: 'swinger-companion', v: 1, platform: 'joyclub', script: ver, account: { uid: String(tplMe() || ''), nick: ownNick() || '' }, persons, thumbKeys, thumbs, ack, dropPics };
+            const payload = { format: 'swinger-companion', v: 1, platform: 'joyclub', script: ver, account: { uid: String(tplMe() || ''), nick: ownNick() || '' }, persons, thumbKeys, thumbs, ack, dropPics, now: Date.now() };
             const iv = crypto.getRandomValues(new Uint8Array(12));
             const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
             const r = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });

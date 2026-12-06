@@ -219,6 +219,9 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
         "type": str(joy.get("type") or ext.get("typ") or ""),
         "status": status,
         "status_at": p.get("statusAt") or None,
+        # 0.17 (sync_v1): Änderungszeit je Feld, wie das Skript sie führt (ms)
+        "notes_at": p.get("notesAt") or None,
+        "alias_at": p.get("aliasAt") or None,
         "profiles": profiles,
         "meets": len(meets),
         "last_meet": ({"at": _meet_dt(last), "where": last.get("where") or "", "club": last.get("club") or "",
@@ -280,16 +283,25 @@ class PersonData:
     def person(self, pid: str) -> dict[str, Any] | None:
         return next((p for p in self.persons if p["id"] == pid), None)
 
-    def change(self, pid: str, now_ms: int, **kw: Any) -> None:
-        """Remember a change made in Home Assistant (status, notes or a new meeting) for the scripts."""
+    def change(self, pid: str, now_ms: int, ts: int | None = None, **kw: Any) -> None:
+        """Remember a change made in Home Assistant (status, notes or a new meeting) for the scripts.
+
+        0.17 (sync_v1): ``ts`` is the time of the change itself (a JOY+ change made offline keeps its time);
+        without it the change counts as made now. The scripts compare it with their own time of that field."""
         c = self.changes.setdefault(pid, {})
         c["rev"] = max(int(c.get("rev") or 0) + 1, now_ms)
+        at = int(ts) if ts else now_ms
         if "status" in kw:
-            c["status"], c["statusAt"] = kw["status"], now_ms
+            c["status"], c["statusAt"] = kw["status"], at
         if "notes" in kw:
-            c["notes"], c["notesAt"] = kw["notes"], now_ms
+            c["notes"], c["notesAt"] = kw["notes"], at
         if "alias" in kw:
-            c["alias"], c["aliasAt"] = kw["alias"], now_ms
+            c["alias"], c["aliasAt"] = kw["alias"], at
+        if "delete" in kw:
+            # 0.17: in JOY+ gelöscht – das Skript legt den Eintrag in seinen Papierkorb, wenn er seither nicht geändert wurde
+            c["deleteAt"] = at
+        elif any(k in kw for k in ("status", "notes", "alias", "meet")) and at > int(c.get("deleteAt") or 0):
+            c.pop("deleteAt", None)  # jüngere Änderung desselben Eintrags: er lebt wieder
         if "meet" in kw:
             c.setdefault("meets", []).append(kw["meet"])
         if kw.get("create"):
