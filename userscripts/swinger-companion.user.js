@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.7
+// @version      0.9.8
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -28980,7 +28980,7 @@
             tun: async (p) => {
               const g = await meineGruppe();
               const leiter = findUsers(g, /creator|owner|besitzer/i).some((u) => String(u.uid) === String(scKonto().uid));
-              if (!leiter) return { status: 'übersprungen', info: { skip: 'nicht Leiter der Prüfgruppe' } };
+              if (!leiter) return { status: 'entfällt', info: { skip: 'nicht Leiter der Prüfgruppe (es gibt nur eine Leitung)' } };
               const mod = (await modNicks()).includes(norm(p.nick));
               await apiPost('group/attendee/kick', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 });
               return { mod };
@@ -35912,7 +35912,7 @@
         for (const a of aktionen) {
           if (best.has(hin(a))) { lauf.schritte.push({ name: 'tun: ' + a.name, ergebnis: 'bestätigt' }); infos.push(BEST); continue; }
           const r = await schritt(pf, lauf, 'tun: ' + a.name, () => a.tun(partner));
-          melden.push({ key: hin(a), teil: 'tun', ergebnis: r.ergebnis });
+          melden.push({ key: hin(a), teil: 'tun', ergebnis: r.ergebnis === 'entfällt' ? 'ok' : r.ergebnis });   // „entfällt“: in dieser Richtung grundsätzlich nicht möglich – gilt als erledigt
           infos.push(r.ergebnis === 'fehler' ? null : r.info);
         }
         await setz(R + '_getan', infos);

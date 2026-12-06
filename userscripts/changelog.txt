@@ -1,6 +1,9 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.8 (06.12.2026)
+- Prüflauf poppen: die Prüfgruppe hat nur eine Leitung; die Richtung vom anderen Konto aus „entfällt“ und gilt als erledigt
+
 0.9.7 (06.12.2026)
 - Prüflauf eroNity: das Entblocken wird bis zu 12 Sekunden lang nachgesehen (die Ignorierliste zeigt den Eintrag direkt
   danach noch an)
