@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import io
 import logging
+import re
 import secrets
 import time
 import uuid
@@ -45,7 +46,7 @@ _LOGGER = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 # 0.18: config_v1, config_src_v1, config_raw_v1 und fickliste_write_v2/v3 entfallen (JOY+ ab 0.9.26 nur sync_v1)
 CAPABILITIES = ["pair_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "awo_write_v1",
-                "sync_v1", "media_upload_v1"]
+                "sync_v1", "media_upload_v1", "media_delete_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -58,6 +59,9 @@ MAX_ACCOUNTS = 20
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+_UA_RE = re.compile(r"^JOYplus/([0-9A-Za-z.+_-]{1,30})(?:\s*\(([^()]{1,80})\))?")
 
 
 def _text(value: Any) -> str:
@@ -127,7 +131,13 @@ class AppClients:
             if hmac.compare_digest(client["hash"], digest):
                 found = client_id
         if found is not None:
-            self.clients[found]["last_seen"] = dt_util.utcnow().isoformat()
+            c = self.clients[found]
+            c["last_seen"] = dt_util.utcnow().isoformat()
+            # 0.18.4: „User-Agent: JOYplus/<version> (<hersteller> <modell>)“ hält Version und Modell aktuell
+            if m := _UA_RE.match(request.headers.get("User-Agent", "")):
+                c["app_version"] = _text(m.group(1))
+                if m.group(2):
+                    c["device_name"] = _text(m.group(2))
             self._save()
         return found
 

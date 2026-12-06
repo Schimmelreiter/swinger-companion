@@ -150,8 +150,10 @@ class AppFick:
         known = self.items.setdefault(entry.entry_id, {})
         out, seen, changed = [], set(), False
         for p in [*d.persons, *d.created()]:
-            view = dict(d.view(p))
             c = d.changes.get(p["id"]) or {}
+            if c.get("deleteAt"):
+                continue  # 0.18.4: Löschauftrag offen – für die App schon gelöscht (Löschmarke unten)
+            view = dict(d.view(p))
             view["_pending_meets"] = list(c.get("meets") or [])
             item = item_of(entry.entry_id, p, view, d.pics.get(p["id"]) or {}, d.pic_list(p["id"]), d.thumbs.get(p["id"]))
             h = _hash(item)

@@ -292,3 +292,84 @@ async def test_meet_delete(hass: HomeAssistant, hass_client_no_auth) -> None:
         {"unit": "fick/p:7/meet/m1", "ts": now - 500, "value": {"date": "2026-10-03", "club": "Club X"}}]})
     assert (await r.json())["results"][0]["accepted"]
     assert "meetsDel" not in entry.runtime_data.data.changes.get("p:7", {})
+
+
+async def test_delete_visible_older_loses_media_delete(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.18.4: Befunde A, B, C und G der JOY+-Gegenprobe."""
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    pid = entry.entry_id
+    hub = hass.data[DOMAIN]["app_sync"]
+    now = int(time.time() * 1000)
+    p = _payload(now=now)
+    p["persons"][0].update(statusAt=now - 60000)
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    rev0 = next(i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"] if i["id"] == "j:1")["rev"]
+
+    # A: gelöscht → in der Liste sofort als Löschmarke mit neuem rev
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/j:1", "ts": now - 1000, "deleted": True}]})
+    assert (await r.json())["results"][0]["accepted"]
+    it = next(i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"] if i["id"] == "j:1")
+    assert it["deleted"] is True and it["rev"] > rev0
+
+    # B: ein älterer Stand (JOY+ oder Skript) belebt ihn nicht
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "by": "script 0.9.8", "changes": [
+        {"unit": "fick/j:1/status", "ts": now - 5000, "value": "want"}]})
+    res = (await r.json())["results"][0]
+    assert not res["accepted"] and res["error"] == "Eintrag gelöscht" and res["deleted"] is True
+    p2 = copy.deepcopy(p)
+    p2["persons"][0].update(status="want", statusAt=now - 4000)
+    assert (await client.post(url, json=encrypt(key, p2))).status == 200
+    assert hub.get(pid, "fick/j:1/status")["ts"] == now - 60000
+    it = next(i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"] if i["id"] == "j:1")
+    assert it["deleted"] is True
+    # eine jüngere Änderung belebt ihn wieder
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/j:1/status", "ts": now - 500, "value": "done"}]})
+    assert (await r.json())["results"][0]["accepted"]
+    it = next(i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"] if i["id"] == "j:1")
+    assert it["deleted"] is False and it["status"] == "done"
+
+    # A: eine nur in JOY+ angelegte Person ist nach dem Löschen sofort weg
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/j:0/create", "ts": now - 3000, "value": {"source": "joyclub", "ext_id": "0", "name": "Testperson",
+                                                                  "url": "https://www.joyclub.de/profile/0.test.html"}}]})
+    assert (await r.json())["results"][0]["accepted"]
+    assert "j:0" in entry.runtime_data.data.changes
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/j:0", "ts": now - 2000, "deleted": True}]})
+    assert (await r.json())["results"][0]["accepted"]
+    assert "j:0" not in entry.runtime_data.data.changes
+    it = [i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"] if i["id"] == "j:0"]
+    assert all(i["deleted"] for i in it)
+
+    # C: Medium aus JOY+ entfernen; G: User-Agent frischt Version und Modell auf
+    ua = {**auth, "User-Agent": "JOYplus/0.9.29 (samsung SM-N960F)"}
+    info = await (await client.get(f"{API}/info", headers=ua)).json()
+    assert "media_delete_v1" in info["capabilities"]
+    raw = b"\x89PNG\r\n\x1a\n" + b"1" * 50
+    sha = hashlib.sha256(raw).hexdigest()
+    r = await client.post(f"{API}/sync/announce", headers=ua, json={"person_id": pid, "items": [
+        {"unit": f"fick/j:1/media/{sha}", "ts": now, "bytes": len(raw), "sha256": sha, "mime": "image/png"}]})
+    up = (await r.json())["items"][0]["upload"]
+    assert (await client.put(up, headers=ua, data=raw)).status == 200
+    k = next(k for k, v in entry.runtime_data.data.pics["j:1"].items() if v.get("sha") == sha)
+    f = Path(hass.config.path()) / entry.runtime_data.data.pics["j:1"][k]["file"]
+    # ein Bild des Skripts (ohne by=joyplus) lässt sich nicht entfernen
+    entry.runtime_data.data.pics["j:1"]["s1"] = {"file": "x", "type": "image/png", "sha": "b" * 64}
+    r = await client.post(f"{API}/sync", headers=ua, json={"person_id": pid, "now": now, "changes": [
+        {"unit": f"fick/j:1/media/{sha}", "ts": now, "deleted": True},
+        {"unit": f"fick/j:1/media/{'b' * 64}", "ts": now, "deleted": True},
+        {"unit": f"fick/j:1/media/{'c' * 64}", "ts": now, "deleted": True}]})
+    res = (await r.json())["results"]
+    assert [x["accepted"] for x in res] == [True, False, False]
+    assert res[1]["error"] == "Bild aus dem Skript: dort entfernen" and res[2]["error"] == "Medium unbekannt"
+    await hass.async_block_till_done()
+    assert k not in entry.runtime_data.data.pics["j:1"] and "s1" in entry.runtime_data.data.pics["j:1"]
+    assert (await client.get(f"{API}/media/{sha}", headers=ua)).status == 404
+    del f
+    c = next(iter(hass.data[DOMAIN]["app_clients"].clients.values()))
+    assert c["app_version"] == "0.9.29" and c["device_name"] == "samsung SM-N960F"
+    assert hub.get(pid, f"fick/j:1/media/{sha}")["by"] == "joyplus 0.9.29 samsung SM-N960F"

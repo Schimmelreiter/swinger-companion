@@ -135,6 +135,11 @@ Zeitpunkt. Das Skript übernimmt je Feld nur, was jünger ist als sein Stand; ei
 nicht geändert wurde, und dann in seinen Papierkorb (Bilder und Archiv bleiben; eine jüngere Änderung holt ihn zurück).
 Das Skript meldet seine Felder mit seinen Zeitpunkten (`statusAt`, `notesAt`, `aliasAt`) bei jeder Übertragung;
 Einträge, die es nicht mehr meldet, gelten als gelöscht. `/v1/fickliste` liefert je Eintrag `field_ts`.
+Seit 0.18.4 erscheint ein gelöschter Eintrag in `/v1/fickliste` sofort als Löschmarke (`deleted: true`, neues `rev`),
+auch solange das Skript ihn noch nicht in den Papierkorb gelegt hat. Eine nur in JOY+ angelegte Person, die noch kein
+Skript gemeldet hat, ist sofort weg. Eine Feldänderung (`fick/<id>/<feld>`, auch ein Treffen), die nicht jünger ist als
+die Löschmarke von `fick/<id>`, lehnt HA ab: `accepted: false`, `error: "Eintrag gelöscht"` und der Stand der
+Löschmarke. Das gilt auch für den Stand, den das Skript überträgt.
 Ein Feld leert man mit einem leeren Wert (`null` bzw. `""`). Ein Treffen löscht man mit `fick/<id>/meet/<treffen-id>`
 und `deleted: true`: Das Skript entfernt es, wenn es dort seither nicht geändert wurde; ein Treffen, das das Skript
 nicht mehr meldet, gilt als gelöscht.
@@ -143,6 +148,14 @@ nicht mehr meldet, gilt als gelöscht.
 bytes, sha256, mime}]}` → je Eintrag `have: "same"` oder `have: "older", send: true, upload: "<adresse>"`. Hochladen mit
 `PUT <adresse>` (Rohdaten im Body, Bild bis 8 MB, Video bis 4 GB); HA prüft den SHA-256. Die Bilder erscheinen in HA und
 in `/v1/fickliste` (`media`), nicht im Userscript.
+Entfernen (`media_delete_v1`, seit 0.18.4): `{unit: "fick/<id>/media/<sha256>", ts, deleted: true}` über `sync_v1`.
+Das geht nur bei Medien, die JOY+ hochgeladen hat (in `media` ohne `origin`). HA löscht dann Eintrag und Datei. Ein Bild
+aus der Fickliste des Skripts lehnt HA ab (`error: "Bild aus dem Skript: dort entfernen"`), unbekannte mit
+`"Medium unbekannt"`.
+
+**Gerät.** `by` bei Änderungen aus JOY+ ist `joyplus <version> <gerät>`. Seit 0.18.4 frischt der Kopf
+`User-Agent: JOYplus/<version> (<hersteller> <modell>)` Version und Gerät bei jeder Anfrage auf; ohne ihn gilt der Stand
+der Kopplung.
 
 **Userscript (0.8.39).** Gleicht alle 5 Minuten und 3 s nach jeder eigenen Änderung ab. Es merkt sich je Einheit einen
 Fingerabdruck und den Zeitpunkt der letzten Änderung und schickt nur Geändertes. Beim ersten Abgleich gelten seine

@@ -40,7 +40,7 @@ MAX_CHANGES = 2000            # je Anfrage
 MAX_ITEMS = 1000              # je Antwort, Rest mit ``more``
 TOMBSTONE_DAYS = 90
 _UNIT_RE = re.compile(r"^(cfg|fick|ign|white)/[^\s]{1,400}$")
-_FICK_RE = re.compile(r"^fick/([^/]{1,80})(?:/(status|note|alias|create|meet/[A-Za-z0-9_.:-]{1,40}))?$")
+_FICK_RE = re.compile(r"^fick/([^/]{1,80})(?:/(status|note|alias|create|meet/[A-Za-z0-9_.:-]{1,40}|media/[0-9a-f]{64}))?$")
 
 
 class SyncError(ValueError):
@@ -235,6 +235,11 @@ class SyncHub:
                 res.update(accepted=False, error="value oder deleted: true nötig")
                 continue
             ts = min(int(ts) + offset if ts > 0 else int(ts), server_ms)  # nichts aus der Zukunft
+            if not deleted and (gone := self.deleted_since(pid, unit, ts)) is not None:
+                # 0.18.4: älter als das Löschen des ganzen Eintrags (docs/SYNC.md 2.3)
+                res.update(accepted=False, error="Eintrag gelöscht",
+                           **{k: v for k, v in self.item(pid, unit, gone).items() if k not in ("person_id", "unit")})
+                continue
             cur = self.get(pid, unit)
             if cur is not None and cur.get("ts", 0) >= ts:
                 res.update(accepted=False, **{k: v for k, v in self.item(pid, unit, cur).items() if k not in ("person_id", "unit")})
@@ -265,9 +270,19 @@ class SyncHub:
                 fn(pid, changed, by)
         return results
 
+    def deleted_since(self, pid: str, unit: str, ts: int) -> dict[str, Any] | None:
+        """Löschmarke von ``fick/<id>``, wenn ``unit`` ein Feld dieses Eintrags ist und nicht jünger als das Löschen."""
+        fu = fick_unit(unit)
+        if fu is None or fu[1] == "":
+            return None
+        x = self.get(pid, f"fick/{fu[0]}")
+        return x if x is not None and x.get("del") and x.get("ts", 0) >= ts else None
+
     def observe(self, pid: str, unit: str, value: Any, ts: int, by: str, deleted: bool = False) -> bool:
         """Stand aus einem bisherigen Weg (Skript-Übertragung, alte Schnittstellen) eintragen – ebenfalls nur,
         wenn er neuer ist und sich vom gültigen unterscheidet. Ruft keine Beobachter."""
+        if not deleted and self.deleted_since(pid, unit, ts) is not None:
+            return False  # 0.18.4: ein älterer Stand des Skripts belebt einen gelöschten Eintrag nicht
         cur = self.get(pid, unit)
         if cur is not None:
             same = bool(cur.get("del")) == deleted and (deleted or cur.get("v") == value)
@@ -338,6 +353,18 @@ def _check_meet(value: Any, mid: str) -> dict[str, Any]:
     return meet
 
 
+def _media_key(entry: Any, fid: str, sha: str) -> tuple[str, dict[str, Any]] | None:
+    """(Schlüssel, Angaben) des Mediums ``sha`` beim Eintrag ``fid``."""
+    for k, info in (entry.runtime_data.data.pics.get(fid) or {}).items():
+        if info.get("sha") == sha:
+            return k, info
+    return None
+
+
+def _unlink(path: Any) -> None:
+    path.unlink(missing_ok=True)
+
+
 def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
     """Einheiten ↔ bisherige Ablagen. Läuft einmal beim Start (nach dem Laden von Einstellungen und Speicher)."""
     from .app_config import app_config_of  # noqa: PLC0415
@@ -383,6 +410,8 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
         if entry is None:
             raise SyncError("Person unbekannt")
         d = entry.runtime_data.data
+        if field.startswith("media/"):
+            raise SyncError("Medien: hochladen über /v1/sync/announce, entfernen mit deleted: true")
         if field == "create":
             cr = check_create({"id": fid, "create": value})
             return cr
@@ -408,10 +437,21 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
             return value.strip()[:60]
         return _check_meet(value, field.split("/", 1)[1])
 
-    def fick_del_check(_pid: str, unit: str, _v: Any, _c: Any, _h: bool) -> None:
+    def fick_del_check(pid: str, unit: str, _v: Any, _c: Any, _h: bool) -> None:
         fu = fick_unit(unit)
-        if fu is None or not (fu[1] == "" or fu[1].startswith("meet/")):
-            raise SyncError("löschen: ganze Einträge (fick/<id>) oder Treffen (fick/<id>/meet/<id>); Felder leer setzen")
+        if fu is None or not (fu[1] == "" or fu[1].startswith(("meet/", "media/"))):
+            raise SyncError("löschen: ganze Einträge (fick/<id>), Treffen (fick/<id>/meet/<id>) oder Medien "
+                            "(fick/<id>/media/<sha256>); Felder leer setzen")
+        if fu[1].startswith("media/"):
+            # 0.18.4 (media_delete_v1): nur Medien, die JOY+ hochgeladen hat; Bilder des Skripts kämen sofort wieder
+            entry = _entry(hass, pid)
+            hit = _media_key(entry, fu[0], fu[1][6:]) if entry is not None else None
+            if hit is None:
+                raise SyncError("Medium unbekannt")
+            if hit[1].get("by") != "joyplus":
+                raise SyncError("Bild aus dem Skript: dort entfernen")
+
+    from . import pic_dir  # noqa: PLC0415
 
     hub.checks["fick"] = fick_check
     hub.checks["fick:del"] = fick_del_check
@@ -436,7 +476,19 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
             ts = int(x.get("ts") or now)
             if field == "":
                 if x.get("del"):
-                    d.change(fid, now, ts=ts, delete=True)
+                    if d.person(fid) is None:
+                        d.changes.pop(fid, None)  # 0.18.4: nur in JOY+ angelegt, kein Skript kennt sie: sofort weg
+                    else:
+                        d.change(fid, now, ts=ts, delete=True)
+                    done = True
+                continue
+            if field.startswith("media/"):
+                hit = _media_key(entry, fid, field[6:]) if x.get("del") else None
+                if hit is not None:
+                    info = d.pics[fid].pop(hit[0])
+                    if not d.pics[fid]:
+                        del d.pics[fid]
+                    hass.async_add_executor_job(_unlink, pic_dir(hass, entry) / info["file"])
                     done = True
                 continue
             # eine jüngere Änderung belebt einen gelöschten Eintrag wieder
