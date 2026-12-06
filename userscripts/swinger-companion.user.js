@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.10.1
+// @version      0.10.2
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -5336,6 +5336,44 @@
           c.querySelectorAll('.image-ui.lazy').forEach((d) => d.classList.add('initialized'));
           return c;
         };
+        // 0.10.2: Die Schnittstelle (0.9.0) liefert keine Bilder und nur eine schlichte Karte. Für die Anzeige: steht dieselbe
+        // Anmeldung als echte Karte auf der Seite, wird sie kopiert (mit Bild); sonst wird eine echte Karte als Muster
+        // genommen und mit Name, Link, Alter und Geschlecht gefüllt (ohne Bild); ohne Muster eine Kachel mit eigenem Stil.
+        const echte = new Map();
+        let muster = null;
+        for (const x of document.querySelectorAll('#guest_list li.date_card:not(.jaf-syn), .tab-content li.date_card:not(.jaf-syn)')) {
+          const a = x.querySelector('a[href*="/profile/"], a[href*="/my/"]');
+          const id = a && idOf(a.getAttribute('href'));
+          if (id && !echte.has(id)) echte.set(id, x);
+          if (!muster && a && x.querySelector('.user_card_footer_line_one') && x.querySelector('strong')) muster = x;
+        }
+        const KACHEL = 'display:inline-block;vertical-align:top;box-sizing:border-box;width:calc(25% - 12px);min-width:150px;margin:0 12px 12px 0;padding:10px;border:1px solid rgba(255,255,255,.14);border-radius:8px;list-style:none';
+        const nachbau = (li) => {
+          if (!li.classList.contains('jaf-syn')) return cloneCard(li);
+          const a = li.querySelector('a[href]');
+          const id = a && idOf(a.getAttribute('href'));
+          if (id && echte.has(id)) return cloneCard(echte.get(id));
+          if (muster && a) {
+            const c = muster.cloneNode(true);
+            c.classList.add('jaf-syn');
+            const mName = (muster.querySelector('strong').textContent || '').trim();
+            c.querySelectorAll('a[href]').forEach((x) => { if (/\/(profile|my)\//.test(x.getAttribute('href') || '')) x.setAttribute('href', a.getAttribute('href')); });
+            c.querySelectorAll('[data-miniprofil-id]').forEach((x) => x.setAttribute('data-miniprofil-id', id));
+            const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+            const name = (li.querySelector('strong') || {}).textContent || '';
+            while (w.nextNode()) if (mName && w.currentNode.nodeValue.trim() === mName) w.currentNode.nodeValue = name;
+            const f = c.querySelector('.user_card_footer_line_one'), f0 = li.querySelector('.user_card_footer_line_one');
+            if (f && f0) f.textContent = f0.textContent;
+            const gi = c.querySelector('j-gender-icon'), gi0 = li.querySelector('j-gender-icon');
+            if (gi && gi0) gi.setAttribute('universal-gender', gi0.getAttribute('universal-gender') || '');
+            c.querySelectorAll('img').forEach((im) => { im.removeAttribute('src'); im.removeAttribute('srcset'); im.removeAttribute('data-src'); im.style.visibility = 'hidden'; });
+            c.querySelectorAll('source').forEach((so) => so.remove());
+            return c;
+          }
+          const c = li.cloneNode(true);
+          c.style.cssText = KACHEL;
+          return c;
+        };
         const mkTab = (id, label, title, n, after, content) => {
           const pane = document.createElement('div');
           pane.id = id; pane.className = 'tab-pane cards user_cards ov_h mb5'; pane.setAttribute('role', 'tabpanel');
@@ -5374,16 +5412,16 @@
           // einsortiert wird nur, wenn der Profiltyp einer Gruppe zugeordnet ist (Paare immer bei den Paaren)
           const assigned = isCoupleType(g.type) || g.num === '3' ? 'p' : groupOfType(g.type);
           const tgt = assigned || src;
-          if (!assigned) { (stay[src] = stay[src] || []).push(cloneCard(li)); return; }
+          if (!assigned) { (stay[src] = stay[src] || []).push(nachbau(li)); return; }
           if (splitOn(tgt)) {
             const tabs = groupTabs(tgt);
             const st = guestStage(g, tgt, CONFIG, 'Party', { tab: true });
             const t = tabs.find((x) => x.stages.includes(st)) || tabs[tabs.length - 1];
-            ((buckets[tgt] = buckets[tgt] || {})[t.key] = buckets[tgt][t.key] || []).push(cloneCard(li));
+            ((buckets[tgt] = buckets[tgt] || {})[t.key] = buckets[tgt][t.key] || []).push(nachbau(li));
             hasNew[tgt] = true;
           } else if (splitOn(src) && tgt !== src) {
-            (moved[tgt] = moved[tgt] || []).push(cloneCard(li));
-          } else (stay[src] = stay[src] || []).push(cloneCard(li));
+            (moved[tgt] = moved[tgt] || []).push(nachbau(li));
+          } else (stay[src] = stay[src] || []).push(nachbau(li));
         });
         // Prüfung: geladene Anmeldungen je Geschlecht gegen JOYclubs Reiter-Zahlen
         if (joyCounts) {
@@ -7410,10 +7448,10 @@
         if (n.__typename === 'RegularEventGuestView' && n.guestId) {
           const id = String(n.guestId), name = String(n.name || '');
           const path = bigKeyById(K_ACCOUNTS, id) || bigKeyById(K_LOG, id) || `/profile/${id}.${(name || 'x').toLowerCase()}.html`;
-          return `<li class="date_card"><a class="card" href="${e(path)}"><strong>${e(name)}</strong><j-gender-icon universal-gender="${num}"></j-gender-icon><div class="user_card_footer_line_one">${e(word)} ${agesTxt}</div></a></li>`;
+          return `<li class="date_card jaf-syn"><a class="card" href="${e(path)}"><strong>${e(name)}</strong><j-gender-icon universal-gender="${num}"></j-gender-icon><div class="user_card_footer_line_one">${e(word)} ${agesTxt}</div></a></li>`;
         }
         const kind = n.__typename === 'ExternalEventGuestView' ? 'Extern' : 'Anonym';
-        return `<li class="date_card"><div class="user_card_footer_line_one">${e(word || 'Mann')} (${kind}) ${agesTxt}</div></li>`;
+        return `<li class="date_card jaf-syn"><div class="user_card_footer_line_one">${e(word || 'Mann')} (${kind}) ${agesTxt}</div></li>`;
       }
       async function apiGuests(eventId, gender = 'alle', onProgress) {
         const out = [];

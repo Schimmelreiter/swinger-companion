@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.10.2 (06.12.2026)
+- JOYclub: Reiter der Gästeliste (Aufteilung nach Stufen) wieder als Karten. Seit 0.9.0 kommt die Gästeliste über die
+  Schnittstelle, die nur Name, Alter und Geschlecht liefert; die Karten waren dadurch ungestaltet und ohne Bild. Steht
+  die Anmeldung als echte Karte auf der Seite, wird diese übernommen (mit Bild), sonst eine echte Karte als Muster
+  (noch ohne Bild) bzw. eine Kachel
+
 0.10.1 (06.12.2026)
 - eroNity: die Ignorierliste wird über alle Seiten gelesen (10 je Seite). Vorher kannte das Skript nur die ersten 10
   Einträge: „Jetzt abgleichen“, die Zahl in den Einstellungen, Schilder und das Entblocken fanden spätere Einträge
