@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.8
+// @version      0.9.9
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -34072,10 +34072,8 @@
     // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; eroNity kennt hier keine uid)
     async function entblocke(nick) {
       const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
-      for (const del of d.querySelectorAll('.content_box a[href*="job=igdel"]')) {
-        let b = del, a = null;
-        for (let i = 0; i < 5 && b && !a; i++) { b = b.parentElement; a = b && b.querySelector('a[href^="profil.php?n="]'); }
-        if (a && nk(a.textContent) === nk(nick)) {
+      for (const { nick: n, del } of ignoreEintraege(d)) {
+        if (nk(n) === nk(nick)) {
           await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' });
           // 0.9.7: die Liste zeigt den Eintrag direkt danach noch an (Prüflauf 06.12.: später war er weg) – kurz nachsehen
           for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 2000)); if (!(nk(nick) in (await ignoreAbgleichen()))) return true; }
@@ -34225,17 +34223,31 @@
       return out;
     }
     // ---- Ignore-Liste (ignore.php)
+    // Einträge der Ignorierliste: je Eintrag ein Kasten „.UniversialBox“ mit den Profil-Links, danach „.space“ und „.userbox“
+    // mit Datum, Grund und dem Entfernen-Knopf (Aufbau geprüft 06.12.2026). 0.9.9: vorher suchte das Skript den Namen in den
+    // Elternelementen des Knopfs und fand so für alle Einträge denselben ersten Link (oder ein leeres Bild-Link).
+    function ignoreEintraege(d) {
+      const out = [];
+      for (const del of d.querySelectorAll('.content_box a[href*="job=igdel"]')) {
+        const id = (/ignored_user=(\d+)/.exec(del.getAttribute('href')) || [])[1] || '';
+        let el = del.closest('.userbox') || del;
+        let nick = '';
+        for (let i = 0; i < 4 && el && !nick; i++) {
+          el = el.previousElementSibling;
+          if (!el) break;
+          const links = [...el.querySelectorAll('a[href^="profil.php?n="]')];
+          const a = links.find((x) => x.textContent.trim()) || links[0];
+          if (a) { nick = a.textContent.trim(); if (!nick) try { nick = decodeURIComponent((/[?&]n=([^&]+)/.exec(a.getAttribute('href')) || [])[1] || '').trim(); } catch (e) { nick = ''; } }
+        }
+        out.push({ nick, id, del });
+      }
+      return out;
+    }
+    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege }); } catch (e) { /* nur für die Tests */ }
     async function ignoreAbgleichen() {
       const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
       const liste = {};
-      for (const del of d.querySelectorAll('.content_box a[href*="job=igdel"]')) {
-        const id = (/ignored_user=(\d+)/.exec(del.getAttribute('href')) || [])[1] || '';
-        let box = del;
-        let a = null;
-        for (let i = 0; i < 5 && box && !a; i++) { box = box.parentElement; a = box && box.querySelector('a[href^="profil.php?n="]'); }
-        const nick = a ? a.textContent.trim() : '';
-        if (nick) liste[nk(nick)] = { nick, id, at: Date.now() };
-      }
+      for (const e of ignoreEintraege(d)) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
       SC.gs(K_IGN, liste);
       SC.gs('ern_ign_at', Date.now());
       return liste;
@@ -34765,11 +34777,7 @@
       fd.append('reason', '');
       const h2 = await fetch('ignore.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then((r) => r.text());
       const d2 = new DOMParser().parseFromString(h2, 'text/html');
-      const drin = [...d2.querySelectorAll('.content_box a[href*="job=igdel"]')].some((del) => {
-        let b = del; let a = null;
-        for (let i = 0; i < 5 && b && !a; i++) { b = b.parentElement; a = b && b.querySelector('a[href^="profil.php?n="]'); }
-        return a && nk(a.textContent) === nk(nick);
-      });
+      const drin = ignoreEintraege(d2).some((e) => nk(e.nick) === nk(nick));
       const meldung = (d2.querySelector('.content_box .tellerror, .content_box .tellinfo, .content_box .tellhint, .content_box .tellok') || {}).textContent || '';
       // Erfolg: Name steht in der Liste (erste Seite) oder eroNity meldet Erfolg ohne Fehlermeldung (lange, geblätterte Listen)
       const ok = drin || (!!d2.querySelector('.content_box .tellok') && !d2.querySelector('.content_box .tellerror'));

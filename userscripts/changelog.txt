@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.9 (06.12.2026)
+- eroNity: die Ignorierliste wird richtig gelesen. Der Name steht im Kasten vor dem Eintrag; das Skript suchte ihn in den
+  Elternelementen und fand für alle Einträge denselben ersten Link. Dadurch kannte das Skript fast keine ignorierten
+  Mitglieder, und der Prüflauf konnte das Entblocken nicht finden (gefunden im Prüflauf)
+
 0.9.8 (06.12.2026)
 - Prüflauf poppen: die Prüfgruppe hat nur eine Leitung; die Richtung vom anderen Konto aus „entfällt“ und gilt als erledigt
 
