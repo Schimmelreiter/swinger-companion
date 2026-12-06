@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.4 (06.12.2026)
+- Prüflauf: eroNity prüft das Entblocken gegen die frisch gelesene Ignorierliste; xHamster wertet „blocked-by“ nach
+  dem eigenen Entsperren nicht mehr als Fehler (das Gegenkonto sperrt in dem Moment selbst)
+
 0.9.3 (06.12.2026)
 - eroNity meldet sein Konto einmal je Woche an Home Assistant (Fickliste, erzwungen); vorher tauchte es dort nie als
   Gerät auf, und der Prüflauf mit Schreiben fand kein Gegenkonto
