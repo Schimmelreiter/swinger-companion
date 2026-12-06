@@ -153,3 +153,23 @@ test('JOYclub: Gruppenmitglieder über GroupMemberIds', async () => {
   assert.match(noGid.error, /Gruppen-ID/);
   await ctx.close();
 });
+
+test('JOYclub: Gästekarten mit Bild über guests_scroll_data, seitenweise bis nichts Neues kommt', async () => {
+  const card = (id) => `<li class="date_card"><a class="card" href="https://www.joyclub.de/my/${id}.nick${id}.html"><img class="core-img" data-src="https://image-user.example/u${id}.jpg" src="/img/_.gif"><strong>Nick${id}</strong><div class="user_card_footer_line_one">5${id % 10} Jahre <j-gender-icon universal-gender="1"></j-gender-icon></div></a></li>`;
+  const html = '<html><head></head><body data-session-user-id="9000"><div data-cache-killer="abcdef0123456789abcdef0123456789abcdef01"></div><main></main></body></html>';
+  const api = (path, req) => {
+    if (path !== '/event/guests_scroll_data') return null;
+    const d = JSON.parse(new URLSearchParams(req.body).get('data'));
+    const els = d.page === 1 ? [card(1), card(2)] : d.page === 2 ? [card(3)] : [card(3)];
+    return { json: { status_code: 200, content: { elements: els, page: d.page } } };
+  };
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.joyclub.de/event/123.party.html', html, api, init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const r = await page.evaluate(async () => { const it = window.__joy.htmlToItems(await window.__joy.scrollGuests('123')); return it.map((li) => [window.__joy.parseGuest(li).id, li.querySelector('img').getAttribute('data-src')]); });
+  assert.deepEqual(r.map((x) => x[0]), ['1', '2', '3']);
+  assert.match(r[0][1], /u1\.jpg/);
+  const q = calls.filter((c) => c.path === '/event/guests_scroll_data');
+  assert.equal(q.length, 3);
+  assert.equal(new URLSearchParams(q[0].body).get('cache_killer'), 'abcdef0123456789abcdef0123456789abcdef01');
+  await ctx.close();
+});

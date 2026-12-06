@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.10.2
+// @version      0.10.3
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -5223,6 +5223,27 @@
         if (!eid) throw new Error('Event-ID unbekannt');
         return apiGuests(eid, gender, onProgress);
       }
+      // 0.10.3: Gästeliste wie die Seite beim Nachladen (POST /event/guests_scroll_data, je Seite 40 fertige Karten mit Bild;
+      // von JOY+ am 06.12.2026 geprüft). Bis die Seite leer ist oder keine neue Profil-ID mehr bringt.
+      async function scrollGuests(eventId, onProgress) {
+        if (!eventId) throw new Error('Event-ID unbekannt');
+        const out = [], seen = new Set();
+        for (let page = 1; page <= 100; page++) {
+          const c = await joyPost('/event/guests_scroll_data', { event_id: Number(eventId), gender: 'alle', page });
+          const els = (c && c.elements) || [];
+          let neu = 0;
+          for (const h of els) {
+            const m = /\/(?:profile|my)\/(\d+)\./.exec(h) || /data-card-id="([^"]+)"/.exec(h);
+            const k = m && m[1] ? m[1] : h;
+            if (seen.has(k)) continue;
+            seen.add(k); out.push(h); neu++;
+          }
+          if (onProgress) onProgress(out.length);
+          if (!els.length || !neu) break;
+          await sleep(rand(250, 550));
+        }
+        return out;
+      }
       const htmlToItems = (html) => { const ul = document.createElement('ul'); ul.innerHTML = html.join(''); return [...ul.children]; };
 
       // ---- Aufteilung der Gästeliste (nur außerhalb des Opa-Scans), im Hintergrund gebildet ----
@@ -5310,7 +5331,10 @@
         const joyCounts = guestTabCounts(document);
         if (joyCounts) saveGenderShares(eventIdOf(location.pathname), joyCounts, 'Seite');
         let items;
-        try { items = htmlToItems(await bgLoadGuests('alle')); } catch (e) {
+        // 0.10.3: für die Reiter die fertigen Karten der Seite (mit Bild) über guests_scroll_data; nur wenn das scheitert,
+        // die Schnittstelle (ohne Bild)
+        try { items = htmlToItems(await scrollGuests(eventIdOf(location.pathname))); } catch (e) { items = null; console.warn('[Alter-Filter] Gästeliste mit Bildern nicht ladbar, nehme die Schnittstelle', e); }
+        if (!items || !items.length) try { items = htmlToItems(await bgLoadGuests('alle')); } catch (e) {
           console.warn('[Alter-Filter] Gästeliste im Hintergrund nicht ladbar – Original-Reiter bleiben.', e);
           guestAll = false; window.__jafSplits = 'done'; renderAwo(); return;
         }
@@ -17825,7 +17849,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();

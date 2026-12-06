@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.10.3 (06.12.2026)
+- JOYclub: Reiter der Gästeliste wieder mit Bildern. Für die Anzeige lädt das Skript die Gästeliste wieder wie die Seite
+  selbst (guests_scroll_data, fertige Karten mit Bild, Hinweis aus JOY+); die Schnittstelle bleibt der Rückfall und
+  dient weiter dem Opa-Scan und der Party-Auswertung
+
 0.10.2 (06.12.2026)
 - JOYclub: Reiter der Gästeliste (Aufteilung nach Stufen) wieder als Karten. Seit 0.9.0 kommt die Gästeliste über die
   Schnittstelle, die nur Name, Alter und Geschlecht liefert; die Karten waren dadurch ungestaltet und ohne Bild. Steht
