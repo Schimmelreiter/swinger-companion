@@ -200,7 +200,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     clients = AppClients(hass)
     await clients.async_load()
     hass.data[DOMAIN]["app_clients"] = clients
-    # 0.10: Einstellungen je Person (config_v1) und Prüfdatensätze des AWO-Faktors
+    # Einstellungen je Person (über sync_v1) und Prüfdatensätze des AWO-Faktors
     from .app_config import AppConfig, AwoChecks
 
     app_cfg, awo_checks = AppConfig(hass), AwoChecks(hass)
@@ -249,14 +249,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.services.async_register(DOMAIN, "refresh", refresh)
 
-    async def import_joyclub(call: ServiceCall) -> ServiceResponse:
-        from .umzug_joyclub import async_umzug
-
-        return await async_umzug(hass, call.data["apply"], call.data["take_over_entity_ids"])
-
-    hass.services.async_register(DOMAIN, "import_joyclub", import_joyclub, schema=vol.Schema({
-        vol.Optional("apply", default=False): cv.boolean, vol.Optional("take_over_entity_ids", default=True): cv.boolean}),
-        supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "preview", preview, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "answer", answer, schema=vol.Schema(
         {vol.Required("event_id"): cv.string, vol.Required("answer"): vol.In(list(ANSWERS))}))
@@ -443,17 +435,6 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         return web.json_response(encrypt(key, ans))
     if payload.get("kind") == "sync":
         return web.json_response(encrypt(key, _handle_sync(hass, entry, payload)))
-    if payload.get("kind") == "cfg":
-        # 0.10: Einstellungen des Skripts für JOY+; zurück gehen Änderungen aus der App, die das Skript noch nicht kennt
-        cfg = payload.get("cfg") if isinstance(payload.get("cfg"), dict) else {}
-        try:
-            base = int(payload.get("base_rev") or 0)
-        except (TypeError, ValueError):
-            base = 0
-        ans = hass.data[DOMAIN]["app_config"].from_script(entry.entry_id, cfg, base, str(payload.get("script") or ""))
-        # 0.13: warten Änderungen der Fickliste (aus HA oder JOY+) auf das Skript, holt es sie gleich ab
-        ans["fick_pending"] = len(entry.runtime_data.data.pending())
-        return web.json_response(encrypt(key, ans))
     if payload.get("kind") == "awocheck":
         res = hass.data[DOMAIN]["awo_checks"].add(entry.entry_id, payload, source="script")
         return web.json_response(encrypt(key, {"ok": False} if res is None else {"ok": True, **res}))

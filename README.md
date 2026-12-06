@@ -1,22 +1,11 @@
 # Swinger Companion
 
-Tampermonkey-Userscripts für Dating- und Swinger-Seiten, die zusammenarbeiten – und
-(in Arbeit) eine Home-Assistant-Integration, die ihre Daten übernimmt.
+Ein Tampermonkey-Userscript für Dating- und Swinger-Seiten und eine Home-Assistant-Integration, die seine Daten übernimmt.
 
-| Seite | Skript | Installation |
-|---|---|---|
-| JOYclub | [userscripts/joyclub](userscripts/joyclub/README.md) | [installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/joyclub/joyclub-mitglieder-alter-blockieren.user.js) |
-| poppen.de | [userscripts/poppen](userscripts/poppen/README.md) | [installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/poppen/poppen-opa-schutz.user.js) |
-| xHamster | [userscripts/xhamster](userscripts/xhamster/README.md) | [installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/xhamster/swinger-companion-xhamster.user.js) |
-
-**Neu: ein Skript für alle Seiten.** Die Einzelskripte ziehen nach und nach in das Gesamtskript
-[Swinger Companion](userscripts/companion/README.md) ([installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js)).
-Enthalten sind **JOYclub**, **poppen.de** und **xHamster**. Das Gesamtskript übernimmt beim ersten Start die
-Einstellungen des alten Einzelskripts; das alte Skript schaltet sich dann selbst ab und kann in Tampermonkey deaktiviert werden.
-
-Die Skripte teilen Fickliste, Textvorlagen und Termin-Datei über eine gemeinsame Ablage
-(`https://schimmelreiter.github.io/briefkasten.html`, nur lokal im Browser, für keine
-Plattform lesbar). Das gemeinsame Datenformat steht in [docs/FORMAT.md](docs/FORMAT.md).
+**Ein Skript für alle Seiten:** [Swinger Companion](userscripts/README.md)
+([installieren](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js))
+für JOYclub, poppen.de, xHamster und eroNity. Fickliste, Textvorlagen und Termin-Datei teilen sich alle Seiten über
+den Tampermonkey-Speicher des Skripts; das Datenformat steht in [docs/FORMAT.md](docs/FORMAT.md).
 
 ## Home-Assistant-Integration
 

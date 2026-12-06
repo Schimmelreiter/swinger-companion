@@ -3,13 +3,14 @@
 Ein Tampermonkey-Userscript für [xHamster](https://xhamster.com): Opas markieren und blockieren nach denselben Regeln
 wie das poppen-Skript, dazu die gemeinsame Fickliste. Teil von [Swinger Companion](../../README.md).
 
-Stand: Version 0.5.2 (letzte Version als Einzelskript, weiter im Gesamtskript) – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Modul des Gesamtskripts [Swinger Companion](../README.md), Änderungen in [changelog.txt](../changelog.txt). Der Verlauf als Einzelskript (bis 0.5.2) steht in [changelog.txt](changelog.txt).
 
 ## Installation
 
-1. [Tampermonkey](https://www.tampermonkey.net/) installieren.
-2. Öffnen und „Installieren“ klicken:
-   https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/xhamster/swinger-companion-xhamster.user.js
+1. [Tampermonkey](https://www.tampermonkey.net/) im Browser installieren.
+2. Das Gesamtskript öffnen und auf „Installieren“ klicken:
+   https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js
+3. Updates holt Tampermonkey automatisch (`@updateURL`), standardmäßig einmal täglich – sofort über *Dashboard → Nach Updates suchen*.
 
 ## Was es tut
 

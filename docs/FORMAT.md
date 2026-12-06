@@ -1,8 +1,9 @@
-# Gemeinsame Ablage „opa-gemeinsam“ – Formatdefinition
+# Gemeinsame Ablage – Formatdefinition
 
-Diese Ablage teilen sich alle Opa-Scan-Skripte (poppen.de, JOYclub, künftig weitere). Sie liegt als IndexedDB
-`opa-gemeinsam` auf `schimmelreiter.github.io` und wird nur im unsichtbaren Briefkasten-Rahmen
-(`briefkasten.html`) geöffnet. Keine der Plattform-Seiten kann sie lesen.
+Diese Ablage teilen sich alle Seitenmodule des Swinger Companion (JOYclub, poppen.de, xHamster, eroNity). Sie liegt
+im Tampermonkey-Speicher des Skripts, je Ablage ein Wert `sc_db_<Ablage>` (`{ Schlüssel: Eintrag }`). Keine der
+Plattform-Seiten kann sie lesen. Bis 0.5 lag sie als IndexedDB `opa-gemeinsam` hinter dem unsichtbaren
+Briefkasten-Rahmen auf `schimmelreiter.github.io`; das Format ist dasselbe geblieben.
 
 ## Grundregeln (robust gegen künftige Änderungen)
 
@@ -41,9 +42,8 @@ gibt die Version an, die er gelesen hat (`expect`; `null` für „neu“).
   Er mischt seine Änderung darauf (Fickliste: `mergeFick`) und versucht es mit dem neuen `rev` erneut.
   Gleichzeitige Schreiber verlieren so nichts.
 
-**Benachrichtigung:** Nach jedem Schreiben sendet der Briefkasten-Rahmen `BroadcastChannel("opa-gemeinsam")`
-die Nachricht `{ store, at, by }`. Alle Rahmen (auch die des anderen Skripts) erfahren so von der Änderung und
-lesen neu.
+**Benachrichtigung:** Nach jedem Schreiben setzt der Kern den Versionszähler `sc_dbv_<Ablage>` neu. Andere Tabs
+erfahren die Änderung über `GM_addValueChangeListener` (`SC.beiAenderung`) und lesen neu.
 
 ## Ablagen
 
@@ -51,16 +51,13 @@ lesen neu.
 | `k` | Inhalt |
 |---|---|
 | `schema` | `{ schema, minRead }` |
-| `poppen_dbk` | Schlüssel der verschlüsselten poppen-Datenbank (für eine Neuinstallation) |
-| `poppen_gm` | `{ at, ver, data }`: Kopie der Einstellungen und kleinen Listen des poppen-Skripts |
-| `<plattform>_…` | dasselbe für andere Skripte, je mit eigenem Präfix |
 | `termine_file` | gemeinsame Termin-Datei: `{ k, name, size, lastModified, text, at, by:{pf,ver,acc} }` – siehe unten |
 
 **Termin-Datei (`meta.termine_file`):** Der Browser gibt Websites keinen Pfad und lässt den Datei-Griff nicht zwischen Websites teilen; jedes Skript wählt die Datei einmal selbst, geteilt wird der Stand.
-- **Eine Datei für alle:** `name` ist die eingetragene Datei. Wählt ein Skript eine Datei mit anderem Namen, fragt es „Termin-Datei für alle Skripte auf X wechseln?“; nur bei „Ja“ wird überschrieben. Skripte, deren eigene Datei einen anderen Namen hat, nehmen den Stand aus dem Briefkasten und bitten, die Datei neu zu wählen.
+- **Eine Datei für alle:** `name` ist die eingetragene Datei. Wählt ein Skript eine Datei mit anderem Namen, fragt es „Termin-Datei für alle Skripte auf X wechseln?“; nur bei „Ja“ wird überschrieben. Skripte, deren eigene Datei einen anderen Namen hat, nehmen den Stand aus der gemeinsamen Ablage und bitten, die Datei neu zu wählen.
 - **Neuere Datei gewinnt:** Hochgeladen wird nur, wenn `lastModified` der eigenen Datei größer ist als im Eintrag (bei gleichem Namen). Ist der Eintrag neuer, gilt der Eintrag.
 - **Text immer roh:** `text` ist der unveränderte Dateiinhalt mit allen vier Angaben je Zeile (`wann - wo - was - Link`). Ein Skript, das eine Angabe nicht anzeigt (JOYclub: „was“ steckt im Link), blendet sie nur in seiner Anzeige aus und lädt trotzdem immer den rohen Dateitext hoch.
-- Wer die Datei nicht lesen darf oder keine gewählt hat, verwendet `text` aus dem Briefkasten.
+- Wer die Datei nicht lesen darf oder keine gewählt hat, verwendet `text` aus der gemeinsamen Ablage.
 
 ### `ich` (Schlüssel `id = "<pf>:<uid>"`)
 Die eigenen Profile. Jedes Skript, das in die Fickliste schreibt, trägt sich beim Start selbst ein:
@@ -153,11 +150,8 @@ Mit JOYclub-Skript im Browser-Profil ist der JOYclub-Server maßgeblich (Regeln 
 - Hauptprofil `main: { pf: "xhamster", uid, nick, url }`, neue Einträge `id: "xh:<uid>"`. In `profiles[]` sucht das Skript
   `pf: "xhamster"` über `uid`, Link (`/users/<nick>` und `/users/profiles/<nick>` gelten gleich) oder Nick.
 - `ich`: `{ id: "xhamster:<uid>", pf: "xhamster", uid, nick, url, at }`.
-- Liest `meta.poppen_gm` (nur `vaf2_settings` und die Wohnorte aus `vaf2_me`) und übernimmt daraus Altersgrenzen,
-  Bezeichnungen und Whitelist. Schreibt nichts in `meta` und nichts in `tpl`.
-- Eigene Brücke wie beim JOYclub-Skript (Kopie in `xh_bkm_<Ablage>`), dazu bettet es den Briefkasten auf poppen.de und
-  joyclub.de passiv ein. Aus `meta` kopiert es nur `schema`, `poppen_gm`, `termine_file` und `xhamster_…`.
-- Rahmen-Adresse `briefkasten.html#host=<Seite>&xh=<Tab>` (`xh=-` = nur Brücke) – bewusst ohne `tab=`.
+- Altersgrenzen, Bezeichnungen und Whitelist kommen aus den globalen Regeln des Kerns. Schreibt nichts in `meta` und
+  nichts in `tpl`.
 - `pics[]` (seit 0.3.0): Bilder `k: "xhamster-<Foto-ID>"` mit `src`; Short Videos `k: "xhamster-s<ID>"`, `v: 1`, `vid`,
   `page` (Seite des Videos), `short: 1`; Videos `k: "xhamster-v<ID>"`, `v: 1`, `vid`, `page`. `src` bleibt bei Videos
   leer (Adressen gelten nur kurz und nur für die eigene IP). `off: true` = nicht synchronisieren (Eintrag bleibt).
@@ -220,3 +214,4 @@ Smileys: 😁 = breit grinsend, 😳 = große, ungläubige Augen.
 | schema | Änderung |
 |---|---|
 | 1 | erste Fassung (poppen 2.32); Ergänzungen 2.33: IDs `j:`, Plattform-Codes, `updatedBy`-Felder, Feldlisten, Fallliste des Imports; 2.34: Textvorlagen-Regelwerk (JOYclub-Schreibweise, `x:`-IDs, `pfIds`, `owner`, `base`/`hash` in der Sicherungsdatei), Kontobindung (keine Formatänderung); 2.38: poppen-Profil darf unter `profiles[]` stehen, wenn ein anderes Skript `main` belegt (keine Formatänderung); 2.48 / JOYclub 2.13: `pics[]` (keine Formatänderung, neues optionales Feld); JOYclub 2.19: Videos in `pics[]` (`v`, `vid`, `vuid`) |
+| 1 | Swinger Companion 0.6.0: Ablage im Tampermonkey-Speicher statt im Briefkasten-Rahmen; 0.9.0: `meta.<plattform>_gm` und `_dbk` entfallen (keine Formatänderung) |

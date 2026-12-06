@@ -308,20 +308,6 @@
         }
       }
     },
-    "import_joyclub": {
-      "name": "Take over ha-joyclub",
-      "description": "Moves the JOYclub accounts of ha-joyclub (login, options, learned end times, synced events) to the matching Swinger Companion accounts and disables the ha-joyclub entries. Without apply it only shows what would happen.",
-      "fields": {
-        "apply": {
-          "name": "Apply",
-          "description": "Really move; otherwise only a preview."
-        },
-        "take_over_entity_ids": {
-          "name": "Take over entity IDs",
-          "description": "The new calendar and sensors get the IDs of the old ones, so dashboards and history stay."
-        }
-      }
-    },
     "pair_app": {
       "name": "Pair JOY+",
       "description": "Creates a one-time code (5 minutes) and sends the pairing link to the phone; a QR code also appears as a notification in Home Assistant.",

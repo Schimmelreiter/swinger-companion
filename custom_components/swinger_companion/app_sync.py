@@ -7,8 +7,8 @@ behält HA seinen Stand. Löschen ist eine Änderung wie jede andere (Löschmark
 Bereiche (erster Teil der Einheit):
 
 - ``cfg/general/…``, ``cfg/joyclub/…``, ``cfg/joyclub_special``: eine Einheit je Einstellung (Blatt im Format des
-  Skripts, Pfad wie JSON Pointer: ``/`` trennt, ``~1`` = ``/``, ``~0`` = ``~``). HA hält die Abschnitte der
-  bisherigen Einstellungen (``config_v1``/``config_raw_v1``) aus diesen Einheiten aktuell und umgekehrt.
+  Skripts, Pfad wie JSON Pointer: ``/`` trennt, ``~1`` = ``/``, ``~0`` = ``~``). HA hält daraus die Abschnitte
+  der Einstellungen je Person (``app_config``) aktuell.
 - ``fick/<id>/status|note|alias``, ``fick/<id>/meet/<meet-id>``, ``fick/<id>/create``, ``fick/<id>`` (Löschen):
   Felder der Fickliste. Angenommene Änderungen gehen wie bisher als „Änderungen aus HA“ an das Skript.
 - ``ign/<plattform>/<profil>``: interne Ignorierliste (wen ein Partner aus welchem Grund ignoriert).
@@ -315,7 +315,7 @@ def sync_of(hass: HomeAssistant) -> SyncHub:
 # ---------- Anbindung an Einstellungen und Fickliste ----------
 
 def _by_kind(who: str) -> str:
-    """Für ältere Skripte (``apply`` in config_v1): Änderungen eines Skripts gelten als "script", alles andere als "app"."""
+    """Wer einen Abschnitt zuletzt geändert hat: ein Skript ("script") oder eine App ("app")."""
     return "script" if str(who).startswith("script") else "app"
 
 

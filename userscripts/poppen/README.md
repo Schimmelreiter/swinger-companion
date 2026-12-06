@@ -6,15 +6,15 @@ Ein Tampermonkey-Userscript für [poppen.de](https://www.poppen.de). Es findet M
 
 Das Gegenstück für JOYclub: [JOYclub-Skript](../joyclub/README.md). Teil von [Swinger Companion](../../README.md).
 
-Stand: Version 2.55 (letzte Version als Einzelskript, weiter im Gesamtskript) – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Modul des Gesamtskripts [Swinger Companion](../README.md), Änderungen in [changelog.txt](../changelog.txt). Der Verlauf als Einzelskript (bis 2.55) steht in [changelog.txt](changelog.txt).
 
 ---
 
 ## Installation und Updates
 
 1. [Tampermonkey](https://www.tampermonkey.net/) im Browser installieren.
-2. Diesen Link öffnen und auf „Installieren“ klicken:
-   https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/poppen/poppen-opa-schutz.user.js
+2. Das Gesamtskript öffnen und auf „Installieren“ klicken:
+   https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js
 3. Updates holt Tampermonkey automatisch (`@updateURL`), standardmäßig einmal täglich – sofort über *Dashboard → Nach Updates suchen*.
 
 Beim ersten Start fragt Tampermonkey nach den Rechten des Skripts (u. a. Zugriff auf `img-z.poppen.de`, um kleine Kopien von Profilbildern zu speichern).
@@ -70,12 +70,12 @@ Die Notiz auf der Blockierliste lautet z. B. `Opa (Likes) geblockt am 24.10.2026
 
 ## Quellen und Scans
 
-Alle Quellen außer den Profilbesuchern laufen über die Schnittstellen von poppen.de (`/v2-api/…`), ohne Profilaufrufe. Automatische Abfragen von Profilangaben (`user/info`) zählen bei poppen als **Profilbesuch** und laufen deshalb nur noch unsichtbar (Gruppenregeln: vorher still unsichtbar schalten, 90 Sekunden nach der letzten Abfrage zurück); vermessen wird ganz ohne Profilaufruf über die Suchfilter.
+Alle Quellen laufen über die Schnittstellen von poppen.de (`/v2-api/…`), ohne Profilaufrufe. Abfragen von Profilangaben (`user/info`) zählen bei poppen als **Profilbesuch**. Mit **Premium** verbirgt das Skript jeden dieser Besuche sofort („Besuch verbergen“, `profile/hidefootprint`); ohne Premium, oder wenn das Verbergen scheitert, laufen sie unsichtbar (vorher still unsichtbar schalten, 90 Sekunden nach der letzten Abfrage zurück). Vermessen wird mit Premium gezielt über `user/info` (genaue Größe und Gewicht), sonst und als Rückfall über die Suchfilter.
 
 | Quelle | Woher | Notiz-Quelle |
 |---|---|---|
 | Interaktionen | Likes (`rates`), Sticker (`my/received/gift`), Unterhaltungen (`messenger/group/list`, ohne Nachrichtentexte) | Likes / Sticker / Nachrichten |
-| Profilbesucher | Besucherliste (unsichtbar geladen und durchgescrollt) | Besucher |
+| Profilbesucher | Besucherliste (`profile/visitors`) | Besucher |
 | Gruppen (Whitelist) | Leitung aller Gruppen, Mitglieder verwalteter Gruppen (`group/attendee/manage/list`, siehe Whitelist); entfernt besonders böse Popsters aus verwalteten Gruppen; bei „Alle Scans“ standardmäßig an | Gruppen |
 | Gruppen (Blacklist) | Mitglieder der Gruppen, in denen du Mitglied bist (`group/attendee/list`), nach den Regeln; bei „Alle Scans“ standardmäßig aus, Auswahl wird gemerkt | Gruppen |
 | Mitgliedersuche | ganz Deutschland, Alter für Alter ab der Grenze (`user/search`) | Suche |
@@ -155,7 +155,7 @@ Auf „Du hast diesen Popster blockiert“ kommen **Trotzdem öffnen** (einmalig
 
 ### Sichtbarkeit
 
-Funktionen, die ein Profil aufrufen (Prüfung von Gruppenanfragen, „Trotzdem öffnen“), warnen vorher: *Unsichtbar schalten und fortfahren / Sichtbar fortfahren / Abbrechen*. Beim Unsichtbar-Schalten (`wio/state`) wartet das Skript 15 Sekunden und stellt danach den vorherigen Zustand wieder her.
+Funktionen, die ein Profil aufrufen (Prüfung von Gruppenanfragen ohne Premium, „Trotzdem öffnen“), warnen vorher: *Unsichtbar schalten und fortfahren / Sichtbar fortfahren / Abbrechen*. Beim Unsichtbar-Schalten (`wio/state`) wartet das Skript 15 Sekunden und stellt danach den vorherigen Zustand wieder her.
 
 ---
 
@@ -171,10 +171,10 @@ Angezeigt wird die Liste unter *Datenschutzeinstellungen → **Blockierende Pops
 
 Je Gruppe gibt es einen **Regel-Editor** (Anfragen- und Bearbeiten-Seite der Gruppe) mit je einem Block pro Geschlecht: „Automatisch annehmen, wenn …“ und „Automatisch ablehnen, wenn …“. Jedes Glied hat seine eigene Verknüpfung davor (UND / ODER / UND NICHT / ODER NICHT); **UND bindet stärker als ODER**. Jede UND-Strecke steht in einem eigenen Kasten, jeder ODER-Abschnitt der obersten Ebene ist eine Hauptgruppe mit eigener **Begründung**. Pfeile je Glied: ⇐ aus der Gruppe heraus, ⇑/⇓ in die Gruppe darüber/darunter, ⇒ in eine neue Gruppe, ↑/↓ verschieben. Verneinte Operatoren gibt es nicht (das macht „… NICHT“); bei der ethnischen Zugehörigkeit ist „keine Angabe“ ein eigener Wert-Chip.
 
-- **Im Hintergrund:** Meldet die Glocke „… möchte deiner Gruppe … beitreten“ oder hat eine verwaltete Gruppe mit Regeln offene Anfragen, bearbeitet das Skript sie über die Schnittstellen (`group/attendee/approve`/`deny`), höchstens alle 15 Minuten je Gruppe. Wer schon unter „Bearbeitete Beitrittsanfragen“ steht, wird wieder so entschieden.
+- **Im Hintergrund:** Meldet die Glocke „… möchte deiner Gruppe … beitreten“ oder hat eine verwaltete Gruppe mit Regeln offene Anfragen, bearbeitet das Skript sie über die Schnittstellen (`group/attendee/approve`/`deny` mit Nickname, danach Gegenprobe in der Liste offener Anfragen), höchstens alle 15 Minuten je Gruppe. Wer schon unter „Bearbeitete Beitrittsanfragen“ steht, wird wieder so entschieden.
 - **Notiz zuerst:** Vor jedem Annehmen/Ablehnen wird die Notiz geschrieben: `Angenommen|Abgelehnt in "<Gruppe>" [wegen <Begründung>] am TT.MM.JJJJ`. Das gilt auch für die Original-Knöpfe der Seite: ein eigener Text im Notizfeld wird zur Begründung, Ignorier-/Whitelist-Notizen bleiben erhalten.
 - **Bearbeitete Beitrittsanfragen** (Menüpunkt unter „Beitrittsanfragen“): alle Entscheidungen mit Papierkorb. Abgelehnte: aus der Liste nehmen und Ablehnungs-Notiz löschen. Angenommene: Notiz wird zu `Entfernt aus "<Gruppe>" am TT.MM.JJJJ`, dann Rauswurf aus der Gruppe.
-- Der Knopf **Automatische Annahme/Ablehnung** auf der Anfragenseite prüft alle offenen Anfragen sichtbar; nicht Entscheidbares geht in die manuelle Prüfung (Angaben, Fotos, Notizfeld).
+- Der Knopf **Automatische Annahme/Ablehnung** auf der Anfragenseite prüft alle offenen Anfragen sichtbar und entscheidet ebenfalls über die Schnittstellen (seit 0.9.0 ohne Klicks in der Seite); nicht Entscheidbares geht in die manuelle Prüfung (Angaben, Fotos, Notizfeld).
 
 ---
 
@@ -300,17 +300,13 @@ Schneidet die Abfragen der Seite an `/v2-api/` mit (nur neue Muster, je zwei Bei
 
 ---
 
-## Abgleich mit JOYclub (gemeinsame Ablage)
+## Abgleich mit den anderen Seiten (gemeinsame Ablage)
 
-Das Skript teilt Fickliste, Textvorlagen und Termin-Datei mit dem [JOYclub-Skript](../joyclub/README.md) (ab 1.96) über eine gemeinsame Ablage, ohne Export/Import von Hand.
+Fickliste, Textvorlagen und Termin-Datei teilen sich alle Seiten des Swinger Companion über die gemeinsame Ablage im Tampermonkey-Speicher des Skripts, ohne Export/Import von Hand. Die Seiten von poppen.de und JOYclub kommen nicht heran. Das Format steht in [FORMAT.md](../../docs/FORMAT.md).
 
-> **Abgleich zwischen den Seiten (ab 2.06):** Chrome trennt den Speicher eingebetteter Seiten nach der besuchten Seite. Der Briefkasten hat deshalb unter joyclub.de und unter poppen.de je eine eigene Ablage. Das JOYclub-Skript gleicht beide über eine Kopie im Tampermonkey-Speicher ab (je Eintrag gewinnt der neuere Stand). Damit der Abgleich klappt, muss das JOYclub-Skript installiert sein; offene Tabs bekommen Änderungen sofort, andere beim nächsten Seitenaufruf.
-
-- Beide Skripte betten eine leere, neutrale Seite (GitHub Pages, `opa-gemeinsam`) unsichtbar ein und lesen und schreiben deren lokalen Speicher. Der Seiten-Code von poppen.de und JOYclub kommt nicht heran. Das Format steht in [FORMAT.md](../../docs/FORMAT.md).
-- Jeder Eintrag ist versioniert; gleichzeitiges Schreiben wird gemischt oder landet im Papierkorb (Textvorlagen 30 Tage).
-- Das JOYclub-Skript macht beim Speichern sein Profil zum Hauptprofil; das poppen-Profil steht dann unter „Auch auf …“. Das poppen-Skript findet solche Personen trotzdem und baut sie nicht um.
+- Jeder Eintrag ist versioniert; gleichzeitiges Schreiben wird gemischt oder landet im Papierkorb (Textvorlagen 30 Tage). Andere Tabs bekommen Änderungen sofort.
+- Das JOYclub-Modul macht beim Speichern sein Profil zum Hauptprofil; das poppen-Profil steht dann unter „Auch auf …“. Das poppen-Modul findet solche Personen trotzdem und baut sie nicht um.
 - Smileys werden zwischen den Plattformen übersetzt.
-- Der frühere Austausch per Nachricht über den alten Briefkasten ist seit 2.38 abgeschaltet; seit 2.43 läuft das Skript nicht mehr auf joyclub.de und verändert keine Fensternamen (die Tab-Kennung liegt im sessionStorage). Blockiert eine Sicherheitsrichtlinie oder ein Werbeblocker die Ablage, bleiben Export/Import von Hand der Weg.
 
 ## Lizenz
 

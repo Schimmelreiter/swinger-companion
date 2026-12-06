@@ -93,13 +93,12 @@ def _sync(changes, since=0, **kw):
             "account": {"uid": "123", "nick": "TestNick"}, "changes": changes, "since": since, "now": int(time.time() * 1000), **kw}
 
 
-async def test_settings_sync_script_app_legacy(hass: HomeAssistant, hass_client_no_auth) -> None:
+async def test_settings_sync_script_app(hass: HomeAssistant, hass_client_no_auth) -> None:
     entry, auth = await _setup(hass)
     client = await hass_client_no_auth()
     url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
     pid = entry.entry_id
     cfg = hass.data[DOMAIN]["app_config"]
-    hub = hass.data[DOMAIN]["app_sync"]
     assert (await client.post(url, json=encrypt(key, _payload()))).status == 200  # Konto TestNick der Person zuordnen
 
     # Erstabgleich des Skripts: alle Einstellungen mit ts 1 (alt) – HA kennt noch nichts, also gilt der Stand des Skripts
@@ -111,7 +110,7 @@ async def test_settings_sync_script_app_legacy(hass: HomeAssistant, hass_client_
     seq = ans["seq"]
     rev = cfg.persons[pid]["rev"]
 
-    # JOY+ ändert eine Einstellung (offline vor 10 s): gilt, die alte Schnittstelle sieht sie (rev), das Skript bekommt sie
+    # JOY+ ändert eine Einstellung (offline vor 10 s): gilt, das Skript bekommt sie
     now = int(time.time() * 1000)
     r = await client.post(f"{API}/sync", headers=auth, json={"account": "TestNick", "now": now,
                                                              "changes": [{"unit": "cfg/general/awo/weight", "ts": now - 10000, "value": [50, 10, 40]}]})
@@ -119,8 +118,6 @@ async def test_settings_sync_script_app_legacy(hass: HomeAssistant, hass_client_
     assert r.status == 200 and body["results"][0]["accepted"] and body["person_id"] == pid
     assert cfg.persons[pid]["general"]["awo"]["weight"] == [50, 10, 40] and cfg.persons[pid]["rev"] > rev
     assert cfg.persons[pid]["by"]["general"] == "app"
-    view = (await (await client.get(f"{API}/config/persons/{pid}", headers=auth)).json())
-    assert view["general"]["awo"]["weight"] == {"m": 50, "f": 10, "p": 40}
     ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([], since=seq)))).json())
     assert [(i["unit"], i["value"]) for i in ans["items"]] == [("cfg/general/awo/weight", [50, 10, 40])]
     assert ans["items"][0]["by"].startswith("joyplus")
@@ -135,19 +132,22 @@ async def test_settings_sync_script_app_legacy(hass: HomeAssistant, hass_client_
         {"unit": "cfg/general/awo/weight", "ts": now, "value": [1, 2]}, {"unit": "cfg/general/awo", "ts": now, "value": {"a": 1}}]})
     assert [x["accepted"] for x in (await r.json())["results"]] == [False, False]
 
-    # alter Weg (PUT der App mit rev) wird je Blatt eingetragen, mit der Zeit des Eingangs
-    v = view["general"]
-    v["m"]["s"] = [31, 50]
-    r = await client.put(f"{API}/config/persons/{pid}", headers=auth, json={"base_rev": view["rev"], "general": v})
-    assert r.status == 200
-    assert hub.get(pid, "cfg/general/groups/m/src/global")["v"] == [31, 50, 50]
-    items = (await (await client.get(f"{API}/sync", headers=auth, params={"since": seq, "prefix": "cfg/"})).json())["items"]
-    assert {i["unit"] for i in items} >= {"cfg/general/awo/weight", "cfg/general/groups/m/src/global"}
+    # 0.18: Erstabgleich für eine Person mit ihrem Anzeigenamen; ohne Auswahl kein Name
+    body = await (await client.get(f"{API}/sync", headers=auth, params={"since": 0, "prefix": "cfg/", "account": "TestNick"})).json()
+    assert body["person_id"] == pid and body["person_label"] == entry.title
+    assert {i["unit"] for i in body["items"]} >= {"cfg/general/awo/weight", "cfg/joyclub_special"}
+    assert "person_label" not in await (await client.get(f"{API}/sync", headers=auth, params={"since": 0})).json()
     assert (await client.get(f"{API}/sync", headers=auth, params={"prefix": "x/"})).status == 400
     r = await client.post(f"{API}/sync", headers=auth, json={"account": "Fremd", "changes": []})
     assert r.status == 422
     info = await (await client.get(f"{API}/info", headers=auth)).json()
     assert {"sync_v1", "media_upload_v1"} <= set(info["capabilities"]) and info["sync"]["namespaces"] == ["cfg", "fick", "ign", "white"]
+    assert not {"config_v1", "config_src_v1", "config_raw_v1", "fickliste_write_v2", "fickliste_write_v3"} & set(info["capabilities"])
+    for old in ("/config", f"/config/persons/{pid}", "/config/raw", f"/config/raw/{pid}"):
+        assert (await client.get(API + old, headers=auth)).status == 404
+    assert (await client.post(f"{API}/fickliste/upsert", headers=auth, json={"items": []})).status == 404
+    # die alte Webhook-Art cfg gibt es nicht mehr
+    assert (await client.post(url, json=encrypt(key, {"format": "swinger-companion", "v": 1, "kind": "cfg", "cfg": {}}))).status == 400
 
 
 async def test_ignore_list_and_exceptions(hass: HomeAssistant, hass_client_no_auth) -> None:

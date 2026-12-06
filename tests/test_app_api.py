@@ -62,7 +62,7 @@ async def test_pair_redeem_info_and_revoke(hass: HomeAssistant, hass_client_no_a
     r = await client.get(INFO, headers={"Authorization": f"Bearer {token}"})
     assert r.status == 200
     info = await r.json()
-    assert "config_v1" in info["capabilities"] and info["version"] and info["rev"] == 0
+    assert "sync_v1" in info["capabilities"] and "config_v1" not in info["capabilities"] and info["version"] and info["rev"] == 0
 
     assert clients.revoke([cid]) == 1
     assert (await client.get(INFO, headers={"Authorization": f"Bearer {token}"})).status == 401

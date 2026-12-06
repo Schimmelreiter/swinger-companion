@@ -1,6 +1,22 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.9.0 (06.12.2026)
+- Großes Aufräumen: alle Übergangs- und Umzugswege der alten Einzelskripte und des Briefkastens entfernt; die alten
+  Einzelskripte und das Bau-Skript sind aus dem Repo verschwunden. Beim ersten Start löscht das Skript einmalig alte
+  Schlüssel; Daten ohne belegte Übernahme bleiben stehen (Menü „Altdaten sichern und löschen“)
+- Fickliste und Textvorlagen: Änderungen aus anderen Tabs kommen wieder an (Versionszähler der gemeinsamen Ablage)
+- poppen.de mit Premium: jedes eigene user/info verbirgt den Besuch sofort (profile/hidefootprint); damit gezielte
+  Vermessung über user_trait, uid-Suche vor dem Blockieren ohne Blockierliste, keine Rückfrage vor der Regelprüfung.
+  Ohne Premium oder wenn das Verbergen scheitert wie bisher unsichtbar
+- poppen.de: Beitrittsanfragen nur noch über group/attendee/approve|deny mit Nickname und Gegenprobe, ohne Klicks in
+  der Seite; jeder Aufruf steht im Rekorder. Der Hintergrundlauf schickte vorher einen falschen Inhalt (uid)
+- poppen.de: zweiter Wohnort aus dem eigenen user/info statt von der Einstellungsseite; Kontobindung fragt bei einer
+  Neuinstallation nicht mehr fälschlich nach
+- JOYclub: Gästelisten, Profilbesucher, „Mögen mich“ und Gruppenmitglieder über GraphQL statt über Hintergrund-Frames
+  und Durchscrollen (behebt auch den 401 der Gästeliste)
+- Gemeinsame Helfer (Home Assistant, Verschlüsselung, Base64, Prüfsumme, HTML-Schutz) nur noch einmal im Kern
+
 0.8.19 (02.12.2026)
 - eroNity: Zusammenspiel mit dem Userscript P6 Companion – von P6 markierte Profile sind im Opa-Schutz geschützt
   (Grund „P6“); markiert P6 eine Person der Fickliste, fragt das Skript, ob sie von der Fickliste soll, und umgekehrt

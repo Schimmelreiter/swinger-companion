@@ -16,8 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import secrets
-import time
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
@@ -29,7 +27,6 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, PIC_DIR
-from .data import STATUSES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -189,14 +186,6 @@ class AppFick:
         return out
 
     # ---------- Schreiben ----------
-    def conflicts(self, entry_id: str, pid: str, base_rev: int | None, fields: list[str]) -> list[str]:
-        """Felder, die seit ``base_rev`` geändert wurden (ohne base_rev: keine Prüfung)."""
-        if base_rev is None:
-            return []
-        f = ((self.items.get(entry_id) or {}).get(pid) or {}).get("f") or {}
-        return [x for x in fields if x in f and f[x][1] > base_rev]
-
-    # ---------- Medien ----------
     def find_media(self, entries: list[Any], sha: str) -> tuple[Any, str, dict[str, Any]] | None:
         for entry in entries:
             for pid, pics in entry.runtime_data.data.pics.items():
@@ -258,36 +247,3 @@ CREATE_SOURCES: dict[str, tuple[str, str, Any]] = {
     "joyclub": ("j", "https://www.joyclub.de/", lambda ext, _name: f"https://www.joyclub.de/profile/{ext}.html"),
     "poppen": ("p", "https://www.poppen.de/", lambda _ext, name: "https://www.poppen.de/p/" + quote(name.lower(), safe="")),
 }
-
-def apply_upsert(it: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
-    """Änderungen eines App-Eintrags → Änderungen für die Skripte. Nur abweichende Felder zählen."""
-    kw: dict[str, Any] = {}
-    if "status" in it and it["status"] != current.get("status"):
-        st = it["status"]
-        if st is not None and st not in STATUSES:
-            raise ValueError(f"status: {st!r} (want, done, no, never oder null)")
-        kw["status"] = st
-    if "note" in it and str(it["note"] or "") != (current.get("note") or ""):
-        if len(str(it["note"] or "")) > MAX_NOTES:
-            raise ValueError("note: höchstens 8000 Zeichen")
-        kw["notes"] = str(it["note"] or "")
-    if "alias" in it and str(it["alias"] or "").strip()[:60] != (current.get("alias") or ""):
-        kw["alias"] = str(it["alias"] or "").strip()[:60]
-    have = {m.get("id") for m in current.get("meets") or []}
-    meets = []
-    for m in it.get("meets") or []:
-        if not isinstance(m, dict) or (m.get("id") and m["id"] in have):
-            continue
-        date = str(m.get("date") or "")
-        if len(date) != 10 or date[4] != "-" or date[7] != "-":
-            raise ValueError("meets: date JJJJ-MM-TT erwartet")
-        meet = {"id": str(m.get("id") or "m" + secrets.token_hex(5))[:20], "date": date,
-                "where": str(m.get("where") or "")[:200], "club": str(m.get("club") or "")[:200],
-                "note": str(m.get("note") or "")[:2000], "link": str(m.get("link") or "")[:500], "at": int(time.time() * 1000)}
-        t = str(m.get("time") or "")
-        if len(t) == 5 and t[2] == ":":
-            meet["time"] = t
-        meets.append(meet)
-    if meets:
-        kw["meets"] = meets
-    return kw

@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from custom_components.swinger_companion import sync
-from custom_components.swinger_companion.const import CONF_KEY, CONF_WEBHOOK_ID, DOMAIN, SUBENTRY_ACCOUNT
+from custom_components.swinger_companion.const import CONF_KEY, CONF_WEBHOOK_ID, SUBENTRY_ACCOUNT
 from custom_components.swinger_companion.data import decrypt, encrypt
 from custom_components.swinger_companion.termine import Stand, Termin, termin_aus_push, zusammenfuehren
 
@@ -197,61 +197,6 @@ async def test_fickliste_subentry(hass: HomeAssistant, hass_client_no_auth) -> N
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
     assert len([s for s in entry.subentries.values() if s.subentry_type == "fickliste"]) == 1
-
-
-async def test_import_joyclub(hass: HomeAssistant, hass_client_no_auth, hass_storage) -> None:
-    """0.7: ha-joyclub moves to the matching account: login, options, shared data, entity IDs; others are skipped."""
-    from unittest.mock import patch
-
-    from homeassistant.helpers import entity_registry as er
-    try:
-        from pytest_homeassistant_custom_component.common import MockConfigEntry
-    except ImportError:  # Test-Umgebung aus dem core-Repository
-        from pytest_homeassistant.common import MockConfigEntry
-
-    hass_storage["joyclub"] = {"version": 1, "minor_version": 1, "key": "joyclub",
-                               "data": {"rules": {"party a|faro": "03:00"}, "created": {"calendar.ziel": {"1735481": {"uid": "x"}}},
-                                        "decisions": {}, "asked": {}}}
-    old = MockConfigEntry(domain="joyclub", unique_id="123", title="TestNick",
-                          data={"ssoautoid": "geheim", "cookie_file": "", "flaresolverr": ""},
-                          options={"sync": True, "target_calendar": "calendar.ziel", "default_hours": 7, "fremd": 1})
-    old.add_to_hass(hass)
-    other = MockConfigEntry(domain="joyclub", unique_id="999", title="Andere", data={"ssoautoid": "x"})
-    other.add_to_hass(hass)
-    reg = er.async_get(hass)
-    reg.async_get_or_create("sensor", "joyclub", "123_clubmail", config_entry=old, suggested_object_id="joyclub_testnick_ungelesene_clubmails")
-    reg.async_get_or_create("calendar", "joyclub", "123_events", config_entry=old, suggested_object_id="joyclub_testnick_termine")
-
-    entry = await _entry(hass)
-    client = await hass_client_no_auth()
-    await _post(client, entry, _base(kind="msg", counts={}))
-    await hass.async_block_till_done()
-
-    with patch("custom_components.swinger_companion.konto.Konto.async_pull_start"):
-        res = await hass.services.async_call(DOMAIN, "import_joyclub", {}, blocking=True, return_response=True)
-        assert res["angewendet"] is False
-        by = {k["uid"]: k for k in res["konten"]}
-        assert by["123"]["status"] == "bereit" and by["123"]["login"] and by["123"]["zielkalender"] == "calendar.ziel"
-        assert "geheim" not in str(res)
-        assert by["999"]["ziel"] is None
-        assert {p["alt"] for p in by["123"]["entitaeten"]} == {"sensor.joyclub_testnick_ungelesene_clubmails", "calendar.joyclub_testnick_termine"}
-        assert all(p["neu"] for p in by["123"]["entitaeten"])
-        assert res["gemeinsam"] == {"endzeiten": 1, "termine_je_kalender": {"calendar.ziel": 1}, "antworten": 0}
-
-        res = await hass.services.async_call(DOMAIN, "import_joyclub", {"apply": True}, blocking=True, return_response=True)
-        await hass.async_block_till_done()
-    assert {k["uid"]: k["status"] for k in res["konten"]}["123"] == "übernommen"
-    assert hass.config_entries.async_get_entry(old.entry_id).disabled_by is not None
-    assert hass.config_entries.async_get_entry(other.entry_id).disabled_by is None
-    entry = hass.config_entries.async_get_entry(entry.entry_id)
-    sub = next(s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT)
-    assert sub.data["mode"] == "pull" and sub.data["ssoautoid"] == "geheim" and sub.data["target_calendar"] == "calendar.ziel"
-    assert sub.data["default_hours"] == 7 and "fremd" not in sub.data
-    e = reg.async_get("sensor.joyclub_testnick_ungelesene_clubmails")
-    assert e is not None and e.platform == DOMAIN
-    assert reg.async_get("calendar.joyclub_testnick_termine").platform == DOMAIN
-    sync = hass.data[DOMAIN]["sync"]
-    assert sync.rules["party a|faro"] == "03:00" and "1735481" in sync.created["calendar.ziel"]
 
 
 async def test_gedaechtnis(hass: HomeAssistant, hass_client_no_auth) -> None:

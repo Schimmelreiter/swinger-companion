@@ -5,9 +5,10 @@ einlösbar) und verteilt den Link ``joyplus://pair?…`` als Benachrichtigung an
 QR-Code in einer HA-Meldung. Die App löst den Code ein und bekommt einen eigenen Geräte-Token; gespeichert wird
 nur dessen SHA-256. Kein Zugriff auf HA selbst: die Endpunkte prüfen nur diesen Token.
 
-0.9.0 liefert ``pair_v1`` und ``GET /v1/info``, 0.10.0 ``config_v1`` (``/v1/config``) und ``awo_check_v1``
-(``/v1/awo_checks``, ab 0.16.0 auch schreibend: ``awo_write_v1``), 0.11.0 ``fickliste_v1``, ``media_v1`` und ``media_thumbs``
-(``/v1/fickliste``, ``/v1/media``); weitere Bereiche folgen als eigene Capabilities.
+Fähigkeiten: ``pair_v1`` und ``GET /v1/info``, ``awo_check_v1``/``awo_write_v1`` (``/v1/awo_checks``), ``fickliste_v1``,
+``media_v1`` und ``media_thumbs`` (``/v1/fickliste``, ``/v1/media``), ``app_update_v1``, ``sync_v1`` (``/v1/sync``,
+Einstellungen und Fickliste schreiben) und ``media_upload_v1``. Die alten Wege ``config_v1``, ``config_src_v1``,
+``config_raw_v1`` und ``fickliste_write_v2``/``v3`` sind seit 0.18 entfernt.
 """
 
 from __future__ import annotations
@@ -33,8 +34,8 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .app_config import AWO_MAX_GUESTS, AWO_MAX_LATEST, AWO_SOURCES, ConfigError, app_config_of, awo_checks_of
-from .app_fick import THUMB_DIR, THUMB_SIZES, apply_upsert, check_create, make_thumb
+from .app_config import AWO_MAX_GUESTS, AWO_MAX_LATEST, AWO_SOURCES, app_config_of, awo_checks_of
+from .app_fick import THUMB_DIR, THUMB_SIZES, make_thumb
 from .app_sync import CLOCK_TOLERANCE_MS, MAX_CHANGES, MAX_UNIT_BYTES, NAMESPACES, clock_offset, sync_of
 from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, MAX_PIC, MAX_VIDEO, PIC_DIR, SUBENTRY_ACCOUNT
 from .data import pic_rel
@@ -42,8 +43,9 @@ from .data import pic_rel
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "fickliste_write_v2", "config_src_v1",
-                "config_raw_v1", "fickliste_write_v3", "awo_write_v1", "sync_v1", "media_upload_v1"]
+# 0.18: config_v1, config_src_v1, config_raw_v1 und fickliste_write_v2/v3 entfallen (JOY+ ab 0.9.26 nur sync_v1)
+CAPABILITIES = ["pair_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "awo_write_v1",
+                "sync_v1", "media_upload_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -279,80 +281,14 @@ def _accounts(entry: Any) -> dict[str, Any]:
     return {pf: v[0] if len(v) == 1 else v for pf, v in out.items()}
 
 
-def _person(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
-    return app_config_of(hass).view(entry.entry_id, entry.title, _accounts(entry))
 
 
 def _entries(hass: HomeAssistant) -> list[Any]:
     return [e for e in hass.config_entries.async_entries(DOMAIN) if not e.disabled_by]
 
 
-def _etag(rev: int) -> str:
-    return f'"{rev}"'
 
 
-class ConfigView(HomeAssistantView):
-    """GET /api/swinger_companion/v1/config – alle Personen mit ihren Einstellungen."""
-
-    url = f"{API}/v1/config"
-    name = "api:swinger_companion:v1_config"
-    requires_auth = False
-
-    async def get(self, request: web.Request) -> web.Response:
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        rev = app_config_of(hass).rev
-        if request.headers.get("If-None-Match") == _etag(rev):
-            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": _etag(rev)})
-        persons = {e.entry_id: _person(hass, e) for e in _entries(hass)}
-        return web.json_response({"rev": rev, "persons": persons}, headers={"ETag": _etag(rev)})
-
-
-class PersonConfigView(HomeAssistantView):
-    """GET/PUT /api/swinger_companion/v1/config/persons/<person_id> – eine Person lesen oder ändern."""
-
-    url = API + "/v1/config/persons/{person_id}"
-    name = "api:swinger_companion:v1_config_person"
-    requires_auth = False
-
-    async def get(self, request: web.Request, person_id: str) -> web.Response:
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        entry = next((e for e in _entries(hass) if e.entry_id == person_id), None)
-        if entry is None:
-            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
-        p = _person(hass, entry)
-        if request.headers.get("If-None-Match") == _etag(p["rev"]):
-            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": _etag(p["rev"])})
-        return web.json_response({"rev": app_config_of(hass).rev, "person_id": person_id, **p}, headers={"ETag": _etag(p["rev"])})
-
-    async def put(self, request: web.Request, person_id: str) -> web.Response:
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        entry = next((e for e in _entries(hass) if e.entry_id == person_id), None)
-        if entry is None:
-            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict):
-            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "JSON-Objekt erwartet")
-        cfg = app_config_of(hass)
-        cur = _person(hass, entry)
-        base = body.get("base_rev")
-        if not isinstance(base, int) or isinstance(base, bool) or base < cur["rev"]:
-            return web.json_response({"error": "conflict", "message": "Einstellungen wurden inzwischen geändert",
-                                      "rev": cfg.rev, "person_id": person_id, **cur}, status=HTTPStatus.CONFLICT)
-        try:
-            cfg.from_app(person_id, body)
-        except ConfigError as err:
-            return _error(HTTPStatus.UNPROCESSABLE_ENTITY, "invalid", str(err))
-        p = _person(hass, entry)
-        return web.json_response({"rev": cfg.rev, "person_id": person_id, **p}, headers={"ETag": _etag(p["rev"])})
 
 
 class AwoChecksView(HomeAssistantView):
@@ -422,70 +358,21 @@ def _joyclub_accounts(entry: Any) -> list[Any]:
     return out
 
 
-class ConfigRawView(HomeAssistantView):
-    """GET /api/swinger_companion/v1/config/raw?account=<Name oder JOYclub-ID>|person_id=<id> – Regeln im Format des Skripts (POP+)."""
-
-    url = f"{API}/v1/config/raw"
-    name = "api:swinger_companion:v1_config_raw"
-    requires_auth = False
-
-    async def get(self, request: web.Request) -> web.Response:
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        if not request.query.get("account") and not request.query.get("person_id"):
-            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "account oder person_id angeben")
-        found = _entries_for(hass, request)
-        if not found:
-            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
-        if len(found) > 1:
-            return _error(HTTPStatus.BAD_REQUEST, "ambiguous", "Konto gehört zu mehreren Personen: person_id angeben")
-        raw = app_config_of(hass).raw(found[0].entry_id)
-        if request.headers.get("If-None-Match") == _etag(raw["rev"]):
-            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers={"ETag": _etag(raw["rev"])})
-        return web.json_response(raw, headers={"ETag": _etag(raw["rev"])})
-
-
-class ConfigRawPersonView(HomeAssistantView):
-    """PUT /api/swinger_companion/v1/config/raw/<person_id> – Regeln aus dem Skript in POP+ ({base_rev, general})."""
-
-    url = API + "/v1/config/raw/{person_id}"
-    name = "api:swinger_companion:v1_config_raw_person"
-    requires_auth = False
-
-    async def put(self, request: web.Request, person_id: str) -> web.Response:
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        if not any(e.entry_id == person_id for e in _entries(hass)):
-            return _error(HTTPStatus.NOT_FOUND, "unknown_person", "Person unbekannt")
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or not isinstance(body.get("general"), dict):
-            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "{base_rev, general: {...}} erwartet")
-        base = body.get("base_rev")
-        if not isinstance(base, int) or isinstance(base, bool):
-            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "base_rev: Zahl erwartet")
-        cfg = app_config_of(hass)
-        if cfg.raw_conflict(person_id, base):
-            return web.json_response({"error": "conflict", "message": "Regeln wurden inzwischen geändert",
-                                      **cfg.raw(person_id)}, status=HTTPStatus.CONFLICT)
-        raw = cfg.from_raw(person_id, body["general"])
-        return web.json_response(raw, headers={"ETag": _etag(raw["rev"])})
-
-
 def _entries_for(hass: HomeAssistant, request: web.Request) -> list[Any]:
     """Personen einer Anfrage: ?person_id=…, ?account=<JOYclub-ID oder Name> oder alle."""
     entries = [e for e in _entries(hass) if hasattr(e, "runtime_data")]
     if pid := request.query.get("person_id"):
         return [e for e in entries if e.entry_id == pid]
     if acc := request.query.get("account"):
-        a = acc.strip().lower()
-        return [e for e in entries if any(str(v).lower() == a for vs in _accounts(e).values()
-                                          for v in (vs if isinstance(vs, list) else [vs]))]
+        return [e for e in entries if _has_account(e, acc)]
     return entries
+
+
+def _has_account(entry: Any, account: Any) -> bool:
+    """Gehört das Konto (JOYclub-ID oder Name eines Kontos, Groß-/Kleinschreibung egal) zur Person?"""
+    a = str(account).strip().lower()
+    return any(str(v).lower() == a for vs in _accounts(entry).values() for v in (vs if isinstance(vs, list) else [vs])) \
+        or a in {str(v).lower() for v in _joyclub_accounts(entry)}
 
 
 def _hash_soon(hass: HomeAssistant, entries: list[Any]) -> None:
@@ -524,106 +411,6 @@ class FicklisteView(HomeAssistantView):
         return web.json_response({"rev": fick.rev, "items": sorted(items, key=lambda i: i["rev"])}, headers={"ETag": etag})
 
 
-class FicklisteUpsertView(HomeAssistantView):
-    """POST /api/swinger_companion/v1/fickliste/upsert – Status, Anmerkung, eigener Name, neue Treffen (base_rev → 409)."""
-
-    url = f"{API}/v1/fickliste/upsert"
-    name = "api:swinger_companion:v1_fickliste_upsert"
-    requires_auth = False
-
-    async def post(self, request: web.Request) -> web.Response:
-        from . import async_changed
-
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
-            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "{items: [...]} erwartet")
-        entries = [e for e in _entries(hass) if hasattr(e, "runtime_data")]
-        fick = app_fick_of(hass)
-        plans, errors, unknown, conflicts = [], [], [], []
-        for it in body["items"]:
-            if not isinstance(it, dict) or not it.get("id"):
-                errors.append({"id": None, "message": "id fehlt"})
-                continue
-            cand = [e for e in entries if not it.get("person_id") or e.entry_id == it["person_id"]]
-            entry = next((e for e in cand if e.runtime_data.data.person(str(it["id"]))
-                          or str(it["id"]) in {p["id"] for p in e.runtime_data.data.created()}), None)
-            create = None
-            if entry is None and "create" in it:
-                # 0.13: neue Person (fickliste_write_v2); Person in HA über person_id oder ?account=
-                try:
-                    create = check_create(it)
-                except ValueError as err:
-                    errors.append({"id": it["id"], "message": str(err)})
-                    continue
-                targets = cand if it.get("person_id") else _entries_for(hass, request)
-                if len(targets) != 1:
-                    errors.append({"id": it["id"], "message": "Person unklar: person_id oder ?account= angeben"})
-                    continue
-                entry = targets[0]
-            if entry is None:
-                unknown.append(str(it["id"]))
-                continue
-            if create is not None:
-                try:
-                    apply_upsert(it, {"status": None, "note": "", "alias": "", "meets": []})
-                except ValueError as err:
-                    errors.append({"id": it["id"], "message": str(err)})
-                    continue
-                await async_changed(hass, entry, str(it["id"]), create=create)
-            cur = next(i for i in fick.collect(entry) if i["id"] == it["id"])
-            try:
-                kw = apply_upsert(it, cur)
-            except ValueError as err:
-                errors.append({"id": it["id"], "message": str(err)})
-                continue
-            base = it.get("base_rev")
-            base = base if isinstance(base, int) and not isinstance(base, bool) else None
-            names = {"status": "status", "notes": "note", "alias": "alias"}
-            clash = fick.conflicts(entry.entry_id, str(it["id"]), base, [names[k] for k in kw if k in names])
-            if clash:
-                # dasselbe Feld wurde seit base_rev geändert: dieses Feld nicht übernehmen, die anderen schon
-                kw = {k: v for k, v in kw.items() if names.get(k) not in clash}
-                conflicts.append((entry, str(it["id"]), clash))
-            plans.append((entry, str(it["id"]), kw))
-        if errors:
-            return web.json_response({"error": "invalid", "message": "ungültige Werte", "items": errors},
-                                     status=HTTPStatus.UNPROCESSABLE_ENTITY)
-        for entry, pid, kw in plans:
-            for meet in kw.pop("meets", []):
-                await async_changed(hass, entry, pid, meet=meet)
-            if kw:
-                await async_changed(hass, entry, pid, **kw)
-        done = {(e.entry_id, pid) for e, pid, _kw in plans}
-        out = [i for e in {e.entry_id: e for e, *_ in plans}.values() for i in fick.collect(e) if (e.entry_id, i["id"]) in done]
-        if conflicts:
-            clash_of = {(e.entry_id, pid): c for e, pid, c in conflicts}
-            for i in out:
-                if (c := clash_of.get((i["person_id"], i["id"]))) is not None:
-                    i["conflicts"] = c
-            return web.json_response({"error": "conflict", "message": "Felder wurden inzwischen geändert",
-                                      "rev": fick.rev, "items": out, "unknown": unknown}, status=HTTPStatus.CONFLICT)
-        return web.json_response({"rev": fick.rev, "items": out, "unknown": unknown, "missing_media": []})
-
-
-class FicklisteDeleteView(HomeAssistantView):
-    """POST /api/swinger_companion/v1/fickliste/delete – kommt mit einer späteren Version (die Skripte löschen)."""
-
-    url = f"{API}/v1/fickliste/delete"
-    name = "api:swinger_companion:v1_fickliste_delete"
-    requires_auth = False
-
-    async def post(self, request: web.Request) -> web.Response:
-        hass: HomeAssistant = request.app["hass"]
-        if clients_of(hass).client_for(request) is None:
-            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
-        return _error(HTTPStatus.NOT_IMPLEMENTED, "not_supported", "Löschen über POST /v1/sync: {unit: \"fick/<id>\", ts, deleted: true}")
-
 
 
 def _one_person(hass: HomeAssistant, person_id: Any, account: Any) -> tuple[Any, web.Response | None]:
@@ -632,10 +419,7 @@ def _one_person(hass: HomeAssistant, person_id: Any, account: Any) -> tuple[Any,
     if person_id:
         found = [e for e in entries if e.entry_id == str(person_id)]
     elif account not in (None, ""):
-        a = str(account).strip().lower()
-        found = [e for e in entries if any(str(v).lower() == a for vs in _accounts(e).values()
-                                           for v in (vs if isinstance(vs, list) else [vs]))
-                 or a in {str(v).lower() for v in _joyclub_accounts(e)}]
+        found = [e for e in entries if _has_account(e, account)]
     else:
         return None, _error(HTTPStatus.BAD_REQUEST, "bad_request", "person_id oder account angeben")
     if len(found) != 1:
@@ -654,7 +438,8 @@ class SyncView(HomeAssistantView):
     """Abgleich je Einheit nach docs/SYNC.md (sync_v1).
 
     GET  /api/swinger_companion/v1/sync?since=<seq>[&prefix=cfg/,fick/][&person_id=…|account=…] – alles mit größerer
-         laufender Nummer (je Einheit der gültige Stand: ``value`` oder ``deleted``, ``ts``, ``by``).
+         laufender Nummer (je Einheit der gültige Stand: ``value`` oder ``deleted``, ``ts``, ``by``). Passt genau eine
+         Person, stehen ``person_id`` und ``person_label`` (ihr Anzeigename) einmal in der Antwort.
     POST /api/swinger_companion/v1/sync – ``{person_id|account, now, changes: [{unit, ts, value} | {unit, ts, deleted: true}]}``;
          Antwort je Einheit ``accepted`` (sonst der gültige, jüngere Stand) und ``clock_offset_ms``.
     """
@@ -675,10 +460,14 @@ class SyncView(HomeAssistantView):
         if any(p.split("/", 1)[0] not in NAMESPACES for p in prefixes):
             return _error(HTTPStatus.BAD_REQUEST, "bad_request", f"prefix: {', '.join(n + '/' for n in NAMESPACES)}")
         pids = None
+        extra: dict[str, Any] = {}
         if request.query.get("account") or request.query.get("person_id"):
-            pids = {e.entry_id for e in _entries_for(hass, request)}
+            found = _entries_for(hass, request)
+            pids = {e.entry_id for e in found}
+            if len(found) == 1:  # 0.18: Anzeigename der Person (früher ``label`` aus /v1/config)
+                extra = {"person_id": found[0].entry_id, "person_label": found[0].title}
         items, seq, more = sync_of(hass).since(since, pids, prefixes)
-        return web.json_response({"seq": seq, "more": more, "items": items})
+        return web.json_response({"seq": seq, "more": more, **extra, "items": items})
 
     async def post(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app["hass"]
@@ -913,7 +702,5 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
-    for view in (PairView(), PairQrView(), InfoView(), ConfigView(), PersonConfigView(), ConfigRawView(), ConfigRawPersonView(), AwoChecksView(),
-                 FicklisteView(), FicklisteUpsertView(), FicklisteDeleteView(), MediaView(), SyncView(), SyncAnnounceView(),
-                 AppLatestView(), AppDownloadView()):
+    for view in (PairView(), PairQrView(), InfoView(), AwoChecksView(), FicklisteView(), MediaView(), SyncView(), SyncAnnounceView(), AppLatestView(), AppDownloadView()):
         hass.http.register_view(view)

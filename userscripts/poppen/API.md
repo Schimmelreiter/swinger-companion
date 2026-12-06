@@ -70,11 +70,11 @@ Taucht in fast allen Listen auf (`users[]`, `list[].user`, `group_data`, `owner`
 ### `GET user/session/info` ✅
 Query: `_version=2`
 
-Antwort: `data.account` mit `uid`, `nickname`, `gender`, `age`, `geo_location`, `secondary_location_status` (Zweitwohnsitz ja/nein) und weiteren Feldern.
+Antwort: `data.account` mit `uid`, `nickname`, `gender`, `age`, `geo_location`, `secondary_location_status` (Zweitwohnsitz ja/nein), `membership` (`premium` bei Premium) und weiteren Feldern.
 
-> **Achtung:** Die Antwort enthält auch die E-Mail-Adresse des Kontos. Das Skript liest **nur** `uid`, `nickname`, `gender`, `geo_location` und `secondary_location_status`; alles andere wird verworfen und vom Rekorder geschwärzt.
+> **Achtung:** Die Antwort enthält auch die E-Mail-Adresse des Kontos. Das Skript liest **nur** `uid`, `nickname`, `gender`, `geo_location`, `secondary_location_status` und `membership`; alles andere wird verworfen und vom Rekorder geschwärzt.
 
-Den Ort des Zweitwohnsitzes liefert die API nicht. Das Skript liest ihn von der Seite `/setting/profile`.
+Den Ort des Zweitwohnsitzes liefert `session/info` nicht, wohl aber `user/info` des **eigenen** Profils (siehe Abschnitt 6, `secondary_location`). Das Skript liest ihn seit 0.9.0 dort.
 
 ### `GET wio/state` / `POST wio/state` ✅
 Sichtbarkeit („Unsichtbar surfen“).
@@ -185,8 +185,13 @@ Antwort:
   - `figure_name` (Zahl)
   - `ethnicity` (Zahl, siehe `i18n/pull`)
   - `spoken_language` (verschachteltes Array mit Sprachkürzeln, z. B. `[["de","en"]]`)
+- `data.hideFootprint` (nur Premium): `{ timeLimit: "60", sessionId: "hfp_…" }`
+- beim **eigenen** Profil in `data.userInfo`: `secondary_location` (`city`, `region`, `country`, `lat`, `lon` …) und `secondary_location_status` (`1` = aktiv)
 
-Wird ohne sichtbaren Profilbesuch abgerufen.
+**Zählt als Profilbesuch** (der Eintrag erscheint etwa 75 s später in der Besucherliste). Ein gesperrtes Profil antwortet mit Code `21525`.
+
+### `POST profile/hidefootprint` ✅
+Body: `{ "sid": "<hideFootprint.sessionId>" }`, innerhalb von 60 s nach dem `user/info`. Antwort: `data: null`. Verbirgt den Besuch dieses `user/info` (nur Premium; von JOY+ am 06.12.2026 mit zwei Messpunkten und einer gezählten Gegenprobe geprüft). Einen echten Seitenaufruf verbirgt es nicht. Das Skript ruft es seit 0.9.0 direkt nach jedem eigenen `user/info` auf; ohne Premium schaltet es stattdessen unsichtbar (`wio/state`).
 
 ### `GET v3/profile/gallery` ✅
 Query: `_version=2`, `nickname=<name klein>`, `page=1`, `limit=<n>`.
@@ -258,13 +263,16 @@ Ein Mitglied aus einer eigenen Gruppe entfernen. Query: `_version=2`. Body: `{ "
 Eigene Notiz an einem Gruppenmitglied setzen. Query: `_version=2`. Body: `{ "cms_id": "…", "nickname": "…", "note": "…" }`. Antwort: `data: null`. Die gesetzte Notiz liefert `group/attendee/manage/list` im Feld `note` zurück.
 
 ### `GET group/attendee/specific/pending/list` ✅
-Offene Beitrittsanfragen einer Gruppe. Query: `_version=2`, `cms_id`, `page`, `limit`, `sort`. Antwort: `data.users[]` (Mitglieds-Objekte inkl. `note`), `total`. Das Skript nutzt dies für die Anwenden-Vorschau der Regeln.
+Offene Beitrittsanfragen einer Gruppe. Query: `_version=2`, `cms_id`, `page`, `limit`, `sort`. Antwort: `data.users[]` (Mitglieds-Objekte inkl. `note`), `total`, `next_page`. Das Skript nutzt dies für die Anwenden-Vorschau der Regeln und als Gegenprobe vor und nach jeder Entscheidung.
 
 ### `POST group/update` 📼
 Setzt u. a. die poppen.de-eigenen Automatik-Regeln. Body: `{ cms_id, auto_approve_genders:[…], auto_approve_has_fakecheck, auto_approve_has_preview }`. Vom Skript nicht verwendet (die skript-eigenen Regeln arbeiten unabhängig davon).
 
-### `POST group/attendee/deny` 📼
-Body: `{ "cms_id": "…", "uid": "…" }`. Lehnt eine Beitrittsanfrage ab. Das Skript nutzt stattdessen die Knöpfe „Akzeptieren“/„Ablehnen“ der Anfragenseite. Ein Endpunkt zum **Annehmen** ist nicht bekannt.
+### `POST group/attendee/deny` ✅ / `POST group/attendee/approve` ⚠️
+Query: `_version=2`. Body: `{ "cms_id": "…", "nickname": "…" }`. Antwort: `data: null`. Lehnt eine Beitrittsanfrage ab bzw. nimmt sie an; keine Rückfrage, die Anfrage ist sofort aus der offenen Liste verschwunden. `deny` ist an einer echten Anfrage geprüft (JOY+, 06.12.2026), `approve` folgt demselben Muster, ist aber noch nie echt gelaufen. Das Skript entscheidet seit 0.9.0 nur noch so und hält jeden Aufruf mit Antwort und Gegenprobe im Rekorder fest.
+
+### `POST group/<id>/attend` 📼
+Body: `{ "visible": true }`. Beitreten; Antwort `data.attendee_status`. Vom Skript nicht verwendet.
 
 ---
 

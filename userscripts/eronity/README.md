@@ -1,6 +1,6 @@
 # Swinger Companion – eroNity Redesign
 
-Eigenes Userscript für eroNity (später ein Modul von Swinger Companion).
+Modul des Gesamtskripts [Swinger Companion](../README.md).
 
 - Dunkles Design, Inhalt in der Bildschirmmitte
 - Posteingang: Profilbild neben dem Absender, kompakte Zeilen, Aktionen (Antworten, Profil, Verlauf, Speichern,
@@ -9,4 +9,4 @@ Eigenes Userscript für eroNity (später ein Modul von Swinger Companion).
   einen größeren Bereich), zurückholen über „Ausgeblendete Elemente“; je Seite oder für alle Seiten
 - „Dunkles Design an/aus“ im Tampermonkey-Menü
 
-Installation: [eronity-redesign.user.js](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/eronity/eronity-redesign.user.js)
+Installation: [Gesamtskript](https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js)

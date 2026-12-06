@@ -4,15 +4,15 @@ Implementiert einen Schutz vor sabbernden alten Opas in JOYclub.
 
 Ein Tampermonkey-Userscript für [joyclub.de](https://www.joyclub.de). Es findet Mitglieder, die nach einstellbaren Regeln zu alt sind (bzw. Paare mit großem Altersunterschied), schreibt ihnen eine Profilnotiz und setzt sie auf die JOYclub-Ignorierliste – bei Interaktionen („Mögen mich“), Profilbesuchern, auf Partys, in Gruppen und in der Mitgliedersuche.
 
-Stand: Version 2.27 (letzte Version als Einzelskript, weiter im Gesamtskript) – Änderungen siehe [changelog.txt](changelog.txt). Teil von [Swinger Companion](../../README.md).
+Stand: Modul des Gesamtskripts [Swinger Companion](../README.md), Änderungen in [changelog.txt](../changelog.txt). Der Verlauf als Einzelskript (bis 2.27) steht in [changelog.txt](changelog.txt).
 
 ---
 
 ## Installation und Updates
 
 1. [Tampermonkey](https://www.tampermonkey.net/) im Browser installieren.
-2. Diesen Link öffnen und auf „Installieren“ klicken:
-   https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/joyclub/joyclub-mitglieder-alter-blockieren.user.js
+2. Das Gesamtskript öffnen und auf „Installieren“ klicken:
+   https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion.user.js
 3. Updates holt Tampermonkey automatisch (`@updateURL`), standardmäßig einmal täglich – sofort über *Dashboard → Nach Updates suchen*.
 
 Alle gespeicherten Daten (Protokoll, Whitelist, Scan-Stände …) liegen im Tampermonkey-Speicher und bleiben bei Updates erhalten.
@@ -245,7 +245,7 @@ Zwei Übersichtsseiten der eigenen Eventanmeldungen haben einen Button **„Opa-
 
 ### Ablauf (im Hintergrund)
 
-Ab 2.00 lädt der Party-Scan die Event-Seite direkt (nur den Seitentext, ohne sie im Frame auszuführen) und die Gästeliste über die Schnittstelle; der Hintergrund-Frame ist nur noch Rückfall. Seit Ende Oktober hängt das poppen-Skript (das auch auf joyclub.de läuft) an jeden Fensternamen eine eigene Kennung an („jaf-bg-ev;vaf:…“), wodurch Frames bis 1.99 keine Nachrichten mehr zustellen konnten („Seite startet im Hintergrund nicht“ / „Kein Fortschritt“); ab 2.01 merkt sich das Skript den Frame-Namen beim Seitenstart und wertet nur den eigenen Teil vor „;“ aus, und der Frame meldet sich, bevor er das Gedächtnis lädt. Ab 1.93 holt der Hintergrund-Frame die Gästeliste über JOYclubs Schnittstelle (`guests_scroll_data`, 40 Anmeldungen je Abruf) und meldet den Fortschritt laufend; Scrollen nur noch als Rückfall. Kommt 90 Sekunden lang kein Lebenszeichen aus dem Frame, gilt die Party als Fehlschlag und der Scan geht zur nächsten. Ab 1.94: Meldet sich der Frame 30 Sekunden nach dem Laden gar nicht (Seite startet im Hintergrund nicht), wird er einmal neu geladen, sonst nach weiteren 30 Sekunden abgebrochen; Nachrichten des Frames werden auch über Frame-Name und Herkunft erkannt. Bei eingeschaltetem API-Rekorder steht jeder Schritt (Seite geladen, Sonderseite erkannt, Gästeliste n, fertig/Fehler, Pausen) als „ablauf“ in der Zeitleiste.
+Seit 0.9.0 des Gesamtskripts lädt der Party-Scan die Event-Seite direkt (nur den Seitentext) und die Gästeliste über GraphQL (`GetEventGuestListQuery`); Hintergrund-Frames für Gästelisten gibt es nicht mehr. Bis dahin galt: Ab 2.00 lud er die Gästeliste über die Schnittstelle, der Hintergrund-Frame war Rückfall. Seit Ende Oktober hängt das poppen-Skript (das auch auf joyclub.de läuft) an jeden Fensternamen eine eigene Kennung an („jaf-bg-ev;vaf:…“), wodurch Frames bis 1.99 keine Nachrichten mehr zustellen konnten („Seite startet im Hintergrund nicht“ / „Kein Fortschritt“); ab 2.01 merkt sich das Skript den Frame-Namen beim Seitenstart und wertet nur den eigenen Teil vor „;“ aus, und der Frame meldet sich, bevor er das Gedächtnis lädt. Ab 1.93 holt der Hintergrund-Frame die Gästeliste über JOYclubs Schnittstelle (`guests_scroll_data`, 40 Anmeldungen je Abruf) und meldet den Fortschritt laufend; Scrollen nur noch als Rückfall. Kommt 90 Sekunden lang kein Lebenszeichen aus dem Frame, gilt die Party als Fehlschlag und der Scan geht zur nächsten. Ab 1.94: Meldet sich der Frame 30 Sekunden nach dem Laden gar nicht (Seite startet im Hintergrund nicht), wird er einmal neu geladen, sonst nach weiteren 30 Sekunden abgebrochen; Nachrichten des Frames werden auch über Frame-Name und Herkunft erkannt. Bei eingeschaltetem API-Rekorder steht jeder Schritt (Seite geladen, Sonderseite erkannt, Gästeliste n, fertig/Fehler, Pausen) als „ablauf“ in der Zeitleiste.
 
 Ein Klick auf „Opa-Scan starten“ öffnet sofort das Scan-Popup (keine Browser-Meldungen): Es sammelt die Partys, nennt ihre Zahl bzw. den Grund, warum gerade kein Scan möglich ist, und startet erst mit **„Jetzt scannen …“**. Danach wird daraus „Abbrechen“.
 
@@ -586,9 +586,7 @@ Unter poppen.de schlägt die Verwaltung importierte poppen-Einträge vor; ein Kl
 
 ### Automatischer Abgleich (gemeinsame Ablage)
 
-Ist auch das Skript für poppen.de installiert, nutzen beide **dieselbe Fickliste und dieselben Textvorlagen** – ohne Export/Import. Sie liegen genau einmal in der gemeinsamen Ablage `opa-gemeinsam` (Browser-Datenbank der unsichtbar eingebetteten, leeren Seite `https://schimmelreiter.github.io/joyclub-opa-scan/briefkasten.html`). Die Seiten von JOYclub und poppen.de kommen an diese Ablage nicht heran; die Daten verlassen den Browser nie. Das Format ist in [FORMAT.md](../../docs/FORMAT.md) festgelegt (für alle Skripte gleich).
-
-> **Abgleich zwischen den Seiten (ab 2.06):** Chrome trennt den Speicher eingebetteter Seiten nach der besuchten Seite. Der Briefkasten hat deshalb unter joyclub.de und unter poppen.de je eine eigene Ablage. Das JOYclub-Skript gleicht beide über eine Kopie im Tampermonkey-Speicher ab (je Eintrag gewinnt der neuere Stand). Damit der Abgleich klappt, muss das JOYclub-Skript installiert sein; offene Tabs bekommen Änderungen sofort, andere beim nächsten Seitenaufruf.
+Alle Seiten des Swinger Companion nutzen **dieselbe Fickliste und dieselben Textvorlagen** – ohne Export/Import. Sie liegen genau einmal in der gemeinsamen Ablage im Tampermonkey-Speicher des Skripts. Die Seiten von JOYclub und poppen.de kommen an diese Ablage nicht heran; die Daten verlassen den Browser nie. Das Format ist in [FORMAT.md](../../docs/FORMAT.md) festgelegt.
 
 - **Fickliste:** Änderungen werden sofort geschrieben, mit Versionszähler – ändern zwei Skripte gleichzeitig, wird zusammengeführt statt überschrieben. Personen behalten ihre gemeinsame Kennung (`j:<Profil-ID>` für JOYclub-Profile), gelöscht wird per Löschmarke; unbekannte Felder anderer Skripte bleiben erhalten.
 - **Textvorlagen:** Maßgeblich sind die Vorlagen auf JOYclub. Geänderte, neue und gelöschte Vorlagen anderer Plattformen (z. B. aus dem Editor des poppen-Skripts) überträgt das Skript auf JOYclub; haben beide Seiten dieselbe Vorlage verschieden geändert, gewinnt JOYclub und die andere Fassung kommt in den Papierkorb.
@@ -737,7 +735,9 @@ Ab 1.93: Listen werden auf 50 Einträge gekürzt (statt 2), je Beispiel höchste
 |---|---|---|
 | Ignorieren / Entsperren | `contact/ignore` | Profilmenü bzw. Ignorierliste |
 | Profilnotiz lesen / schreiben | `user_fav/user_note`, `profilev3/save_note` | Notiz-Editor auf dem Profil |
-| Gästeliste der geöffneten Party | `event/guests_scroll_data` | Hintergrund-Frame |
+| Gästeliste einer Party | GraphQL `GetEventGuestListQuery` (bis 200 je Abruf) | – |
+| Profilbesucher, „Mögen mich“ | GraphQL `GetMyJoyVisitors`, `GetMemberRatingReceivedLikes`; Namen und Alter über `getUserListByIdList` | – |
+| Mitglieder einer Gruppe | GraphQL `GroupMemberIds`; Namen und Alter über `getUserListByIdList` | – |
 | ClubMail-Scan | `clubmailv3/get_conversation_list` (mit Alter, Geschlecht, gelöschten Konten) | Hintergrund-Frame |
 
 Antwortet eine Schnittstelle nicht wie erwartet, nimmt das Skript automatisch den Seitenweg. Profile werden nur noch geöffnet, wenn ihr Alter unklar ist; erst dann erscheint auch die Warnung „Du bist sichtbar eingeloggt“. Gelesen-Markierungen von JOYclub ruft das Skript nie auf.

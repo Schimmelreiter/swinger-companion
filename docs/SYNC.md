@@ -101,9 +101,8 @@ Faustregel für Neues: **unter 16 KB je Einheit direkt, darüber ankündigen.**
 | Ausnahmen der internen Ignorierliste | je Eintrag: `white/<plattform>/<schlüssel>` | `sync_v1`, Webhook `sync` | neu (0.17) |
 | Gedächtnis (`mem`) | je Eintrag (`t`) | Webhook `mem` | Uhrabgleich über `now`, beim ersten Abgleich vorab `gesamt`/`bytes` (0.17) |
 
-Die bisherigen Wege bleiben, bis alle Partner umgestellt sind: `config_v1`/`config_src_v1`/`config_raw_v1` (mit `rev`),
-`fickliste_v1`/`fickliste_write_v3` (mit `rev`, 409). Was über sie geschrieben wird, trägt HA mit der Zeit des Eingangs
-in den Abgleich ein; was über `sync_v1` kommt, sehen sie mit neuem `rev`.
+Seit 0.18 sind alle Partner umgestellt; die alten Wege `config_v1`/`config_src_v1`/`config_raw_v1`, die Webhook-Art `cfg`
+und `fickliste_write_v2`/`v3` (mit `base_rev`, 409) sind entfernt. `fickliste_v1` bleibt zum Lesen (Stammdaten, Medien).
 
 ## 6. `sync_v1` im Einzelnen
 

@@ -1,0 +1,155 @@
+// node --test userscripts/tests: Schnittstellen-Wege des großen Umbaus (0.9.0) gegen nachgebaute Antworten
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, openPage, wait } from './harness.mjs';
+
+let browser;
+before(async () => { browser = await launch(); });
+after(async () => { await browser.close(); });
+
+const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+const sessionInfo = (membership, second = false) => ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], geo_location: { city: 'Teststadt' }, membership, secondary_location_status: second } });
+const POP_HTML = '<html><head></head><body><header><a href="/inbox">Post</a></header><main></main></body></html>';   // pageKind: „normal“
+const POP_GM = { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 } };              // Kontobindung schon erledigt
+const HOOK_POP = 'window.__scPopTest = (x) => { window.__pop = x; };';
+const HOOK_JOY = 'window.__scJoyTest = (x) => { window.__joy = x; };';
+const waitFor = async (page, expr, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await page.evaluate(expr)) return true; await wait(100); } return false; };
+
+// ---------- poppen.de ----------
+function poppenApi(over = {}) {
+  return (path, req) => {
+    const p = path.replace(/^\/v2-api\//, '');
+    if (over[p]) return over[p](req);
+    for (const [k, fn] of Object.entries(over)) if (k.endsWith('*') && p.startsWith(k.slice(0, -1))) return fn(req, p);
+    if (path.startsWith('/v2-api/')) return ok({});
+    return null;
+  };
+}
+
+test('poppen mit Premium: user/info und sofort hidefootprint, ohne Umschalten', async () => {
+  const api = poppenApi({
+    'user/session/info': () => sessionInfo('premium'),
+    'user/info/*': () => ok({ userInfo: { uid: 4242, nickname: 'Jemand', avatar: '' }, user_trait: { gender: ['m'], size: [180], weight: [80] }, hideFootprint: { timeLimit: '60', sessionId: 'hfp_test' } }),
+  });
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm: POP_GM, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!window.__pop), 'poppen-Modul gestartet');
+  assert.ok(await waitFor(page, () => window.__pop.Footprint.premium()), 'Premium erkannt');
+  const n0 = calls.length;
+  const r = await page.evaluate(() => window.__pop.grProbe('Jemand', { photos: 0 }));
+  assert.equal(r.uid, '4242');
+  const mine = calls.slice(n0).map((c) => `${c.method} ${c.path.replace('/v2-api/', '')}`);
+  const iInfo = mine.indexOf('GET user/info/jemand'), iHide = mine.indexOf('POST profile/hidefootprint');
+  assert.ok(iInfo >= 0 && iHide === iInfo + 1, 'hidefootprint direkt nach user/info: ' + mine.join(', '));
+  assert.deepEqual(calls.slice(n0).find((c) => c.path.endsWith('profile/hidefootprint')).body, { sid: 'hfp_test' });
+  assert.ok(!mine.some((x) => x.includes('wio/state') && x.startsWith('POST')), 'nicht unsichtbar geschaltet');
+  await ctx.close();
+});
+
+test('poppen: Verbergen scheitert → protokolliert, danach wieder unsichtbar (kein Premium-Weg für einen Tag)', async () => {
+  const api = poppenApi({
+    'user/session/info': () => sessionInfo('premium'),
+    'user/info/*': () => ok({ userInfo: { uid: 4243, nickname: 'Ohne' }, user_trait: {} }),          // kein hideFootprint
+  });
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm: POP_GM, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!window.__pop && window.__pop.Footprint.premium()));
+  await page.evaluate(() => window.__pop.Footprint.userInfo('Ohne'));
+  assert.equal(await page.evaluate(() => window.__pop.Footprint.premium()), false);
+  await ctx.close();
+});
+
+test('poppen: Beitrittsanfrage per Schnittstelle annehmen, mit Gegenprobe', async () => {
+  let open = true;
+  const api = poppenApi({
+    'user/session/info': () => sessionInfo('free'),
+    'group/attendee/specific/pending/list': () => ok({ total: open ? 1 : 0, next_page: 0, users: open ? [{ uid: 777, nickname: 'Anfrager', note: '' }] : [] }),
+    'group/attendee/approve': () => { open = false; return ok(null); },
+  });
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm: POP_GM, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!window.__pop));
+  const r = await page.evaluate(() => window.__pop.decideRequest('Anfrager', true, '55'));
+  assert.equal(r, 'ok');
+  const c = calls.find((x) => x.path.endsWith('group/attendee/approve'));
+  assert.deepEqual(c.body, { cms_id: '55', nickname: 'Anfrager' });
+  assert.equal(c.query._version, '2');
+  const r2 = await page.evaluate(() => window.__pop.decideRequest('Anfrager', false, '55'));
+  assert.match(r2, /nicht mehr in der Liste/);
+  await ctx.close();
+});
+
+test('poppen: zweiter Wohnort aus dem eigenen user/info', async () => {
+  const api = poppenApi({
+    'user/session/info': () => sessionInfo('free', true),
+    'user/info/testnick': () => ok({ userInfo: { uid: 1001, nickname: 'TestNick', secondary_location_status: 1, secondary_location: { city: 'Zweitstadt' } } }),
+  });
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm: POP_GM, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!window.__pop && (window.__pop.Me.get() || {}).cities && window.__pop.Me.get().cities[1] === 'Zweitstadt'));
+  assert.ok(!calls.some((x) => x.path.includes('/setting/profile')), 'keine Einstellungsseite geladen');
+  await ctx.close();
+});
+
+// ---------- JOYclub ----------
+const JOY_HTML = '<html><head></head><body data-session-user-id="9000"><main></main></body></html>';
+function joyApi(graph) {
+  return (path, req) => {
+    if (path === '/webauth/access_token') return { json: { status_code: 200, content: { access_token: 'tok' } } };
+    if (req.url.startsWith('https://apiv2.joyclub.com/graph/')) return { json: graph(req.body) };
+    return null;
+  };
+}
+const userList = (ids) => ({ data: { userBaseInfo: { byIdList: ids.map((id) => ({ __typename: 'PrivateUser', profile: { __typename: 'ProfileDescription', id, name: 'Nick' + id, age: 60, age2: id === 3 ? 58 : null, gender: id === 3 ? 'COUPLE' : 'MALE', onlineStatus: {} } })) } } });
+
+test('JOYclub: Gästeliste über GraphQL, seitenweise, als Karten für parseGuest', async () => {
+  const graph = (b) => {
+    if (b.operationName !== 'GetEventGuestListQuery') return { data: null };
+    const second = !!b.variables.pagination.after;
+    const edges = second
+      ? [{ node: { __typename: 'AnonymousEventGuestView', registrationGender: 'COUPLE', age: 57, agePartner: 55 } }]
+      : [{ node: { __typename: 'RegularEventGuestView', guestId: 11, name: 'Gast<b>', registrationGender: 'MALE', age: 66 } },
+        { node: { __typename: 'ExternalEventGuestView', registrationGender: 'FEMALE', age: 30 } }];
+    return { data: { eventAttendeeAdministration: { getEventGuestsByRelevance: { __typename: 'GetEventGuestsByRelevanceResponse', guests: { edges, pageInfo: { hasNextPage: !second, endCursor: second ? 'c2' : 'c1' }, totalCount: 3 } } } } };
+  };
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.joyclub.de/', html: JOY_HTML, api: joyApi(graph), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const g = await page.evaluate(async () => { const j = window.__joy; return j.htmlToItems(await j.apiGuests('123', 'alle')).map(j.parseGuest).map(({ id, name, ages, type, anon, extern }) => ({ id, name, ages, type, anon, extern })); });
+  assert.equal(g.length, 3);
+  assert.deepEqual(g[0], { id: '11', name: 'Gast<b>', ages: [66], type: 'Mann', anon: false, extern: false });
+  assert.equal(g[1].extern, true); assert.equal(g[1].type, 'Frau');
+  assert.equal(g[2].anon, true); assert.equal(g[2].type, 'Paar'); assert.deepEqual(g[2].ages, [57, 55]);
+  const q = calls.filter((c) => c.url.startsWith('https://apiv2.joyclub.com/graph/'));
+  assert.equal(q.length, 2); assert.equal(q[1].body.variables.pagination.after, 'c1');
+  await ctx.close();
+});
+
+test('JOYclub: Profilbesucher über GraphQL, Namen über getUserListByIdList, nichts als gelesen markiert', async () => {
+  const graph = (b) => {
+    if (b.operationName === 'GetMyJoyVisitors') return { data: { profileVisiting: { visitors: { list: { __typename: 'ProfileVisitorList', items: { edges: [
+      { node: { visitTime: new Date().toISOString(), visitingUser: { __typename: 'ProfileVisitingUser', id: 3 } } },
+      { node: { visitTime: new Date().toISOString(), visitingUser: { __typename: 'AnonymizedPrivateProfileVisitingUser' } } },
+      { node: { visitTime: new Date().toISOString(), visitingUser: { __typename: 'ProfileVisitingUser', id: 4 } } }], pageInfo: { hasNextPage: false, endCursor: 'x' } } } } } } };
+    if (b.operationName === 'getUserListByIdList') return userList(b.variables.idList);
+    return { data: null };
+  };
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.joyclub.de/', html: JOY_HTML, api: joyApi(graph), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const l = await page.evaluate(() => window.__joy.apiMyJoy('Besucher', 1000, ''));
+  assert.deepEqual(l.map((x) => [x.id, x.name, x.gender, x.type, x.ages.join('+')]), [['3', 'Nick3', '3', 'Paar', '60+58'], ['4', 'Nick4', '1', 'Mann', '60']]);
+  assert.ok(l.every((x) => /^\/profile\/\d+\.nick\d+\.html$/.test(x.path) && x.day));
+  assert.ok(!calls.some((c) => c.body && /Perform|MarkLikesAsRead/.test(c.body.operationName || '')));
+  await ctx.close();
+});
+
+test('JOYclub: Gruppenmitglieder über GroupMemberIds', async () => {
+  const graph = (b) => {
+    if (b.operationName === 'GroupMemberIds') return { data: { group: { result: { group_members: { result: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: 'e' }, edges: [{ node: { profile: { result: { identifier: 3 } } } }, { node: { profile: { result: { identifier: 4 } } } }] } } } } } };
+    if (b.operationName === 'getUserListByIdList') return userList(b.variables.idList);
+    return { data: null };
+  };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html: JOY_HTML, api: joyApi(graph), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const r = await page.evaluate(() => window.__joy.readGroupMembers({ gid: '77', name: 'Testgruppe' }, { stop: () => false, say: () => {}, prog: () => {}, beat: () => {} }));
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.members.map((m) => [m.name, m.type]).sort(), [['Nick3', 'Paar'], ['Nick4', 'Mann']]);
+  const noGid = await page.evaluate(() => window.__joy.readGroupMembers({ name: 'X' }, { stop: () => false, say: () => {}, prog: () => {}, beat: () => {} }));
+  assert.match(noGid.error, /Gruppen-ID/);
+  await ctx.close();
+});

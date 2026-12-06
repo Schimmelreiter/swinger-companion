@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.39
+// @version      0.9.0
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -11,7 +11,6 @@
 // @match        https://identity.joyclub.com/*
 // @match        https://www.eronity.com/*
 // @match        https://eronity.com/*
-// @match        https://schimmelreiter.github.io/briefkasten.html*
 // @icon         https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/custom_components/swinger_companion/brand/icon.png
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -116,52 +115,11 @@
     if (!gm(dbKey('meta'), null) || !(gm(dbKey('meta'), {})['schema'])) {
       const t = tabelle('meta'); t.schema = { k: 'schema', schema: SCHEMA }; gs(dbKey('meta'), t);
     }
-    const SH = { call: (o, a) => op(o, a), alive: () => true };
+    const SH = { call: (o, a) => op(o, a) };
     // Änderung einer Ablage (auch aus anderen Tabs): fn(remote)
     function beiAenderung(store, fn) { try { GM_addValueChangeListener(verKey(store), (k, alt, neu, remote) => fn(remote)); } catch (e) { /* egal */ } }
 
     // ---------- kurze Hinweise unten rechts (unabhängig von den Seitenmodulen) ----------
-    function hinweis(text, ms = 12000) {
-      const zeigen = () => {
-        if (!document.body) return;
-        const d = document.createElement('div');
-        d.className = 'sc-hinweis';
-        d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;'
-          + 'background:#1f2933;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);cursor:pointer;white-space:pre-line';
-        d.textContent = text;
-        d.title = 'Klick schließt den Hinweis';
-        d.addEventListener('click', () => d.remove());
-        document.body.appendChild(d);
-        if (ms) setTimeout(() => d.remove(), ms);
-      };
-      if (document.body) zeigen(); else document.addEventListener('DOMContentLoaded', zeigen, { once: true });
-    }
-
-    // ---------- Umzug aus den alten Einzelskripten ----------
-    // Ein altes Einzelskript legt seine Einstellungen (eigener Tampermonkey-Speicher) als meta „umzug_<Seite>“ in den
-    // Briefkasten; die Brücke bringt sie in die gemeinsamen Ablagen. Beim ersten Start des Moduls werden sie übernommen.
-    // quelle(meta) liefert die Einstellungen als { Schlüssel: Wert } oder null (Standard: meta „umzug_<Seite>“.data)
-    function umzug(name, titel, quelle) {
-      if (gm('sc_umzug_' + name, 0)) return;
-      const uebernehmen = () => {
-        if (gm('sc_umzug_' + name, 0)) return true;
-        const meta = tabelle('meta');
-        const e = meta['umzug_' + name];
-        const q = quelle ? quelle(meta) : e && e.data;
-        if (!q || typeof q !== 'object') return false;
-        const data = q.data && q.aufraeumen ? q.data : q;
-        let n = 0;
-        for (const [k, v] of Object.entries(data)) { if (/^sc_/.test(k)) continue; gs(k, v); n++; }
-        gs('sc_umzug_' + name, now());
-        // große Umzugs-Pakete leeren (der neuere, leere Stand gelangt über die Brücke auch in den Briefkasten)
-        if (q.aufraeumen) { const t = tabelle('meta'); for (const k of q.aufraeumen) t[k] = { k, leer: true, at: now() }; speichern('meta', t); }
-        console.info(`[Swinger Companion] ${titel}: ${n} Einstellungen aus dem alten Skript übernommen`);
-        gs('sc_umzug_info_' + name, { at: now(), n });
-        hinweis(`Swinger Companion: Umzug ${titel} fertig – ${n} Werte aus dem alten ${titel}-Skript übernommen. Das alte Skript kann jetzt in Tampermonkey deaktiviert werden.`, 20000);
-        return true;
-      };
-      if (!uebernehmen()) beiAenderung('meta', () => { if (uebernehmen()) setTimeout(() => location.reload(), 500); });
-    }
 
     // ---------- Meldungen an Home Assistant (0.7.5: Termine „cal“ und Nachrichten „msg“ je Konto) ----------
     // adresse: „https://…/api/webhook/<id>#<Schlüssel>“ aus dem jeweiligen Modul. Gesendet wird nur bei Änderungen
@@ -171,8 +129,14 @@
     const b64 = (u8) => { let x = ''; const v = new Uint8Array(u8); for (let i = 0; i < v.length; i += 0x8000) x += String.fromCharCode.apply(null, v.subarray(i, i + 0x8000)); return btoa(x); };
     const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
     const b64url = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (t.length % 4)) % 4));
-    function haPost(url, body) {
-      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 60000,
+    // 0.9.0: gemeinsame Helfer für alle Seitenmodule (vorher je Modul eine eigene Kopie)
+    const haKey = (k) => crypto.subtle.importKey('raw', b64url(k), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    async function sha16(t) { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(h)].slice(0, 8).map((x) => x.toString(16).padStart(2, '0')).join(''); }
+    const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const stable = (v) => (v === null || typeof v !== 'object') ? JSON.stringify(v) : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+      : '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+    function haPost(url, body, timeout = 120000) {
+      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout,
         onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
     }
     async function haFrage(adresse, obj) {
@@ -316,7 +280,7 @@
 
     // ---------- Seitenmodule ----------
     const seiten = [];
-    function seite(name, titel, passt, start, umzugQuelle) { seiten.push({ name, titel, passt, start, umzugQuelle }); }
+    function seite(name, titel, passt, start) { seiten.push({ name, titel, passt, start }); }
     const aus = () => gm('sc_seiten_aus', {}) || {};
     function starten() {
       for (const s of seiten) {
@@ -327,29 +291,13 @@
             const a = aus(); if (istAus) delete a[s.name]; else a[s.name] = true; gs('sc_seiten_aus', a); location.reload();
           });
         } catch (e) { /* egal */ }
-        if (window.top === window) try {
-          GM_registerMenuCommand(`Swinger Companion: Umzug-Status ${s.titel}`, () => {
-            const i = gm('sc_umzug_info_' + s.name, null), t = gm('sc_umzug_' + s.name, 0);
-            // 0.7.4: was im gemeinsamen Speicher angekommen ist (Umzugs-Pakete, Kopien der alten Skripte, letzter Briefkasten-Abgleich)
-            const meta = tabelle('meta');
-            const zeit = (x) => (x ? new Date(x).toLocaleString('de-DE') : '–');
-            const pakete = Object.values(meta).filter((v) => v && (String(v.k).startsWith('umzug_' + s.name) || v.k === s.name + '_gm' || v.k === 'poppen_gm' && s.name === 'poppen'))
-              .sort((x, y) => String(x.k).localeCompare(String(y.k), 'de', { numeric: true }))
-              .map((v) => `${v.k}: ${v.leer ? 'geleert' : (v.n ? v.n + ' Pakete' : Math.round(JSON.stringify(v.data || {}).length / 1024) + ' kB')}, ${zeit(v.at)}`);
-            const bk = `Briefkasten zuletzt abgeglichen: ${zeit(gm('sc_bk_at_' + location.hostname, 0))}`;
-            hinweis((t ? `Umzug ${s.titel}: fertig am ${zeit(t)}${i ? ` (${i.n} Werte übernommen)` : ''}.`
-              : `Umzug ${s.titel}: wartet auf die Daten des alten ${s.titel}-Skripts. Das alte Skript muss dafür aktuell sein und einmal auf dieser Seite laufen; danach diese Seite neu laden.`)
-              + `\n\n${bk}\n${pakete.length ? pakete.join('\n') : 'Keine Umzugsdaten im gemeinsamen Speicher.'}`, 0);
-          });
-        } catch (e) { /* egal */ }
         if (istAus) continue;
         // Kennzeichen für die alten Einzelskripte: nur, wenn ein Modul diese Seite wirklich übernimmt (0.7.3)
         try { document.documentElement.setAttribute('data-swinger-companion', VER || '1'); } catch (e) { /* egal */ }
-        if (window.top === window) umzug(s.name, s.titel, s.umzugQuelle);
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { W, VER, TAB_ID, now, sleep, gm, gs, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+    return { W, VER, TAB_ID, now, sleep, gm, gs, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();
 
   // =====================================================================
@@ -423,19 +371,11 @@
       for (const [p, e] of Object.entries(stored)) {
         if (!e || typeof e !== 'object' || !('v' in e)) continue;
         const d = p in flatDef ? flatDef[p] : getPath(def, p);
-        // 0.8.0: geänderte Werkswerte (visual/ignore/Sugar) – vorher gespeicherte Abweichungen gelten weiter, unveränderte alte Werkswerte
-        // werden zu den neuen; dafür vergleicht load() den gespeicherten src nur, wenn er einem früheren Werkswert entspricht
-        if (d !== undefined && !same(d, e.src) && !OLD_SRC_OK(p, e.src)) continue;
+        if (d !== undefined && !same(d, e.src)) continue;
         setPath(s, p, clone(e.v));
       }
       return normalize(s);
     }
-    // frühere Werkswerte (bis 0.7.x), deren gespeicherte Abweichungen weiter gelten sollen
-    const OLD_DEF = {
-      'groups.m.visual': true, 'groups.m.ignore': true, 'groups.w.visual': false, 'groups.w.ignore': false, 'groups.p.visual': false, 'groups.p.ignore': false,
-      'groups.p.sugarDaddy.on': false, 'groups.p.sugarDaddy.gap': 15, 'groups.p.sugarMom.on': false, 'groups.p.sugarMom.gap': 15,
-    };
-    const OLD_SRC_OK = (p, src) => p in OLD_DEF && same(OLD_DEF[p], src);
     // 0.8.15: Mann, Frau und Paar gehören fest in ihre eigene Gruppe (frei zuordnen lassen sich nur Trans/Transvestit usw.)
     const FEST = { m: 'm', w: 'w', p: 'p' };
     function normalize(s) {
@@ -514,153 +454,96 @@
       save(s);
       return g;
     }
-    // ---------- Umzug auf 0.8.0 (einmalig) ----------
-    // Bestehende Installationen behalten ihr Verhalten: wer poppen.de schon benutzt hat, behält die alten Werkswerte
-    // (Männer ignorieren an usw.) als eigene Werte; wer JOYclub benutzt hat, bekommt dort „Eigene Einstellungen“ an
-    // und die JOYclub-Figur-Stufen als globale Moppel-Werte.
-    function umzug080() {
-      if (SC.gm('sc_regeln_080', 0)) return false;
-      const stored = SC.gm(K, {}) || {};
-      const hatPoppen = SC.gm('vaf2_me', null) != null || Object.keys(stored).length > 0;
-      const hatJoy = SC.gm('jaf_settings', null) != null || SC.gm('jaf_owner', null) != null;
-      const flatDef = flatten(DEFAULTS);
-      if (hatPoppen) for (const [p, old] of Object.entries(OLD_DEF)) if (!(p in stored) && !same(old, flatDef[p])) stored[p] = { v: old, src: clone(flatDef[p]) };
-      if (SC.gm('vaf2_on', true) === false && !('on' in stored)) stored.on = { v: false, src: true };
-      if (hatJoy) {
-        const mop = { 'moppel.on': true, 'moppel.labels': ['Mollig', 'Mollige', 'Mastschwein', 'Mastschweine', 'Qualle', 'Quallen'], 'moppel.bmi': [30, 35, 40] };
-        for (const [p, v] of Object.entries(mop)) if (!(p in stored)) stored[p] = { v, src: clone(getPath(DEFAULTS, p)) };
-        if (SC.gm('jaf_own', null) == null) SC.gs('jaf_own', true);
+    // 0.9.0, einmalig (Aufräumen der Altlasten): Abweichungen, die noch auf die Werkswerte vor 0.8.0 bezogen sind,
+    // auf die heutigen Werkswerte beziehen – der Wert selbst bleibt. Kann mit dem nächsten großen Umbau entfallen.
+    function aufraeumen() {
+      const alt = { 'groups.m.visual': true, 'groups.m.ignore': true, 'groups.w.visual': false, 'groups.w.ignore': false, 'groups.p.visual': false,
+        'groups.p.ignore': false, 'groups.p.sugarDaddy.on': false, 'groups.p.sugarDaddy.gap': 15, 'groups.p.sugarMom.on': false, 'groups.p.sugarMom.gap': 15 };
+      const stored = SC.gm(K, {}) || {}, flatDef = flatten(DEFAULTS);
+      let n = 0;
+      for (const [p, old] of Object.entries(alt)) {
+        const e = stored[p];
+        if (e && typeof e === 'object' && 'src' in e && same(e.src, old) && !same(old, flatDef[p])) { e.src = clone(flatDef[p]); n++; }
       }
-      SC.gs(K, stored);
-      const alt = Math.max(SC.gm('vaf2_my_age_last', 0) || 0, SC.gm('xh_my_age_last', 0) || 0);
-      if (alt && !SC.gm('sc_regeln_alter', 0)) SC.gs('sc_regeln_alter', alt);
-      SC.gs('sc_regeln_080', Date.now());
-      return true;
+      if (n) SC.gs(K, stored);
+      return n;
     }
-    try { umzug080(); } catch (e) { console.warn('[Swinger Companion] Umzug Regeln 0.8.0', e); }
-    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
+    return { K, merge, altern, shift, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
   })();
 
   // =====================================================================
-  // Übergang: Abgleich mit dem alten Briefkasten (solange noch alte Einzelskripte laufen)
+  // Kern: einmaliges Aufräumen nach dem großen Umbau (0.9.0)
   // =====================================================================
-  // Die alten Skripte tauschen Fickliste, Textvorlagen, eigene Konten und meta über eine IndexedDB auf
-  // schimmelreiter.github.io aus (docs/FORMAT.md). Chrome trennt diesen Speicher nach der besuchten Seite, darum bettet
-  // der Kern den Briefkasten auf jeder Seite unsichtbar ein; der Rahmen gleicht die IndexedDB seiner Seite mit den
-  // gemeinsamen Ablagen dieses Skripts ab, je Eintrag gewinnt der neuere Stand. Fällt weg, sobald alle Seiten Module sind.
-  const BRUECKE = (() => {
-    const { now, gm, gs, STORES, VERSIONED, tabelle, dbKey, verKey } = SC;
-    const BK_URL = 'https://schimmelreiter.github.io/briefkasten.html';
-    const BK_HOST = 'schimmelreiter.github.io';
-    const DB = 'opa-gemeinsam';
-    const IDB_STORES = { meta: { keyPath: 'k' }, fick: { keyPath: 'id' }, tpl: { keyPath: 'id' }, ich: { keyPath: 'id' }, arch: { keyPath: 'id', autoIncrement: true, index: 'uid' } };
-    const ABGLEICH = ['fick', 'tpl', 'ich', 'meta'];
-    const stable = (v) => (v === null || typeof v !== 'object') ? JSON.stringify(v) : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
-      : '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+  // Löscht Schlüssel alter Stände aus dem Tampermonkey-Speicher und alte Umzugspakete aus der gemeinsamen Ablage.
+  // Reine Marken und Kopien gehen sofort. Daten gehen nur, wenn ihre Übernahme belegt ist; sonst bleiben sie,
+  // es gibt eine Warnung und den Menüpunkt „Altdaten sichern und löschen“ (Datei herunterladen, dann löschen).
+  // Kann mit dem nächsten großen Umbau entfallen.
+  SC.aufraeumen = (() => {
+    const FLAG = 'sc_aufgeraeumt_090';
+    // Daten: [Schlüssel …] und die Prüfung, dass ihr Inhalt übernommen wurde
+    const DATEN = [
+      { keys: ['jaf_done'], ok: () => !!SC.gm('jaf_dbk', '') },   // alte Erledigt-Liste: vor 1.74 übernommen, belegt durch das Gedächtnis in der Datenbank (ab 1.98)
+      { keys: ['vaf_done', 'vaf_done_src', 'vaf_done_time', 'vaf_birth'], ok: () => !!SC.gm('vaf2_migrated_v1', false) },   // poppen v1 → vaf2
+    ];
+    // Marken, Kopien und Reste des Briefkastens: ohne Prüfung
+    const WEG = ['xh_poprules', 'xh_media_fix079', 'jaf_store_v2', 'jaf_store_mig_ask',
+      'vaf2_tpl_joy', 'vaf2_rec_cleared_25', 'vaf2_masked_purged', 'vaf2_mig232', 'vaf2_gm_restore_asked', 'vaf2_gm_bk_at',
+      'jaf_sh_gm_at', 'jaf_sh_gm_asked', 'jaf_dbk_bk', 'vaf2_dbk_bk', 'jaf_bk_pend_tpl', 'jaf_bk_peer',
+      'vaf2_bk_out', 'vaf2_bk_in', 'vaf2_bk_out_acked', 'vaf2_bk_full_sent', 'vaf2_bk_test', 'vaf2_bk_test_at'];
+    const WEG_MUSTER = /^(sc_umzug_|sc_umzug_info_|(jaf|vaf2)_rpc[qra]_)/;
+    const del = (k) => { try { GM_deleteValue(k); } catch (e) { /* egal */ } };
+    const offen = () => { let alle = []; try { alle = GM_listValues(); } catch (e) { /* egal */ } return DATEN.filter((d) => !d.ok() && d.keys.some((k) => alle.includes(k))); };
+    function sichern(liste) {
+      const daten = {};
+      for (const d of liste) for (const k of d.keys) { const v = SC.gm(k, undefined); if (v !== undefined) daten[k] = v; }
+      try {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify({ at: new Date().toISOString(), daten }, null, 1)], { type: 'application/json' }));
+        a.download = 'swinger-companion-altdaten.json'; document.documentElement.appendChild(a); a.click(); a.remove();
+      } catch (e) { return false; }
+      for (const d of liste) for (const k of d.keys) del(k);
+      return true;
+    }
+    async function metaPakete() {
+      // Umzugspakete der alten Einzelskripte (umzug_*), Einstellungs- und Schlüsselkopien (<plattform>_gm, _dbk) in der gemeinsamen Ablage
+      let meta = []; try { meta = await SC.SH.call('all', { s: 'meta' }); } catch (e) { return 0; }
+      let n = 0;
+      for (const v of meta || []) {
+        const k = v && String(v.k || '');
+        if (k && (k.startsWith('umzug_') || /^[a-z]+_(gm|dbk)$/.test(k))) { try { await SC.SH.call('del', { s: 'meta', k }); n++; } catch (e) { /* egal */ } }
+      }
+      return n;
+    }
+    return function aufraeumen() {
+      if (!SC.gm(FLAG, 0)) {
+        let n = 0;
+        for (const k of WEG) if (SC.gm(k, undefined) !== undefined) { del(k); n++; }
+        try { for (const k of GM_listValues()) if (WEG_MUSTER.test(k)) { del(k); n++; } } catch (e) { /* egal */ }
+        for (const d of DATEN) if (d.ok()) for (const k of d.keys) if (SC.gm(k, undefined) !== undefined) { del(k); n++; }
+        const r = SC.Regeln.aufraeumen();
+        metaPakete().then((m) => console.info(`[Swinger Companion] Aufräumen 0.9.0: ${n} alte Schlüssel, ${m} Umzugspakete, ${r} Regel-Bezüge`)).catch(() => {});
+        SC.gs(FLAG, SC.now());
+      }
+      const liste = offen();
+      if (!liste.length) return;
+      console.warn('[Swinger Companion] Alte Daten ohne belegte Übernahme gefunden: ' + liste.map((d) => d.keys[0]).join(', ') + ' – Menü „Altdaten sichern und löschen“');
+      if (window.top === window) try { GM_registerMenuCommand('Swinger Companion: Altdaten sichern und löschen', () => { if (sichern(offen())) location.reload(); }); } catch (e) { /* egal */ }
+    };
+  })();
+
+  // Gewinner zweier Stände desselben Eintrags (neuere Änderung gewinnt; bei gleicher Zeit fest nach Inhalt,
+  // damit alle Seiten gleich entscheiden und nichts hin und her pendelt). Früher Teil der Briefkasten-Brücke.
+  SC.waehle = (() => {
+    const stable = SC.stable;
     const bare = (v) => { if (!v || typeof v !== 'object') return v; const o = Object.assign({}, v); delete o.rev; return o; };
-    const gleich = (a, b) => stable(bare(a)) === stable(bare(b));
     const tOf = (v) => Number((v && (v.updatedAt || v.at || v.updated || v.statusAt)) || 0);
-    // Gewinner zweier Stände (a = Briefkasten, b = Skript); bei gleicher Zeit fest nach Inhalt
-    function waehle(store, a, b) {
+    return function waehle(store, a, b) {
       if (!a) return b; if (!b) return a;
       if (store === 'meta' && a.k === 'schema') return Number(b.schema || 0) > Number(a.schema || 0) ? b : a;
       const ta = tOf(a), tb = tOf(b);
       if (ta !== tb) return tb > ta ? b : a;
       return stable(bare(b)) > stable(bare(a)) ? b : a;
-    }
-    // reiner Abgleich zweier Tabellen: was in den Briefkasten muss, und die neue Skript-Tabelle
-    function vergleiche(store, idb, mein) {
-      const kp = STORES[store].keyPath;
-      const nachIdb = [], neu = Object.assign({}, mein);
-      let geaendert = false;
-      const box = new Map(idb.map((v) => [String(v[kp]), v]));
-      for (const key of new Set([...box.keys(), ...Object.keys(mein)])) {
-        const a = box.get(key), b = mein[key];
-        if (a && b && gleich(a, b)) continue;
-        if (waehle(store, a, b) === a) {
-          const v = Object.assign({}, a);
-          if (VERSIONED.has(store)) v.rev = ((b && b.rev) || 0) + 1; else delete v.rev;
-          neu[key] = v; geaendert = true;
-        } else nachIdb.push(b);
-      }
-      return { nachIdb, neu, geaendert };
-    }
-    function rahmen() {
-      let dbp = null;
-      const sdb = () => dbp || (dbp = new Promise((resolve, reject) => {
-        const rq = indexedDB.open(DB, 1);
-        rq.onupgradeneeded = () => {
-          const d = rq.result;
-          for (const [n, def] of Object.entries(IDB_STORES)) {
-            if (d.objectStoreNames.contains(n)) continue;
-            const st = d.createObjectStore(n, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
-            if (def.index) st.createIndex(def.index, def.index, { unique: false });
-          }
-        };
-        rq.onsuccess = () => resolve(rq.result);
-        rq.onerror = () => { dbp = null; reject(rq.error); };
-      }));
-      const rp = (rq) => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
-      let bc = null;
-      try { bc = new BroadcastChannel(DB); bc.onmessage = () => bald(); } catch (e) { /* egal */ }
-      function schreiben(d, store, liste) {
-        const kp = IDB_STORES[store].keyPath;
-        return new Promise((res, rej) => {
-          const t = d.transaction(store, 'readwrite'); const st = t.objectStore(store); let n = 0;
-          for (const v of liste) {
-            const g = st.get(v[kp]);
-            g.onsuccess = () => {
-              const cur = g.result;
-              if (cur && (gleich(cur, v) || waehle(store, cur, v) === cur)) return;
-              const w = Object.assign({}, v);
-              if (VERSIONED.has(store)) w.rev = ((cur && cur.rev) || 0) + 1;
-              st.put(w); n++;
-            };
-          }
-          t.oncomplete = () => res(n); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-        });
-      }
-      let busy = false, again = false, timer = 0;
-      async function abgleichen() {
-        if (busy) { again = true; return; }
-        busy = true;
-        try {
-          do {
-            again = false;
-            const d = await sdb();
-            for (const store of ABGLEICH) {
-              const idb = await rp(d.transaction(store).objectStore(store).getAll());
-              const { nachIdb, neu, geaendert } = vergleiche(store, idb, tabelle(store));
-              if (geaendert) { gs(dbKey(store), neu); gs(verKey(store), now() + Math.random()); }
-              const n = nachIdb.length ? await schreiben(d, store, nachIdb) : 0;
-              if (n && bc && store !== 'meta') { try { bc.postMessage({ store, at: now(), by: 'swinger-companion' }); } catch (e) { /* egal */ } }
-            }
-          } while (again);
-          gs('sc_bk_at_' + (/[#&]host=([^&]*)/.exec(location.hash || '') || [])[1], now());
-        } catch (e) { console.warn('[Swinger Companion] Briefkasten-Abgleich', e); } finally { busy = false; }
-      }
-      function bald() { clearTimeout(timer); timer = setTimeout(abgleichen, 400); }
-      for (const store of ABGLEICH) { try { GM_addValueChangeListener(verKey(store), (k, o, v, remote) => { if (remote) bald(); }); } catch (e) { /* egal */ } }
-      setTimeout(abgleichen, 300);
-      setInterval(abgleichen, 60000);
-    }
-    function einbetten() {
-      if (window.top !== window || !gm('sc_bruecke', true) || !/(^|\.)(xhamster\.com|poppen\.de|joyclub\.de)$/.test(location.hostname)) return;
-      const put = () => {
-        if (document.getElementById('sc-briefkasten') || !document.documentElement) return;
-        const f = document.createElement('iframe');
-        f.id = 'sc-briefkasten';
-        f.src = `${BK_URL}#host=${location.hostname}&sc=1`;
-        f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
-        f.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px;top:-9999px;visibility:hidden';
-        document.documentElement.appendChild(f);
-      };
-      const los = () => setTimeout(put, 500 + Math.floor(Math.random() * 1500));
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', los, { once: true }); else los();
-    }
-    // im Briefkasten-Rahmen: nur abgleichen, sonst nichts
-    const imRahmen = () => location.hostname === BK_HOST && window.top !== window && /\/briefkasten\.html$/.test(location.pathname) && /[#&]sc=1/.test(location.hash || '');
-    return { rahmen, einbetten, imRahmen, vergleiche, waehle, BK_HOST };
+    };
   })();
 
   // =====================================================================
@@ -684,236 +567,10 @@
       const GM_deleteValue = (k) => (OWNER_BLOCK ? undefined : __jafBin && __jafBin.on(k) ? __jafBin.del(k) : __jafGmDel(k));
       const GM_listValues = () => { const l = __jafGmList(); return __jafBin && __jafBin.ready() ? l.filter((k) => !__jafBin.on(k)).concat(__jafBin.keys()) : l; };
       // ---------- Briefkasten: Abgleich mit dem Skript auf poppen.de (ab 1.90) ----------
-      // Eine leere Seite ohne Code auf GitHub Pages wird unsichtbar eingebettet. Beide Skripte laufen darin und tauschen über
-      // deren localStorage aus – die Seiten-Codes von JOYclub und poppen.de kommen an diesen Speicher nicht heran.
-      // Seite ↔ eigenes iframe nur über den eigenen GM-Speicher (kein postMessage). Auf poppen.de ist das Skript passiv.
-      const BK_URL = 'https://schimmelreiter.github.io/briefkasten.html';
-      const BK_HOST = 'schimmelreiter.github.io';
       const BK_ME = 'joyclub', BK_OTHER = 'poppen';
-      const K_BK_OUT = 'jaf_bk_outbox';   // eigener Postausgang { v, platform, account, ts, items: [{ seq, ts, kind, data }] }
-      const K_BK_SEQ = 'jaf_bk_seq';      // letzte vergebene seq
-      const K_BK_ACK = 'jaf_bk_acked';    // höchste seq, die das poppen-Skript quittiert hat
-      const K_BK_IN = 'jaf_bk_in';        // empfangene, noch nicht verarbeitete Einträge [{ seq, ts, kind, data, account }]
-      const K_BK_INSEQ = 'jaf_bk_inseq';  // höchste übernommene seq des poppen-Skripts
-      const K_BK_ALIVE = 'jaf_bk_alive';  // Lebenszeichen des iframes { ts, ls: Speicher nutzbar }
-      const K_BK_PEER = 'jaf_bk_peer';    // Lebenszeichen des poppen-Skripts { ts, version, seen }
-      const bkLs = (fn) => { try { return fn(window.localStorage); } catch (e) { return undefined; } };
-      function bkFrameMain() {
-        const gv = (k, d) => { try { const v = GM_getValue(k, d); return v === undefined ? d : v; } catch (e) { return d; } };
-        const ok = bkLs((ls) => { ls.setItem('opa-bk:test', '1'); const r = ls.getItem('opa-bk:test') === '1'; ls.removeItem('opa-bk:test'); return r; }) === true;
-        GM_setValue(K_BK_ALIVE, { ts: Date.now(), ls: ok });
-        if (!ok) return;
-        const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
-        bkLs((ls) => ls.setItem(`opa-bk:hello:${BK_ME}`, JSON.stringify({ v: 1, ts: Date.now(), script: 'opa-scan', version: ver })));
-        const ping = () => { try { window.dispatchEvent(new CustomEvent('opa-bk')); } catch (e) { /* egal */ } };
-        const publish = () => {
-          const ob = gv(K_BK_OUT, null);
-          if (!ob) return;
-          bkLs((ls) => ls.setItem(`opa-bk:out:${BK_ME}`, JSON.stringify(ob)));
-          ping();
-        };
-        let busy = false;
-        const read = () => {
-          if (busy) return;
-          busy = true;
-          try {
-            const peer = bkLs((ls) => ls.getItem(`opa-bk:hello:${BK_OTHER}`));
-            if (peer) { try { const p = JSON.parse(peer); const o = gv(K_BK_PEER, {}) || {}; if (o.ts !== p.ts) GM_setValue(K_BK_PEER, Object.assign({}, p, { seen: Date.now() })); } catch (e) { /* egal */ } }
-            const ack = +bkLs((ls) => ls.getItem(`opa-bk:ack:${BK_ME}`)) || 0;
-            if (ack && ack !== gv(K_BK_ACK, 0)) GM_setValue(K_BK_ACK, ack);
-            const raw = bkLs((ls) => ls.getItem(`opa-bk:out:${BK_OTHER}`));
-            if (!raw) return;
-            let ob; try { ob = JSON.parse(raw); } catch (e) { return; }
-            const items = (ob && Array.isArray(ob.items) ? ob.items : []).filter((x) => x && Number.isFinite(+x.seq));
-            if (!items.length) return;
-            let last = +gv(K_BK_INSEQ, 0) || 0;
-            const max = Math.max(...items.map((x) => +x.seq));
-            if (max < last) last = 0; // Speicher drüben zurückgesetzt
-            const fresh = items.filter((x) => +x.seq > last).sort((a, b) => a.seq - b.seq);
-            // ab 1.96 läuft der Abgleich über die gemeinsame Ablage – der alte Postausgang des poppen-Skripts wird nur noch quittiert
-            if (fresh.length) GM_setValue(K_BK_INSEQ, max);
-            bkLs((ls) => ls.setItem(`opa-bk:ack:${BK_OTHER}`, String(max)));
-          } finally { busy = false; }
-        };
-        try { GM_addValueChangeListener(K_BK_OUT, () => publish()); } catch (e) { /* egal */ }
-        window.addEventListener('opa-bk', () => setTimeout(read, 50));
-        window.addEventListener('storage', () => read());
-        publish(); read();
-        setInterval(() => { read(); GM_setValue(K_BK_ALIVE, { ts: Date.now(), ls: true }); }, 5000);
-      }
       // ---------- Gemeinsame Ablage „opa-gemeinsam“ im Briefkasten (ab 1.96, Formatdefinition: docs/FORMAT.md) ----------
-      // IndexedDB auf github.io, für alle Opa-Scan-Skripte; nur dieser Rahmen öffnet sie. Seite ↔ Rahmen über den eigenen
-      // Tampermonkey-Speicher: Anfragen jaf_rpcq_<Tab>, Antworten jaf_rpcr_<Tab>, Lebenszeichen jaf_rpca_<Tab>.
-      const SHARED_DB = 'opa-gemeinsam';
-      const SHARED_SCHEMA = 1;
-      const SHARED_STORES = { meta: { keyPath: 'k' }, fick: { keyPath: 'id' }, tpl: { keyPath: 'id' }, ich: { keyPath: 'id' }, arch: { keyPath: 'id', autoIncrement: true, index: 'uid' } };
       const SH_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
-      function jafBkServer(parentTab) {
-        let dbp = null;
-        const sdb = () => dbp || (dbp = new Promise((resolve, reject) => {
-          const rq = indexedDB.open(SHARED_DB, 1);
-          rq.onupgradeneeded = () => {
-            const d = rq.result;
-            for (const [n, def] of Object.entries(SHARED_STORES)) {
-              if (d.objectStoreNames.contains(n)) continue;
-              const st = d.createObjectStore(n, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
-              if (def.index) st.createIndex(def.index, def.index, { unique: false });
-            }
-          };
-          rq.onsuccess = () => resolve(rq.result);
-          rq.onerror = () => { dbp = null; reject(rq.error); };
-        }));
-        const rp = (rq) => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
-        let bc = null; try { bc = new BroadcastChannel('opa-gemeinsam'); bc.onmessage = (e) => { const m = e.data || {}; if (m.store) { GM_setValue('jaf_bkv_' + m.store, Date.now()); bridgeSoon(); } }; } catch (e) { /* egal */ }
-        const notify = (store) => { GM_setValue('jaf_bkv_' + store, Date.now()); try { if (bc) bc.postMessage({ store, at: Date.now(), by: 'joyclub' }); } catch (e) { /* egal */ } };
-        const VERSIONED = new Set(['fick', 'tpl']);
-        const defBy = () => ({ pf: 'joyclub', ver: SH_VERSION });
-        async function op(o, a) {
-          const d = await sdb();
-          const store = a && a.s;
-          if (store && !SHARED_STORES[store]) throw new Error('unbekannte Ablage ' + store);
-          if (o === 'get') return rp(d.transaction(store).objectStore(store).get(a.k));
-          if (o === 'all') return rp(d.transaction(store).objectStore(store).getAll());
-          if (o === 'put' || o === 'del') {
-            // Lesen und Schreiben in EINER Transaktion; versionierte Ablagen mit Versionszähler gegen gleichzeitiges Schreiben
-            return new Promise((res, rej) => {
-              const t = d.transaction(store, 'readwrite'); const st = t.objectStore(store);
-              let out = null;
-              const key = o === 'del' ? a.k : a.v[SHARED_STORES[store].keyPath];
-              const doWrite = (cur) => {
-                if (VERSIONED.has(store)) {
-                  const curRev = (cur && cur.rev) || 0;
-                  if ('expect' in a && a.expect !== null && a.expect !== curRev) { out = { conflict: cur }; return; }
-                  if ('expect' in a && a.expect === null && cur && !cur.deleted) { out = { conflict: cur }; return; }
-                  const v = o === 'del' ? Object.assign({}, cur || { [SHARED_STORES[store].keyPath]: key }, { deleted: true }) : Object.assign({}, a.v);
-                  if (o !== 'del') delete v.deleted;
-                  v.rev = curRev + 1; v.updatedAt = Date.now(); v.updatedBy = a.by || defBy();
-                  st.put(v); out = { ok: true, rev: v.rev, v };
-                } else if (o === 'del') { st.delete(key); out = { ok: true }; } else { st.put(a.v); out = { ok: true }; }
-              };
-              if (key === undefined || key === null) { const r = st.put(a.v); r.onsuccess = () => { out = { ok: true, id: r.result }; }; } else { const g = st.get(key); g.onsuccess = () => doWrite(g.result); }
-              t.oncomplete = () => { if (out && out.ok && store !== 'meta') notify(store); if (out && out.ok) bridgeSoon(); res(out); };
-              t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-            });
-          }
-          if (o === 'count') return rp(d.transaction(store).objectStore(store).count());
-          throw new Error('unbekannter Aufruf ' + o);
-        }
-        (async () => { // Formatversion festhalten (nur erhöhen, nie senken)
-          try { const d = await sdb(); const cur = await rp(d.transaction('meta').objectStore('meta').get('schema')); if (!cur || cur.schema < SHARED_SCHEMA) await rp(d.transaction('meta', 'readwrite').objectStore('meta').put({ k: 'schema', schema: SHARED_SCHEMA, minRead: Math.max(1, (cur && cur.minRead) || 1) })); } catch (e) { /* egal */ }
-        })();
-        // ---------- Brücke zwischen den Seiten (ab 2.06) ----------
-        // Chrome trennt den Speicher eingebetteter Seiten nach der besuchten Seite (Storage Partitioning): Der Briefkasten
-        // unter joyclub.de hat eine andere IndexedDB als unter poppen.de. Dieses Skript läuft in beiden (auf poppen.de bettet
-        // es den Briefkasten passiv ein) und hält eine Kopie der gemeinsamen Ablagen im eigenen Tampermonkey-Speicher, der
-        // nicht getrennt ist. Jeder Rahmen gleicht seine IndexedDB mit dieser Kopie ab; je Eintrag gewinnt der neuere Stand.
-        const BRIDGE_STORES = ['fick', 'tpl', 'ich', 'meta'];
-        const bmKey = (s) => 'jaf_bkm_' + s;
-        const stable = (v) => (v === null || typeof v !== 'object') ? JSON.stringify(v) : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
-          : '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
-        const bare = (v) => { if (!v || typeof v !== 'object') return v; const o = Object.assign({}, v); delete o.rev; return o; };
-        const sameEntry = (a, b) => stable(bare(a)) === stable(bare(b));
-        const tOf = (v) => Number((v && (v.updatedAt || v.at || v.updated || v.statusAt)) || 0);
-        // Gewinner zweier Stände desselben Eintrags (a = IndexedDB, b = Kopie); bei gleicher Zeit fest nach Inhalt, damit
-        // alle Rahmen gleich entscheiden und nichts hin und her pendelt
-        function bridgePick(store, a, b) {
-          if (!a) return b; if (!b) return a;
-          if (store === 'meta' && a.k === 'schema') return Number(b.schema || 0) > Number(a.schema || 0) ? b : a;
-          const ta = tOf(a), tb = tOf(b);
-          if (ta !== tb) return tb > ta ? b : a;
-          return stable(bare(b)) > stable(bare(a)) ? b : a;
-        }
-        function bridgeWrite(d, store, list) {
-          const kp = SHARED_STORES[store].keyPath, versioned = VERSIONED.has(store);
-          return new Promise((res, rej) => {
-            const t = d.transaction(store, 'readwrite'); const st = t.objectStore(store); let n = 0;
-            for (const v of list) {
-              const g = st.get(v[kp]);
-              g.onsuccess = () => {
-                const cur = g.result;
-                if (cur && (sameEntry(cur, v) || bridgePick(store, cur, v) === cur)) return; // inzwischen gleich oder neuer
-                const w = Object.assign({}, v);
-                if (versioned) w.rev = ((cur && cur.rev) || 0) + 1; // offene Schreiber merken den Wechsel (expect) und mischen
-                st.put(w); n++;
-              };
-            }
-            t.oncomplete = () => res(n); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-          });
-        }
-        let bridgeBusy = false, bridgeAgain = false, bridgeTimer = 0;
-        async function bridge() {
-          if (bridgeBusy) { bridgeAgain = true; return; }
-          bridgeBusy = true;
-          try {
-            do {
-              bridgeAgain = false;
-              const d = await sdb();
-              for (const store of BRIDGE_STORES) {
-                const kp = SHARED_STORES[store].keyPath;
-                const local = new Map();
-                for (const v of await rp(d.transaction(store).objectStore(store).getAll())) local.set(String(v[kp]), v);
-                const mir = Object.assign({}, GM_getValue(bmKey(store), {}) || {});
-                const toIdb = []; let mirChanged = false;
-                for (const key of new Set([...local.keys(), ...Object.keys(mir)])) {
-                  const a = local.get(key), b = mir[key];
-                  if (a && b && sameEntry(a, b)) continue;
-                  if (bridgePick(store, a, b) === a) { mir[key] = bare(a); mirChanged = true; } else toIdb.push(b);
-                }
-                const n = toIdb.length ? await bridgeWrite(d, store, toIdb) : 0;
-                if (mirChanged) GM_setValue(bmKey(store), mir);
-                if (n && store !== 'meta') notify(store);
-              }
-            } while (bridgeAgain);
-            GM_setValue('jaf_bkm_at', Date.now());
-          } catch (e) { console.warn('[Alter-Filter] Briefkasten-Brücke', e); }
-          finally { bridgeBusy = false; }
-        }
-        function bridgeSoon() { clearTimeout(bridgeTimer); bridgeTimer = setTimeout(bridge, 400); }
-        for (const store of BRIDGE_STORES) { try { GM_addValueChangeListener(bmKey(store), (n, o, v, remote) => { if (remote) bridgeSoon(); }); } catch (e) { /* egal */ } }
-        setTimeout(bridge, 300);
-        setInterval(bridge, 60000);
-        if (!parentTab) return;
-        const qk = 'jaf_rpcq_' + parentTab, rk = 'jaf_rpcr_' + parentTab, ak = 'jaf_rpca_' + parentTab;
-        const doneIds = new Set();
-        let busy = false, again = false;
-        async function pump() {
-          if (busy) { again = true; return; }
-          busy = true;
-          try {
-            do {
-              again = false;
-              const q = GM_getValue(qk, []) || [];
-              for (const r of q) {
-                if (doneIds.has(r.id)) continue;
-                doneIds.add(r.id);
-                let ans;
-                try { ans = { id: r.id, v: await op(r.op, r.args) }; } catch (e) { ans = { id: r.id, err: (e && e.message) || String(e) }; }
-                const out = (GM_getValue(rk, []) || []).slice(-40); out.push(ans); GM_setValue(rk, out);
-              }
-            } while (again);
-          } finally { busy = false; }
-        }
-        try { GM_addValueChangeListener(qk, () => pump()); } catch (e) { /* egal */ }
-        const beat = () => GM_setValue(ak, Date.now());
-        beat(); setInterval(beat, 5000);
-        setInterval(pump, 3000);
-        pump();
-      }
       // Briefkasten in die besuchte Seite einbetten (nur im obersten Fenster, nur einmal je Tab)
-      function bkEnsureFrame() { /* 0.7.1: den Briefkasten-Rahmen (Übergang) bettet der Kern ein */ }
-      function bkEnsureFrameAlt() {
-        if (window.top !== window) return;
-        setTimeout(() => {
-          if (document.getElementById('opa-briefkasten-jaf') || !document.documentElement) return;
-          const f = document.createElement('iframe');
-          f.id = 'opa-briefkasten-jaf';
-          let tab = ''; try { tab = sessionStorage.getItem('jaf_tab_id') || ''; } catch (e) { /* egal */ }
-          f.src = `${BK_URL}#host=${location.hostname}&tab=${encodeURIComponent(tab)}&jaf=1`;
-          f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
-          f.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px;top:-9999px;visibility:hidden';
-          document.documentElement.appendChild(f);
-        }, Math.floor(Math.random() * 1500));
-      }
       // 0.7.1: Briefkasten-Rahmen und passiver Betrieb auf poppen.de entfallen (gemeinsame Ablagen im Kern)
 
       // ---------- API-Rekorder 2 (läuft ab Seitenstart: wenn eingeschaltet oder wenn eine Schnittstelle des Skripts 5× in Folge versagte) ----------
@@ -1280,11 +937,9 @@
       // 0.8.25: Ablage für große Werte der Fickliste (Bilder, Profil-Archiv) – im Gedächtnis, aber nicht im Rettungsanker
       const BIN = 'jaf_flbin', BIN_RE = /^jaf_fl[pait]_/;
       const MEM_NAMES = [...BIG_KEYS, BIN];
-      const K_STORE_V = 'jaf_store_v2'; // Namen der bereits umgebauten Listen
       const STORE_TAB = Math.random().toString(36).slice(2, 9);
       const hasListen = typeof GM_addValueChangeListener === 'function';
       const BIG = {};
-      const storeMigrated = (name) => (GM_getValue(K_STORE_V, []) || []).includes(name);
       // ---------- ab 1.98: Gedächtnis verschlüsselt in der Datenbank des Browsers (IndexedDB auf www.joyclub.de) ----------
       // Unauffälliger Name, Inhalt AES-GCM, Datensatz-Namen per HMAC. Je Liste 64 Blöcke (ein Datensatz je Block), im Speicher
       // wie bisher als Liste. Schreiben: sofort ins Schreib-Journal (Tampermonkey), gesammelt in die Datenbank, Blöcke unter einer
@@ -1448,33 +1103,10 @@
           memApplyBucket(w[0], w[1], obj);
         }
       }
-      // Altbestand aus dem Tampermonkey-Speicher (ein Wert je Mitglied ab 1.74, davor ein Wert je Liste)
-      function memLegacy(name) {
-        const out = new Map();
-        if (!storeMigrated(name)) {
-          const o = GM_getValue(name, null);
-          if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) out.set(k, v);
-        } else {
-          const pre = name + '|';
-          for (const k of GM_listValues()) if (k.startsWith(pre)) { const v = GM_getValue(k); if (v !== undefined) out.set(k.slice(pre.length), v); }
-        }
-        return out;
-      }
       function memDeleteLegacy() {
         for (const k of GM_listValues()) for (const name of BIG_KEYS) if (k === name || k === name + '#v' || k.startsWith(name + '|')) { GM_deleteValue(k); break; }
       }
       const memTotal = () => (MEM.mode === 'idb' ? BIG_KEYS.reduce((s, n) => s + (BIG[n] ? BIG[n].strs.size : 0), 0) : 0);
-      // Schlüssel aus dem Briefkasten (nach einer Neuinstallation)
-      async function memKeyFromBk() {
-        try { const r = await SH.call('get', { s: 'meta', k: 'joyclub_dbk' }, 20000); if (r && r.key && (!r.uid || !sessionId() || String(r.uid) === String(sessionId()))) return r.key; } catch (e) { /* nicht erreichbar */ }
-        return '';
-      }
-      async function memKeyToBk() {
-        const key = GM_getValue(K_DBK, '');
-        if (MEM.mode !== 'idb' || !key || GM_getValue('jaf_dbk_bk', '') === String(memFnv(key))) return;
-        await SH.call('put', { s: 'meta', v: { k: 'joyclub_dbk', at: Date.now(), uid: sessionId() || '', key } });
-        GM_setValue('jaf_dbk_bk', String(memFnv(key)));
-      }
       async function memSetOwner(o) {
         if (MEM.mode !== 'idb' || !MEM.ready || !o || !o.uid || OWNER_BLOCK) return;
         if (MEM.owner && String(MEM.owner.uid) === String(o.uid) && MEM.owner.nick === (o.nick || '')) return;
@@ -1490,11 +1122,10 @@
           MEM.step = 'lesen'; let recs = await memAll();
           let key = GM_getValue(K_DBK, '');
           if (!key && recs.size) {
-            key = await memKeyFromBk();
-            if (!key) {
+            {
               if (IN_FRAME) return false;
               const v = await askPopup({ title: opaT('Opa-Scan: Gedächtnis nicht lesbar'), warn: true, lines: [
-                'Das verschlüsselte Gedächtnis in diesem Browser ist da, aber der Schlüssel fehlt (Skript neu installiert und Briefkasten nicht erreichbar?).',
+                'Das verschlüsselte Gedächtnis in diesem Browser ist da, aber der Schlüssel fehlt (Skript neu installiert?).',
                 '„Später“ lässt das Skript auf dieser Seite aus und versucht es beim nächsten Seitenaufruf erneut.'],
               buttons: [{ label: 'Später', value: 'later', focus: true }, { label: 'Neu beginnen (altes Gedächtnis verwerfen)', value: 'new' }] });
               if (v !== 'new') { MEM.err = 'Schlüssel fehlt'; return false; }
@@ -1520,34 +1151,7 @@
             for (const [k, v] of Object.entries(obj)) { const s = JSON.stringify(v); st.strs.set(k, s); st.bk[w[1]].add(k); st.born.set(k, 0); }
           }
           if (bad && !good) throw new Error('Schlüssel passt nicht zum Gedächtnis');
-          // Umzug aus dem Tampermonkey-Speicher (einmalig, unter der Sperre, nur ein Tab; Merker auch in der Datenbank)
-          MEM.step = 'Umzug'; let mm = GM_getValue(K_MEMDB, null);
-          if (!mm || !mm.mig) {
-            await navigator.locks.request('kv-cache-m', async () => {
-              // immer den aktuellen Stand der Datenbank zugrunde legen (ein anderer Tab kann schon umgezogen haben)
-              const again = await memAll();
-              for (const [id, rec] of again) { const w = MEM.ids.get(id); if (!w) continue; try { memApplyBucket(w[0], w[1], JSON.parse(await memDec(rec))); } catch (e) { /* egal */ } }
-              if (again.has(MEM.migRid)) {
-                let info = {}; try { info = JSON.parse(await memDec(again.get(MEM.migRid))); } catch (e) { /* egal */ }
-                GM_setValue(K_MEMDB, { mig: info.mig || Date.now(), n: info.n || 0 });
-                return;
-              }
-              let n = 0;
-              for (const name of BIG_KEYS) {
-                const st = memSt(name);
-                for (const [k, v] of memLegacy(name)) { if (st.strs.has(k)) continue; memPut(st, k, JSON.stringify(v)); memDirty(name, k, v, false); n++; }
-              }
-              MEM.migrating = true;
-              try { await memFlush(); } finally { MEM.migrating = false; }
-              if (MEM.pend.size) throw new Error('Umzug ins Gedächtnis fehlgeschlagen');
-              const info = { mig: Date.now(), n };
-              const e = await memEnc(JSON.stringify(info));
-              await memTx('readwrite', (os) => { os.put(e, MEM.migRid); });
-              GM_setValue(K_MEMDB, info);
-              console.log(`[Alter-Filter] Gedächtnis umgezogen: ${n} Einträge`);
-            });
-            mm = GM_getValue(K_MEMDB, null) || {};
-          }
+          const mm = GM_getValue(K_MEMDB, null) || {};
           // Journal: noch nicht geschriebene Änderungen beendeter Tabs nachtragen (lebende Tabs halten ihre Sperre und schreiben selbst)
           MEM.step = 'Journal'; let live = new Set();
           try { const q = await navigator.locks.query(); live = new Set((q.held || []).map((l) => l.name)); } catch (e) { /* egal */ }
@@ -1587,7 +1191,7 @@
               if (v === 'yes') { const n = await memAnchorRestore(); flToast(`Rettungsanker: ${n.toLocaleString('de-DE')} Einträge wiederhergestellt`, 5000); }
             }
             // Altbestand 14 Tage nach dem Umzug löschen (nur mit aktuellem Rettungsanker)
-            if (mm && mm.mig && !mm.del && Date.now() - mm.mig > 14 * 864e5 && a && a.ts > mm.mig) { memDeleteLegacy(); GM_setValue(K_MEMDB, Object.assign({}, mm, { del: Date.now() })); }
+            if (mm && mm.mig && !mm.del && a && a.ts > mm.mig) { memDeleteLegacy(); GM_setValue(K_MEMDB, Object.assign({}, mm, { del: Date.now() })); }   // 0.9.0: Altbestand gleich löschen (mit aktuellem Rettungsanker)
             setTimeout(() => memAnchorTick().catch(() => {}), 90000);
             globalThis.setInterval(() => { if (!OWNER_BLOCK) memAnchorTick().catch(() => {}); }, 3600e3);
           }
@@ -1741,23 +1345,17 @@
         if (MEM.mode === 'idb') return MEM.ready ? memSt(name) : memEarly(name);
         let st = BIG[name];
         if (st && st.loaded) return st;
-        st = BIG[name] = st || { loaded: false, strs: new Map(), legacy: false };
+        st = BIG[name] = st || { loaded: false, strs: new Map() };
         st.strs.clear();
-        st.legacy = !storeMigrated(name);
-        if (st.legacy) {
-          const o = GM_getValue(name, null);
-          if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) st.strs.set(k, JSON.stringify(v));
-        } else {
-          const pre = name + '|';
-          for (const k of GM_listValues()) if (k.startsWith(pre)) { const v = GM_getValue(k); if (v !== undefined) st.strs.set(k.slice(pre.length), JSON.stringify(v)); }
-        }
+        const pre = name + '|';
+        for (const k of GM_listValues()) if (k.startsWith(pre)) { const v = GM_getValue(k); if (v !== undefined) st.strs.set(k.slice(pre.length), JSON.stringify(v)); }
         st.loaded = true;
         if (!st.listen && hasListen) {
           st.listen = true;
           GM_addValueChangeListener(name + '#v', (k, o, n, remote) => {
             if (!remote || !BIG[name].loaded) return;
             const s2 = BIG[name];
-            if (n && Array.isArray(n.keys) && !s2.legacy) {
+            if (n && Array.isArray(n.keys)) {
               for (const x of n.keys) { const v = GM_getValue(name + '|' + x); if (v === undefined) s2.strs.delete(x); else s2.strs.set(x, JSON.stringify(v)); }
             } else s2.loaded = false;
           });
@@ -1789,20 +1387,14 @@
           for (const k of [...st.strs.keys()]) if ((!(k in m) || m[k] === undefined) && (replace || (st.born.get(k) || 0) <= snap)) { memPut(st, k, undefined); memDirty(name, k, undefined, wal); }
           return;
         }
-        if (st.legacy) {
-          GM_setValue(name, m);
-          st.strs.clear();
-          for (const [k, v] of Object.entries(m)) st.strs.set(k, JSON.stringify(v));
-        } else {
-          for (const [k, v] of Object.entries(m)) {
-            if (v === undefined) continue;
-            const s2 = JSON.stringify(v);
-            if (st.strs.get(k) !== s2) { GM_setValue(name + '|' + k, v); st.strs.set(k, s2); changed.push(k); }
-          }
-          for (const k of [...st.strs.keys()]) if (!(k in m) || m[k] === undefined) { GM_deleteValue(name + '|' + k); st.strs.delete(k); changed.push(k); }
-          if (!changed.length) return;
+        for (const [k, v] of Object.entries(m)) {
+          if (v === undefined) continue;
+          const s2 = JSON.stringify(v);
+          if (st.strs.get(k) !== s2) { GM_setValue(name + '|' + k, v); st.strs.set(k, s2); changed.push(k); }
         }
-        GM_setValue(name + '#v', { ts: Date.now(), tab: STORE_TAB, keys: st.legacy || changed.length > 300 ? null : changed });
+        for (const k of [...st.strs.keys()]) if (!(k in m) || m[k] === undefined) { GM_deleteValue(name + '|' + k); st.strs.delete(k); changed.push(k); }
+        if (!changed.length) return;
+        GM_setValue(name + '#v', { ts: Date.now(), tab: STORE_TAB, keys: changed.length > 300 ? null : changed });
       }
       // einzelne Einträge (ohne die ganze Liste zu bauen)
       function bigGet1(name, key) { const v = bigLoad(name).strs.get(key); return v === undefined ? undefined : JSON.parse(v); }
@@ -1815,7 +1407,6 @@
           memPut(st, key, s2); memDirty(name, key, v);
           return;
         }
-        if (st.legacy) { const m = bigGet(name, {}); if (v === undefined) delete m[key]; else m[key] = v; bigSet(name, m); return; }
         const s2 = v === undefined ? undefined : JSON.stringify(v);
         if (st.strs.get(key) === s2) return;
         if (v === undefined) { GM_deleteValue(name + '|' + key); st.strs.delete(key); } else { GM_setValue(name + '|' + key, v); st.strs.set(key, s2); }
@@ -1832,31 +1423,8 @@
         for (const k of st.strs.keys()) if (idOfKey(k) === id) return k;
         return '';
       }
-      const bigSize = (name) => bigLoad(name).strs.size;
       const gmGet = (k, d) => (BIG_KEYS.includes(k) ? bigGet(k, d) : GM_getValue(k, d));
       const gmSet = (k, v) => (BIG_KEYS.includes(k) ? bigSet(k, v) : GM_setValue(k, v));
-      if (hasListen) GM_addValueChangeListener(K_STORE_V, (k, o, n, remote) => { if (remote) for (const x of Object.keys(BIG)) BIG[x].loaded = false; });
-      // Umbau alter Einzelwerte → ein Wert je Mitglied; alte Daten bleiben, bis jeder Eintrag geprüft ist
-      function storeNeedsMigration() { return MEM.mode !== 'idb' && BIG_KEYS.some((n) => !storeMigrated(n) && GM_getValue(n, null)); }
-      function migrateStores() {
-        const res = { ok: [], failed: [] };
-        for (const name of BIG_KEYS) {
-          if (storeMigrated(name)) continue;
-          const o = GM_getValue(name, null);
-          const done = () => { const l = GM_getValue(K_STORE_V, []) || []; if (!l.includes(name)) GM_setValue(K_STORE_V, l.concat(name)); };
-          if (!o || typeof o !== 'object') { done(); continue; }
-          const keys = Object.keys(o);
-          for (const k of keys) GM_setValue(name + '|' + k, o[k]);
-          const bad = keys.filter((k) => JSON.stringify(GM_getValue(name + '|' + k)) !== JSON.stringify(o[k]));
-          if (bad.length) { for (const k of keys) GM_deleteValue(name + '|' + k); res.failed.push(name); continue; }
-          done();
-          GM_deleteValue(name);
-          res.ok.push(`${name}: ${keys.length}`);
-          if (BIG[name]) BIG[name].loaded = false;
-        }
-        return res;
-      }
-
       // ---------- Login-Seite (identity.joyclub.com): „Angemeldet bleiben“ setzen, nur mit vom Browser ausgefüllten Feldern klicken,
       // automatisch höchstens 1× je 30 min (gemeinsam mit dem Login aus einem laufenden Scan) ----------
       if (location.hostname === 'identity.joyclub.com') {
@@ -2189,43 +1757,8 @@
       // unverändert bleibt, gilt der gespeicherte Wert. Listen werden als Ganzes verglichen.
       // WRITE_NOTE / NOTE_REQUIRED sind seit 1.88 fest an (nicht mehr einstellbar; alte gespeicherte Werte gelten nicht mehr)
       const SETTING_KEYS = ['DRY_RUN', 'DEBUG', 'IGNORE_LIMIT', 'MYJOY_FIRST_MAX', 'GROUPS', 'AWO', 'WHITELIST', 'SOURCE_RANK', 'SHARED', 'WARN'];
-      // Einstellungen bis 1.73 (werden einmalig in GROUPS übernommen und dann entfernt)
-      const OLD_RULE_KEYS = ['SEARCH_IGNORE', 'MAX_AGE', 'WARN_AGE', 'ONLY_TYPES', 'COUPLE_MODE', 'COUPLE_AGE_GAP', 'COUPLE_BOTH_MIN_AGE'];
       const K_SETTINGS = 'jaf_settings'; // { KEY: { value, src } }
       const SOURCE_DEFAULTS = {};        // Werte laut Quelltext
-      // alte Altersgrenzen (bis 1.73) → neue Tabelle; Schalter bleiben aus
-      function migrateOldRules(st, groups) {
-        const old = {};
-        for (const k of OLD_RULE_KEYS) if (st[k] && st[k].value !== undefined) old[k] = st[k].value;
-        if (!Object.keys(old).length) return false;
-        const G = JSON.parse(JSON.stringify(groups));
-        const clamp = (n) => Math.max(18, Math.min(100, Math.round(n)));
-        if (old.MAX_AGE != null) {
-          const t = clamp(old.MAX_AGE + 1), w = clamp(Math.min(old.WARN_AGE != null ? old.WARN_AGE : 29, t - 2));
-          for (const q of SCAN_SOURCES) {
-            const th = q === 'Suche' && !old.SEARCH_IGNORE ? G.m.src.Suche[2] : t;
-            G.m.src[q] = [w, Math.max(w + 1, t - 1), th];
-          }
-        }
-        if (old.COUPLE_BOTH_MIN_AGE != null) {
-          const t = clamp(old.COUPLE_BOTH_MIN_AGE);
-          for (const q of SCAN_SOURCES) for (const who of ['f', 'm']) {
-            const v = G.p.src[q][who];
-            const th = q === 'Suche' && !old.SEARCH_IGNORE ? v[2] : t;
-            G.p.src[q][who] = [Math.min(v[0], t - 2), t - 1, th];
-          }
-        }
-        if (old.COUPLE_AGE_GAP != null) G.p.sd.gap = Math.max(1, Math.round(old.COUPLE_AGE_GAP));
-        if (Array.isArray(old.ONLY_TYPES)) {
-          for (const t of old.ONLY_TYPES) {
-            const k = Object.keys(KNOWN_TYPES).find((x) => normType(x) === normType(t)) || t;
-            if (FIXED_TYPES[k] || GROUP_KEYS.some((g) => G[g].types.includes(k))) continue;
-            if (!KNOWN_TYPES[k] || KNOWN_TYPES[k].includes('m')) G.m.types.push(k);
-          }
-        }
-        for (const k of OLD_RULE_KEYS) delete st[k];
-        return G;
-      }
       // fehlende Felder (neue Skript-Version) aus den Quelltext-Werten ergänzen
       function completeGroups(G, D) {
         for (const g of Object.keys(D)) {
@@ -2238,17 +1771,11 @@
       (function applyStoredSettings() {
         const st = gmGet(K_SETTINGS, {}) || {};
         let ch = false;
-        if (!st.GROUPS) {
-          const G = migrateOldRules(st, CONFIG.GROUPS);
-          if (G) { st.GROUPS = { value: G, src: JSON.stringify(CONFIG.GROUPS) }; ch = true; }
-        } else if (OLD_RULE_KEYS.some((k) => st[k])) { OLD_RULE_KEYS.forEach((k) => delete st[k]); ch = true; }
         for (const k of SETTING_KEYS) {
           const src = JSON.stringify(CONFIG[k]);
           SOURCE_DEFAULTS[k] = JSON.parse(src);
           const e = st[k];
-          // 0.8.34: 0.8.33 hat beim Speichern die Paar-Regel in den Quelltext-Vergleichswert geschrieben – solche Einträge gelten weiter
-          const src833 = k === 'GROUPS' ? (() => { const g = JSON.parse(src); if (g.p && !g.p.coupleMode) g.p.coupleMode = 'all'; return JSON.stringify(g); })() : src;
-          if (e && (e.src === src || e.src === src833) && e.value !== undefined) { CONFIG[k] = JSON.parse(JSON.stringify(e.value)); if (e.src !== src) { e.src = src; ch = true; } }
+          if (e && e.src === src && e.value !== undefined) CONFIG[k] = JSON.parse(JSON.stringify(e.value));
           // 2.12: die Whitelist im Quelltext ist leer (keine echten Nicks im öffentlichen Code) – die gespeicherte Liste bleibt
           else if (k === 'WHITELIST' && e && e.value && typeof e.value === 'object') { CONFIG[k] = JSON.parse(JSON.stringify(e.value)); st[k] = { value: e.value, src }; ch = true; }
           else { st[k] = { value: JSON.parse(src), src }; ch = true; }
@@ -2428,10 +1955,8 @@
       const WHITELIST = Object.entries(CONFIG.WHITELIST).flatMap(([reason, names]) => names.map((name) => ({ name, reason })));
 
       const K_STATE = 'jaf_state';
-      const K_DONE = 'jaf_done';
       const K_FAILED = 'jaf_failed';
       const K_TYPES = 'jaf_other_types';
-      const handledType = (t) => !!groupOfType(t);
       const GENDER_NAMES = { 1: 'Mann', 2: 'Frau', 3: 'Paar', 7: 'Transfrau' };
 
       // unbekannte Profiltypen sammeln (Profile und Karten): { Typ: [Namen …] } – erscheinen in den Einstellungen in allen Gruppen
@@ -2575,7 +2100,6 @@
         gmSet(K_WHITE_URLS, m);
         _wIdCache.t = 0;
       }
-      const whiteUrlOf = (name) => { const k = norm(name); return (getWhiteUrls()[k] || {}).url || (getDynWhite()[k] || {}).url || ''; };
       function whiteIds() {
         if (Date.now() - _wIdCache.t < 2000) return _wIdCache.set;
         const set = new Set();
@@ -2612,7 +2136,6 @@
         for (const k of Object.keys(getDynWhite())) if (!s.includes(k)) s.push(k);
         return s;
       }
-      const isWhite = (name) => whiteList().includes(norm(name));
       function addWhite(name, url, reason) {
         if (!name || inOwnWhite(name)) return false;
         const w = getDynWhite();
@@ -2639,24 +2162,12 @@
       const K_LOG = 'jaf_log';           // { path: { name, url, ages, type, source, method, ts } } – vom Skript ignoriert
       const K_IGNORED = 'jaf_ignored';   // { path: { name, url, id } } – echte Ignorierliste von JOYclub (Abgleich)
       const K_IGNORED_TS = 'jaf_ignored_ts';
-      const getLog = () => {
-        const l = gmGet(K_LOG, null);
-        if (l) return l;
-        // einmalige Übernahme der alten Erledigt-Liste (nur Pfade)
-        const m = {};
-        for (const p of gmGet(K_DONE, [])) {
-          const mm = p.match(/\/profile\/\d+\.([^/]+)\.html/);
-          m[p] = { name: mm ? mm[1] : '', url: location.origin + p, method: 'Profil (alt)', ts: 0 };
-        }
-        gmSet(K_LOG, m);
-        return m;
-      };
+      const getLog = () => gmGet(K_LOG, null) || {};
       const getIgnored = () => gmGet(K_IGNORED, {});
       // vom Skript ignoriert und nicht wieder entblockt
       const getDone = () => Object.entries(getLog()).filter(([, r]) => !r.unblocked).map(([p]) => p);
       // bereits ignoriert = vom Skript ignoriert (nicht entblockt) ODER auf der echten Ignorierliste
       const isBlocked = (path, log_ = getLog(), ign = getIgnored()) => !!((log_[path] && !log_[path].unblocked) || ign[path]);
-      const addGroup = (arr, g) => { arr = Array.isArray(arr) ? arr.slice() : []; if (g && !arr.includes(g)) arr.push(g); return arr; };
       // Rangfolge der Quellen (CONFIG.SOURCE_RANK): höher stehende ersetzt niedrigere; ohne Quelle = ganz unten
       const srcRank = (s) => { const i = CONFIG.SOURCE_RANK.indexOf(s || ''); return i < 0 ? 1000 : i; }; // unbekannt/leer = Altbestand (ganz unten)
       const betterSource = (a, b) => (srcRank(b) < srcRank(a) ? b : (a || b || ''));
@@ -2732,7 +2243,6 @@
       // Jedes Mitglied, das jemals gesperrt, verdrängt, vorgemerkt oder (Testmodus) „würde gesperrt“ war:
       // { name, url, type, ages, kind, src, status, ts, hist: [{ ts, st, src, why }] }
       const K_MEM = 'jaf_mem';
-      const MEM_STATUS = { blocked: 'gesperrt', displaced: 'verdrängt (Limit)', unblocked: 'entsperrt', removed: 'von JOYclub entfernt (Überlauf)', watch: 'vorgemerkt', would: 'würde gesperrt (Testmodus)' };
       const getMem = () => gmGet(K_MEM, {});
       function memNote(path, st, info = {}) {
         if (!path || !CONFIG.PROFILE_PATH_RE.test(path)) return;
@@ -2983,7 +2493,7 @@
         const add = GROUP_KEYS.map((g) => CONFIG.GROUPS[g].names.one[2]).filter((x) => x && !have.includes(x));
         if (add.length) gmSet(K_LABELS, have.concat(add));
       }
-      const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const escHtml = SC.esc;
       const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       let _ownRe = null, _ownReKey = '';
       function ownNoteRe() {
@@ -2998,12 +2508,6 @@
       // Kompatibilität: alte Helfer auf das neue Regelwerk abgebildet
       const isCoupleRuleType = (t) => groupOfType(t) === 'p';
       const typeOkFor = (t) => !!groupOfType(t);
-      const coupleGap = (ages) => (ages && ages.length === 2 ? ages[1] - ages[0] : null);
-      // Grund eines Paares (für Notiz/Protokoll): 'Altersunterschied' | 'Sugar Mom' | 'Geronto-Paar' | null
-      function coupleReason(ages, src = 'Party', type = 'Paar') {
-        const j = judge({ type, ages }, src);
-        return j.kind ? KIND_REASON[j.kind] === 'Alter' ? null : KIND_REASON[j.kind] : null;
-      }
       // Soll dieses Mitglied ignoriert werden? (ohne Prüfung „bereits ignoriert“)
       // white === null → Whitelist bewusst nicht berücksichtigen (z. B. „würde die Kriterien erfüllen“)
       function shouldBlock(c, white = whiteList(), src = 'Party') {
@@ -3064,7 +2568,6 @@
       }
 
       let loading = false;
-      const dbg = (...a) => { if (CONFIG.DEBUG) console.log('[Alter-Filter][Laden]', ...a); };
 
       // Seite „echt“ nach unten scrollen: erst etwas hoch, dann ans Ende – so feuert der
       // Nachlade-Auslöser (Infinite Scroll) auch dann erneut, wenn man schon unten stand.
@@ -3687,11 +3190,6 @@
         const hi = old.hi < cur.hi ? old.hi : cur.hi;
         return lo <= hi ? { lo, hi } : cur; // widersprüchlich (z. B. Alter geändert) → neu beginnen
       }
-      function birthYear(r) {
-        if (!r || !r.lo) return '';
-        const a = r.lo.slice(0, 4), b = r.hi.slice(0, 4);
-        return a === b ? a : `${a}/${b}`;
-      }
       const getAccounts = () => gmGet(K_ACCOUNTS, {});
 
       // ---------- Sternzeichen → Geburtszeitraum eingrenzen ----------
@@ -3898,7 +3396,6 @@
         }
         return { text: text || 'Keine Angabe', at: Date.now() };
       }
-      const birthYearsOf = (path) => ((getAccounts()[path] || {}).persons || []).map(birthYear);
 
       // Alter aus dem Profilkopf: <div class="profile-base-info__line-2"><span>Mann</span> <span>52 Jahre</span> …
       // Paare z. B. „48 + 50 Jahre“
@@ -4001,7 +3498,6 @@
       const pad2 = (n) => String(n).padStart(2, '0');
 
       const fmtTs = (t) => { const d = new Date(t); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
-      const onlineCols = (o) => (o ? [o.text || '', o.at ? fmtTs(o.at) : ''] : ['', '']);
       const deDay = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '');
 
       // ---------- Sicherung aller Daten (JSON) ----------
@@ -4068,11 +3564,10 @@
               if (nick) fl = await flDecrypt(b.fl, nick);
             }
           } else keepFl = true;
-          for (const k of GM_listValues()) if (k.startsWith('jaf_') && !BACKUP_SKIP.test(k) && k !== K_STORE_V && !(keepFl && /^jaf_fl/.test(k))) GM_deleteValue(k);
+          for (const k of GM_listValues()) if (k.startsWith('jaf_') && !BACKUP_SKIP.test(k) && !(keepFl && /^jaf_fl/.test(k))) GM_deleteValue(k);
           if (fl) for (const [k, v] of Object.entries(fl)) if (/^jaf_fl/.test(k)) GM_setValue(k, v);
           for (const nme of BIG_KEYS) if (BIG[nme]) BIG[nme].loaded = false;
-          if (!storeNeedsMigration()) { const l = GM_getValue(K_STORE_V, []) || []; GM_setValue(K_STORE_V, [...new Set(l.concat(BIG_KEYS))]); }
-          for (const [k, v] of Object.entries(b.data)) { if (BIG_KEYS.includes(k)) bigSet(k, v, true, false); else if (k !== K_STORE_V) GM_setValue(k, v); }
+          for (const [k, v] of Object.entries(b.data)) { if (BIG_KEYS.includes(k)) bigSet(k, v, true, false); else GM_setValue(k, v); }
           if (MEM.mode === 'idb') for (const nme of BIG_KEYS) if (!(nme in b.data)) bigSet(nme, {}, true, false);
           if (meNow) GM_setValue(K_OWNER, meNow); // Bindung an das angemeldete Konto bleibt
           for (const k of ['jaf_sh_fick', 'jaf_sh_ids', 'jaf_sh_tpl']) GM_deleteValue(k); // Abgleich mit der Ablage neu beginnen
@@ -4265,24 +3760,6 @@
         }
         alert(`Gedächtnis importiert.\n\n${lines.join('\n')}`);
       }
-      // einmaliger Umbau des Speichers (1.74): vorher Sicherung anbieten
-      async function storeMigrationInit() {
-        if (IN_FRAME || !storeNeedsMigration()) return;
-        const k = 'jaf_store_mig_ask';
-        const last = GM_getValue(k, 0);
-        if (Date.now() - last < 60000) return; // ein anderer Tab fragt gerade
-        GM_setValue(k, Date.now());
-        const v = await askPopup({ title: opaT('Opa-Scan: Datenspeicher wird umgebaut'), lines: [
-          'Ab Version 1.74 speichert das Skript jedes Mitglied einzeln – das ist schneller und robuster.',
-          'Vor dem einmaligen Umbau kannst Du eine Sicherung aller Daten herunterladen (empfohlen). Die alten Daten werden erst gelöscht, wenn jeder Eintrag geprüft ist.'],
-        buttons: [{ label: 'Sicherung herunterladen und umbauen', value: 'backup', focus: true }, { label: 'Ohne Sicherung umbauen', value: 'go' }] });
-        if (v === 'backup') { downloadBackup(); await sleep(1500); }
-        if (v !== 'backup' && v !== 'go') { GM_setValue(k, 0); return; }
-        const r = migrateStores();
-        GM_setValue(k, 0);
-        if (r.failed.length) alert(`Umbau des Speichers teilweise fehlgeschlagen (${r.failed.join(', ')}). Diese Daten bleiben im alten Format und werden beim nächsten Aufruf erneut umgebaut.`);
-        else console.log('[Alter-Filter] Speicher umgebaut:', r.ok.join(', '));
-      }
 
 
 
@@ -4313,7 +3790,6 @@
         } catch (e) { /* egal */ }
       }
       const ownIsMan = () => gmGet(K_OWN_TYPE, '') === 'Mann';
-      const NICK = () => opaT(ownIsMan() ? 'Oma' : 'Opa');
       const nickG = () => (ownIsMan() ? OMA_G : OPA_G);
       function opaT(s) {
         let t = String(s);
@@ -4526,93 +4002,45 @@
         return { name, mods, members, gid, modsFound };
       }
 
-      // ---- Mitgliederliste einer Gruppe (Seiten mit li.date_card) ----
-      function parseMemberPage(doc) {
-        return [...doc.querySelectorAll('li.date_card')].map((li) => {
-          const a = li.querySelector('a.card[href*="/profile/"], a.card[href*="/my/"]');
-          if (!a) return null;
-          // JOYclub verlinkt teils auf /my/<id>.<name>.html statt /profile/… – gleiche ID
-          const path = cleanPath(new URL(a.getAttribute('href'), location.origin).pathname).replace(/^\/my\//, '/profile/');
-          const strong = li.querySelector('strong');
-          const name = strong ? strong.textContent.trim() : (a.getAttribute('title') || '').split(' - ')[0].trim();
-          const line = li.querySelector('.user_card_footer_line_one span') || li.querySelector('.user_card_footer_line_one');
-          const m = line ? (line.textContent.match(/(\d{2,3})(?:\s*\+\s*(\d{2,3}))?\s*Jahre/) || []) : [];
-          const ages = [m[1], m[2]].filter(Boolean).map(Number).filter((n) => n >= 18 && n <= 120);
-          const gi = li.querySelector('j-gender-icon[universal-gender]');
-          const num = gi ? gi.getAttribute('universal-gender') : '';
-          const on = li.querySelector('.online_symbol');
-          return { path, url: location.origin + path, name, ages, gender: num, type: typeFromGender(num),
-            cardOnline: !!(on && on.classList.contains('online')) };
-        }).filter(Boolean);
-      }
-      function pageUrls(doc, fallbackUrl) {
-        const opts = [...doc.querySelectorAll('select.page-select option[value]')].map((o) => o.getAttribute('value'));
-        let max = 1;
-        let tpl = '';
-        for (const v of opts) { const m = v.match(/[?&]user_page=(\d+)/); if (m) { max = Math.max(max, +m[1]); tpl = tpl || v; } }
-        if (!tpl) return { max: 1, make: () => fallbackUrl };
-        const make = (n) => { const u = new URL(tpl, location.origin); u.searchParams.set('user_page', String(n)); return u.href; };
-        return { max, make, tpl };
-      }
-      // gefilterte URL: nur die Häkchen für die zu prüfenden Profiltypen (Mindestalter bewusst NICHT, wegen Paar-Regel)
-      function filteredUrl(tpl, gid) {
-        const u = new URL(tpl, location.origin);
-        const want = new Set();
-        for (const grp of GROUP_KEYS) {
-          if (!CONFIG.GROUPS[grp].ignore) continue;
-          const types = Object.keys(FIXED_TYPES).filter((t) => FIXED_TYPES[t] === grp).concat(CONFIG.GROUPS[grp].types || []);
-          for (const t of types) {
-            const k = Object.keys(CONFIG.GROUP_GENDER_FILTER).find((x) => normType(x) === normType(t));
-            (k ? CONFIG.GROUP_GENDER_FILTER[k] : ['m', 'w', 'p', 'd']).forEach((g) => want.add(g));
-          }
-        }
-        for (const g of ['w', 'm', 'p', 'd']) {
-          if (want.has(g)) u.searchParams.set('user_gender_' + g, '1'); else u.searchParams.delete('user_gender_' + g);
-        }
-        if (gid && !u.searchParams.get('user_group_id')) u.searchParams.set('user_group_id', gid);
-        if (!u.searchParams.has('user_user_is_group_member')) u.searchParams.set('user_user_is_group_member', '1');
-        u.searchParams.set('user_page', '1');
-        return u.href;
-      }
 
       // h: { stop, say, prog, beat } – Abbruch, Protokoll, Fortschritt, Lebenszeichen (Standard: Gruppen-Scan mit Seitenwechsel)
+      // 0.9.0: Mitglieder über GraphQL (GroupMemberIds, je Seite 500, von JOY+ am 06.12.2026 geprüft) statt der Mitgliederseiten.
+      // Die Abfrage liefert nur IDs; Name, Alter und Geschlecht kommen gesammelt über getUserListByIdList (apiUserInfo).
+      // Verborgene Mitglieder fehlen wie auf der Seite.
+      const GROUP_MEMBERS_Q = `query GroupMemberIds($groupId: Int!, $limit: Int!, $cursor: String) { group(group_id: $groupId) { result { group_members(pagination: { first: $limit after: $cursor }) { result { totalCount pageInfo { hasNextPage endCursor } edges { node { profile { result { identifier } } } } } } } } }`;
       async function readGroupMembers(cur, h = {}) {
         const stop = h.stop || (() => !getOpa().running), say = h.say || opaLog, prog = h.prog || log, beat = h.beat || (() => setOpa(getOpa()));
-        // 1. ungefilterte Seite → Vorlage der Seiten-URLs (mit Gruppen-ID usw.)
-        let doc = await fetchDoc(cur.members);
-        let pages = pageUrls(doc, cur.members);
-        const first = parseMemberPage(doc);
-        if (!first.length && !doc.querySelector('.date_list, .page-navigation')) return { error: 'keine Mitgliederliste verfügbar' };
-        let all = first;
-        let partial = false;
-        if (pages.tpl) {
-          // 2. gefiltert neu beginnen
-          const fu = filteredUrl(pages.tpl, cur.gid);
-          doc = await fetchDoc(fu);
-          const p1 = parseMemberPage(doc);
-          const fp = pageUrls(doc, fu);
-          if (p1.length) { all = p1; pages = fp.tpl ? fp : { max: 1, make: () => fu }; }
-          say(`${cur.name}: Mitgliederliste gefiltert, ${pages.max} Seite(n).`);
-          for (let n = 2; n <= pages.max; n++) {
-            if (stop()) return { error: 'gestoppt' };
-            await sleep(rand(CONFIG.GROUP_PAGE_DELAY_MIN_MS, CONFIG.GROUP_PAGE_DELAY_MAX_MS));
-            try {
-              const d = await fetchDoc(pages.make(n));
-              const items = parseMemberPage(d);
-              all = all.concat(items);
-              prog(`${cur.name}: Seite ${n}/${pages.max} gelesen – ${all.length} Mitglieder …`, n / pages.max);
-              beat(); // Lebenszeichen
-              if (!items.length) break;
-            } catch (e) { if (e.fatal) throw e; partial = true; say(`${cur.name}: Seite ${n} nicht lesbar (${e.message})`); }
-          }
+        const gid = Number(cur.gid);
+        if (!gid) return { error: 'Gruppen-ID unbekannt' };
+        const ids = [];
+        let cursor = null, total = 0;
+        for (let guard = 0; guard < 200; guard++) {
+          if (stop()) return { error: 'gestoppt' };
+          const r = await api2('POST', '/graph/', { operationName: 'GroupMemberIds', query: GROUP_MEMBERS_Q, variables: { groupId: gid, limit: 500, cursor } });
+          const gm = r && r.data && r.data.group && r.data.group.result && r.data.group.result.group_members && r.data.group.result.group_members.result;
+          if (!gm) return ids.length ? { members: [], partial: true, error: 'Mitgliederliste unvollständig' } : { error: 'keine Mitgliederliste verfügbar' };
+          total = gm.totalCount || total;
+          for (const e of gm.edges || []) { const id = e && e.node && e.node.profile && e.node.profile.result && e.node.profile.result.identifier; if (id != null) ids.push(String(id)); }
+          prog(`${cur.name}: ${ids.length}${total ? '/' + total : ''} Mitglieder-IDs gelesen …`, total ? ids.length / total / 2 : 0);
+          beat();
+          const pi = gm.pageInfo || {};
+          if (!pi.hasNextPage || !pi.endCursor || pi.endCursor === cursor) break;
+          cursor = pi.endCursor;
+          await sleep(rand(CONFIG.GROUP_PAGE_DELAY_MIN_MS, CONFIG.GROUP_PAGE_DELAY_MAX_MS));
         }
-        // Debug: welche Typen kamen trotz Filter vor?
+        const own = ownIds();
+        const info = await apiUserInfo(ids.filter((id) => !own.has(id)));
+        const members = [];
+        for (const [id, v] of info) {
+          if (v.biz) continue;
+          const path = bigKeyById(K_ACCOUNTS, id) || bigKeyById(K_LOG, id) || `/profile/${id}.${(v.name || 'x').toLowerCase()}.html`;
+          const num = UI_GENDER_NUM[v.gender] || '';
+          members.push({ path, url: location.origin + path, name: v.name, ages: v.ages, gender: num, type: uiGenderType(v.gender), cardOnline: v.online === 'ONLINE' });
+        }
         const seen = {};
-        all.forEach((m) => { seen[m.type] = (seen[m.type] || 0) + 1; });
-        console.log(opaT('[Alter-Filter][Opa-Scan] Typen in'), cur.name, seen);
-        // doppelte (falls Seiten überlappen) entfernen
-        const uniq = new Map(); all.forEach((m) => uniq.set(m.path, m));
-        return { members: [...uniq.values()], types: seen, partial };
+        members.forEach((m) => { seen[m.type] = (seen[m.type] || 0) + 1; });
+        say(`${cur.name}: ${members.length} Mitglieder über die Schnittstelle.`);
+        return { members, types: seen, partial: false };
       }
 
       // ---- Hauptschleife ----
@@ -4989,18 +4417,6 @@
       }
       setInterval(() => { peekWatchdog().catch(() => {}); }, 10000);
 
-      async function startPeek(info) {
-        const w = window.open('about:blank', 'jaf-fresh-' + Date.now()); // sofort öffnen (sonst blockiert der Browser das Popup); Name → eigene Tab-Kennung
-        try {
-          if (w) w.document.write('<p style="font:16px system-ui;padding:20px">Profil wird kurz freigeschaltet …</p>');
-        } catch (e) { /* egal */ }
-        const r = await bgUnignore(info.id);
-        if (!r.ok) { if (w) w.close(); alert(`${info.name}: ${r.msg}`); return; }
-        const p = getPeeks();
-        p[info.id] = { id: info.id, path: info.path, url: info.url, name: info.name, tab: null, hb: Date.now(), state: 'opening', created: Date.now() };
-        setPeeks(p);
-        if (w) w.location.href = info.url; else location.href = info.url;
-      }
 
       // Einstieg je Seite: gehört dieser Tab zu einer Einmal-Ansicht?
       async function peekInit() {
@@ -5275,7 +4691,6 @@
 
       function ignoredPopup(g, blk, ev) {
         document.getElementById('jaf-popup')?.remove();
-        const e = blk.log || {};
         const ov = document.createElement('div');
         ov.id = 'jaf-popup';
         ov.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center';
@@ -5516,8 +4931,7 @@
           // 1. vollständige Gästeliste „Alle“ unsichtbar im Hintergrund laden
           hint('Lade die vollständige Gästeliste im Hintergrund …');
           let allItems;
-          try { allItems = htmlToItems(await bgLoadGuests('alle', (n) => hint(`Lade die vollständige Gästeliste im Hintergrund … ${n} Anmeldungen`))); }
-          catch (e) { allItems = [...((document.getElementById('guest_alle') || document).querySelectorAll('#guest_alle li.date_card'))]; }
+          allItems = htmlToItems(await bgLoadGuests('alle', (n) => hint(`Lade die vollständige Gästeliste im Hintergrund … ${n} Anmeldungen`)));
           // 2. Opa-Scan als Testlauf: einordnen wie im echten Scan, unbekannte Profile im Hintergrund prüfen (Cache 1 Jahr)
           hint('Gleiche die Ignorierliste ab …');
           await syncIgnoreList(true);
@@ -5663,52 +5077,11 @@
         return r;
       }
 
-      // ---- Gästeliste unsichtbar komplett laden: dieselbe Event-Seite in einem verdeckten Frame ----
-      // Der Frame (Name „jaf-bg-<m|alle>“) öffnet dort den Reiter, lädt per Scrollen/„Mehr Ergebnisse“ alles nach
-      // und schickt die Einträge (HTML) zurück. Auf der sichtbaren Seite ändert sich bis dahin nichts.
-      async function bgLoadGuests(gender, onProgress, timeoutMs = 180000) {
+      // ---- Gästeliste komplett laden: über die Schnittstelle (0.9.0, ohne verdeckten Frame) ----
+      async function bgLoadGuests(gender, onProgress) {
         const eid = eventIdOf(location.pathname);
-        if (eid && gender === 'alle') {
-          try { const l = await apiGuests(eid, 'alle', onProgress); if (l && l.length) return l; } catch (e) { /* Seitenweg */ }
-        }
-        return bgLoadGuestsFrame(gender, onProgress, timeoutMs);
-      }
-      function bgLoadGuestsFrame(gender, onProgress, timeoutMs = 180000) {
-        return new Promise((resolve, reject) => {
-          const f = document.createElement('iframe');
-          f.name = 'jaf-bg-' + gender;
-          f.src = location.href.split('#')[0];
-          // im sichtbaren Bereich (sonst lädt JOYclub nicht nach), aber unsichtbar und nicht anklickbar
-          f.style.cssText = 'position:fixed;left:0;top:0;width:1100px;height:900px;opacity:0;pointer-events:none;z-index:-1;border:0';
-          f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
-          const done = (fn, v) => { window.removeEventListener('message', onMsg); clearTimeout(t); f.remove(); fn(v); };
-          const onMsg = (ev) => {
-            if (!ev.data || ev.data.jaf !== 'guests' || ev.data.gender !== gender || !(ev.source === f.contentWindow || ev.origin === location.origin)) return;
-            if (ev.data.progress != null) { if (onProgress) onProgress(ev.data.progress); return; }
-            if (ev.data.error) done(reject, new Error(ev.data.error)); else done(resolve, ev.data.html || []);
-          };
-          const t = setTimeout(() => done(reject, new Error('Zeitüberschreitung beim Laden der Gästeliste')), timeoutMs);
-          window.addEventListener('message', onMsg);
-          document.body.appendChild(f);
-        });
-      }
-      // läuft IM Frame
-      async function bgFrameMain() {
-        const gender = (FRAME_NAME || '').slice('jaf-bg-'.length);
-        const post = (m) => window.parent.postMessage(Object.assign({ jaf: 'guests', gender }, m), location.origin);
-        try {
-          await waitFor(() => document.querySelector('#guest_list'), 30000);
-          const gTab = document.querySelector('a[href="#guest_list"]');
-          if (gTab) gTab.click();
-          await sleep(500);
-          const tab = document.querySelector(`a[href="#guest_${gender}"]`);
-          if (tab) tab.click();
-          await sleep(800);
-          const pane = document.getElementById('guest_' + gender);
-          if (!pane) { post({ error: 'Reiter nicht gefunden' }); return; }
-          await loadPaneFully(pane, (n) => post({ progress: n }));
-          post({ html: [...pane.querySelectorAll('li.date_card')].map((li) => li.outerHTML) });
-        } catch (e) { post({ error: e.message || String(e) }); }
+        if (!eid) throw new Error('Event-ID unbekannt');
+        return apiGuests(eid, gender, onProgress);
       }
       const htmlToItems = (html) => { const ul = document.createElement('ul'); ul.innerHTML = html.join(''); return [...ul.children]; };
 
@@ -6001,30 +5374,6 @@
         }
       }
 
-      // eine Gästeliste (Tab-Inhalt) vollständig nachladen: scrollen, dann „Mehr Ergebnisse“
-      async function loadPaneFully(pane, onGrow) {
-        if (pane.__jafLoading) return;
-        pane.__jafLoading = true;
-        const count = () => pane.querySelectorAll('li.date_card').length;
-        let idle = 0;
-        try {
-          while (idle < CONFIG.SCROLL_IDLE_ROUNDS) {
-            const before = count();
-            const items = pane.querySelectorAll('li.date_card');
-            if (items.length) items[items.length - 1].scrollIntoView({ block: 'end' });
-            window.scrollBy(0, 200);
-            window.dispatchEvent(new Event('scroll'));
-            let grew = await waitFor(() => (count() > before ? true : null), 5000);
-            if (!grew) {
-              const more = [...pane.querySelectorAll('j-button, button, a')].find((e) => reallyVisible(e) && /mehr ergebnisse/i.test(e.textContent || ''));
-              if (more) { await realClick(more); grew = await waitFor(() => (count() > before ? true : null), 12000); }
-            }
-            if (grew) { idle = 0; await sleep(800); if (onGrow) onGrow(count()); } else idle++;
-          }
-          pane.__jafComplete = true;
-        } finally { pane.__jafLoading = false; }
-        return count();
-      }
 
       // ---- Appointments-Seite (eigene Party-Anmeldungen) ----
       const isAppointmentsPage = () => CONFIG.APPOINTMENTS_RE.test(location.pathname);
@@ -6230,8 +5579,7 @@
               const doc = await fetchDoc(w.url.split('#')[0]);
               c = guestTabCounts(doc);
               if (!c) {
-                const html = await apiGuests(w.id, 'alle');
-                if (html) c = genderCountsOf(htmlToItems(html).map(parseGuest));
+                c = genderCountsOf(htmlToItems(await apiGuests(w.id, 'alle')).map(parseGuest));
               }
               gvQ.fails = 0;
             } catch (e) {
@@ -6272,7 +5620,6 @@
 
       // ---- Seite „Dates & Events“ → eigene Event-Anmeldungen (/dates_partys/events/registrations/) ----
       const isRegistrationsPage = () => CONFIG.REGISTRATIONS_RE.test(location.pathname);
-      const isScanHome = () => (isAppointmentsPage() && isOwnAppointments()) || isRegistrationsPage();
       function readRegistrations() {
         const seen = new Map();
         for (const it of document.querySelectorAll('.card-list-ui-list-item.event-card-ui[data-element-id]')) {
@@ -6473,64 +5820,6 @@
       }
       const psState = async (url) => parseEvState(await fetchDoc(url));
       // ---- Partys über die Schnittstelle (Abfragetexte wörtlich wie in der JOYclub-Seite) ----
-      const EV_Q_REL = `query getOwnEventRelation($eventId: Int!) {
-      eventAttendeeAdministration {
-        getOwnEventRelation(eventId: $eventId) {
-          __typename
-          ... on OwnEventRelation {
-            eventId
-            actorId
-            registrationNumber
-            attendingGender
-            ticketId
-            price {
-              ... on Money {
-                ...MoneyFragment
-              }
-            }
-            isMarkAsPaid
-            isOrganiser
-            isBookmarked
-            isInvited
-            isOnWaitingList
-            isOnGuestList
-            isPresent
-            canBookmark
-            checkinPath
-            settings {
-              __typename
-              ... on EventSettings {
-                requiresPrintedConfirmation
-              }
-              ... on EventNotFound {
-                id
-                message
-              }
-            }
-          }
-          ... on EventNotFound {
-            id
-            message
-          }
-          ... on EventRelationNotFound {
-            eventId
-            actorId
-          }
-          ... on EventBadUser {
-            message
-          }
-          ... on EventDomainError {
-            message
-          }
-        }
-      }
-      }
-
-      fragment MoneyFragment on Money {
-      amount
-      currency
-      factor
-      }`;
       const EV_Q_CANCEL = `mutation cancelOwnAttendanceToEvent($input: CancelOwnAttendanceInput!) {
       eventAttendeeAdministration {
         cancelOwnAttendance(input: $input) {
@@ -6564,16 +5853,6 @@
       }
       }`;
       const evGql = (operationName, query, variables) => api2('POST', '/graph/', { operationName, query, variables });
-      // eigener Stand laut Schnittstelle (A | W | M | N; null = nicht nutzbar) – Achtung: Abmeldungen erscheinen dort nicht, daher derzeit ungenutzt
-      async function psRelSt(eid) {
-        if (!eid) return null;
-        const r = await apiTry('Party-Status', () => evGql('getOwnEventRelation', EV_Q_REL, { eventId: Number(eid) }));
-        const x = r.ok && r.v && r.v.data && r.v.data.eventAttendeeAdministration && r.v.data.eventAttendeeAdministration.getOwnEventRelation;
-        if (!x) return null;
-        if (x.__typename === 'EventRelationNotFound') return 'N';
-        if (x.__typename !== 'OwnEventRelation') return null;
-        return x.isOnGuestList ? 'A' : x.isOnWaitingList ? 'W' : x.isBookmarked ? 'M' : 'N';
-      }
       const psEid = (ev) => { try { return eventIdOf(new URL(ev.url, location.origin).pathname) || String(ev.id || ''); } catch (e) { return String(ev.id || ''); } };
       // Status immer von der Event-Seite: getOwnEventRelation zeigt eine Abmeldung nicht an (isOnGuestList bleibt true, geprüft 09.11.2026)
       const psStNow = async (ev) => (await psState(ev.url)).st;
@@ -7076,22 +6355,18 @@
         });
         for (const v of vips.values()) addWhiteEntry(v, CONFIG.VIP_REASON, party);
         if (vips.size) { removeWhitelistedFromWatch(); evLog(`${party.name}: ${vips.size} VIP-Gast/-Gäste auf der Whitelist: ${[...vips.values()].map((v) => v.name).join(', ')}`); }
-        // 2. Gästeliste „Alle“ vollständig laden
-        const tab = document.querySelector('a[href="#guest_list"]');
-        if (tab) { await realClick(tab); await sleep(800); }
-        const pill = document.querySelector('a[href="#guest_alle"]');
-        if (pill) { await realClick(pill); await sleep(800); }
-        const pane = document.getElementById('guest_alle');
-        if (!pane) {
-          evLog(`${party.name}: keine Gästeliste gefunden.`);
+        // 2. Gästeliste „Alle“ über die Schnittstelle (0.9.0, statt Reiter öffnen und Durchscrollen)
+        log(`${party.name}: lade Gästeliste …`);
+        let guestItems;
+        try { guestItems = htmlToItems(await apiGuests(eventIdOf(location.pathname), 'alle', (n) => { log(`${party.name}: ${n} Anmeldungen geladen …`); setEv(getEv()); })); }
+        catch (e) {
+          evLog(`${party.name}: Gästeliste nicht lesbar (${e.message || e}).`);
           o = getEv(); o.cur = party; o.curComplete = false; o.phase = 'next'; setEv(o); return evStep();
         }
-        log(`${party.name}: lade Gästeliste …`);
-        await loadPaneFully(pane, (n) => { log(`${party.name}: ${n} Anmeldungen geladen …`); setEv(getEv()); });
         if (!getEv().running) return;
         // 3. auswerten (Punkte 11–13)
         await syncIgnoreList(true);
-        const guests = [...pane.querySelectorAll('li.date_card')].map(parseGuest);
+        const guests = guestItems.map(parseGuest);
         const pDay = (info.start && isoDay(new Date(Date.parse(info.start)))) || dayOfDE(party.date) || null;
         noteSighting(guests.filter((g) => g.id), 'Party', pDay);
         const ctx = { white: whiteList(), blocked: blockedIdMap(), acc: getAccounts() };
@@ -7597,7 +6872,6 @@
         let eid = ''; try { eid = eventIdOf(new URL(r.url || url).pathname); } catch (e) { /* egal */ }
         if (!eid || !doc.querySelector('h1')) return null;
         const html = await apiGuests(eid, 'alle', onProgress);
-        if (!html) return null;
         const info = eventInfo(doc); info.id = eid;
         const vips = [];
         doc.querySelectorAll('.event_description a[href*="/profile/"]').forEach((a) => {
@@ -7607,47 +6881,6 @@
           if (!vips.some((v) => v.id === id)) vips.push({ id, name: a.textContent.trim(), url: location.origin + path, path });
         });
         return { info, vips, orgs: eventOrganizers(doc), html, hasList: true, direct: true };
-      }
-      async function bgEventFrame() {
-        try {
-          bgPost({ diag: 'Event-Seite geladen' });
-          await waitFor(() => document.querySelector('#guest_list'), 30000);
-          const info = eventInfo();
-          const vips = [];
-          document.querySelectorAll('.event_description a[href*="/profile/"]').forEach((a) => {
-            const path = cleanPath(new URL(a.getAttribute('href'), location.origin).pathname);
-            if (!CONFIG.PROFILE_PATH_RE.test(path)) return;
-            const id = a.getAttribute('data-miniprofil-id') || idOf(path);
-            if (!vips.some((v) => v.id === id)) vips.push({ id, name: a.textContent.trim(), url: location.origin + path, path });
-          });
-          const orgs = eventOrganizers();
-          // Gästeliste zuerst über die Schnittstelle (schnell, mit Fortschritt), sonst wie bisher per Scrollen
-          const eid = eventIdOf(location.pathname);
-          let html = null;
-          if (eid) {
-            try { html = await apiGuests(eid, 'alle', (n) => bgPost({ progress: n })); } catch (e) { html = null; }
-            bgPost({ diag: html && html.length ? `Gästeliste über die Schnittstelle: ${html.length}` : 'Schnittstelle lieferte nichts – lade per Seite' });
-          }
-          let hasList = !!(html && html.length);
-          if (!hasList) {
-            const gTab = document.querySelector('a[href="#guest_list"]');
-            if (gTab) gTab.click();
-            await sleep(500);
-            const aTab = document.querySelector('a[href="#guest_alle"]');
-            if (aTab) aTab.click();
-            await sleep(800);
-            const pane = document.getElementById('guest_alle');
-            hasList = !!pane;
-            if (pane) {
-              // lädt die Seite dieselbe Liste schon selbst (Reiter-Aufteilung), darauf warten statt halb abzubrechen
-              if (pane.__jafLoading) { bgPost({ diag: 'Liste wird schon geladen – warte' }); await waitFor(() => (!pane.__jafLoading ? true : null), 180000); }
-              await loadPaneFully(pane, (n) => bgPost({ progress: n }));
-              html = [...pane.querySelectorAll('li.date_card')].map((li) => li.outerHTML);
-            } else html = [];
-          }
-          bgPost({ diag: `fertig: ${html.length} Anmeldungen` });
-          bgPost({ info, vips, orgs, html, hasList });
-        } catch (e) { bgPost({ diag: `Fehler: ${e.message || e}` }); bgPost({ error: e.message || String(e) }); }
       }
 
       // IM Frame: ein Profil bearbeiten (Notiz-Auftrag, prüfen, Notiz schreiben, ignorieren). Auftrag kommt aus GM-Speicher.
@@ -7706,7 +6939,6 @@
         const n = FRAME_NAME || '';
         const gate = pageGate(document);
         if (gate) { bgPost({ diag: `Sonderseite erkannt: ${gate.type} („${(gate.title || gate.text || document.title || '').slice(0, 80)}“)` }); bgPost({ gate, url: location.href }); return; }
-        if (n === 'jaf-bg-ev') return bgEventFrame();
         if (n.startsWith('jaf-bg-act-')) return bgActFrame();
         if (n.startsWith('jaf-bg-evst-')) return evStornoFrame();
         if (n.startsWith('jaf-bg-ms')) return msFrame();
@@ -7714,7 +6946,6 @@
         if (n === 'jaf-bg-reg') return regFrame();
         if (n === 'jaf-bg-grp') return grpFrame();
         if (n.startsWith('jaf-bg-alb-')) return albFrame();
-        return bgFrameMain(); // Gästeliste m/p/alle
       }
 
 
@@ -8026,35 +7257,88 @@
         clearFailed(cur.path);
         return { result: 'ignored', msg: [noteMsg, 'ignoriert (Schnittstelle)'].filter(Boolean).join('; '), type: c.type, ages: c.ages };
       }
-      // Gästeliste einer Party seitenweise (Karten als HTML); null = Seitenweg
+      // Gästeliste einer Party über GraphQL (GetEventGuestListQuery, von JOY+ am 06.12.2026 mit der Web-Sitzung geprüft:
+      // bis 200 je Seite, Name, Alter beider Partner und Anmeldegeschlecht kommen gleich mit, kein Profilpfad).
+      // Ergebnis wie früher die Karten der Seite (HTML je Anmeldung), damit parseGuest unverändert bleibt.
+      const GUESTS_Q = `query GetEventGuestListQuery($eventId: Int!, $registrationGenders: [UniversalGender]!, $pagination: PaginationInput!, $ageRestriction: EventAgeRestriction!) { eventAttendeeAdministration { getEventGuestsByRelevance(eventId: $eventId, registrationGenders: $registrationGenders, pagination: $pagination, ageRestriction: $ageRestriction) { __typename ... on GetEventGuestsByRelevanceResponse { guests { edges { node { __typename ... on RegularEventGuestView { guestId name profileGender registrationGender age agePartner } ... on AnonymousEventGuestView { registrationGender age agePartner } ... on ExternalEventGuestView { registrationGender age } } } pageInfo { endCursor hasNextPage } totalCount } } ... on BaseError { message } } } }`;
+      const GUEST_GENDER = { MALE: ['1', 'Mann'], FEMALE: ['2', 'Frau'], COUPLE: ['3', 'Paar'] };
+      function guestCard(n) {
+        const [num, word] = GUEST_GENDER[n.registrationGender] || ['', ''];
+        const ages = [n.age, n.agePartner].filter((a) => Number.isFinite(a) && a >= 18 && a <= 120);
+        const agesTxt = ages.length ? ages.join(' + ') + ' Jahre' : '';
+        const e = escHtml;
+        if (n.__typename === 'RegularEventGuestView' && n.guestId) {
+          const id = String(n.guestId), name = String(n.name || '');
+          const path = bigKeyById(K_ACCOUNTS, id) || bigKeyById(K_LOG, id) || `/profile/${id}.${(name || 'x').toLowerCase()}.html`;
+          return `<li class="date_card"><a class="card" href="${e(path)}"><strong>${e(name)}</strong><j-gender-icon universal-gender="${num}"></j-gender-icon><div class="user_card_footer_line_one">${e(word)} ${agesTxt}</div></a></li>`;
+        }
+        const kind = n.__typename === 'ExternalEventGuestView' ? 'Extern' : 'Anonym';
+        return `<li class="date_card"><div class="user_card_footer_line_one">${e(word || 'Mann')} (${kind}) ${agesTxt}</div></li>`;
+      }
       async function apiGuests(eventId, gender = 'alle', onProgress) {
-        const out = [], seen = new Set();
-        let lastSig = '';
-        for (let page = 1; page <= 300; page++) {
-          const r = await apiTry('Gästeliste', () => joyPost('/event/guests_scroll_data', { event_id: Number(eventId), gender, page }));
-          if (!r.ok) return page === 1 ? null : (out.length ? out : null);
-          const el = (r.v && r.v.elements) || [];
-          let add = 0;
-          // nur Einträge mit Profil-ID zusammenfassen – anonyme/externe Anmeldungen sehen sich zum Verwechseln ähnlich
-          // und werden alle übernommen; Ende, wenn eine Seite leer ist oder genau der vorigen gleicht
-          const sig = el.join('\u0001');
-          if (!el.length || sig === lastSig) break;
-          lastSig = sig;
-          let linked = 0, linkedNew = 0;
-          for (const h of el) {
-            const k = (String(h).match(/\/(?:profile|my)\/(\d+)\./) || [])[1];
-            if (k) { linked++; if (seen.has(k)) continue; seen.add(k); linkedNew++; }
-            out.push(h); add++;
-          }
+        const out = [];
+        let after = null;
+        for (let guard = 0; guard < 100; guard++) {
+          const pagination = after ? { first: 200, after } : { first: 200 };
+          const r = await api2('POST', '/graph/', { operationName: 'GetEventGuestListQuery', query: GUESTS_Q, variables: { eventId: Number(eventId), registrationGenders: [], pagination, ageRestriction: 'FSK18' } });
+          const g = r && r.data && r.data.eventAttendeeAdministration && r.data.eventAttendeeAdministration.getEventGuestsByRelevance;
+          if (!g || !g.guests) throw new Error((g && g.message) || (r && r.errors && r.errors[0] && r.errors[0].message) || 'Gästeliste nicht lesbar');
+          for (const ed of g.guests.edges || []) if (ed && ed.node) out.push(guestCard(ed.node));
           if (onProgress) onProgress(out.length);
-          // Seite brachte nur schon bekannte Profile (Wiederholung) → Ende; ihre profillosen Einträge wieder entfernen
-          if (linked && !linkedNew) { out.splice(out.length - add, add); break; }
-          if (!add) break;
+          const pi = g.guests.pageInfo || {};
+          if (!pi.hasNextPage || !pi.endCursor || pi.endCursor === after) break;
+          after = pi.endCursor;
           await sleep(rand(250, 600));
         }
         return out;
       }
       // ClubMail-Unterhaltungen (Mitglieder) seitenweise; null = Seitenweg
+      // ---------- 0.9.0: Profilbesucher und „Mögen mich“ über GraphQL (von JOY+ am 06.12.2026 mit der Web-Sitzung geprüft) ----------
+      // GetMyJoyVisitors (je Seite ≤ 50) bzw. GetMemberRatingReceivedLikes liefern nur IDs und Zeitpunkte; Name, Alter und
+      // Geschlecht kommen über getUserListByIdList (apiUserInfo). Beide markieren nichts als gelesen; Perform…Read… wird nie
+      // aufgerufen. Anonymisierte Einträge haben keine ID und fallen weg. Ergebnis wie die Karten der Seite.
+      const MJ_Q = {
+        Besucher: `query GetMyJoyVisitors($first: Int!, $after: String) { profileVisiting { visitors { list(pagination: { first: $first after: $after }) { __typename ... on ProfileVisitorList { items { edges { cursor node { visitTime visitingUser { __typename ... on ProfileVisitingUser { id } } } } pageInfo { hasNextPage endCursor } } } ... on BaseError { message } } } } }`,
+        Likes: `query GetMemberRatingReceivedLikes($ownUserId: Int!, $limit: Int!, $nextPageCursor: String) { memberRating { likes { receivedByUserId(userId: $ownUserId, pagination: { first: $limit after: $nextPageCursor }) { __typename ... on MemberRatingList { items { edges { node { userId updateTime } } pageInfo { hasNextPage endCursor } } } ... on BaseError { message } } } } }`,
+      };
+      const UI_GENDER_NUM = { MALE: '1', FEMALE: '2', COUPLE: '3' };
+      async function apiMyJoy(key, max, stopDay) {
+        const raw = [];                    // { id, day }
+        let after = null;
+        for (let guard = 0; guard < 400 && raw.length < max; guard++) {
+          let list;
+          if (key === 'Besucher') {
+            const r = await api2('POST', '/graph/', { operationName: 'GetMyJoyVisitors', query: MJ_Q.Besucher, variables: { first: 50, after } });
+            list = r && r.data && r.data.profileVisiting && r.data.profileVisiting.visitors && r.data.profileVisiting.visitors.list;
+            if (!list || !list.items) throw new Error((list && list.message) || 'Profilbesucher nicht lesbar');
+            for (const e of list.items.edges || []) { const n = e && e.node, u = n && n.visitingUser; if (u && u.id != null) raw.push({ id: String(u.id), day: n.visitTime ? isoDay(new Date(n.visitTime)) : null }); }
+          } else {
+            const me = Number(sessionId());
+            if (!me) throw new Error('eigene ID unbekannt');
+            const r = await api2('POST', '/graph/', { operationName: 'GetMemberRatingReceivedLikes', query: MJ_Q.Likes, variables: { ownUserId: me, limit: 50, nextPageCursor: after } });
+            list = r && r.data && r.data.memberRating && r.data.memberRating.likes && r.data.memberRating.likes.receivedByUserId;
+            if (!list || !list.items) throw new Error((list && list.message) || '„Mögen mich“ nicht lesbar');
+            for (const e of list.items.edges || []) { const n = e && e.node; if (n && n.userId != null) raw.push({ id: String(n.userId), day: n.updateTime ? isoDay(new Date(n.updateTime)) : null }); }
+          }
+          const pi = list.items.pageInfo || {};
+          const lastDay = raw.length ? raw[raw.length - 1].day : null;
+          if (!pi.hasNextPage || !pi.endCursor || pi.endCursor === after || (stopDay && lastDay && lastDay < stopDay)) break;
+          after = pi.endCursor;
+          await sleep(rand(300, 700));
+        }
+        const own = ownIds();
+        const pick = raw.slice(0, max).filter((x) => !own.has(x.id));
+        const info = await apiUserInfo(pick.map((x) => x.id));
+        const out = [];
+        for (const x of pick) {
+          const v = info.get(x.id);
+          if (!v) continue;                                   // gelöscht oder gesperrt
+          const path = bigKeyById(K_ACCOUNTS, x.id) || bigKeyById(K_LOG, x.id) || `/profile/${x.id}.${(v.name || 'x').toLowerCase()}.html`;
+          out.push({ path, url: location.origin + path, id: x.id, name: v.name, ages: v.ages, gender: v.biz ? '' : (UI_GENDER_NUM[v.gender] || ''),
+            type: v.biz ? '' : uiGenderType(v.gender), dayTxt: '', day: x.day });
+        }
+        return out;
+      }
       async function apiClubMail(max, stopDay) {
         const own = ownIds();
         const out = [];
@@ -8190,7 +7474,7 @@
       // regelmäßig an Home Assistant (Swinger Companion ab 0.6.3, Nachrichtenart „rec“) und bietet einen Scan-Lauf an.
       const REC_ACC = ['f3b089c35fe3edb1', '3335eb505cd61f71', '70f6d322f35464f9'];
       const recGate = () => !!GM_getValue('jaf_rec_gate', false);
-      async function recSha16(t) { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join(''); }
+      const recSha16 = SC.sha16;
       let recMenuDone = false;
       async function recGateUpdate() {
         const n = ownNick();
@@ -9035,9 +8319,9 @@
             bgDiag(`${head}: lade Event-Seite und Gästeliste`);
             let data = null;
             try {
-              try { data = await evDirect(e.url, (n) => bgUi(null, `Lade Gästeliste … ${n} Anmeldungen`, null, null)); } catch (err) { if (err.fatal) throw err; data = null; }
-              if (data) bgDiag(`${e.name}: direkt geladen (${data.html.length} Anmeldungen, ohne Hintergrund-Frame)`);
-              else data = await bgFrameG(e.url, 'jaf-bg-ev', (n) => bgUi(null, `Lade Gästeliste … ${n} Anmeldungen`, null, null), 240000);
+              data = await evDirect(e.url, (n) => bgUi(null, `Lade Gästeliste … ${n} Anmeldungen`, null, null));
+              if (!data) throw new Error('Event-Seite nicht lesbar');
+              bgDiag(`${e.name}: geladen (${data.html.length} Anmeldungen)`);
               firstFrameOk = true;
             } catch (err) {
               if (err.fatal || bgScan.stop) { bgScan.stop = true; bgScan.stopMsg = bgScan.stopMsg || (err.fatal ? err.message : ''); break; }
@@ -10340,6 +9624,7 @@
           const fname = `jaf-bg-mj-${key}-${stopDay ? stopDay.replace(/-/g, '') : '0'}-${max}-${Date.now().toString(36)}`;
           let data = null;
           if (key === 'ClubMail') { try { const l = await apiClubMail(max, stopDay); if (l) data = { cards: l }; } catch (e) { data = null; } }
+          else data = { cards: await apiMyJoy(key, max, stopDay) };      // 0.9.0: Schnittstelle statt Seite im Hintergrund
           if (!data) data = await bgFrameG(location.origin + pg.path, fname, (n) => bgUi(null, `Lade die Liste … ${n} Einträge`, 0.05, null), 30 * 60000);
           let cards = (data.cards || []).filter((c) => !stopDay || !c.day || c.day >= stopDay);
           bgUi(null, `${cards.length} Einträge geladen`, 0.1, stats());
@@ -11199,7 +10484,6 @@
         for (const k of SETTING_KEYS) CONFIG[k] = cloneJ(d[k]);
         applyGlobal();
         rememberNoteLabels();
-        try { shMirrorSettings(true); } catch (e) { /* egal */ }
         // automatische Whitelist: gelöschte Einträge und solche, die jetzt auf der eigenen Whitelist stehen, entfernen
         const own = new Set(Object.values(d.WHITELIST || {}).flat().map(norm));
         const w = getDynWhite();
@@ -11863,7 +11147,7 @@
           const memTxt = ms.err && !ms.ready ? `nicht verfügbar: ${ms.err}` : `${nf(ms.total)} Einträge` +
             (ms.mig ? ` · umgezogen am ${fmtTs(ms.mig).slice(0, 10)}` : '') +
             (ms.mig && !ms.del ? ` · Altbestand wird ab ${fmtTs(ms.mig + 14 * 864e5).slice(0, 10)} gelöscht` : ms.del ? ' · Altbestand gelöscht' : '');
-          row2(tb2, 'Gedächtnis im Browser', 'Verschlüsselt, Schlüssel auch im Briefkasten', txt(memTxt, 'jaf-val'));
+          row2(tb2, 'Gedächtnis im Browser', 'Verschlüsselt, Schlüssel im Tampermonkey-Speicher', txt(memTxt, 'jaf-val'));
           const a = ms.anc;
           const ancTxt = txt(a ? `Stand ${fmtTs(a.ts)} · ${nf(a.total)} Einträge · ${a.size >= 1048576 ? (a.size / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(a.size / 1024)) + ' KB'}` : 'noch keiner angelegt', 'jaf-val');
           row2(tb2, 'Rettungsanker', 'Gepackte Kopie im Tampermonkey-Speicher', ancTxt,
@@ -11923,9 +11207,9 @@
           }
           tb2 = section('API-Rekorder');
           rowE(tb2, 'API-Rekorder', 'Schneidet mit, welche Schnittstellen JOYclub benutzt.', apiRecControl(), 'Ab dem nächsten Seitenaufruf, je Adresse einige Beispiele, geschwärzt: E-Mail, Zugangsdaten, Nachrichten- und Profiltexte, Telefonnummern, Geodaten bis auf die Stadt. Der Export enthält auch die Diagnose-Daten (Fehlschläge, unbekannte Profiltypen …). Wirkt sofort, ohne „Speichern“.');
-          tb2 = section('Abgleich mit poppen.de');
+          tb2 = section('Abgleich mit den anderen Seiten');
           { const bs = document.createElement('div'); bs.className = 'jaf-bk-status'; bs.textContent = bkStatusText(); const rf = setInterval(() => { if (!bs.isConnected) { clearInterval(rf); return; } bs.textContent = bkStatusText(); }, 2000);
-            rowE(tb2, 'Briefkasten', 'Gleicht Fickliste und Textvorlagen mit poppen.de ab', bs, 'Über eine leere Seite auf GitHub Pages, die nur die beiden Skripte lesen können. Rückfragen erscheinen beim nächsten Öffnen der Fickliste bzw. der Textvorlagen.'); }
+            rowE(tb2, 'Gemeinsame Ablage', 'Gleicht Fickliste und Textvorlagen mit den anderen Seiten ab', bs, 'Im Tampermonkey-Speicher des Skripts, für keine Seite lesbar. Rückfragen erscheinen beim nächsten Öffnen der Fickliste bzw. der Textvorlagen.'); }
           tb2 = section('Betrieb');
           rowE(tb2, 'Debug-Ausgaben', 'Meldungen in der Browser-Konsole', onOff('DEBUG'), 'Zusätzliche Meldungen in der Browser-Konsole; jedes Element wird vor dem Klick markiert.', { key: 'DEBUG' });
           rowE(tb2, 'Testlauf', 'Spielt alles durch, ignoriert niemanden', onOff('DRY_RUN'), '', { key: 'DRY_RUN' });
@@ -12129,7 +11413,6 @@
       const K_FLI = 'jaf_fli_';
       const K_FL_LVL = 'jaf_fl_lvl2';     // Stufe 2 (Seiten-Snapshot) – per Strg+Klick auf den Button
       const K_FL_CTX = 'jaf_fl_ctx';      // Party, aus deren Gästeliste zuletzt ein Profil geöffnet wurde
-      const K_FL_CM = 'jaf_fl_cm';        // bereits ausgewertete JOY-Team-Löschmeldungen
       const K_FL_UNKNOWN = 'jaf_fl_unknown'; // unklare Profilzustände (Lebendprüfung)
       const FL_ST = {
         will: { label: 'Will ich', menu: 'Will ich ficken' },
@@ -12206,8 +11489,6 @@
         }
         return `<svg class="jaf-fl-svg" viewBox="${kind ? '-4 -4 264 217' : '-8 -8 272 225'}" style="${st}color:${col}" aria-hidden="true">${kind ? fill : line}</svg>`;
       }
-      // kleines Symbol für Karten/Listen (Zustand ≠ inaktiv)
-      const flBadgeIcon = (st, size = 16) => flIcon(st, { size, redGef: true });
 
       // ---- Seiten-Erkennung ----
       const flOverviewPage = () => /^\/edit\/homepage\/?$/.test(location.pathname) && /[?&]fickliste(=|&|$)/.test(location.search);
@@ -14727,59 +14008,6 @@
           `<div class="jaf-fl-l1-block"></div>` +
           (sed ? `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:22px">${sed}</div>` : '') + secs + '</div>';
       }
-      function flArchiveView() {
-        const ts = flArchivParam();
-        const pid = flPagePid() || (isProfilePage() ? idOf(location.pathname) : '');
-        const p = pid && flGet(pid);
-        if (!ts || !p || flIsExt(pid)) return false;
-        const stands = flStands(pid);
-        const s = stands.find((x) => x.ts === ts) || stands[stands.length - 1];
-        if (!s) return false;
-        if (p.lastStand !== s.ts) { p.lastStand = s.ts; flPut(p); }
-        if (/[?&]flnav=1/.test(location.search)) ssSet('jaf_flnav', pid);
-        const host = document.querySelector('main.profile-container') || document.querySelector('main');
-        let wrap = document.querySelector('.jaf-fl-archive');
-        if (!wrap) {
-          wrap = flEl('div', 'min-height:60vh');
-          wrap.className = 'jaf-fl-archive';
-          if (host) { host.style.display = 'none'; host.insertAdjacentElement('beforebegin', wrap); }
-          else { const c = document.querySelector('#mfs_core, #page') || document.body; c.querySelectorAll(':scope > *:not(#jaf-panel)').forEach((e) => { if (!e.matches('header, nav, #main_navigation')) e.style.display = 'none'; }); c.appendChild(wrap); }
-        }
-        const imgSrc = flImg(s.img) || flImg(p.img);
-        if (s.html) {
-          if (typeof wrap.setHTMLUnsafe === 'function') wrap.setHTMLUnsafe(s.html); else wrap.innerHTML = s.html;
-          wrap.querySelectorAll('[class*="jaf-"]').forEach((e) => e.remove());
-          if (imgSrc) wrap.querySelectorAll('j-avatar [data-img_id] img, j-avatar [data-img_id] source').forEach((e) => { if (e.tagName === 'SOURCE') e.setAttribute('srcset', imgSrc); else { e.src = imgSrc; e.removeAttribute('data-src'); } });
-          const nh = [...wrap.querySelectorAll('j-setting-textarea')].find((e) => /profilnotiz/.test(norm(e.getAttribute('label') || '')));
-          const anchor = nh ? (nh.closest('j-expandable-content-box') || nh) : null;
-          const blk = flBlockEl(p, { plus: false });
-          if (anchor) anchor.insertAdjacentElement('afterend', blk); else wrap.prepend(blk);
-        } else {
-          wrap.innerHTML = flRenderL1(s.data || {}, imgSrc);
-          wrap.querySelector('.jaf-fl-l1-block').appendChild(flBlockEl(p));
-          if (s.data && s.data.pnote) wrap.querySelector('.jaf-fl-l1-block').insertAdjacentHTML('afterbegin', `<div style="margin-top:18px;padding:12px 16px;border-radius:8px;background:rgba(128,128,128,.08)"><div style="font-weight:600;font-size:13.5px;margin-bottom:4px">Profilnotiz (damals)</div><div style="white-space:pre-wrap;font-size:13px">${escHtml(s.data.pnote)}</div></div>`);
-        }
-        // aktive Inhalte der Kopie → echtes Profil (bzw. Hinweis, wenn es das Profil nicht mehr gibt)
-        if (!wrap.__jafBound) {
-          wrap.__jafBound = true;
-          wrap.addEventListener('click', (ev) => {
-            const path = ev.composedPath();
-            if (path.some((e) => e && e.classList && (e.classList.contains('jaf-fl-wrap') || e.classList.contains('jaf-fl-block') || e.id === 'jaf-fl-dd'))) return;
-            const act = path.find((e) => e && e.nodeType === 1 && (e.tagName === 'A' || e.tagName === 'BUTTON' || /^J-(BUTTON|CONTROL-BUTTON|CONTEXT-MENU|A|PILL|LINK)/.test(e.tagName)));
-            if (!act) return;
-            ev.preventDefault(); ev.stopPropagation();
-            const q = flGet(pid) || p;
-            if (flDead(q)) { flDeadPopup(q); return; }
-            const href = act.getAttribute && act.getAttribute('href');
-            if (href && !/^#|javascript:/.test(href) && !(idOf(href) === pid)) location.href = new URL(href, location.origin).href;
-            else location.href = flLiveUrl(q, false);
-          }, true);
-        }
-        if (flDead(p)) flDeadPopup(p);
-        if (ssGet('jaf_flnav') === pid || /[?&]flnav=1/.test(location.search)) flShowNav(p, s.ts);
-        document.title = `${p.nick || ''} · Profil-Archiv ${fmtDT(s.ts)}`;
-        return true;
-      }
 
       // ---- Navigation „Profil verwalten“: Eintrag „Fickliste“ als erster unter „Community & Dating“ (vor „Dates“), Kachel auf /edit/ ebenso ----
       const FL_TILE_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect width="120" height="90" fill="#c71b1b"/><g transform="translate(28 16) scale(.25)" fill="#fff"><path d="${FL_D}"/></g></svg>`);
@@ -16226,7 +15454,6 @@
         detectOwnType();
         regionInit();
         try { ageWithMe(); } catch (e) { console.warn('[Alter-Filter] Grenzen altern', e); }
-        await storeMigrationInit();
         if (await topGate()) return;
         cfgHaInit();
         autoWhiteInit();
@@ -16376,10 +15603,10 @@
         add('Speicher', 'Gedächtnis', MEM.mode === 'idb' ? 'ok' : 'warn', `${MEM.mode === 'idb' ? 'verschlüsselt (IndexedDB)' : 'Skript-Speicher'} · ${memTotal().toLocaleString('de-DE')} Einträge`);
         add('Speicher', 'Bekannte Mitglieder', 'ok', `${Object.keys(getAccounts()).length.toLocaleString('de-DE')}`);
         let t0 = Date.now();
-        try { await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Briefkasten', 'Gemeinsame Ablage erreichbar', 'ok', `${Date.now() - t0} ms`); } catch (e) { add('Briefkasten', 'Gemeinsame Ablage erreichbar', 'err', String(e && e.message || e)); }
-        try { const l = await SH.call('all', { s: 'fick' }, 20000); add('Briefkasten', 'Fickliste lesbar', 'ok', `${(l || []).length} Einträge`); } catch (e) { add('Briefkasten', 'Fickliste lesbar', 'err', String(e && e.message || e)); }
-        try { const l = await SH.call('all', { s: 'tpl' }, 20000); add('Briefkasten', 'Textvorlagen lesbar', (l || []).length ? 'ok' : 'warn', `${(l || []).length} Vorlagen`); } catch (e) { add('Briefkasten', 'Textvorlagen lesbar', 'err', String(e && e.message || e)); }
-        add('Briefkasten', 'Abgleich mit poppen.de', /aktiv/.test(bkStatusText()) ? 'ok' : 'warn', bkStatusText());
+        try { await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'ok', `${Date.now() - t0} ms`); } catch (e) { add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'err', String(e && e.message || e)); }
+        try { const l = await SH.call('all', { s: 'fick' }, 20000); add('Gemeinsame Ablage', 'Fickliste lesbar', 'ok', `${(l || []).length} Einträge`); } catch (e) { add('Gemeinsame Ablage', 'Fickliste lesbar', 'err', String(e && e.message || e)); }
+        try { const l = await SH.call('all', { s: 'tpl' }, 20000); add('Gemeinsame Ablage', 'Textvorlagen lesbar', (l || []).length ? 'ok' : 'warn', `${(l || []).length} Vorlagen`); } catch (e) { add('Gemeinsame Ablage', 'Textvorlagen lesbar', 'err', String(e && e.message || e)); }
+        add('Gemeinsame Ablage', 'Abgleich', /aktiv/.test(bkStatusText()) ? 'ok' : 'warn', bkStatusText());
         const G = CONFIG.GROUPS || {};
         const thOf = (v) => (Array.isArray(v) ? [v[2]] : v && typeof v === 'object' ? Object.values(v).filter(Array.isArray).map((x) => x[2]) : []);
         const act = GROUP_KEYS.filter((k) => G[k] && G[k].src).map((k) => { const t = Object.values(G[k].src).flatMap(thOf).filter((x) => Number.isFinite(x) && x < 100); return t.length ? `${GROUP_LABELS[k]} ab ${Math.min(...t)}` : `${GROUP_LABELS[k]}: aus`; });
@@ -16525,7 +15752,6 @@
       const SM_URL = /(https?:\/\/\S+|www\.\S+)/;
       const SM_EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u{1F3FB}-\u{1F3FF}️‍⃣]/gu;
       let smReJoy = null, smRePop = null, smReU = null;
-      const smJoyRe = () => smReJoy || (smReJoy = new RegExp(SM_JOYTOK.map(smEsc).join('|'), 'g'));
       const smPopRe = () => smRePop || (smRePop = new RegExp(SM_POPTOK.map(smEsc).join('|'), 'g'));
       const smURe = () => smReU || (smReU = new RegExp(Object.keys(SM_U2J).sort((a, b) => b.length - a.length).map((k) => [...k].map(smEsc).join('\\uFE0F?') + '\\uFE0F?').join('|'), 'gu'));
       // Text in Stücke außerhalb und innerhalb von Links zerlegen (in Links wird nie übersetzt oder entfernt)
@@ -17156,114 +16382,13 @@
       // Eingang: wie ein Import, aber Rückfragen werden nicht gestellt, sondern vorgemerkt und beim nächsten Öffnen der
       // Fickliste bzw. der Textvorlagen angezeigt.
       // =====================================================================
-      const K_BK_SENT = 'jaf_bk_sent';       // { p: { id: hash }, t: { uid: hash } } – zuletzt gesendeter Stand
       const K_BK_PEND_FL = 'jaf_bk_pend_fl'; // vorgemerkte Fickliste-Rückfragen [Person]
-      const K_BK_PEND_TPL = 'jaf_bk_pend_tpl'; // vorgemerkte Vorlagen-Rückfragen { account, templates: [] }
       const K_BK_STAT = 'jaf_bk_stat';
-      const K_BK_RETRY = 'jaf_bk_retry';     // Vorlagen, die wegen eines Schnittstellenfehlers später erneut versucht werden       // { start, ok, ls, sent, recv, err }
-      const BK_MAX_BYTES = 1024 * 1024;
       const bkHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ':' + s.length; };
       const bkStat = (patch) => { const s = Object.assign({}, GM_getValue(K_BK_STAT, {}) || {}, patch, patch && patch.err ? { errAt: Date.now() } : {}); GM_setValue(K_BK_STAT, s); return s; };
-      function bkEnqueue(kind, data, opt = {}) {
-        const acked = +GM_getValue(K_BK_ACK, 0) || 0;
-        let seq = +GM_getValue(K_BK_SEQ, 0) || 0;
-        if (acked > seq) seq = acked; // eigener Speicher zurückgesetzt → weiterzählen
-        const ob = GM_getValue(K_BK_OUT, null) || { v: 1, platform: BK_ME, items: [] };
-        ob.items = (ob.items || []).filter((x) => x.seq > acked);
-        const add = (k, d) => { seq++; ob.items.push({ seq, ts: Date.now(), kind: k, data: d }); };
-        if (Array.isArray(data)) data.forEach((d) => add(kind, d)); else add(kind, data);
-        ob.account = ownNick() || ob.account || ''; ob.ts = Date.now(); ob.v = 1; ob.platform = BK_ME;
-        if (!opt.noOverflow && JSON.stringify(ob).length > BK_MAX_BYTES) { GM_setValue(K_BK_SEQ, seq); bkSendFull(); return; }
-        GM_setValue(K_BK_SEQ, seq);
-        GM_setValue(K_BK_OUT, ob);
-        bkStat({ sent: Date.now() });
-      }
-      // Vorlagen in Austauschform (wie beim Export)
-      function bkTplList(list, s) {
-        const out = list.map((n) => { const m = s.meta[String(n.id)]; return m.first ? { id: m.uid, name: n.name, text: n.text } : { id: m.uid, name: n.name, text: n.text, updatedAt: m.at, updatedBy: m.by }; });
-        for (const t of s.trash) out.push({ id: t.uid, name: t.name, text: '', deletedAt: t.deletedAt, updatedBy: t.by });
-        return out;
-      }
       let bkTplLast = null; // letzte bekannte Vorlagenliste (aus tplSync)
-      function bkSendFull() {
-        const persons = flExportPersons();
-        const data = { persons };
-        const sent = { p: {}, t: {} };
-        for (const p of persons) sent.p[p.id] = bkHash(JSON.stringify(p));
-        if (bkTplLast) { data.templates = bkTplLast; for (const t of bkTplLast) sent.t[t.id] = bkHash(JSON.stringify(t)); }
-        const acked = +GM_getValue(K_BK_ACK, 0) || 0;
-        let seq = Math.max(+GM_getValue(K_BK_SEQ, 0) || 0, acked) + 1;
-        GM_setValue(K_BK_SEQ, seq);
-        GM_setValue(K_BK_OUT, { v: 1, platform: BK_ME, account: ownNick() || '', ts: Date.now(), items: [{ seq, ts: Date.now(), kind: 'full', data }] });
-        GM_setValue(K_BK_SENT, sent);
-        bkStat({ sent: Date.now(), full: Date.now() });
-      }
-      function bkCheckPersons() {
-        const sent = GM_getValue(K_BK_SENT, null);
-        if (!sent || !sent.p) return false; // noch nie gesendet → Vollabgleich
-        const changed = [];
-        for (const p of flExportPersons()) {
-          const h = bkHash(JSON.stringify(p));
-          if (sent.p[p.id] !== h) { changed.push(p); sent.p[p.id] = h; }
-        }
-        if (changed.length) { bkEnqueue('person', changed); GM_setValue(K_BK_SENT, sent); }
-        return true;
-      }
-      function bkCheckTemplates(list, s) {
-        bkTplLast = bkTplList(list, s);
-        const sent = GM_getValue(K_BK_SENT, null);
-        if (!sent) return;
-        sent.t = sent.t || {};
-        const changed = [];
-        for (const t of bkTplLast) { const h = bkHash(JSON.stringify(t)); if (sent.t[t.id] !== h) { changed.push(t); sent.t[t.id] = h; } }
-        if (changed.length) { bkEnqueue('template', changed); GM_setValue(K_BK_SENT, sent); }
-      }
       // Eingang verarbeiten
       let bkWorking = false;
-      async function bkProcessInbox() {
-        if (bkWorking) return;
-        let inbox = GM_getValue(K_BK_IN, []) || [];
-        const retry = GM_getValue(K_BK_RETRY, null);
-        if (retry && retry.at <= Date.now()) { GM_setValue(K_BK_RETRY, null); inbox = retry.items.concat(inbox); }
-        if (!inbox.length) return;
-        bkWorking = true;
-        try {
-          GM_setValue(K_BK_IN, []);
-          const persons = [], templates = [];
-          let account = '';
-          for (const x of inbox) {
-            account = x.account || account;
-            const d = x.data || {};
-            if (x.kind === 'person' && d) persons.push(d);
-            else if (x.kind === 'template' && d) templates.push(d);
-            else if (x.kind === 'full') { (d.persons || []).forEach((p) => persons.push(p)); (d.templates || []).forEach((t) => templates.push(t)); }
-          }
-          // gleiche Person/Vorlage mehrfach → nur der letzte Stand
-          const lastBy = (arr, key) => { const m = new Map(); arr.forEach((v, i) => m.set(key(v) || 'i' + i, v)); return [...m.values()]; };
-          const P = lastBy(persons, (p) => p && p.id), T = lastBy(templates, (t) => t && (t.id || t.name));
-          if (P.length) {
-            const st = await flImportRun({ platform: BK_OTHER, persons: P }, () => 'defer');
-            if (st.deferred && st.deferred.length) GM_setValue(K_BK_PEND_FL, (GM_getValue(K_BK_PEND_FL, []) || []).concat(st.deferred).slice(-200));
-            try { flRefreshAll(); } catch (e) { /* egal */ }
-          }
-          if (T.length) {
-            try {
-              const r = await tplImportRun({ platform: BK_OTHER, account, templates: T }, 'add', async () => 'defer');
-              if (r.deferred && r.deferred.length) {
-                const pend = GM_getValue(K_BK_PEND_TPL, null) || { account, templates: [] };
-                pend.account = account || pend.account;
-                pend.templates = lastBy(pend.templates.concat(r.deferred), (t) => t.id || t.name);
-                GM_setValue(K_BK_PEND_TPL, pend);
-              }
-            } catch (e) {
-              // Schnittstelle gerade nicht erreichbar → später erneut
-              GM_setValue(K_BK_RETRY, { at: Date.now() + 5 * 60000, items: T.map((t) => ({ seq: 0, ts: Date.now(), kind: 'template', data: t, account })) });
-              bkStat({ err: e.message || String(e) });
-            }
-          }
-          bkStat({ recv: Date.now() });
-        } finally { bkWorking = false; }
-      }
       // vorgemerkte Rückfragen beim Öffnen der Fickliste bzw. der Textvorlagen
       let bkPendBusy = false;
       async function bkPendingFl() {
@@ -17276,23 +16401,12 @@
           if (st.neu || st.merged || st.auto) flRefreshAll();
         } finally { bkPendBusy = false; }
       }
-      async function bkPendingTpl() {
-        const pend = GM_getValue(K_BK_PEND_TPL, null);
-        if (!pend || !pend.templates || !pend.templates.length || bkPendBusy) return;
-        bkPendBusy = true;
-        try {
-          GM_setValue(K_BK_PEND_TPL, null);
-          await tplImportRun({ platform: BK_OTHER, account: pend.account || '', templates: pend.templates }, 'add', tplAsk);
-          tplUiDirty = true;
-        } finally { bkPendBusy = false; }
-      }
       function bkStatusText() {
-        const st = GM_getValue(K_BK_STAT, {}) || {}, peer = GM_getValue(K_BK_PEER, null);
+        const st = GM_getValue(K_BK_STAT, {}) || {};
         if (!st.start) return 'Noch nicht geprüft.';
         if (shOwnerOk === false) return 'Die gemeinsame Ablage gehört einem anderen Konto – kein Abgleich.';
-        if (!SH.alive()) return Date.now() - st.start < 20000 ? 'Wird geprüft …' : 'Briefkasten blockiert – vermutlich durch die Sicherheitsrichtlinie der Seite, einen Werbeblocker oder gesperrte Drittanbieter-Daten. Export/Import per Hand geht weiter.';
         const last = Math.max(st.recv || 0, st.sent || 0);
-        return 'Gemeinsame Ablage aktiv' + (peer && peer.version ? ` · poppen-Skript ${peer.version}` : '') + (last ? ` · letzter Abgleich ${fmtTs(last)}` : '') +
+        return 'Gemeinsame Ablage aktiv' + (last ? ` · letzter Abgleich ${fmtTs(last)}` : '') +
           (st.err && (st.errAt || 0) > last ? ` · Fehler um ${fmtTs(st.errAt)}: ${st.err}` : '');
       }
       // ---------- Kontobindung (ab 1.96, wie poppen 2.34): der Tampermonkey-Speicher gehört EINEM JOYclub-Konto ----------
@@ -17355,7 +16469,7 @@
       // ---------- Textvorlagen, Termin-Datei, „Ich“ und Einstellungs-Kopie (Regeln: FORMAT.md im poppen-Repo) ----------
       // =====================================================================
       // 0.7.1: gemeinsame Ablagen im Kern (früher Briefkasten-Rahmen)
-      const SH = { call: (op, args) => SC.SH.call(op, args), alive: () => true };
+      const SH = SC.SH;
       const shBy = () => ({ pf: 'joyclub', ver: SH_VERSION, acc: ownNick() || '' });
       const shMyIch = () => (sessionId() ? 'joyclub:' + sessionId() : '');
       let shOwnerOk = null; // null = noch nicht geprüft; false = Ablage gehört einem anderen Konto → nicht schreiben
@@ -17594,10 +16708,7 @@
       // gesendet wird AES-256-GCM-verschlüsselt. Nach jeder Änderung der Fickliste (10 s gebündelt), sonst alle 6 Stunden.
       // Vorschaubilder nur, wenn Home Assistant sie anfordert (neu oder geändert), auf 160 px verkleinert.
       const K_HA_URL = 'jaf_ha_url', K_HA_STAT = 'jaf_ha_stat', K_HA_DIRTY = 'jaf_ha_dirty', K_HA_LOCK = 'jaf_ha_lock', K_HA_VPROG = 'jaf_ha_vprog';
-      function haParse(v) {
-        const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim());
-        return m ? { url: m[1], key: m[2] } : null;
-      }
+      const haParse = SC.haAdresse;
       function haStatusText() {
         const a = haParse(SC.haUrl());
         if (!a) return 'Nicht eingerichtet – die Adresse steht in Home Assistant unter Swinger Companion › Konfigurieren.';
@@ -17700,8 +16811,7 @@
         GM_setValue(K_HA_DIRTY, Date.now());
         clearTimeout(haTimer); haTimer = setTimeout(() => haSend(false), 10000);
       }
-      const haB64Url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
-      async function haKey(k) { return crypto.subtle.importKey('raw', haB64Url(k), 'AES-GCM', false, ['encrypt', 'decrypt']); }
+      const haKey = SC.haKey;
       function haShrink(dataUrl, max = 160) {
         return new Promise((resolve) => {
           if (!dataUrl || !/^data:image\//.test(dataUrl)) { resolve(''); return; }
@@ -18336,7 +17446,7 @@
         let f = null;
         if (h) { try { if ((await h.queryPermission({ mode: 'read' })) === 'granted') f = await h.getFile(); } catch (e) { f = null; } }
         const upload = async (file, text) => { if (!reach || !shOwnerOk) return; try { await SH.call('put', { s: 'meta', v: { k: 'termine_file', name: file.name, size: file.size || 0, lastModified: file.lastModified || 0, text: String(text).slice(0, 200000), at: Date.now(), by: shBy() } }); } catch (e) { /* egal */ } };
-        if (!f) return remote && remote.text != null ? { text: remote.text, note: `Stand vom Briefkasten („${remote.name}“)` } : null;
+        if (!f) return remote && remote.text != null ? { text: remote.text, note: `Stand aus der gemeinsamen Ablage („${remote.name}“)` } : null;
         const text = await f.text();
         if (!remote || !remote.name) { await upload(f, text); return { text, note: '' }; }
         if (f.name !== remote.name) {
@@ -18344,33 +17454,8 @@
           return { text: remote.text || '', note: `Für alle Skripte gilt „${remote.name}“ – bitte diese Datei neu wählen.` };
         }
         if ((f.lastModified || 0) > (remote.lastModified || 0)) { await upload(f, text); return { text, note: '' }; }
-        if ((remote.lastModified || 0) > (f.lastModified || 0)) return { text: remote.text || '', note: 'Neuerer Stand vom Briefkasten' };
+        if ((remote.lastModified || 0) > (f.lastModified || 0)) return { text: remote.text || '', note: 'Neuerer Stand aus der gemeinsamen Ablage' };
         return { text, note: '' };
-      }
-
-      // ---- Einstellungs-Kopie (meta.joyclub_gm): bei jedem Speichern, sonst alle 6 Stunden ----
-      const SH_GM_SKIP = /\||^jaf_(dbk|memdb|anc|wal|fl|api_|rpc[qra]_|bk|sh_|lock|state|gate|login|vis_run|bg_job|peek|opa$|evscan|ms_|failed|accounts|log$|ignored|checked|watch|mem|pi_|store_v|mig|events|group_done|mj|done|other_types|gender_map|tpl$|owner)/;
-      async function shMirrorSettings(force) {
-        if (!shOwnerOk) return;
-        if (!force && Date.now() - (GM_getValue('jaf_sh_gm_at', 0) || 0) < 6 * 3600e3) return;
-        const data = {};
-        for (const k of GM_listValues()) if (k.startsWith('jaf_') && !SH_GM_SKIP.test(k)) data[k] = GM_getValue(k);
-        if (JSON.stringify(data).length > 1500000) return;
-        try { await SH.call('put', { s: 'meta', v: { k: 'joyclub_gm', at: Date.now(), ver: SH_VERSION, acc: ownNick() || '', uid: sessionId() || '', data } }); GM_setValue('jaf_sh_gm_at', Date.now()); } catch (e) { /* später */ }
-      }
-      // Neuinstallation: keine Einstellungen, aber eine Kopie im Briefkasten → anbieten
-      async function shOfferSettingsRestore() {
-        if (GM_getValue(K_SETTINGS, null) || GM_getValue('jaf_sh_gm_asked', 0)) return;
-        let r = null;
-        try { r = await SH.call('get', { s: 'meta', k: 'joyclub_gm' }, 20000); } catch (e) { return; }
-        GM_setValue('jaf_sh_gm_asked', Date.now());
-        if (!r || !r.data || !Object.keys(r.data).length || (r.uid && r.uid !== sessionId())) return;
-        const v = await askPopup({ title: opaT('Opa-Scan: Frühere Einstellungen gefunden'), lines: [`Im Briefkasten liegt eine Kopie Deiner Einstellungen und kleinen Listen vom ${fmtTs(r.at)} (Version ${r.ver || '?'}).`, 'Übernehmen?'],
-          buttons: [{ label: 'Übernehmen', value: 'yes', focus: true }, { label: 'Nicht übernehmen', value: 'no' }] });
-        if (v !== 'yes') return;
-        for (const [k, val] of Object.entries(r.data)) if (k.startsWith('jaf_') && !SH_GM_SKIP.test(k)) GM_setValue(k, val);
-        flToast('Einstellungen übernommen – Seite wird neu geladen …', 2500);
-        setTimeout(() => location.reload(), 1500);
       }
 
       // ---------- Import einer fremden Fickliste – Fallliste (FORMAT.md, Texte wörtlich) ----------
@@ -18498,22 +17583,20 @@
       function shStart() {
         if (IN_FRAME || window.top !== window || !sessionId()) return;
         bkStat({ start: Date.now() });
-        bkEnsureFrame();
         const run = async () => {
           try {
             if (shOwnerOk === null) { const remote = (await SH.call('all', { s: 'tpl' }, 20000)) || []; await shCheckOwner(remote); }
             if (!shOwnerOk) return;
             if (Date.now() - (GM_getValue('jaf_sh_ich_at', 0) || 0) > 864e5) { await shRegisterIch(); GM_setValue('jaf_sh_ich_at', Date.now()); }
-            try { await memKeyToBk(); } catch (e) { /* später */ }
             await shFickSync();
-            await shMirrorSettings(false);
           } catch (e) { bkStat({ err: e.message || String(e) }); }
         };
-        setTimeout(() => { run(); shOfferSettingsRestore().catch(() => {}); }, 3000);
+        setTimeout(run, 3000);
         let t = 0;
         const soon = (fn) => { clearTimeout(t); t = setTimeout(fn, 1200); };
-        try { GM_addValueChangeListener('jaf_bkv_fick', () => soon(() => shFickSync())); } catch (e) { /* egal */ }
-        try { GM_addValueChangeListener('jaf_bkv_tpl', () => soon(() => { if (!tplSyncing) shTplSync(); })); } catch (e) { /* egal */ }
+        // 0.9.0: Änderungen aus anderen Tabs über den Versionszähler der gemeinsamen Ablage (die alten jaf_bkv_*-Schlüssel schrieb nur der Briefkasten)
+        SC.beiAenderung('fick', (remote) => { if (remote) soon(() => shFickSync()); });
+        SC.beiAenderung('tpl', (remote) => { if (remote) soon(() => { if (!tplSyncing) shTplSync(); }); });
         try { GM_addValueChangeListener(K_FL, (k, o, n, remote) => { if (!remote) soon(() => shFickSync()); }); } catch (e) { /* egal */ }
         setInterval(() => shFickSync(), 60000);
         setInterval(() => { if (!tplSyncing) shTplSync(); }, 15 * 60000);
@@ -18522,7 +17605,6 @@
       setInterval(() => {
         if (IN_FRAME) return;
         try { if (flOverviewPage()) bkPendingFl().catch(() => {}); } catch (e) { /* weiter */ }
-        try { if (document.querySelector('j-overlay[data-e2e="overlay-templates"] [data-e2e="button-add-template"]')) bkPendingTpl().catch(() => {}); } catch (e) { /* weiter */ }
       }, 2000);
 
       // Start erst nach der Kontobindung (braucht die angemeldete Nutzer-ID der Seite)
@@ -18539,21 +17621,11 @@
         let lastPath = location.pathname;
         setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; safeInit(); } }, 1000);
       })();
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
     })();
-  }, (meta) => {
-    // Umzug: das alte Skript (ab 2.27) legt alle Werte in Paketen meta „umzug_joyclub_<n>“ ab, Verzeichnis „umzug_joyclub“
-    const ix = meta.umzug_joyclub;
-    if (!ix || !ix.n || ix.leer) return null;
-    const data = {}, keys = [];
-    for (let i = 0; i < ix.n; i++) {
-      const c = meta['umzug_joyclub_' + i];
-      if (!c || !c.data || c.at !== ix.at) return null;
-      Object.assign(data, c.data); keys.push(c.k);
-    }
-    return { data, aufraeumen: keys.concat('umzug_joyclub') };
   });
 
   // =====================================================================
@@ -18580,7 +17652,7 @@
     async function sha256hex(str) { const b = await SUB.digest('SHA-256', new TextEncoder().encode(String(str))); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
     const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
     const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
-    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const esc = SC.esc;
     const pad2 = (n) => String(n).padStart(2, '0');
     const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
     const deDate = (d) => `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`;
@@ -18590,7 +17662,6 @@
     const now = () => Date.now();
     const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
     const uniq = (a) => [...new Set(a)];
-    const plural = (n, one, many) => `${n.toLocaleString('de-DE')} ${n === 1 ? one : many}`;
     const fmtN = (n) => Number(n || 0).toLocaleString('de-DE');
     const log = (...a) => console.log('[Opa-Schutz]', ...a);
     const warn = (...a) => console.warn('[Opa-Schutz]', ...a);
@@ -18609,7 +17680,6 @@
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true });
       else fn();
     }
-    const isVisible = (e) => !!e && e.isConnected && e.getClientRects().length > 0;
 
     // Profilpfad <-> Benutzername: /p/<name in Kleinbuchstaben, URL-kodiert>
     const slugOf = (path) => { try { return decodeURIComponent(String(path).replace(/^\/p\//, '').replace(/\/.*$/, '')).toLowerCase(); } catch { return String(path).toLowerCase(); } };
@@ -18685,8 +17755,6 @@
       return id;
     })();
 
-    // SVG-Symbol aus Pfaddaten
-    const svgIcon = (inner, vb = '0 0 24 24', extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="${vb}" fill="currentColor" ${extra}>${inner}</svg>`;
 
     // =====================================================================================
     // Einstellungen (Quelltext-Werte). Auf der Seite „Opa-Schutz“ änderbar; dort geänderte Werte
@@ -18773,8 +17841,6 @@
     const S = () => SETTINGS || loadSettings();
     // andere Tabs/Plattformen ändern die globalen Regeln → neu laden
     R.onChange(() => { SETTINGS = null; Bus.emit('settings', S()); });
-    // Weicht ein Wert vom Quelltext ab?
-    const deviates = (path, s = S()) => !same(getPath(s, path), getPath(DEFAULTS, path));
 
     // Schalter „Opa-Schutz“ im Profil-Menü (Automatik an/aus)
     const isOn = () => S().on !== false;
@@ -18787,19 +17853,6 @@
     //  - Gesamtliste aller Mitglieder, Bilder, Profil-Archiv, Warteliste, Fickliste, Rekorder:
     //    Datenbank des Browsers (IndexedDB) – jeder Eintrag wird einzeln gelesen/geschrieben.
     // =====================================================================================
-    // ---------- Altbestand (bis 2.31): unverschlüsselte Datenbank „opa-schutz“ – nur noch zum Umzug gelesen ----------
-    const OLD_DB_NAME = 'opa-schutz';
-    const OLD_STORES = ['members', 'images', 'archive', 'queue', 'fick', 'kv'];
-    function openOldDb() {
-      return new Promise((resolve) => {
-        let created = false;
-        const rq = IDB.open(OLD_DB_NAME);
-        rq.onupgradeneeded = () => { created = true; };            // gab es nicht → leer
-        rq.onsuccess = () => { const d = rq.result; if (created || !d.objectStoreNames.length) { d.close(); if (created) IDB.deleteDatabase(OLD_DB_NAME); resolve(null); } else resolve(d); };
-        rq.onerror = () => resolve(null);
-      });
-    }
-
     // ---------- Lokale Datenbank auf poppen.de: verschlüsselt, mit unauffälligem Namen ----------
     //  Schlüssel (AES-GCM + HMAC) im Tampermonkey-Speicher und als Kopie im Briefkasten (für eine Neuinstallation).
     //  Datensatz: { i: HMAC(Schlüssel), n?: HMAC(Nick-Index), d: IV + Chiffrat }. poppen.de sieht nur unlesbare Bytes.
@@ -18841,17 +17894,12 @@
       async function load() {
         let raw = GM_getValue('vaf2_dbk', null);
         if (!raw) {
-          // Neuinstallation? Schlüssel aus dem Briefkasten holen (dort liegt eine Kopie)
-          try { const r = await BkRpc.call('get', { s: 'meta', k: 'poppen_dbk' }, 20000); if (r && r.v) { raw = r.v; GM_setValue('vaf2_dbk', raw); log('Datenbank-Schlüssel aus dem Briefkasten wiederhergestellt'); } } catch {}
-        }
-        if (!raw) {
           const d = await db();
           const n = await reqP(d.transaction(PHYS.members).objectStore(PHYS.members).count()).catch(() => 0);
-          if (n > 0) { locked = 'Schlüssel fehlt – Briefkasten nicht erreichbar'; throw new Error(locked); }
+          if (n > 0) { locked = 'Schlüssel fehlt (Skript neu installiert?)'; throw new Error(locked); }
           const u = SUB.rnd(new Uint8Array(64));
           raw = B64.enc(u);
           GM_setValue('vaf2_dbk', raw);
-          GM_setValue('vaf2_dbk_bk', 0);
         }
         await importRaw(raw);
         return true;
@@ -19062,12 +18110,6 @@
       del: (k) => GM_deleteValue('vaf2_' + k),
     };
 
-    // ---------- Briefkasten-Aufrufe (Seite → unsichtbarer Rahmen auf github.io) ----------
-    //  Weg über den Tampermonkey-Speicher (nur die Skript-Instanzen sehen ihn, poppen.de nicht):
-    //  Anfragen in vaf2_rpcq_<Tab>, Antworten in vaf2_rpcr_<Tab>; der Rahmen dieses Tabs bearbeitet sie.
-    // 0.6.0: gemeinsame Ablagen im Kern (früher Briefkasten-Rahmen über den Tampermonkey-Speicher)
-    const BkRpc = { call: (op, args) => SC.SH.call(op, args), alive: () => true, waitAlive: async () => true, tab: TAB_ID };
-
     // =====================================================================================
     // Schnittstellen (v2-api)
     //  - eigene Abfragen laufen über das Original-fetch (ohne Umweg über die Mitschnitte)
@@ -19251,9 +18293,8 @@
     // nicht im Klartext. Schickt seinen Stand regelmäßig an Home Assistant (Swinger Companion ab 0.6.3, Nachrichtenart „rec“)
     // und bietet einen Scan-Lauf an, der die wichtigsten Seitenarten aufruft.
     const REC_ACC = ['f3b089c35fe3edb1', '3335eb505cd61f71'];
-    const K_SC_HA = 'sc_ha_url'; // bewusst ohne vaf2_: wird nicht in den Briefkasten gespiegelt (enthält den Schlüssel)
     const recGate = () => !!G.get('rec_gate', false);
-    async function sha16(t) { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join(''); }
+    const sha16 = SC.sha16;
     async function recGateUpdate() {
       const me = Me.get();
       if (!me || !me.nick) return;
@@ -19282,11 +18323,8 @@
       if (scHaMenuDone || window.top !== window) return; scHaMenuDone = true;
       // 0.8.0: Tampermonkey-Menü nur noch für Fehlersuche – Adresse und Stand stehen in den Einstellungen (Sicherung) und im Prüflauf
     }
-    function scHaParse(v) { const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim()); return m ? { url: m[1], key: m[2] } : null; }
-    function scHaPost(url, body) {
-      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 120000,
-        onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
-    }
+    const scHaParse = SC.haAdresse;
+    const scHaPost = SC.haPost;
     // an HA: höchstens alle 25 Minuten, nur bei Änderungen (außer von Hand)
     async function recToHa(manual = false) {
       if (!recGate()) return;
@@ -19298,8 +18336,8 @@
       if (!manual && sig === G.get('rec_ha_sig', '')) return;
       G.set('rec_ha_at', now());
       try {
-        const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
-        const b64 = (u8) => { let x = ''; const v = new Uint8Array(u8); for (let i = 0; i < v.length; i += 0x8000) x += String.fromCharCode.apply(null, v.subarray(i, i + 0x8000)); return btoa(x); };
+        const b64u = SC.b64url;
+        const b64 = SC.b64;
         const key = await crypto.subtle.importKey('raw', b64u(a.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
         const me = Me.get() || {};
         const payload = { format: 'swinger-companion', v: 1, kind: 'rec', platform: 'poppen', script: VERSION, account: { uid: String(me.uid || ''), nick: me.nick || '' }, data: exp };
@@ -19521,7 +18559,6 @@
       if (Me.male()) return ruhr ? 'Omma' : 'Oma';
       return ruhr ? 'Oppa' : 'Opa';
     }
-    const wordPl = () => word() + 's';
     const REGIONAL = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
     function labelsOf(gk, s = S()) {
       const l = [...(s.groups[gk].labels || DEFAULTS.groups[gk].labels)];
@@ -19641,27 +18678,6 @@
     }
     const intersect = (a, b) => { if (!a) return b; if (!b) return a; const lo = a.lo > b.lo ? a.lo : b.lo; const hi = a.hi < b.hi ? a.hi : b.hi; return lo <= hi ? { lo, hi } : null; };
     const yearRange = (y) => ({ lo: `${y}-01-01`, hi: `${y}-12-31` });
-    // Sternzeichen (Beginn MM-DD)
-    const ZODIAC = [['Steinbock', '12-22'], ['Wassermann', '01-20'], ['Fische', '02-19'], ['Widder', '03-21'], ['Stier', '04-20'], ['Zwillinge', '05-21'],
-      ['Krebs', '06-21'], ['Löwe', '07-23'], ['Jungfrau', '08-23'], ['Waage', '09-23'], ['Skorpion', '10-23'], ['Schütze', '11-22']];
-    function zodiacRanges(sign, y1, y2) {
-      const i = ZODIAC.findIndex(([n]) => norm(n) === norm(sign));
-      if (i < 0) return [];
-      const start = ZODIAC[i][1], end = ZODIAC[(i + 1) % 12][1];
-      const out = [];
-      for (let y = y1 - 1; y <= y2; y++) {
-        const s0 = `${y}-${start}`;
-        const ey = end < start ? y + 1 : y;
-        const e = new Date(`${ey}-${end}T00:00:00`); e.setDate(e.getDate() - 1);
-        out.push({ lo: s0, hi: isoDay(e) });
-      }
-      return out;
-    }
-    function applyZodiac(range, sign) {
-      if (!range) return range;
-      const hits = zodiacRanges(sign, +range.lo.slice(0, 4), +range.hi.slice(0, 4)).map((z) => intersect(range, z)).filter(Boolean);
-      return hits.length === 1 ? hits[0] : hits.length ? { lo: hits[0].lo, hi: hits[hits.length - 1].hi } : range;
-    }
     function yearText(p) { if (!p) return ''; const y1 = +p.lo.slice(0, 4), y2 = +p.hi.slice(0, 4); return y1 === y2 ? String(y1) : `${y1}/${String(y2).slice(-2)}`; }
     function ageToday(p, today = new Date()) {
       if (!p) return null;
@@ -19765,7 +18781,6 @@
         m.seen = m.seen || {};
         if (src) m.seen[src] = now();
       });
-      if (legacy && !m.legacyDone) { await legacyApply(m); m.legacyDone = 1; Members.put(m); }
       if (m.typeChanged) typeChangeHandle(m).catch((e) => warn('Typwechsel', e));
       if (images && IMG_SOURCES.has(src) && m.avatar && (m.avatarNew || !m.img)) Images.want(m.uid, m.avatar);
       return m;
@@ -19828,7 +18843,7 @@
     })();
 
     // ---------- eigenes Profil ----------
-    // Aus session/info werden NUR uid, Nickname, Geschlecht, Alter und Wohnort gelesen.
+    // Aus session/info werden NUR uid, Nickname, Geschlecht, Alter, Wohnort und (0.9.0) die Mitgliedschaft gelesen.
     async function loadMe(force = false) {
       const me = Me.get();
       if (me && !force && now() - (me.at || 0) < 6 * 3600000) return me;
@@ -19836,7 +18851,7 @@
         const d = await apiGet('user/session/info', { _version: 2 });
         const a = d && d.account;
         if (!a) return me;
-        const nm = { uid: String(a.uid), nick: a.nickname, g: a.gender || [], age: Array.isArray(a.age) ? a.age.map(Number) : [], cities: [(a.geo_location && a.geo_location.city) || ''], second: !!a.secondary_location_status, at: now() };
+        const nm = { uid: String(a.uid), nick: a.nickname, g: a.gender || [], age: Array.isArray(a.age) ? a.age.map(Number) : [], cities: [(a.geo_location && a.geo_location.city) || ''], second: !!a.secondary_location_status, premium: a.membership === 'premium', at: now() };
         if (me && me.cities && me.cities[1]) nm.cities[1] = me.cities[1];
         if (a.geo_location && a.geo_location.geo_id) { const { distance, distance_unit, ...geo } = a.geo_location; G.set('mygeo', geo); }
         Me.set(nm);
@@ -19854,7 +18869,7 @@
       mayWrite() { if (this.state !== 'unknown') return this.state === 'ok'; const o = this.get(), me = Me.get(); return !o || !me || String(o.uid) === String(me.uid); },
       mayWriteShared() { return this.state === 'ok' && this.sharedOk !== false; },
       sharedOk: null,
-      hasData() { try { return !!(GM_getValue('vaf2_settings', null) || GM_getValue('vaf2_me', null) || (GM_listValues() || []).filter((k) => k.startsWith('vaf2_')).length > 8); } catch { return false; } },
+      hasData() { try { return !!(GM_getValue('vaf2_settings', null) || (GM_listValues() || []).filter((k) => k.startsWith('vaf2_')).length > 8); } catch { return false; } },   // 0.9.0: vaf2_me nicht (schreibt loadMe kurz vorher selbst)
       bind(me) { G.set('owner', { uid: String(me.uid), nick: me.nick, seit: now() }); this.state = 'ok'; },
       async check() {
         const me = await loadMe(true);
@@ -19956,27 +18971,18 @@
         toast(`Alles Gute! Die Altersgrenzen (${names.join(', ')}) sind mit dir um ein Jahr gealtert.`);
       } finally { Lock.release('agewithme'); }
     }
-    // Zweitwohnsitz: aus der Einstellungsseite (Zeile „Zweitwohnsitz“), höchstens einmal täglich
+    // Zweitwohnsitz: aus dem eigenen user/info (secondary_location, nur beim eigenen Profil; kein Besuch), einmal täglich
     async function loadSecondHome() {
       const me = Me.get();
       if (!me || !me.second) return;
       if (now() - (G.get('second_at', 0)) < DAY) return;
       G.set('second_at', now());
-      const doc = await Frame.load('/setting/profile', (d) => d.querySelector('a[href="/setting/profile/second-home"]'), 20000);
-      if (!doc) return;
-      const a = doc.querySelector('a[href="/setting/profile/second-home"] .ant-list-item-meta-description');
-      const city = a ? a.textContent.split(',')[0].trim() : '';
+      const d = await apiGet('user/info/' + encodeURIComponent(String(me.nick).toLowerCase()), { _version: 2 });
+      const ui = (d && d.userInfo) || {};
+      const city = Number(ui.secondary_location_status) === 1 && ui.secondary_location ? String(ui.secondary_location.city || '').trim() : '';
       const m2 = Me.get();
       m2.cities = [m2.cities[0] || '', city];
       Me.set(m2);
-    }
-    // Eigenes Profil auf der Einstellungsseite direkt mitlesen (wenn der Nutzer sie öffnet)
-    function readSecondHomeFromPage() {
-      const a = document.querySelector('a[href="/setting/profile/second-home"] .ant-list-item-meta-description');
-      const me = Me.get();
-      if (!a || !me) return;
-      const city = a.textContent.split(',')[0].trim();
-      if (city && city !== me.cities[1]) { me.cities = [me.cities[0] || '', city]; Me.set(me); }
     }
 
     // ---------- unsichtbarer Rahmen zum Laden von poppen-Seiten ----------
@@ -20229,6 +19235,10 @@
         // Vorprüfung 2: Regeln (Whitelist, Favoriten, Mitarbeiter, verwaltete Gruppen, Grenzen)
         const c = classify({ ...(m || q), nick: q.nick }, q.src);
         if (!c.ignore) { await Queue.remove(q.uid); st.dropped++; st.items.push({ nick: q.nick, res: c.white ? 'Whitelist: ' + c.white : 'nicht mehr über der Grenze' }); return 'skip'; }
+        // 0.9.0: ohne bekannte uid mit Premium über user/info (Besuch verborgen); sonst und bei Fehlern über die Blockierliste
+        if ((!m || !m.uid || String(m.uid).startsWith('nick:')) && Footprint.premium()) {
+          try { const mm = await ingestUserInfo(await Footprint.userInfo(q.nick)); if (mm && /^\d+$/.test(String(mm.uid))) m = mm; } catch (e) { if (e.code !== 21525) warn('uid über user/info', q.nick, e.message); }
+        }
         if (!m || !m.uid || String(m.uid).startsWith('nick:')) {
           const r = await blockByNickDom(q.nick);
           if (typeof r === 'string') { if (r === 'Test') { st.test++; return 'test'; } await this.fail(q, r, st); return 'fail'; }
@@ -20466,17 +19476,6 @@
     }
 
     // ---------- Profilbesucher (Seite, unsichtbar geladen) ----------
-    function visitorItems(doc) {
-      return [...doc.querySelectorAll('main .ant-list-items .ant-list-item, main .ant-list-item')].map((item) => {
-        const a = item.querySelector('.ant-card-meta-title a[href^="/p/"]') || item.querySelector('a[href^="/p/"]');
-        if (!a) return null;
-        const desc = (item.querySelector('.ant-card-meta-description') || item).textContent || '';
-        const img = item.querySelector('img');
-        const src = img ? img.getAttribute('src') : '';
-        const nick = a.getAttribute('title') || a.textContent.trim();
-        return { item, nick, uid: uidFromAvatar(src), ages: agesFromText(desc), g: genderFromText(desc), avatar: isPlaceholderAvatar(src) ? '' : src };
-      }).filter(Boolean);
-    }
     function scroller(el, doc = document) {
       const w = doc.defaultView;
       for (let e = el; e && e !== doc.body; e = e.parentElement) {
@@ -20484,28 +19483,6 @@
         if ((oy === 'auto' || oy === 'scroll') && e.scrollHeight > e.clientHeight + 10) return e;
       }
       return doc.scrollingElement || doc.documentElement;
-    }
-    // Liste durchscrollen und alle Einträge einsammeln
-    async function collectList(doc, itemsFn, ctx, { max = 100000, label = 'Einträge', stopWhen } = {}) {
-      const all = new Map();
-      const first = await waitFor(() => itemsFn(doc)[0], 15000);
-      if (!first) return all;
-      const sc = scroller(first.item, doc);
-      sc.scrollTop = 0;
-      await sleep(500);
-      let idle = 0;
-      for (let i = 0; i < 20000 && idle < 5 && !ctx.stop(); i++) {
-        const before = all.size;
-        for (const x of itemsFn(doc)) if (!all.has(x.nick)) all.set(x.nick, x);
-        ctx.step(all.size, null, `${label}: ${fmtN(all.size)} gelesen`);
-        if (all.size >= max) break;
-        if (stopWhen && stopWhen(all)) break;
-        const atBottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 5;
-        idle = all.size === before && atBottom ? idle + 1 : 0;
-        sc.scrollTop += Math.max(300, sc.clientHeight * 0.8);
-        await sleep(atBottom ? 1000 : 350);
-      }
-      return all;
     }
     // Profilbesucher über die Schnittstelle profile/visitors (kein Durchscrollen einer Seite mehr → hintergrundtauglich)
     async function scanVisitors(ctx) {
@@ -21680,6 +20657,37 @@
       }
       return { async use(fn) { await enter(); try { return await fn(); } finally { leave(); } } };
     })();
+    // ---------- 0.9.0: Profilangaben ohne Besuch (Premium: „Besuch verbergen“) ----------
+    //  user/info zählt als Profilbesuch. Mit Premium liefert es hideFootprint { timeLimit: "60", sessionId }; ein sofort
+    //  folgendes POST profile/hidefootprint { sid } verbirgt den Besuch (JOY+-Messungen 06.12.2026: zwei Messpunkte ohne
+    //  Eintrag, Gegenprobe gezählt). Beide Aufrufe laufen nacheinander ohne andere Abfragen dazwischen.
+    //  Ohne Premium unsichtbar wie bisher (VisAuto). Fehlt hideFootprint oder scheitert das Verbergen, war es ein sichtbarer
+    //  Besuch: das wird protokolliert, und die folgenden Abfragen laufen für einen Tag wieder unsichtbar.
+    const Footprint = (() => {
+      let chain = Promise.resolve(), failedAt = 0;
+      const premium = () => { const me = Me.get(); return !!(me && me.premium) && now() - failedAt > DAY; };
+      const info = (nick) => apiGet('user/info/' + encodeURIComponent(String(nick).toLowerCase()), { _version: 2 });
+      function hidden(nick) {
+        const run = async () => {
+          const d = await info(nick);
+          const sid = d && d.hideFootprint && d.hideFootprint.sessionId;
+          try {
+            if (!sid) throw new Error('kein hideFootprint in der Antwort');
+            await apiPost('profile/hidefootprint', { sid });
+          } catch (e) { failedAt = now(); warn(`Besuch bei ${nick} nicht verborgen – sichtbarer Besuch (${e.message}); weitere Abfragen unsichtbar`); }
+          return d;
+        };
+        const p = chain.then(run, run); chain = p.catch(() => {});
+        return p;
+      }
+      return {
+        premium,
+        // Profilangaben eines Mitglieds ohne sichtbaren Besuch
+        userInfo: (nick) => (premium() ? hidden(nick) : VisAuto.use(() => info(nick))),
+      };
+    })();
+    // Rückfrage vor Profilabfragen: mit Premium unnötig (Footprint verbirgt jeden Besuch)
+    const guardProbe = (what) => (Footprint.premium() ? Promise.resolve({ restore: false }) : Vis.guard(what));
     onApi(/^wio\/state$/, (d, info) => { if (info.method === 'POST' && info.body && info.body.value) { G.set('vis_state', info.body.value); Vis.userChanged = now(); } });
 
     // =====================================================================================
@@ -21822,7 +20830,6 @@
             if (++i % 200 === 0) ilStatus(`Prüfe Einträge … ${fmtN(i)} / ${fmtN(onList.size)}`);
             let m = await Members.get(uid);
             const pn = parseNote(e.note);
-            if (!pn && !e.note && legacy && legacy.done[norm(e.user.nickname)] && !(m && m.legacyDone)) m = await seen(e.user, 'Blockierliste', { images: false });
             if (pn) {
               if (!m || !m.blk || !m.blk.opa) { await seen(e.user, 'Blockierliste', { images: false }); await Members.update(uid, (x) => { x.blk = { at: pn.at, src: pn.src, note: e.note, opa: true }; delete x.unblk; }); adopted++; }
               else if (m.blk.note !== e.note) { await Members.update(uid, (x) => { x.blk = { ...x.blk, at: pn.at || x.blk.at, src: pn.src || x.blk.src, note: e.note }; }); synced++; }   // Notiz von Hand geändert
@@ -23189,11 +22196,6 @@
     // Aufgenommene sofort auf die Gruppen-Whitelist
     // =====================================================================================
     const reqCms = () => (/^\/groups\/(\d+)\/requests/.exec(location.pathname) || [])[1] || '';
-    async function show(target, label, action = (x) => x.click()) {
-      const el = typeof target === 'function' ? target() : target;
-      if (!el) throw new Error(`„${label}“ nicht mehr auf der Seite`);
-      action(el);
-    }
     async function writeNote(item, text, overwrite = false) {
       const inp = item.querySelector('input.ant-input') || item.querySelector('input');
       if (!inp || (inp.value.trim() && !overwrite)) return false;
@@ -23368,29 +22370,29 @@
     }
 
     // Annehmen / Ablehnen auf der Originalseite; Erfolg = der Eintrag verschwindet
-    async function decideRequest(name, accept) {
-      const it = await findRequestByName(name);
-      if (!it) return 'Fehlschlag: Anfrage nicht mehr in der Liste';
+    // 0.9.0: Entscheidung über die Schnittstelle: group/attendee/approve|deny { cms_id, nickname }, _version=2 (deny von
+    // JOY+ am 06.12.2026 an einer echten Anfrage geprüft: sofort aus der Liste, keine Rückfrage; approve nach demselben
+    // Muster). Vorher und nachher wird die Liste offener Anfragen gelesen. Kein Rückfall auf Klicks in der Seite.
+    const sameNick = (u, name) => norm((u && (u.nickname || u.name)) || '') === norm(name);
+    async function decideRequest(name, accept, cms = reqCms()) {
+      const before = await gaPending(cms);
+      const u = before.find((x) => sameNick(x, name));
+      if (!u) return 'Fehlschlag: Anfrage nicht mehr in der Liste';
       if (dry()) return 'Test';
-      await show(() => { const x = findRequestItems().find((y) => y.name === name); return x && (accept ? x.accept : x.reject); },
-        `${accept ? 'Akzeptieren' : 'Ablehnen'} (${name})`, (x) => { x.__vafPass = true; x.click(); });   // am Knopf-Haken vorbei (Notiz schreibt der Aufrufer)
-      // ggf. Rückfrage "Bist du sicher?" bestätigen
-      await sleep(700);
-      const ok = [...document.querySelectorAll('button')].find((b) => isVisible(b) && norm(b.textContent) === 'ok' && b.closest('.ant-modal, [role=dialog]'));
-      if (ok) { ok.click(); await sleep(500); }
-      const gone = await waitFor(() => !findRequestItems().some((x) => x.name === name), 6000);
-      if (gone && accept) await whitelistAccepted(name, it.avatar, it.desc);
-      return gone ? 'ok' : 'Fehlschlag: Eintrag blieb nach dem Klick in der Liste';
-    }
-    // Aufgenommene sofort auf die Gruppen-Whitelist (auch unsichtbare Mitglieder)
-    async function whitelistAccepted(name, avatar, desc) {
-      const cms = reqCms();
-      if (!cms || S().managedWhitelist[cms] === false) return;
-      let uid = uidFromAvatar(avatar);
-      if (!uid) { const m = await Members.byNick(name); uid = m && m.uid; }
-      if (!uid) return;
-      await seen({ uid, nick: name, g: genderFromText(desc), ages: agesFromText(desc), avatar }, 'Gruppenanfrage');
-      await Members.update(uid, (x) => { x.auto = x.auto || {}; x.auto.grp = x.auto.grp || {}; x.auto.grp[cms] = now(); });
+      // Rekorder (geht automatisch an Home Assistant): annehmen ist noch nie an einer echten Anfrage gelaufen – Aufruf,
+      // Antwort und Gegenprobe festhalten, damit der erste echte Fall nachvollziehbar ist
+      const rec = (resp) => { try { Recorder.add({ method: 'POST', path: 'group/attendee/' + (accept ? 'approve' : 'deny'), query: { _version: 2 }, body: { cms_id: cms, nickname: u.nickname || name }, page: location.pathname + ' (Skript)' }, resp); } catch {} };
+      let data;
+      try { data = await apiPost('group/attendee/' + (accept ? 'approve' : 'deny'), { cms_id: cms, nickname: u.nickname || name }, { _version: 2 }); }
+      catch (e) { rec({ code: e.code, error: e.message, status: e.status }); return 'Fehlschlag: ' + e.message; }
+      const after = await gaPending(cms).catch(() => null);
+      const still = !!(after && after.some((x) => sameNick(x, name)));
+      rec({ code: 0, data: data === undefined ? null : data, gegenprobe: after ? (still ? 'noch offen' : 'nicht mehr offen') : 'Liste nicht lesbar' });
+      if (still) return 'Fehlschlag: Anfrage blieb offen';
+      if (accept) await gaWhitelist(cms, u).catch(() => {});
+      const it = findRequestItems().find((y) => y.name === name);           // Seite zeigt die Anfrage sonst bis zum Neuladen
+      if (it && it.root) it.root.style.display = 'none';
+      return 'ok';
     }
 
     const bigPhotoUrl = (src) => String(src).replace(/_\d+(?:_sq)?(?=\.jpe?g(?:$|\?))/i, '');
@@ -23416,7 +22418,7 @@
         `Treffer werden angenommen oder abgelehnt, alles andere bleibt zur manuellen Prüfung.` +
         (dry() ? '<br><span style="color:#ffb300">Testmodus: Es wird nichts angeklickt.</span>' : '');
       m.buttons([
-        { label: 'Jetzt prüfen …', primary: true, focus: true, disabled: !reqs.length, fn: async () => { const vis = await Vis.guard('Die Prüfung der Beitrittsanfragen'); if (vis) runGroupCheck(m, reqs, vis); } },
+        { label: 'Jetzt prüfen …', primary: true, focus: true, disabled: !reqs.length, fn: async () => { const vis = await guardProbe('Die Prüfung der Beitrittsanfragen'); if (vis) runGroupCheck(m, reqs, vis); } },
         { label: 'Schließen', fn: () => m.close() },
       ]);
     }
@@ -23753,10 +22755,8 @@
       async all() { return FickStore.all(); },
       async put(p) {
         p.updated = now();
-        const fromBk = p.__fromBk;
         try { await FickStore.put(p); } catch (e) { toast(esc(e.message || String(e))); throw e; }
         chan.post({ t: 'fick' }); Bus.emit('fick');
-        try { if (typeof bkSendPerson === 'function' && !fromBk) bkSendPerson(p); } catch {}
         return p;
       },
       async del(id) { await FickStore.del(id); Bus.emit('fick'); },
@@ -24411,7 +23411,7 @@
         for (const p of due) {
           const x = pm(p), key = x.uid || x.nick;
           let state = '';
-          try { const d = await apiGet('user/info/' + encodeURIComponent(x.nick), { _version: 2 }); state = d && (d.userInfo || d.user_trait) ? 'ok' : 'dead'; }
+          try { const d = await (Footprint.premium() ? Footprint.userInfo(x.nick) : apiGet('user/info/' + encodeURIComponent(x.nick), { _version: 2 })); state = d && (d.userInfo || d.user_trait) ? 'ok' : 'dead'; }
           catch (e) { state = e && (e.status === 404 || /not.?found|nicht gefunden|gelöscht|deleted|existiert nicht/i.test(String(e.message))) ? 'dead' : ''; }
           chk[key] = now();
           if (state === 'dead' && !isDead(x)) { x.dead = true; x.deadAt = now(); await Fick.put(p); n++; }
@@ -24534,8 +23534,8 @@
       const base = await SUB.importKey('raw', new TextEncoder().encode(norm(pass)), 'PBKDF2', false, ['deriveKey']);
       return SUB.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     }
-    const b64 = (u8) => btoa(String.fromCharCode(...u8));
-    const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const b64 = SC.b64;
+    const unb64 = SC.unb64;
     async function encryptJSON(obj, pass) {
       const salt = SUB.rnd(new Uint8Array(16)), iv = SUB.rnd(new Uint8Array(12));
       const key = await cryptKey(pass, salt);
@@ -24881,14 +23881,47 @@
       return { ...data, users: kept.map((x) => x.u) };
     });
 
+    // ---------- 0.9.0: gezielte Vermessung mit Premium ----------
+    //  Treffer ohne frische Profilwerte bekommen ein user/info mit verborgenem Besuch (Footprint): genaue Größe, Gewicht
+    //  und Figur aus user_trait. Gedrosselt (2–4 s), je Durchgang höchstens 40, je Mitglied höchstens einmal am Tag.
+    //  Ohne Premium, bei Fehlern und für gesperrte Profile (21525) bleibt die Vermessung über die Suche (unten).
+    const Measure = (() => {
+      const q = new Map(), tried = new Map();
+      let busy = false;
+      const fresh = (m) => { const b = m && Array.isArray(m.body) && m.body.find(Boolean); return !!(b && b.src === 'Profil' && now() - (b.at || 0) < S().expert.bodyValidDays * DAY); };
+      async function run() {
+        if (busy) return; busy = true;
+        let n = 0;
+        try {
+          while (q.size && n < 40 && Footprint.premium()) {
+            const [uid, nick] = q.entries().next().value; q.delete(uid);
+            tried.set(uid, now()); n++;
+            try { await ingestUserInfo(await Footprint.userInfo(nick)); } catch (e) { if (e.code !== 21525) warn('Vermessung', nick, e.message); }
+            await sleep(2000 + Math.random() * 2000);
+          }
+        } finally { busy = false; if (n) try { G.set('xxl_rev', now()); } catch {} }
+      }
+      return {
+        want(users) {
+          if (!Footprint.premium() || !mopOn()) return;
+          const cache = Members.cached();
+          for (const u of users || []) {
+            const uid = String((u && u.uid) || ''), nick = u && (u.nickname || u.nick);
+            if (!/^\d+$/.test(uid) || !nick || fresh(cache.get(uid)) || now() - (tried.get(uid) || 0) < DAY) continue;
+            q.set(uid, nick);
+          }
+          if (q.size) setTimeout(() => run().catch(() => {}), 1500);
+        },
+      };
+    })();
+
     // ---------- Vermessung OHNE Profilbesuch: über die Suchfilter Größe/Gewicht ----------
-    // Profilabfragen (user/info) zählen bei poppen als Besuch. Deshalb wird nur noch über die Suche eingegrenzt:
+    // Profilabfragen (user/info) zählen bei poppen als Besuch. Ohne Premium wird deshalb nur über die Suche eingegrenzt:
     //  1) Größe: Bereich 130–220 halbieren, leere Bereiche überspringen, bis zu einer genauen Größe h (Zähl-Abfragen, 1 Treffer je Seite).
     //  2) Gewicht je Größe: Bereich in Bänder an den BMI-Stufengrenzen teilen, Bänder mit Treffern weiter halbieren,
     //     bis die Breite höchstens 1 BMI-Punkt ist. Wer in einem Blatt auftaucht, bekommt h und [wlo, whi].
     //  Taucht jemand in zwei getrennten Gewichtsbändern auf (Angabe fehlt → Filter greift nicht), gilt das Gewicht als unbekannt.
     //  Ist eine Zelle schon vollständig vermessen (alle Treffer mit gültiger, genauerer Messung), wird nicht weiter geteilt.
-    const Measure = { want() {} };     // früher: Vermessung sichtbarer Trefferkarten über user/info (Profilbesuch!) – entfällt
     const MEAS_W0 = 30, MEAS_W1 = 300, MEAS_H0 = 130, MEAS_H1 = 220;
     const wAt = (bmi, h) => Math.ceil(bmi * (h / 100) ** 2);
     async function searchCount(payload, ctx) {
@@ -24988,6 +24021,7 @@
           } else if (!leaves.length || leaves.length > 1) {
             stat.unknownW++;
             await Members.update(uid, (x) => { if (!x.body && !x.bodyS) x.bodyUnk = now(); if (opts.figc && !((x.g || []).length >= 2)) x.figc = [opts.figc]; });
+            Measure.want([u]);                                   // mit Premium: genau nachlesen
           }
           if (opts.onPerson) { try { await opts.onPerson(await Members.get(uid), { known: !!prevBi, fresh: leaves.length === 1 && !prevBi }); } catch {} }
         }
@@ -25348,7 +24382,7 @@
       // kleine Stores sofort, große gechunkt mit Yield (kein Einfrieren bei vielen Mitgliedern)
       const tt2 = toast('Stelle Daten wieder her …', 0);
       for (const st of ['kv', 'queue']) { await DB.clear(st); await DB.putMany(st, d.stores[st] || []); }
-      if (fick) { try { await assertSharedWrite(); await BkRpc.call('putMany', { s: 'fick', list: fick.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || now() })) }, 60000); FickStore.invalidate(); } catch (e) { toast('Fickliste konnte nicht in den Briefkasten geschrieben werden: ' + esc(e.message)); } }
+      if (fick) { try { await assertSharedWrite(); await SC.SH.call('putMany', { s: 'fick', list: fick.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || now() })) }, 60000); FickStore.invalidate(); } catch (e) { toast('Fickliste konnte nicht in die gemeinsame Ablage geschrieben werden: ' + esc(e.message)); } }
       for (const st of ['members', 'images', 'archive']) {
         await DB.clear(st);
         const arr = d.stores[st] || [];
@@ -25471,7 +24505,7 @@
         try { persons = await decryptJSON(d.fick, d.account.nick); } catch (e) { warn('Fickliste der Datei nicht lesbar', e); }
         if (persons && sameProfile) {
           // eigene Sicherung: neuere Einträge gewinnen
-          try { await assertSharedWrite(); await BkRpc.call('putMany', { s: 'fick', list: persons.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || 0 })) }, 60000); FickStore.invalidate(); fickNote = `<br>Fickliste: ${fmtN(persons.length)} Einträge abgeglichen.`; } catch (e) { fickNote = `<br>Fickliste: ${esc(e.message || 'Briefkasten nicht erreichbar.')}`; }
+          try { await assertSharedWrite(); await SC.SH.call('putMany', { s: 'fick', list: persons.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || 0 })) }, 60000); FickStore.invalidate(); fickNote = `<br>Fickliste: ${fmtN(persons.length)} Einträge abgeglichen.`; } catch (e) { fickNote = `<br>Fickliste: ${esc(e.message || 'Gemeinsame Ablage nicht lesbar.')}`; }
         } else if (persons) {
           tt.innerHTML = `Gedächtnis gemischt: <b>${fmtN(neu)}</b> neu, <b>${fmtN(erg)}</b> ergänzt, <b>${fmtN(eig)}</b> unverändert.`;
           const n = await fickImportForeign(persons, d.account, d.templates).catch((e) => { warn('Fickliste-Import', e); return 0; });
@@ -25485,34 +24519,6 @@
         tplReport(rep, `Textvorlagen aus der Datei von ${(d.account && d.account.nick) || '?'}`);
       }
     }
-    // ---------- Umstellung von Version 1.x ----------
-    // Die alten Listen kannten keine Benutzer-IDs. Sie werden ins neue Gedächtnis übernommen, sobald
-    // ein Mitglied mit ID auftaucht (Blockierliste, Listen); die alten Daten bleiben erhalten.
-    let legacy = null;
-    async function migrateV1() {
-      if (G.get('migrated_v1', false)) { legacy = await KV.get('legacy', null); return; }
-      const done = GM_getValue('vaf_done', null);
-      if (!Array.isArray(done)) { G.set('migrated_v1', true); return; }
-      const src = GM_getValue('vaf_done_src', {}) || {}, time = GM_getValue('vaf_done_time', {}) || {}, birth = GM_getValue('vaf_birth', {}) || {};
-      const L = { done: {}, birth: {} };
-      for (const p of done) L.done[slugOf(p)] = { src: src[p] || '', at: time[p] ? Date.parse(time[p]) : 0 };
-      for (const [p, b] of Object.entries(birth)) L.birth[slugOf(p)] = b.persons || [];
-      await KV.set('legacy', L);
-      legacy = L;
-      // alte Whitelist-Einträge aus dem Quelltext stehen bereits in den Standardwerten
-      G.set('migrated_v1', true);
-      log(`Umstellung von 1.x: ${done.length} Erledigte, ${Object.keys(L.birth).length} Geburtszeiträume übernommen.`);
-    }
-    // beim ersten Sehen eines Mitglieds: alte Daten einfließen lassen
-    Bus.on('legacy-check', () => {});
-    async function legacyApply(m) {
-      if (!legacy || !m || !m.nl) return;
-      const b = legacy.birth[m.nl];
-      if (b && b.length && m.birth && m.birth.length === b.length) m.birth = m.birth.map((x, i) => intersect(x, b[i]) || x);
-      const d = legacy.done[m.nl];
-      if (d && !m.blk && !m.unblk) m.blk = { at: d.at || now(), src: d.src || 'Sync', note: '', opa: true, legacy: true };
-    }
-
     // =====================================================================================
     // Messenger: Abschnitt „Termine“ (zwischen „Aktionen“ und „Anhänge“ in der rechten Spalte).
     // Quelle: lokale Textdatei (File System Access API, nur Chrome/Edge), Zeilen „wann - wo - was - Link“.
@@ -25572,19 +24578,6 @@
       if (termMem) return termMem;
       let h = null;
       try { h = await HandleStore.get(TERM_KEY); } catch {}
-      if (!(h && typeof h.getFile === 'function')) {
-        // vor 2.35 lag der Griff in der verschlüsselten Datenbank und ging dort verloren (nicht als JSON speicherbar);
-        // Rettungsversuch aus dem alten, unverschlüsselten Bestand (bleibt nach dem Umzug noch 14 Tage)
-        try {
-          const od = await openOldDb();
-          if (od && od.objectStoreNames.contains('kv')) {
-            const r = await new Promise((res) => { const q = od.transaction('kv').objectStore('kv').get(TERM_KEY); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
-            od.close();
-            const oh = r && (r.v || r);
-            if (oh && typeof oh.getFile === 'function') { h = oh; try { await HandleStore.set(TERM_KEY, h); } catch {} log('Termine: Datei aus dem alten Bestand wiederhergestellt'); }
-          } else if (od) od.close();
-        } catch {}
-      }
       return h && typeof h.getFile === 'function' ? (termMem = h) : null;
     }
     // Datei wählen (braucht einen Klick)
@@ -25616,7 +24609,7 @@
     async function termShared(force) {
       if (!force && termSh && now() - termSh.at < 60000) return termSh.v;
       let v = null;
-      try { v = await BkRpc.call('get', { s: 'meta', k: 'termine_file' }, 2500); } catch { const old = termSh ? termSh.v : null; termSh = { at: now(), v: old }; return old; }   // Briefkasten nicht erreichbar: nicht warten, 60 s merken
+      try { v = await SC.SH.call('get', { s: 'meta', k: 'termine_file' }, 2500); } catch { const old = termSh ? termSh.v : null; termSh = { at: now(), v: old }; return old; }   // Briefkasten nicht erreichbar: nicht warten, 60 s merken
       termSh = { at: now(), v: v || null };
       return termSh.v;
     }
@@ -25631,7 +24624,7 @@
           if ((cur.lastModified || 0) > (r.lastModified || 0)) return;                          // Briefkasten neuer
         }
         const v = { k: 'termine_file', name: r.name, size: r.size || 0, lastModified: r.lastModified || 0, text: String(r.text).slice(0, 200000), at: now(), by: { pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' } };
-        await BkRpc.call('put', { s: 'meta', v }, 8000);
+        await SC.SH.call('put', { s: 'meta', v }, 8000);
         termSh = { at: now(), v };
       } catch {}
     }
@@ -25660,7 +24653,7 @@
       if (sh && typeof sh.text === 'string') return { state: 'ok', name: sh.name || 'Termine', text: sh.text, shared: true, at: sh.at, by: sh.by || null, local: local && local.state, switchedFrom: local && local.state === 'switched' ? local.name : '' };
       return local || { state: 'none' };
     }
-    const termSrcNote = (r) => (r && r.shared ? ` · Stand aus dem Briefkasten${r.by && r.by.pf && r.by.pf !== 'poppen' ? ` (gelesen von ${r.by.pf === 'joyclub' ? 'JOYclub' : r.by.pf})` : ''}${r.at ? `, ${deDateTime(r.at)}` : ''}` : '');
+    const termSrcNote = (r) => (r && r.shared ? ` · Stand aus der gemeinsamen Ablage${r.by && r.by.pf && r.by.pf !== 'poppen' ? ` (gelesen von ${r.by.pf === 'joyclub' ? 'JOYclub' : r.by.pf})` : ''}${r.at ? `, ${deDateTime(r.at)}` : ''}` : '');
 
     // Zeile in das Eingabefeld des Chats einfügen (nicht senden)
     function insertIntoChat(text, { send = false } = {}) {
@@ -25765,7 +24758,7 @@
         for (const t of list) ul.appendChild(li(esc(t.label), t.line, () => insertIntoChat(t.line, { send: true })));
         if (r.switchedFrom) ul.appendChild(li(`Die Termin-Datei wurde auf ${esc(r.name)} gewechselt – hier neu wählen`, `bisher hier: ${r.switchedFrom}`, async () => { if (await pickTermFile()) render(false); }, 'color:#ffb74d;font-size:12px'));
         ul.appendChild(li(r.shared && r.local !== 'perm' ? 'Datei hier wählen …' : 'Datei ändern …', `Derzeit: ${r.name}${termSrcNote(r)}`, async () => { if (await pickTermFile()) render(false); }, 'opacity:.7;font-size:12px'));
-        if (r.shared && r.local === 'perm') ul.appendChild(li('Zugriff auf die eigene Datei erlauben', 'liest die Datei direkt statt des Stands aus dem Briefkasten', () => render(true), 'opacity:.7;font-size:12px'));
+        if (r.shared && r.local === 'perm') ul.appendChild(li('Zugriff auf die eigene Datei erlauben', 'liest die Datei direkt statt des Stands aus der gemeinsamen Ablage', () => render(true), 'opacity:.7;font-size:12px'));
       };
       head.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -26171,7 +25164,6 @@
       if (typeof tplEnsureMeta === 'function') tplEnsureMeta(t);
       t.updatedAt = now(); t.updatedBy = { pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' };
       setTpls(list);
-      try { if (typeof bkSendTemplate === 'function') bkSendTemplate({ id: t.id, name: t.name, text: t.text, updatedAt: t.updatedAt, updatedBy: t.updatedBy, deletedAt: null }); } catch {}
     }
     const tplNameKey = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
     const tplIcon = (sz = 22) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/><path d="M8.5 15.5l5.4-5.4a1.2 1.2 0 0 1 1.7 1.7L10.2 17.2l-2.4.6.7-2.3z"/></svg>`;
@@ -26451,66 +25443,6 @@
     // Briefkasten: automatischer Abgleich von Fickliste und Textvorlagen mit dem JOYclub-Skript
     // über eine leere, neutrale Seite (GitHub Pages). Siehe Nachtrag „Abgleich über den Briefkasten“.
     // =====================================================================================
-    const BK_URL = 'https://schimmelreiter.github.io/briefkasten.html';
-    const BK_HOST = 'schimmelreiter.github.io';
-    const PLAT = (() => { const h = location.hostname; return /joyclub\.de$/.test(h) ? 'joyclub' : /poppen\.de$/.test(h) ? 'poppen' : h === BK_HOST ? 'bk' : 'other'; })();
-    // Betriebsart: 'poppen' (eigene Seite) | 'joyclub' (passiv) | 'briefkasten' (iframe) | 'inert' (nichts tun)
-    const BK_MODE = 'poppen';   // 0.6.0: Modul läuft nur auf poppen.de (oberstes Fenster)
-
-    // ---------- Postausgang/-eingang im GM-Speicher (die Seiten-Instanz füllt, die iframe-Instanz leert) ----------
-    let bkApplying = false;              // während des Anwendens eingegangener Daten nicht zurücksenden
-    const bkOut = () => G.get('bk_out', { nextSeq: 1, items: [] });
-    function bkSend(kind, data) {
-      return;                                            // 2.38: alter Postfach-Abgleich abgeschaltet
-      // eslint-disable-next-line no-unreachable
-      if (BK_MODE !== 'poppen' || bkApplying) return;
-      const o = bkOut();
-      o.items.push({ seq: o.nextSeq, ts: now(), kind, data });
-      o.nextSeq++;
-      // Grenze 1 MB: bei Überlauf Vollabgleich vormerken
-      try { if (JSON.stringify(o).length > 1024 * 1024) { o.items = [{ seq: o.nextSeq, ts: now(), kind: 'full', data: null }]; o.nextSeq++; } } catch {}
-      G.set('bk_out', o);
-    }
-    function bkSendTemplate(t) { bkSend('template', t); }
-    function bkSendPerson(p) { bkSend('person', p); }
-    async function bkFullData() {
-      const persons = await Fick.all().catch(() => []);
-      return { templates: getTpls(), persons };
-    }
-
-    // ---------- Seiten-Instanz (poppen.de): Eingänge anwenden, Postausgang kürzen ----------
-    async function bkApplyInbox() {
-      if (BK_MODE !== 'poppen') return;
-      if (!(await Lock.take('bk_page', 'inbox'))) return;
-      try {
-        const inb = G.get('bk_in', { items: [] });
-        if (!inb.items.length) return;
-        const items = inb.items.slice();
-        bkApplying = true;
-        try {
-        for (const it of items) {
-          try {
-            if (it.kind === 'template') await bkMergeTemplate(it.data);
-            else if (it.kind === 'person') await bkMergePerson(it.data);
-            else if (it.kind === 'full') await bkMergeFull(it.data);
-          } catch (e) { warn('Briefkasten anwenden', e); }
-        }
-        } finally { bkApplying = false; }
-        // verarbeitete entfernen (nur die, die wir gesehen haben; neue bleiben)
-        const rest = (G.get('bk_in', { items: [] }).items || []).filter((x) => !items.some((y) => y.seq === x.seq && y.ts === x.ts));
-        G.set('bk_in', { items: rest });
-        Bus.emit('tpl'); Bus.emit('fick');
-      } finally { Lock.release('bk_page'); }
-    }
-    function bkTrimOut() {
-      if (BK_MODE !== 'poppen') return;
-      const acked = G.get('bk_out_acked', 0) || 0;
-      const o = bkOut();
-      const before = o.items.length;
-      o.items = o.items.filter((x) => x.seq > acked);
-      if (o.items.length !== before) G.set('bk_out', o);
-    }
-
     // ---------- Textvorlagen: Felder für den Abgleich + Drei-Wege-Merge ----------
     function tplEnsureMeta(t) {
       if (!t.id) t.id = 'x:' + uuid();
@@ -26534,7 +25466,7 @@
       if (idx < 0) {
         // Grabstein ohne eigene Vorlage → ignorieren
         if (R.deletedAt) return;
-        if (list.length >= TPL_MAX) { log('Briefkasten: Textvorlage übersprungen (Limit)'); return; }
+        if (list.length >= TPL_MAX) { log('Gemeinsame Ablage: Textvorlage übersprungen (Limit)'); return; }
         const nt = tplEnsureMeta({ id: R.id || uuid(), name: R.name, text: Rtext, updatedAt: R.updatedAt || now(), updatedBy: R.updatedBy });
         list.push(nt); setTpls(list);
         base[bk] = { hash: Rhash, name: R.name, at: now() }; bkSetBase(base);
@@ -26572,11 +25504,6 @@
       function applyName(L2, R2) { if (R2.name && (R2.updatedAt || 0) >= (L2.updatedAt || 0) && tplNameKey(R2.name) !== tplNameKey(L2.name) && !list.some((x) => x !== L2 && tplNameKey(x.name) === tplNameKey(R2.name))) L2.name = R2.name; }
     }
     async function bkMergePerson(R) { if (R) { const local = await Fick.all(); const t = local.find((p) => p.id === R.id) || null; if (t) { mergeFick(t, R); await Fick.put(t); } else { await Fick.put({ ...R }); } } }
-    async function bkMergeFull(d) {
-      if (!d) return;
-      for (const t of d.templates || []) await bkMergeTemplate({ ...t });
-      for (const p of d.persons || []) await bkMergePerson(p);
-    }
 
     // ---------- Papierkorb (Grabsteine, 30 Tage) ----------
     const bkTrashStore = () => G.get('tpl_trash', []);
@@ -26587,206 +25514,25 @@
       const [t] = list.splice(i, 1);
       const tr = bkTrashStore(); tr.push({ ...t, deletedAt: now() }); G.set('tpl_trash', tr);
       setTpls(list);
-      bkSend('template', { ...t, deletedAt: now() });
     }
     function tplRestore(id) {
       const tr = bkTrashStore(); const i = tr.findIndex((x) => x.id === id);
       if (i < 0) return;
       const [t] = tr.splice(i, 1); delete t.deletedAt; G.set('tpl_trash', tr);
       const list = getTpls(); list.push(tplEnsureMeta({ ...t, updatedAt: now() })); setTpls(list);
-      bkSendTemplate(list[list.length - 1]);
     }
     function tplPurgeTrash() { const tr = bkTrashStore().filter((x) => now() - (x.deletedAt || 0) < 30 * DAY); G.set('tpl_trash', tr); }
-
-    // ---------- iframe einbetten (poppen.de und joyclub.de) ----------
-    let bkEmbedded = false;
-    function bkEmbed() { /* 0.6.0: den Briefkasten-Rahmen (Übergang) bettet der Kern ein */ }
-    function bkEmbedAlt(now0) {
-      if (bkEmbedded) return;
-      bkEmbedded = true;
-      const go = () => {
-        try {
-          if (document.getElementById('opa-briefkasten')) return;
-          const f = document.createElement('iframe');
-          f.id = 'opa-briefkasten';
-          f.src = BK_URL + '#host=' + location.hostname + '&tab=' + encodeURIComponent(TAB_ID);
-          f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
-          f.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px;top:-9999px;visibility:hidden';
-          (document.documentElement || document.body).appendChild(f);
-        } catch (e) { warn('Briefkasten einbetten', e); bkEmbedded = false; }
-      };
-      if (now0 || !document.documentElement) setTimeout(go, now0 ? 0 : 500); else setTimeout(go, Math.random() * 1500);
-    }
-
-    // ---------- Gemeinsame Ablage im Briefkasten (IndexedDB auf github.io, für alle Skripte) ----------
-    //  Datenbank „opa-gemeinsam“, Formatdefinition: FORMAT.md im Repo. Ablagen:
-    //   meta  { k, … }                      Formatversion (schema/minRead), Schlüssel-/Einstellungs-Kopien je Skript
-    //   fick  { id, rev, updatedAt, updatedBy, deleted?, … }   gemeinsame Fickliste
-    //   tpl   { id, rev, updatedAt, updatedBy, deleted?, name, text }   gemeinsame Textvorlagen
-    //   ich   { id: '<plattform>:<uid>', pf, uid, nick, url, at }  eigene Profile („Ich“)
-    //   arch  { id (auto), uid, … }         Profil-Archiv (poppen)
-    const SHARED_DB = 'opa-gemeinsam';
-    const SHARED_SCHEMA = 1;
-    const SHARED_STORES = { meta: { keyPath: 'k' }, fick: { keyPath: 'id' }, tpl: { keyPath: 'id' }, ich: { keyPath: 'id' }, arch: { keyPath: 'id', autoIncrement: true, index: 'uid' } };
-    function bkServer(parentTab) {
-      let dbp = null;
-      const sdb = () => dbp || (dbp = new Promise((resolve, reject) => {
-        const rq = IDB.open(SHARED_DB, 1);
-        rq.onupgradeneeded = () => {
-          const d = rq.result;
-          for (const [n, def] of Object.entries(SHARED_STORES)) {
-            if (d.objectStoreNames.contains(n)) continue;
-            const st = d.createObjectStore(n, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
-            if (def.index) st.createIndex(def.index, def.index, { unique: false });
-          }
-        };
-        rq.onsuccess = () => resolve(rq.result);
-        rq.onerror = () => reject(rq.error);
-      }));
-      const rp = (rq) => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
-      let bc = null; try { bc = new BroadcastChannel('opa-gemeinsam'); bc.onmessage = (e) => { const m = e.data || {}; if (m.store) G.set('bkv_' + m.store, now()); }; } catch {}
-      const notify = (store) => { G.set('bkv_' + store, now()); try { bc && bc.postMessage({ store, at: now(), by: 'poppen' }); } catch {} };
-      const VERSIONED = new Set(['fick', 'tpl']);
-      async function op(o, a) {
-        const d = await sdb();
-        const store = a && a.s;
-        if (store && !SHARED_STORES[store]) throw new Error('unbekannte Ablage ' + store);
-        if (o === 'get') return rp(d.transaction(store).objectStore(store).get(a.k));
-        if (o === 'all') return rp(d.transaction(store).objectStore(store).getAll());
-        if (o === 'byIndex') return rp(d.transaction(store).objectStore(store).index(a.i).getAll(a.k));
-        if (o === 'put' || o === 'del') {
-          // Lesen und Schreiben in EINER Transaktion; versionierte Ablagen mit Versionszähler (rev) gegen gleichzeitiges Schreiben
-          return new Promise((res, rej) => {
-            const t = d.transaction(store, 'readwrite'); const st = t.objectStore(store);
-            let out = null;
-            const key = o === 'del' ? a.k : a.v[SHARED_STORES[store].keyPath];
-            const doWrite = (cur) => {
-              if (VERSIONED.has(store)) {
-                const curRev = (cur && cur.rev) || 0;
-                if ('expect' in a && a.expect !== null && a.expect !== curRev) { out = { conflict: cur }; return; }
-                if ('expect' in a && a.expect === null && cur && !cur.deleted) { out = { conflict: cur }; return; }
-                const v = o === 'del' ? { ...(cur || { [SHARED_STORES[store].keyPath]: key }), deleted: true } : { ...a.v };
-                if (o !== 'del') delete v.deleted;
-                v.rev = curRev + 1; v.updatedAt = now(); v.updatedBy = a.by || { pf: 'poppen', ver: VERSION };
-                st.put(v); out = { ok: true, rev: v.rev, v };
-              } else if (o === 'del') { st.delete(key); out = { ok: true }; }
-              else { st.put(a.v); out = { ok: true }; }
-            };
-            if (key === undefined || key === null) { const r = st.put(a.v); r.onsuccess = () => { out = { ok: true, id: r.result }; }; }
-            else { const g = st.get(key); g.onsuccess = () => doWrite(g.result); }
-            t.oncomplete = () => { if (out && out.ok && store !== 'meta') notify(store); res(out); };
-            t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-          });
-        }
-        if (o === 'putMany') {
-          // Umzug/Wiederherstellung: neuere Stände gewinnen (updatedAt), Versionszähler wird fortgeschrieben
-          return new Promise((res, rej) => {
-            const t = d.transaction(store, 'readwrite'); const st = t.objectStore(store);
-            let n = 0;
-            for (const v of a.list || []) {
-              if (!VERSIONED.has(store)) { st.put(v); n++; continue; }
-              const g = st.get(v[SHARED_STORES[store].keyPath]);
-              g.onsuccess = () => { const cur = g.result; if (cur && (cur.updatedAt || 0) >= (v.updatedAt || v.updated || 0)) return; st.put({ ...v, rev: ((cur && cur.rev) || 0) + 1, updatedAt: v.updatedAt || v.updated || now(), updatedBy: v.updatedBy || { pf: 'poppen', ver: VERSION } }); n++; };
-            }
-            t.oncomplete = () => { if (store !== 'meta') notify(store); res({ ok: true, n }); };
-            t.onerror = () => rej(t.error);
-          });
-        }
-        if (o === 'count') return rp(d.transaction(store).objectStore(store).count());
-        if (o === 'clear') { await rp(d.transaction(store, 'readwrite').objectStore(store).clear()); notify(store); return { ok: true }; }
-        throw new Error('unbekannter Aufruf ' + o);
-      }
-      (async () => {   // Formatversion festhalten (nur erhöhen, nie senken)
-        try { const d = await sdb(); const cur = await rp(d.transaction('meta').objectStore('meta').get('schema')); if (!cur || cur.schema < SHARED_SCHEMA) await rp(d.transaction('meta', 'readwrite').objectStore('meta').put({ k: 'schema', schema: SHARED_SCHEMA, minRead: Math.max(1, (cur && cur.minRead) || 1) })); } catch (e) { warn('Briefkasten-Format', e); }
-      })();
-      if (!parentTab) return;
-      const qk = 'rpcq_' + parentTab, rk = 'rpcr_' + parentTab, ak = 'rpca_' + parentTab;
-      const doneIds = new Set();
-      let busy = false, again = false;
-      async function pump() {
-        if (busy) { again = true; return; }
-        busy = true;
-        try {
-          do {
-            again = false;
-            const q = G.get(qk, []) || [];
-            for (const r of q) {
-              if (doneIds.has(r.id)) continue;
-              doneIds.add(r.id);
-              let ans;
-              try { ans = { id: r.id, v: await op(r.op, r.args) }; } catch (e) { ans = { id: r.id, err: (e && e.message) || String(e) }; }
-              const out = (G.get(rk, []) || []).slice(-40); out.push(ans); G.set(rk, out);
-            }
-          } while (again);
-        } finally { busy = false; }
-      }
-      try { GM_addValueChangeListener('vaf2_' + qk, () => pump()); } catch {}
-      const beat = () => G.set(ak, now());
-      beat(); setInterval(beat, 5000);
-      setInterval(pump, 3000);
-      pump();
-    }
-
-    // ---------- Briefkasten-Instanz (läuft im iframe auf github.io) ----------
-    function bkIframeMain() {
-      // 2.54: Rahmen anderer Skripte (JOYclub „jaf=1“, xHamster „xh=“) nicht bedienen – sonst bleiben Lebenszeichen fremder Tabs liegen
-      try { const h = location.hash || ''; const mt = /[#&]tab=([^&]+)/.exec(h); bkServer(mt && !/[#&](jaf=1|xh=)/.test(h) ? decodeURIComponent(mt[1]) : ''); } catch (e) { warn('Briefkasten-Ablage', e); }
-      const LS = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } } };
-      const mine = PLAT === 'bk' ? bkIframeHost() : 'poppen';
-      function bkIframeHost() { const m = /host=([^&]+)/.exec(location.hash || ''); const h = m ? decodeURIComponent(m[1]) : ''; return /joyclub/.test(h) ? 'joyclub' : 'poppen'; }
-      const other = mine === 'poppen' ? 'joyclub' : 'poppen';
-      const K = { outMine: 'opa-bk:out:' + mine, outOther: 'opa-bk:out:' + other, ackMine: 'opa-bk:ack:' + mine, ackOther: 'opa-bk:ack:' + other, helloMine: 'opa-bk:hello:' + mine, helloOther: 'opa-bk:hello:' + other };
-      // Lebenszeichen + Hallo
-      const beat = () => { G.set('bk_alive', now()); LS.set(K.helloMine, JSON.stringify({ v: 1, ts: now(), script: 'poppen', version: VERSION })); G.set('bk_store_ok', LS.set('opa-bk:selftest:' + mine, String(now())) ? now() : 0); const ho = LS.get(K.helloOther); if (ho) { try { G.set('bk_hello_joy', JSON.parse(ho)); } catch {} } };
-      beat(); setInterval(beat, 15000);
-      // GM-Postausgang → localStorage
-      const pushOut = () => { const o = G.get('bk_out', { nextSeq: 1, items: [] }); LS.set(K.outMine, JSON.stringify({ v: 1, platform: mine, account: (G.get('me', {}) || {}).nick || '', ts: now(), items: o.items })); W.dispatchEvent(new CustomEvent('opa-bk')); };
-      try { GM_addValueChangeListener('vaf2_bk_out', pushOut); } catch {}
-      pushOut();
-      // localStorage des anderen → GM-Posteingang
-      const pullIn = () => {
-        const raw = LS.get(K.outOther); if (!raw) return;
-        let box; try { box = JSON.parse(raw); } catch { return; }
-        const items = (box && box.items) || [];
-        if (!items.length) return;
-        const lastIn = G.get('bk_in_last', 0) || 0;
-        const fresh = items.filter((x) => x.seq > lastIn);
-        if (fresh.length) {
-          const inb = G.get('bk_in', { items: [] }); inb.items.push(...fresh); G.set('bk_in', inb);
-          G.set('bk_in_last', Math.max(...items.map((x) => x.seq)));
-        }
-        LS.set(K.ackOther, String(Math.max(lastIn, ...items.map((x) => x.seq))));
-        // Ack des anderen für unseren Postausgang
-        const a = +(LS.get(K.ackMine) || 0); if (a) G.set('bk_out_acked', a);
-      };
-      pullIn();
-      W.addEventListener('opa-bk', pullIn);
-      W.addEventListener('storage', (e) => { if (e.key === K.outOther || e.key === K.ackMine) pullIn(); });
-      setInterval(pullIn, 5000);
-    }
-
-    // ---------- Funktionstest ----------
-    async function bkTest() {
-      if (BK_MODE !== 'poppen') return;
-      const r = { at: now(), alive: false, store: false, joy: false };
-      const t0 = now();
-      while (now() - t0 < 10000) { if (now() - (G.get('bk_alive', 0) || 0) < 12000) { r.alive = true; break; } await sleep(500); }
-      r.store = !!G.get('bk_store_ok', 0);
-      r.joy = !!G.get('bk_hello_joy', null);
-      r.msg = !r.alive ? 'Briefkasten blockiert' : !r.store ? 'Speicher gesperrt' : !r.joy ? 'JOYclub-Skript nicht gefunden' : 'bereit';
-      G.set('bk_test', r);
-      return r;
-    }
 
     // ---------- Verdrahtung ----------
     // 2.38: Der alte Postfach-Abgleich mit dem JOYclub-Skript entfällt (JOYclub 1.96 nutzt die gemeinsame Ablage
     // „opa-gemeinsam“ und füllt das Postfach nicht mehr). Es bleiben nur der Rahmen und der Papierkorb.
     function bkStartPoppen() {
-      bkEmbed();
       tplPurgeTrash();
-      for (const k of ['bk_out', 'bk_in', 'bk_out_acked', 'bk_full_sent', 'bk_test', 'bk_test_at']) { try { G.del(k); } catch {} }
-      // 2.54: Reste geschlossener Tabs (Lebenszeichen älter als ein Tag) aufräumen
-      try { for (const k of GM_listValues()) { const m = /^vaf2_rpca_(.+)$/.exec(k); if (m && now() - (GM_getValue(k, 0) || 0) > DAY) for (const p of ['rpca_', 'rpcq_', 'rpcr_']) G.del(p + m[1]); } } catch {}
+      // 0.9.0, einmalig: alte Datenbank „opa-schutz“ (bis 2.31) und Umzugsreste in der eigenen Datenbank (nur hier, je Seite)
+      if (!G.get('aufgeraeumt_090', 0)) {
+        try { IDB.deleteDatabase('opa-schutz'); } catch {}
+        Promise.all(['legacy', 'mig232_fick'].map((k) => DB.del('kv', k).catch(() => {}))).then(() => G.set('aufgeraeumt_090', now()));
+      }
     }
 
     // =====================================================================================
@@ -26911,8 +25657,6 @@
       const near = sectionOf(h2);
       const anchor0 = near.querySelector('a[href^="/p/"]');
       if (!anchor0) return;                      // Raster-Vorlage noch nicht da
-      const itemTpl = anchor0.parentElement;     // .xJwT0p
-      const container = itemTpl.parentElement;   // .VBQs6B
 
       let friends = [];
       try { const d = await apiPost('friends/list', { sort: 'online', page: 1 }); friends = ((d && d.users) || []).map(normUser).filter(Boolean).slice(0, 8); }
@@ -27080,7 +25824,6 @@
     const GR_JN = new Set(['glass', 'smoker', 'tattoo', 'piercing', 'handicap', 'circumcised']);
     const grOpType = (f) => (f.derived === 'photos' ? 'num' : GR_JN.has(f.key) ? 'jn' : GR_CHIP_NA.has(f.key) ? 'enumchip' : f.type);
     const grOpsFor = (f) => GR_OPS[grOpType(f)] || [];
-    const grOpName = (type, op) => ((GR_OPS[type] || []).find((x) => x[0] === op) || [, op])[1];
     const grNoValue = (op) => op === 'none' || op === 'some';
     // Mehrfachauswahl je Operator
     const grIsMulti = (f, op) => (grOpType(f) === 'lang' ? (op === 'contains' || op === 'notcontains') : (op === 'isoneof' || op === 'noneof'));
@@ -27790,12 +26533,6 @@
       for (const arr of [rel.list, rel.unjoined_list]) for (const e of (arr || [])) { const t = e && (e.category_name || e.title); if (t) out.push(String(t)); }
       return [...new Set(out)];
     }
-    // Partner (nicks/uids) aus dem relationship-Objekt – fürs Gedächtnis
-    function grRelPartners(rel) {
-      const out = [];
-      if (rel && typeof rel === 'object') for (const arr of [rel.list, rel.unjoined_list]) for (const e of (arr || [])) for (const u of (e && e.users) || []) { if (u && u.uid) out.push({ uid: String(u.uid), nick: u.nickname || '' }); }
-      return out;
-    }
     // Lazy-Cache für listenbasierte Kriterien (nur laden, wenn eine Regel sie nutzt)
     const grLists = { ign: null, ignT: 0, byHim: null, byHimT: 0 };
     const GR_LIST_TTL = 5 * 60000;
@@ -27837,8 +26574,8 @@
     async function grProbe(name, opts = {}) {
       const out = { trait: null, verified: false, photos: [], hasphoto: false, avatar: '', error: '', nick: String(name), uid: '', rel: null, relCats: [], interested: [], lookingForCodes: [] };
       let d;
-      // user/info zählt als Profilbesuch → nur unsichtbar abfragen
-      try { d = await VisAuto.use(() => apiGet('user/info/' + encodeURIComponent(String(name).toLowerCase()), { _version: 2 })); } catch (e) { out.error = e.message; return out; }
+      // user/info zählt als Profilbesuch → verborgen (Premium) oder unsichtbar; die Galerie zählt nicht
+      try { d = await Footprint.userInfo(name); } catch (e) { out.error = e.code === 21525 ? 'gesperrt' : e.message; out.blocked = e.code === 21525; return out; }
       if (!d || !d.userInfo) { out.error = 'keine Angaben'; return out; }
       const ui = d.userInfo; out.trait = d.user_trait || {};
       out.uid = String(ui.uid || (d.user_trait && d.user_trait.uid) || '');
@@ -27886,7 +26623,7 @@
           save();
           m.closable = false;
           const cur = grEl('div', 'vaf-cur', 'Wende an …'); m.body.appendChild(cur);
-          const vis = await Vis.guard('Das Anwenden der Regeln'); if (!vis) { m.closable = true; return; }
+          const vis = await guardProbe('Das Anwenden der Regeln'); if (!vis) { m.closable = true; return; }
           let done = 0;
           for (const r of list) { if (r.verdict === 'accept' || r.verdict === 'reject') { cur.textContent = `${r.nick}: ${r.verdict === 'accept' ? 'annehmen' : 'ablehnen'} …`; try { await grWriteDecisionNote(cms, r.nick, r.verdict, r.reason, r.note); const out = await decideRequest(r.nick, r.verdict === 'accept'); if (out === 'ok') { GrDone.put(cms, { uid: r.uid, nick: r.nick, avatar: r.avatar, verdict: r.verdict, reason: r.reason, by: 'auto' }); done++; } } catch (e) { warn('Anwenden', e); } await sleep(rand(1200, 2500)); } }
           Vis.restore(vis);
@@ -28279,9 +27016,9 @@
           if (dry()) { res[verdict]++; res.list.push(`${nick}: ${verdict} (Testmodus)`); continue; }
           try {
             await grWriteDecisionNote(cms, nick, verdict, reason, typeof u.note === 'string' ? u.note : '');   // Notiz zuerst
-            await apiPost('group/attendee/' + (verdict === 'accept' ? 'approve' : 'deny'), { cms_id: cms, uid });
+            const out = await decideRequest(nick, verdict === 'accept', cms);
+            if (out !== 'ok') throw new Error(out);
             GrDone.put(cms, { uid, nick, avatar: u.avatar, verdict, reason, by: 'auto' });
-            if (verdict === 'accept') await gaWhitelist(cms, u).catch(() => {});
             res[verdict]++; res.list.push(`${nick}: ${verdict === 'accept' ? 'angenommen' : 'abgelehnt'}${reason ? ' wegen ' + reason : ''}`);
           } catch (e) { res.fail++; warn('Beitrittsanfrage', nick, e); }
           await sleep(rand(1500, 3000));
@@ -28775,7 +27512,6 @@
     const XXL_HASH = 'xxl';
     const XXL_PATH = '/search/member';
     function xxlPageOn() { try { return mopOn() && location.pathname.replace(/\/+$/, '') === XXL_PATH && location.hash === '#' + XXL_HASH; } catch { return false; } }
-    const xxlOn = xxlPageOn;
     let xxlBlocked = 0;
     blockPageApi((method, path) => {
       if (method !== 'POST' || !/^user\/search(\/riseup)?$/.test(path) || !xxlPageOn()) return null;
@@ -29105,13 +27841,13 @@
       const clone = (x) => (x ? JSON.parse(JSON.stringify(x)) : x);
       async function load() {
         try {
-          const l = await BkRpc.call('all', { s: 'fick' }, 20000);
+          const l = await SC.SH.call('all', { s: 'fick' }, 20000);
           readOnly = false;
           const m = new Map(); for (const p of l || []) if (p && !p.deleted) m.set(p.id, p);
           return m;
         } catch (e) {
           readOnly = true;
-          warn('Fickliste: Briefkasten nicht erreichbar – lese den Rettungsanker', e && e.message);
+          warn('Fickliste: gemeinsame Ablage nicht lesbar – lese den Rettungsanker', e && e.message);
           const m = new Map();
           try { const raw = G.get('mir_fick', ''); if (raw) for (const p of JSON.parse(await unGzB64(raw))) if (p && !p.deleted) m.set(p.id, p); } catch {}
           setTimeout(() => { cache = null; }, 30000);
@@ -29119,7 +27855,7 @@
         }
       }
       async function ensure() { if (cache) return cache; if (!loading) loading = load().then((m) => (cache = m)).finally(() => { loading = null; }); return loading; }
-      try { GM_addValueChangeListener('vaf2_bkv_fick', () => { cache = null; Bus.emit('fick'); }); } catch {}
+      SC.beiAenderung('fick', () => { cache = null; Bus.emit('fick'); });
       const by = () => ({ pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' });
       return {
         get readOnly() { return readOnly; },
@@ -29127,14 +27863,14 @@
         async all() { return [...(await ensure()).values()].map(clone); },
         async put(p) {
           let c = await ensure();
-          if (readOnly) throw new Error('Briefkasten nicht erreichbar – die Fickliste kann gerade nicht gespeichert werden.');
+          if (readOnly) throw new Error('Gemeinsame Ablage nicht lesbar – die Fickliste kann gerade nicht gespeichert werden.');
           await assertSharedWrite();
           let v = clone(p); delete v.__fromBk;
           for (let attempt = 0; attempt < 4; attempt++) {
             c = cache || c;
             const known = c.get(v.id);
             const expect = v.rev != null ? v.rev : known ? known.rev || 0 : null;
-            const r = await BkRpc.call('put', { s: 'fick', v, expect, by: by() });
+            const r = await SC.SH.call('put', { s: 'fick', v, expect, by: by() });
             if (r && r.ok) { if (cache) cache.set(v.id, r.v); p.rev = r.v.rev; p.updatedAt = r.v.updatedAt; return p; }
             const cur = r && r.conflict;
             if (!cur) throw new Error('Fickliste: Speichern fehlgeschlagen');
@@ -29150,9 +27886,9 @@
         },
         async del(id) {
           await ensure();
-          if (readOnly) throw new Error('Briefkasten nicht erreichbar');
+          if (readOnly) throw new Error('Gemeinsame Ablage nicht lesbar');
           await assertSharedWrite();
-          await BkRpc.call('del', { s: 'fick', k: id, by: by() });
+          await SC.SH.call('del', { s: 'fick', k: id, by: by() });
           if (cache) cache.delete(id);
         },
         invalidate() { cache = null; },
@@ -29166,7 +27902,7 @@
     async function sharedOwnerCheck(force = false, remoteTpl = null) {
       if (!force && !remoteTpl && Owner.sharedAt && now() - Owner.sharedAt < 10 * 60000) return Owner.sharedOk !== false;
       let remote = remoteTpl;
-      if (!remote) { try { remote = await BkRpc.call('all', { s: 'tpl' }, 20000); } catch { return Owner.sharedOk !== false; } }
+      if (!remote) { try { remote = await SC.SH.call('all', { s: 'tpl' }, 20000); } catch { return Owner.sharedOk !== false; } }
       const owners = [...new Set((remote || []).map((r) => r && r.owner).filter(Boolean))];
       let ok = true;
       if (owners.length) {
@@ -29230,14 +27966,14 @@
       remote() { return G.get('tpl_remote', {}) || {}; },
       setRemote(m) { G.set('tpl_remote', m); },
       // Ablage-Eintrag aus lokaler Vorlage (poppen-Text → JOYclub-Schreibweise, verlustfrei, wenn unverändert)
-      asRemote(t, R, force) {
-        const joy = !force && R && toPop(R.text) === t.text ? R.text : toJoy(t.text);
+      asRemote(t, R) {
+        const joy = R && toPop(R.text) === t.text ? R.text : toJoy(t.text);
         const { text, updatedAt, updatedBy, ...rest } = t;
         return { ...(R || {}), ...rest, id: t.id, name: t.name, text: joy };
       },
       async write(v, expect) {
         const by = { pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' };
-        return BkRpc.call('put', { s: 'tpl', v, expect, by });
+        return SC.SH.call('put', { s: 'tpl', v, expect, by });
       },
       async push(list) {
         if (this.pulling || !Owner.mayWriteShared()) return;
@@ -29245,13 +27981,12 @@
         this.busy = (async () => {
           const R = this.remote();
           const ids = new Set();
-          const mig = !G.get('tpl_joy', 0);        // 2.34: Ablage einmalig auf JOYclub-Schreibweise umstellen
           for (const t of list || []) {
             if (!t || !t.id) continue;
             ids.add(t.id);
             const r0 = R[t.id];
-            if (r0 && !r0.deleted && tplKey({ name: r0.name, text: toPop(r0.text) }) === tplKey(t) && !(mig && r0.text !== toJoy(t.text))) continue;   // unverändert
-            let v = this.asRemote(t, r0, mig), expect = r0 ? r0.rev || 0 : null;
+            if (r0 && !r0.deleted && tplKey({ name: r0.name, text: toPop(r0.text) }) === tplKey(t)) continue;   // unverändert
+            let v = this.asRemote(t, r0), expect = r0 ? r0.rev || 0 : null;
             for (let tries = 0; tries < 4; tries++) {
               let res;
               try { res = await this.write(v, expect); } catch (e) { warn('Textvorlage teilen', e && e.message); return; }
@@ -29277,7 +28012,7 @@
           for (const [id, r0] of Object.entries(R)) {
             if (ids.has(id) || !r0 || r0.deleted) continue;
             let res;
-            try { res = await BkRpc.call('del', { s: 'tpl', k: id, expect: r0.rev || 0, by: { pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' } }); } catch { continue; }
+            try { res = await SC.SH.call('del', { s: 'tpl', k: id, expect: r0.rev || 0, by: { pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' } }); } catch { continue; }
             if (res && res.ok) R[id] = res.v;
             else if (res && res.conflict && !res.conflict.deleted) {
               // inzwischen anderswo geändert → nicht löschen, geänderte Fassung zurückholen
@@ -29286,13 +28021,12 @@
             }
           }
           this.setRemote(R);
-          if (mig) G.set('tpl_joy', now());
         })().finally(() => { this.busy = null; });
         return this.busy;
       },
       async pull() {
         let remote;
-        try { remote = await BkRpc.call('all', { s: 'tpl' }, 20000); } catch { return; }
+        try { remote = await SC.SH.call('all', { s: 'tpl' }, 20000); } catch { return; }
         // Gehört die Ablage jemand anderem (owner nicht unter den eigenen „Ich“-Profilen)? → nur lesen
         if (!(await sharedOwnerCheck(true, remote || []))) return;
         if (!Owner.mayWriteShared()) return;
@@ -29326,105 +28060,12 @@
     // ---------- „Ich“: eigene Profile aller Plattformen ----------
     async function registerIch() {
       const me = Me.get(); if (!me || !me.uid) return;
-      try { await BkRpc.call('put', { s: 'ich', v: { id: 'poppen:' + me.uid, pf: 'poppen', uid: String(me.uid), nick: me.nick, url: 'https://www.poppen.de' + pathOfName(me.nick), at: now() } }); } catch {}
+      try { await SC.SH.call('put', { s: 'ich', v: { id: 'poppen:' + me.uid, pf: 'poppen', uid: String(me.uid), nick: me.nick, url: 'https://www.poppen.de' + pathOfName(me.nick), at: now() } }); } catch {}
     }
     async function ichList() {
-      try { return (await BkRpc.call('all', { s: 'ich' })) || []; } catch { const me = Me.get(); return me ? [{ pf: 'poppen', uid: String(me.uid), nick: me.nick, url: 'https://www.poppen.de' + pathOfName(me.nick) }] : []; }
+      try { return (await SC.SH.call('all', { s: 'ich' })) || []; } catch { const me = Me.get(); return me ? [{ pf: 'poppen', uid: String(me.uid), nick: me.nick, url: 'https://www.poppen.de' + pathOfName(me.nick) }] : []; }
     }
 
-    // ---------- Schlüssel- und Einstellungs-Kopie im Briefkasten ----------
-    const GM_SKIP = /^vaf2_(lock_|rpc[qra]_|mir_|bk_|bkv_|scan_state|blk_state|search_open|search_left|dbk|qcount|tpl_pushed|mig232)/;
-    async function mirrorKeyToBk() {
-      const raw = Crypt.raw(); if (!raw || G.get('dbk_bk', 0)) return;
-      try { await BkRpc.call('put', { s: 'meta', v: { k: 'poppen_dbk', v: raw, at: now() } }); G.set('dbk_bk', now()); } catch {}
-    }
-    async function mirrorSettingsToBk() {
-      const data = {};
-      for (const k of GM_listValues()) if (k.startsWith('vaf2_') && !GM_SKIP.test(k)) data[k] = GM_getValue(k);
-      try { await BkRpc.call('put', { s: 'meta', v: { k: 'poppen_gm', at: now(), ver: VERSION, data } }); G.set('gm_bk_at', now()); } catch {}
-    }
-    // Neuinstallation: Tampermonkey-Speicher leer, aber Kopie im Briefkasten → anbieten
-    async function offerSettingsRestore() {
-      if (GM_getValue('vaf2_settings', null) || GM_getValue('vaf2_me', null) || G.get('gm_restore_asked', 0)) return;
-      let r = null;
-      try { r = await BkRpc.call('get', { s: 'meta', k: 'poppen_gm' }, 20000); } catch { return; }
-      G.set('gm_restore_asked', now());
-      if (!r || !r.data || !Object.keys(r.data).length) return;
-      const ok = await ask('Frühere Einstellungen gefunden', `<p>Im Briefkasten liegt eine Kopie deiner Einstellungen und Listen vom ${esc(deDateTime(r.at))} (Version ${esc(r.ver || '?')}).</p><p>Übernehmen?</p>`,
-        [{ label: 'Übernehmen', value: true, primary: true, focus: true }, { label: 'Nicht übernehmen', value: false, cancel: true }]);
-      if (!ok) return;
-      for (const [k, v] of Object.entries(r.data)) if (k.startsWith('vaf2_') && !GM_SKIP.test(k)) GM_setValue(k, v);
-      toast('Einstellungen übernommen. Seite wird neu geladen …');
-      setTimeout(() => location.reload(), 1200);
-    }
-
-    // ---------- Umzug 2.32: Altbestand → verschlüsselte Datenbank + Briefkasten ----------
-    //  Läuft einmal, vor allem anderen (andere Tabs warten). Der Altbestand bleibt 14 Tage liegen, dann wird er gelöscht.
-    async function migrate232() {
-      const st = G.get('mig232', null);
-      if (st && st.done) {
-        if (st.fickPending) migrateFick232().catch(() => {});
-        if (now() - st.done > 14 * DAY && !st.oldDeleted) { try { IDB.deleteDatabase(OLD_DB_NAME); G.set('mig232', { ...st, oldDeleted: now() }); log('Altbestand „opa-schutz“ gelöscht (Umzug vor 14 Tagen)'); } catch {} }
-        return;
-      }
-      if (!(await Lock.take('mig232', 'Umzug'))) {
-        for (let i = 0; i < 240 && !(G.get('mig232', null) || {}).done; i++) await sleep(500);      // anderer Tab zieht um
-        return;
-      }
-      const tt = toast('Opa-Schutz zieht um (verschlüsselte Ablage) …', 0);
-      try {
-        await Crypt.init();
-        const old = await openOldDb();
-        const counts = {};
-        if (old) {
-          const readBatches = (store, fn) => new Promise((res, rej) => {
-            if (!old.objectStoreNames.contains(store)) return res();
-            let buf = [];
-            const rq = old.transaction(store).objectStore(store).openCursor();
-            rq.onsuccess = () => { const c = rq.result; if (!c) { res(buf.length ? fn(buf) : null); return; } buf.push(c.value); c.continue(); };
-            rq.onerror = () => rej(rq.error);
-          });
-          for (const store of ['members', 'images', 'queue', 'kv', 'archive']) {
-            let n = 0;
-            await readBatches(store, async (all) => {
-              for (let i = 0; i < all.length; i += 2000) {
-                await DB.putMany(store, all.slice(i, i + 2000));
-                n += Math.min(2000, all.length - i);
-                tt.textContent = `Opa-Schutz zieht um: ${store} ${fmtN(n)}/${fmtN(all.length)}`;
-                await sleep(0);
-              }
-            });
-            counts[store] = n;
-          }
-          // Fickliste in den Briefkasten (wenn der gerade nicht erreichbar ist: beim nächsten Start)
-          let fick = [];
-          await readBatches('fick', (all) => { fick = all; });
-          counts.fick = fick.length;
-          await KV.set('mig232_fick', fick);
-          old.close();
-        }
-        G.set('mig232', { done: now(), counts, fickPending: !!counts.fick });
-        Members.cached().clear();
-        if (counts.fick) await migrateFick232();
-        tt.textContent = old ? `Umzug fertig: ${fmtN(counts.members || 0)} Mitglieder, ${fmtN(counts.fick || 0)} Fickliste-Einträge.` : 'Opa-Schutz bereit.';
-        setTimeout(() => tt.remove(), 6000);
-      } catch (e) {
-        tt.textContent = 'Umzug fehlgeschlagen: ' + (e && e.message) + ' – der Altbestand bleibt unverändert, neuer Versuch beim nächsten Laden.';
-        warn('Umzug 2.32', e);
-        setTimeout(() => tt.remove(), 15000);
-        G.del('mig232');
-      } finally { Lock.release('mig232'); }
-    }
-    async function migrateFick232() {
-      const list = await KV.get('mig232_fick', null);
-      if (!list || !list.length) { const st = G.get('mig232', {}); G.set('mig232', { ...st, fickPending: false }); return; }
-      await assertSharedWrite();
-      await BkRpc.call('putMany', { s: 'fick', list: list.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || now() })) }, 60000);
-      await KV.set('mig232_fick', null);
-      const st = G.get('mig232', {}); G.set('mig232', { ...st, fickPending: false });
-      FickStore.invalidate(); Bus.emit('fick');
-      log(`Fickliste in den Briefkasten übernommen: ${list.length} Einträge`);
-    }
 
     // ---------- Rettungsanker: gepackte Kopie im Tampermonkey-Speicher ----------
     //  Mitglieder in 32 Blöcken (täglich nur geänderte, wöchentlich alle), Warteliste und Archiv täglich,
@@ -29504,7 +28145,7 @@
         const q = G.get('mir_q', ''); if (q) { const l = JSON.parse(await unGzB64(q)); for (const it of l) if (!(await DB.get('queue', it.uid))) await DB.put('queue', it); }
         const a = G.get('mir_arch', ''); if (a) await DB.putMany('archive', JSON.parse(await unGzB64(a)));
         const f = G.get('mir_fick', '');
-        if (f) { const l = JSON.parse(await unGzB64(f)); try { await assertSharedWrite(); await BkRpc.call('putMany', { s: 'fick', list: l }, 60000); FickStore.invalidate(); } catch (e) { warn('Rettungsanker Fickliste', e); } }
+        if (f) { const l = JSON.parse(await unGzB64(f)); try { await assertSharedWrite(); await SC.SH.call('putMany', { s: 'fick', list: l }, 60000); FickStore.invalidate(); } catch (e) { warn('Rettungsanker Fickliste', e); } }
         Members.cached().clear();
         tt.textContent = `Wiederhergestellt: ${fmtN(n)} Mitglieder${f ? ' und die Fickliste' : ''}.`;
         setTimeout(() => tt.remove(), 8000);
@@ -29514,15 +28155,10 @@
 
     function initShared() {
       Bus.on('fick', () => { clearTimeout(mirFickT); mirFickT = setTimeout(() => mirrorFick(), 60000); });
-      Bus.on('settings', () => { clearTimeout(initShared.st); initShared.st = setTimeout(mirrorSettingsToBk, 5000); });
-      try { GM_addValueChangeListener('vaf2_bkv_tpl', () => TplSync.pull().catch(() => {})); } catch {}
+      SC.beiAenderung('tpl', (remote) => { if (remote) TplSync.pull().catch(() => {}); });
       setTimeout(async () => {
-        if (!(await BkRpc.waitAlive(30000))) { warn('Briefkasten nicht erreichbar – gemeinsame Ablage vorerst nur lesend'); return; }
-        await offerSettingsRestore().catch(() => {});
-        await mirrorKeyToBk().catch(() => {});
         await registerIch().catch(() => {});
         await TplSync.pull().catch((e) => warn('Textvorlagen abgleichen', e));
-        if (now() - G.get('gm_bk_at', 0) > 6 * 3600000) mirrorSettingsToBk().catch(() => {});
         // 2.51: Vorschaubilder in die gemeinsame Fickliste
         setTimeout(() => fickThumbs().catch((e) => warn('Vorschaubilder', e)), 20000);
         setInterval(() => fickThumbs().catch(() => {}), 30 * 60000);
@@ -29674,7 +28310,6 @@
     //  - AWO-Faktor je Event (gemeinsame Formel mit dem JOYclub-Skript) + Plaketten auf /search/event
     //  - Event → Treffen in der Fickliste (Knopf auf der Event-Seite)
     // =====================================================================================
-    const EVT_GRACE = 30 * DAY;
     const EVT_CATS = [56, 81, 132, 197];        // Stammtisch Event, Clubs, Ausstellung & Kultur, Online-Event
     const evtWhite = () => '';   // 2.36: Veranstalter-Whitelist ausgesetzt (vorher: m.auto.evt, bleibt im Gedächtnis)
     const evtInfo = new Map();                  // cms_id → event/profile-Daten (nur im Arbeitsspeicher)
@@ -30127,7 +28762,7 @@
     // Start
     // =====================================================================================
     loadSettings();
-    if (BK_MODE === 'poppen') { installPassiveHooks(); installMsgHooks(); installSecretHooks(); }
+    installPassiveHooks(); installMsgHooks(); installSecretHooks();
 
     function ensureUi() {
       try { settingsMenu(); } catch (e) { warn('Menü', e); }
@@ -30147,17 +28782,13 @@
         profilePage().catch((e) => warn('Profil', e));
         profileStateUi().catch((e) => warn('Profil-Zustand', e));
       }
-      if (location.pathname === '/setting/profile') readSecondHomeFromPage();
     }
 
     async function init() {
       ensureStyle();
-      await migrateV1().catch((e) => warn('Umstellung', e));
       if (await handleSpecialPage()) return;
       // Kontobindung: anderes oder kein Konto angemeldet → Skript bleibt komplett aus
-      if (BK_MODE === 'poppen' && !(await Owner.check().catch((e) => { warn('Kontobindung', e); return true; }))) { Owner.showOff(); return; }
-      bkEmbed(true);
-      await migrate232().catch((e) => warn('Umzug', e));
+      if (!(await Owner.check().catch((e) => { warn('Kontobindung', e); return true; }))) { Owner.showOff(); return; }
       loadMe().then(() => { headerButton(); recGateUpdate().catch(() => {}); ageWithMe().catch((e) => warn('Grenzen altern', e)); return loadSecondHome(); }).catch(() => {});
       // 2.53: Rekorder der Testkonten – Scan-Lauf fortsetzen, regelmäßig an Home Assistant
       recGateUpdate().catch(() => {});
@@ -30203,17 +28834,6 @@
         try { await ingestBlocklist(); } catch (e) { warn('Blockierliste einlesen', e); }
         finally { Lock.release('blocklist'); }
       }, 8000);
-      // einmalig: alte Rekorder-Aufnahmen verwerfen (vor 2.5 unvollständig geschwärzt)
-      if (!G.get('rec_cleared_25', 0)) { Recorder.clear().catch(() => {}); G.set('rec_cleared_25', now()); }
-      // einmalig: verschleierte Einträge (uid ohne Nummer) aus Gedächtnis und Warteliste räumen
-      if (!G.get('masked_purged', 0)) setTimeout(async () => {
-        try {
-          const bad = []; await Members.each((m) => { if (!/^\d+$/.test(String(m.uid))) bad.push(m.uid); });
-          for (const uid of bad) { Members.cached().delete(uid); await DB.del('members', uid); }
-          for (const q of await Queue.list()) if (!q.uid.startsWith('nick:') && !/^\d+$/.test(q.uid)) await Queue.remove(q.uid);
-          G.set('masked_purged', now()); if (bad.length) log(`${bad.length} verschleierte Einträge entfernt.`);
-        } catch (e) { warn('Aufräumen', e); }
-      }, 12000);
       // Freunde und Favoriten einmal täglich vollständig einlesen
       setTimeout(async () => {
         if (now() - G.get('ff_at', 0) < DAY) return;
@@ -30257,26 +28877,12 @@
       ensureUi();
       Bus.on('settings', () => { headerButton(); updateRecorderMenu(); });
       Bus.on('on', () => headerButton());
-      if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, Fick, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, bkMergePerson, tplTrash, tplRestore, BK_MODE, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, FickStore, BkRpc, Crypt, migrate232, mirrorRun, mirrorRestore, TplSync, ichList, bkServer, fickImportForeign, openOldDb, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
+      if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure });   // nur für die Tests
+      if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, Fick, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, bkMergePerson, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, FickStore, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, fickImportForeign, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }
-    // Betriebsart (Briefkasten): nur auf poppen.de volle Funktion; auf joyclub.de passiv (nur Briefkasten einbetten);
-    // im Briefkasten-iframe nur die Relais-Logik; sonst nichts.
-    if (BK_MODE === 'briefkasten') {
-      try { bkIframeMain(); } catch (e) { console.error('[Opa-Schutz] Briefkasten:', e); }
-    } else if (BK_MODE === 'joyclub') {
-      onReady(() => { try { bkEmbed(); } catch (e) { warn('Briefkasten', e); } });
-    } else if (BK_MODE === 'poppen') {
-      if (/^\/view\/announcement\/page\/1236\b/.test(location.pathname) && W.top === W) { try { skipRegie(); } catch {} }
-      onReady(() => init().catch((e) => { console.error('[Opa-Schutz] Fehler beim Start:', e); }));
-    }
-  }, (meta) => {
-    // Umzug: das alte Skript legt seine Einstellungen ohnehin als meta „poppen_gm“ ab, den Datenbank-Schlüssel als „poppen_dbk“
-    const g = meta.poppen_gm;
-    if (!g || !g.data || typeof g.data !== 'object') return null;
-    const d = Object.assign({}, g.data);
-    if (meta.poppen_dbk && meta.poppen_dbk.v) d.vaf2_dbk = meta.poppen_dbk.v;
-    return d;
+    if (/^\/view\/announcement\/page\/1236\b/.test(location.pathname) && W.top === W) { try { skipRegie(); } catch {} }
+    onReady(() => init().catch((e) => { console.error('[Opa-Schutz] Fehler beim Start:', e); }));
   });
 
   // =====================================================================
@@ -30292,17 +28898,16 @@
     };
     const now = () => Date.now();
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const gm = (k, d) => { try { const v = GM_getValue(k, d); return v === undefined ? d : v; } catch (e) { return d; } };
-    const gs = (k, v) => { try { GM_setValue(k, v); } catch (e) { /* voll? */ } };
-    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const gm = SC.gm;
+    const gs = SC.gs;
+    const esc = SC.esc;
 
 
     // 0.6.0: gemeinsame Ablagen im Kern (früher Briefkasten-Rahmen)
     const SH = SC.SH;
     const TAB_ID = SC.TAB_ID;
-    const stable = (v) => (v === null || typeof v !== 'object') ? JSON.stringify(v) : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
-      : '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
-    const bridgePick = BRUECKE.waehle;
+    const stable = SC.stable;
+    const bridgePick = SC.waehle;
     if (window.top !== window) return;
 
     // 0.8.15: Warnseite beim Verlassen von xHamster überspringen (ersetzt „xHamster External Link Warning Skipper“,
@@ -31050,18 +29655,11 @@
       a.download = `xhamster-rekorder-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
       document.body.appendChild(a); a.click(); a.remove();
     }
-    function haParse(v) {
-      const m = /^(https?:\/\/[^#\s]+\/api\/webhook\/[A-Za-z0-9_-]+)#([A-Za-z0-9_-]{43})$/.exec(String(v || '').trim());
-      return m ? { url: m[1], key: m[2] } : null;
-    }
-    const b64 = (u8) => { let s = ''; const a = new Uint8Array(u8); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
-    const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-    const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
-    function haPost(url, body) {
-      return new Promise((resolve, reject) => GM_xmlhttpRequest({
-        method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 120000,
-        onload: resolve, onerror: () => reject(new Error('Home Assistant nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
-    }
+    const haParse = SC.haAdresse;
+    const b64 = SC.b64;
+    const unb64 = SC.unb64;
+    const b64url = SC.b64url;
+    const haPost = SC.haPost;
     async function recToHa(auto = false) {
       const a = haParse(SC.haUrl());
       if (!a) { if (!auto) haSetup(); return; }
@@ -31124,15 +29722,13 @@
     const REGIONAL = { Opa: 'Oppa', Opas: 'Oppas', Oma: 'Omma', Omas: 'Ommas' };
     const norm = (s) => String(s || '').trim().toLowerCase();
     const ruhrOf = (cities) => (cities || []).some((c) => RUHR.includes(norm(c).replace(/\s*\(.*\)$/, '')));
-    const POPK = 'xh_poprules';   // bis 0.7.x: Kopie der poppen-Regeln (nur noch für „ruhr“ alter Stände)
-    const OWNK = 'xh_own_rules';  // bis 0.7.x: eigene Werte für xHamster (0.8.0: unbenutzt, alles global)
     let rulesCache = null;
     R.onChange(() => { rulesCache = null; });
     function rules() {
       if (rulesCache) return rulesCache;
       rulesCache = popRules();
       const pm = gm('vaf2_me', null) || {};
-      rulesCache.ruhr = ruhrOf(pm.cities || []) || (!pm.cities && !!(gm(POPK, null) || {}).ruhr);
+      rulesCache.ruhr = ruhrOf(pm.cities || []);
       rulesCache.popG = pm.g || [];
       rulesCache.sextype = gm('vaf2_my_sextype', null) || [];
       rulesCache.from = 'global (alle Plattformen)';
@@ -32548,7 +31144,6 @@
     function grpHtml(gk, s) {
       const g = s.groups[gk]; const l = labelsOf(gk, s);
       const sets = gk === 'p' && g.separate ? [['srcW', 'Frau'], ['srcM', 'Mann']] : [['src', '']];
-      const own = false;   // 0.8.0: keine eigenen xHamster-Werte mehr, alles global
       const sw = (k, on, lab) => `<span><input type="checkbox" class="switcher" id="xhsc-g-${gk}-${k}" data-g="${gk}" data-sw="${k}" ${on ? 'checked' : ''}><label for="xhsc-g-${gk}-${k}" class="switcher-visible"></label>${lab}</span>`;
       return `<div class="xs-grp" data-g="${gk}">
         <div class="xs-gh"><b>${GROUP_NAME[gk]}</b></div>
@@ -33157,8 +31752,6 @@
       mediaBusy = true;
       const t0 = now();
       if (gm('xh_media_ver', '') !== VER) { gs(WAIT_K, {}); gs('xh_media_ver', VER); }
-      // 0.7.9: einmalig alle Short Videos und Videos noch einmal anbieten (Home Assistant nimmt sie ggf. erneut)
-      if (!gm('xh_media_fix079', 0)) { gs(DONE_K, (gm(DONE_K, []) || []).filter((k) => !/^xhamster-[sv]\d/.test(k))); gs('xh_media_fix079', now()); }
       try {
         const done = new Set(gm(DONE_K, []) || []);
         const needOff = () => { if (haNeed) { for (const k of haNeed) done.delete(k); haNeed = null; } };
@@ -33721,7 +32314,7 @@
       add('Konto', 'Kontobindung', ownerOk() ? 'ok' : 'err', o ? `gebunden an ${o.nick}${(o.also || []).length ? ' + ' + o.also.map((y) => y.nick).join(', ') : ''}` : 'noch nicht gebunden');
       add('Konto', 'Eigenes Geschlecht und Geburtstag', gm('xh_me_gender', '') && gm('xh_me_bday', null) != null ? 'ok' : 'warn', `${gm('xh_me_gender', '') || '?'} · ${ageOf(gm('xh_me_bday', null)) || '?'} J.`);
       let t0 = now();
-      try { const r = await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Briefkasten', 'Gemeinsame Ablage erreichbar', 'ok', `${now() - t0} ms${r ? ' · Format ' + r.schema : ''}`); } catch (e) { add('Briefkasten', 'Gemeinsame Ablage erreichbar', 'err', e.message); }
+      try { const r = await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'ok', `${now() - t0} ms${r ? ' · Format ' + r.schema : ''}`); } catch (e) { add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'err', e.message); }
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
       for (const x of SC.haStatus('xhamster', ['msg', 'fick'])) add('Home Assistant', x.kind === 'fick' ? 'Fickliste' : 'Nachrichten und Benachrichtigungen', x.art, x.text);
@@ -34610,21 +33203,12 @@
   // 4./5. Opa-Schutz, Fickliste, Quallen-Scan, „Wollen mich ficken“
   SC.seite('eronity', 'eroNity', (host) => /(^|\.)eronity\.com$/.test(host), function () {
     if (window.top !== window) return;
-    // Umzug aus dem alten Einzelskript: es legt seine Werte (ern_*) einmal in localStorage ab
-    try {
-      const alt = localStorage.getItem('sc_umzug_eronity');
-      if (alt) {
-        const d = JSON.parse(alt) || {};
-        for (const [k, v] of Object.entries(d)) if (/^ern_/.test(k) && SC.gm(k, undefined) === undefined) SC.gs(k, v);
-        localStorage.removeItem('sc_umzug_eronity');
-      }
-    } catch (e) { /* egal */ }
     const K_HIDE = 'ern_hide';      // [{ sel, page ('' = alle Seiten), label, at }]
     const K_ON = 'ern_design_on';   // Design an/aus
     const gm = (k, d) => { try { const v = GM_getValue(k); return v === undefined ? d : v; } catch (e) { return d; } };
     const gs = (k, v) => { try { GM_setValue(k, v); } catch (e) { /* egal */ } };
     const page = () => location.pathname.replace(/\/+$/, '') || '/';
-    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const esc = SC.esc;
 
     // ------------------------------------------------------------------ 1. Design (so früh wie möglich, ohne Aufblitzen)
     const DESIGN = `
@@ -34999,8 +33583,6 @@
     const OPA_STIFT_SVG = (h) => `<span style="position:relative;display:inline-flex;vertical-align:-3px;margin-right:6px;width:${h}px;height:${h}px;justify-content:center">` +
       `<svg viewBox="0 0 640 1280" width="${h / 2}" height="${h}" fill="currentColor">${OPA_G()}</svg>` +
       `<svg viewBox="0 0 25 24" width="${Math.round(h * 0.62)}" height="${Math.round(h * 0.62)}" style="position:absolute;right:-3px;bottom:-2px;overflow:visible"><path d="${PEN_PATH_E}" fill="none" stroke="#24262b" stroke-width="5" stroke-linejoin="round"/><path d="${PEN_PATH_E}" fill="currentColor"/></svg></span>`;
-    const SCHUTZ_SVG = (h) => `<svg viewBox="0 0 1600 1600" width="${h}" height="${h}" fill="currentColor" style="vertical-align:-3px;margin-right:6px"><circle cx="800" cy="800" r="735" stroke="currentColor" stroke-width="120" fill="none"/>` +
-      `<g transform="translate(506,226) scale(0.9)">${OPA_G()}</g>${R.isOn() ? '<line x1="280" y1="1320" x2="1320" y2="280" stroke="currentColor" stroke-width="120" stroke-linecap="round"/>' : ''}</svg>`;
     // eigenes Männerprofil: Oma-Schutz (Symbol und Texte), wie bei JOYclub
     const OMA_PARTS = '<circle cx="9.6" cy="9.2" r="3.3"/><circle cx="15.2" cy="12.4" r="5"/><path d="M8.4 16.2 C5.6 19.6 5.8 26 8.2 32 L4.6 53 L22.8 53 L19 33 C20.6 29 21 24.6 19.2 20.4 C16.6 17.2 12.2 15.4 8.4 16.2Z"/><path d="M17.4 21.6 C20.6 23.4 23.2 26 25.4 29.2 L23.8 30.4 C21.4 28 19 26 16.4 24.6Z"/><path d="M24.8 29.6 L24.8 62" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M24.8 29.6 C24.8 26.4 28.8 26.4 28.8 29.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><rect x="9.6" y="52" width="3.2" height="9" rx="1"/><rect x="14.6" y="52" width="3.2" height="9" rx="1"/><path d="M8.2 60 h5.6 v2.6 h-6.6 z"/><path d="M13.6 60 h6 v2.6 h-6 z"/>';
     // 0.8.15: eigenes Geschlecht je Konto (vorher eins für alle – nach einem Kontowechsel stand im Männerprofil weiter „Opa“)
@@ -36466,19 +35048,6 @@
     }
     // Regler wie bei JOYclub: Stufen (gruen bis a, orange bis b, rot danach) bzw. "Ignorieren ab" (grau bis v, rot danach; 100 = aus)
     const pos = (v) => ((Math.min(Math.max(v, 18), 100) - 18) / 82 * 100).toFixed(1) + '%';
-    function regler2(a, b) {
-      const s = el('div', { class: 'ern-sl', title: `Stufe 1 bis ${a}, Stufe 2 bis ${b}` });
-      s.append(el('div', { class: 'ern-sl-bahn', style: `background:linear-gradient(90deg,#43a047 0 ${pos(a)},#ffb74d ${pos(a)} ${pos(b)},#e53935 ${pos(b)} 100%)` }));
-      for (const v of [a, b]) s.append(el('span', { class: 'ern-sl-z', style: `left:${pos(v)}`, text: String(v) }), el('span', { class: 'ern-sl-k', style: `left:${pos(v)}` }));
-      return s;
-    }
-    function regler1(v) {
-      const aus = v >= 100;
-      const s = el('div', { class: 'ern-sl', title: aus ? 'Ignorieren: aus' : `Ignorieren ab ${v}` });
-      s.append(el('div', { class: 'ern-sl-bahn', style: aus ? 'background:#6b6e76' : `background:linear-gradient(90deg,#6b6e76 0 ${pos(v)},#e53935 ${pos(v)} 100%)` }),
-        el('span', { class: 'ern-sl-z', style: `left:${pos(v)}`, text: aus ? 'aus' : String(v) }), el('span', { class: 'ern-sl-k', style: `left:${pos(v)}` }));
-      return s;
-    }
     function popup(titel, inhalt, fuss) {
       const hg = el('div', { class: 'ern-pop-hg' });
       const zu = () => hg.remove();
@@ -36489,95 +35058,7 @@
       document.body.append(hg);
       return zu;
     }
-    function whitelistPopup() {
-      popup('Whitelist', [
-        el('p', { class: 'ern-s-intro', text: 'Mitglieder auf der Whitelist werden nie eingestuft oder blockiert (Veranstalter, DJs, Freunde, persönlich Bekannte). Gruppen helfen beim Sortieren.' }),
-        el('div', { style: 'display:flex;gap:8px;margin-bottom:10px' }, txt('', 'Nickname …'), el('select', {}, el('option', { text: 'Gruppe: Freunde' }), el('option', { text: 'Gruppe: Veranstalter' }), el('option', { text: 'Neue Gruppe …' })), knopf('Hinzufügen')),
-        grau('Noch keine Mitglieder auf der Whitelist.'),
-      ], [knopf('Abbrechen', { tun: () => document.querySelector('.ern-pop-hg')?.remove() }), knopf('Speichern', { aus: true })]);
-    }
 
-    // ---- Seite: Opa-Schutz-Einstellungen
-    const QUELLEN = [['interaktionen', 'Interaktionen', 'Posteingang, Fans'], ['party', 'Events', ''], ['gruppen', 'Gruppen', ''], ['suche', 'Mitgliedersuche', '']];
-    const GRUPPEN = {
-      m: { titel: 'Männer', an: [true, false], stufen: [29, 48], ab: 50, labels: ['Jungspund', 'Jungspunde', 'Mann', 'Männer', 'Opa', 'Opas'],
-        typen: [['Mann', 1, 1], ['Transvestit', 0], ['Transsexuell', 0], ['Paar (schwul)', 0]] },
-      w: { titel: 'Frauen', an: [true, false], stufen: [29, 48], ab: 50, labels: ['junge Frau', 'junge Frauen', 'Frau', 'Frauen', 'Oma', 'Omas'],
-        typen: [['Frau', 1, 1], ['Transsexuell', 0], ['Paar (lesbisch)', 0]] },
-      p: { titel: 'Paare', an: [true, false], stufen: [29, 48], ab: 50, labels: ['junges Paar', 'junge Paare', 'Paar', 'Paare', 'Geronto-Paar', 'Geronto-Paare'],
-        typen: [['Paar', 1, 1], ['Paar (schwul)', 1], ['Paar (lesbisch)', 0]] },
-    };
-    function seiteOpa() {
-      const s = el('div', { class: 'ern-seite' });
-      s.append(el('h1', {}, el('span', { html: OPA_SVG(30, ' style="fill:currentColor;align-self:center"') }), 'Opa-Schutz', el('small', { text: 'eroNity Redesign ' + (typeof GM_info !== 'undefined' ? GM_info.script.version : '') }),
-        el('a', { href: '#', text: 'Anleitung', onclick: (e) => { e.preventDefault(); muster(); } }), el('a', { href: '#', text: 'Fehler melden', onclick: (e) => { e.preventDefault(); muster(); } })));
-      s.append(el('p', { class: 'ern-s-intro', text: 'Eine Einstellung für alle Plattformen (JOYclub, poppen, xHamster, eroNity). Diese Seite ist ein Entwurf: sie lässt sich bedienen, gespeichert wird noch nichts.' }));
-      s.append(el('div', { class: 'ern-s-info' }, el('span', { text: 'Derzeit ignoriert:' }), el('b', { text: '–' }), el('span', { text: 'Nach Anwenden der neuen Einstellungen:' }), el('b', { text: '–' })));
-
-      const g = sektion('Grenzen und Blockieren');
-      g.zeile('Warnalter', 'kurz vor der Grenze vormerken und später automatisch sperren', [zahl(1), el('span', { text: 'Jahr(e) vor „Ignorieren ab“' }), tg(true, 'vormerken')]);
-      g.zeile('Opa-Schutz aktiv', 'global: aus = nichts wird automatisch gesperrt', tg(true, 'an'));
-      g.zeile('Automatik', 'global: beim Öffnen der Liste prüfen und Treffer auf die Warteliste setzen',
-        [tg(true, 'Posteingang und Fans'), tg(true, 'Ereignisse'), tg(true, 'Online-Liste'), tg(true, 'Mitgliedersuche'), tg(true, 'Events')]);
-      g.zeile('Beim Gruppen-Scan prüfen', 'Haken weg = Gruppe auslassen (sofort wirksam)', grau('Noch keine Gruppen bekannt – einmal den Opa-Scan der Gruppen starten oder „Gruppen“ öffnen.'));
-      // wie bei den Bezeichnungen: je Stufe eine Spalte, untereinander ab BMI / Einzahl / Mehrzahl
-      const mop = [[35, 'Mollig', 'Mollige'], [45, 'Mastschwein', 'Mastschweine'], [50, 'Qualle', 'Quallen']];
-      g.zeile('Moppel-Liebhaber', 'global (alle Plattformen): Stufen f\u00fcr Figur-Suche und Einstufung \u2013 je Stufe ab BMI, Einzahl, Mehrzahl',
-        [tg(true, 'an'), el('div', { class: 'ern-s-labs' }, ...mop.map(([b]) => el('div', { style: 'display:flex;align-items:center;gap:6px;min-width:0' }, el('span', { class: 'ern-s-grau', style: 'white-space:nowrap', text: 'ab BMI' }), zahl(b))),
-          ...mop.map(([, e1]) => txt(e1)), ...mop.map(([, , m1]) => txt(m1)))]);
-      g.zeile('eroNity-Körperbau', 'Stufen laut Profil, wenn nicht vermessen werden kann', [el('span', { text: 'Mollig = Stufe 1 \u00b7 \u00dcbergewichtig = Stufe 2 \u00b7 Stufe 3 (XXL) nur durch Vermessen' }), tg(true, 'selbst vermessen (BMI aus Gr\u00f6\u00dfe/Gewicht)')]);
-      g.zeile('Warteliste', 'wird im Hintergrund abgearbeitet (Notiz + Blockieren)', [el('span', { text: '0 Mitglieder' }), knopf('Anzeigen'), knopf('Jetzt abarbeiten'), knopf('Leeren')]);
-      s.append(g);
-
-      for (const [k, d] of Object.entries(GRUPPEN)) {
-        const sec = sektion(d.titel, 'Quelltext-Werte');
-        sec.zeile('', '', [tg(d.an[0], 'Visuelle Einstufung'), tg(d.an[1], 'Ignorieren aktiv'), tg(false, 'Grenzen altern mit mir'), tg(false, 'Grenze altert mit mir')]);
-        sec.zeile('', '', [el('span', { class: 'ern-s-grau', style: 'width:220px', text: 'Stufe 1 bis · Stufe 2 bis' }), grau('Ignorieren ab')]);
-        for (const [, label, desc] of QUELLEN) {
-          if (k === 'p') {
-            sec.zeile(el('span', {}, label, ' ', grau('Frau')), desc, [regler2(...d.stufen), regler1(100)]);
-            sec.zeile('Mann', '', [regler2(...d.stufen), regler1(d.ab + 10)], true);
-          } else sec.zeile(label, desc, [regler2(...d.stufen), regler1(k === 'm' ? d.ab : 100)]);
-        }
-        sec.zeile('', '', knopf('Werte der ersten Zeile für alle Quellen übernehmen', { rund: true }));
-        if (k === 'p') {
-          sec.zeile('Paar-Regel', '', el('select', {}, ...['beide über der Grenze', 'einer über der Grenze', 'Durchschnitt über der Grenze'].map((t) => el('option', { text: t }))));
-          sec.zeile('Getrenntes Alter', '', el('label', {}, el('input', { type: 'checkbox', checked: true }), ' Frau und Mann getrennt einstellen'));
-          sec.zeile('Sugar Daddy', '', [tg(true), el('span', { text: 'ab' }), zahl(18), el('span', { text: 'Jahren Altersunterschied (Mann älter)' })]);
-          sec.zeile('Sugar Mom', '', [tg(false), el('span', { text: 'ab' }), zahl(18), el('span', { text: 'Jahren Altersunterschied (Frau älter)' })]);
-        }
-        sec.zeile('Bezeichnungen', 'Einzahl/Mehrzahl', el('div', { class: 'ern-s-labs' }, ...[0, 2, 4].map((i) => txt(d.labels[i])), ...[1, 3, 5].map((i) => txt(d.labels[i]))));
-        sec.zeile('Profiltypen', 'wie eroNity sie nennt', d.typen.map(([t, an, fest]) => el('label', {}, el('input', { type: 'checkbox', checked: !!an, disabled: !!fest }), ' ' + t)));
-        s.append(sec);
-      }
-
-      const a = sektion('Allgemein');
-      a.zeile('Whitelist', '', [el('span', { text: '0 Mitglieder in 0 Gruppen' }), knopf('Whitelist bearbeiten', { tun: whitelistPopup })]);
-      a.zeile('Automatische Whitelist', 'Veranstalter, DJs, Freunde, persönlich Bekannte', [el('span', { text: '0 Mitglieder' }), knopf('Anzeigen')]);
-      a.zeile('Home Assistant', 'Adresse aus der Integration „Swinger Companion“ – gilt für alle Plattformen; Fickliste und eigene Partys',
-        [el('input', { type: 'text', placeholder: 'https://…', style: 'flex:1 1 100%' }), knopf('Speichern und senden', { aus: true }), grau('Zuletzt gesendet: –')]);
-      s.append(a);
-
-      const w = sektion('AWO-Faktor');
-      const quote = el('div', { style: 'display:grid;grid-template-columns:auto repeat(3,auto);gap:6px 12px;align-items:center' },
-        el('span'), ...['Stufe 1', 'Stufe 2', 'Stufe 3'].map((t) => grau(t)),
-        ...[['Männer', 33, 66, 95], ['Frauen', 95, 95, 95], ['Paare', 90, 90, 90]].flatMap(([t, ...v]) => [el('span', { text: t }), ...v.map((x) => el('span', {}, zahl(x), ' %'))]));
-      w.zeile('Anwesenheitsquote', 'Anteil der Angemeldeten, die erfahrungsgemäß kommen', quote);
-      w.zeile('Gewichtung', 'Männer / Frauen / Paare', el('div', { class: 'ern-sl', style: 'width:300px' },
-        el('div', { class: 'ern-sl-bahn', style: 'background:linear-gradient(90deg,#6fa8dc 0 67%,#f2a7c3 67% 67%,#ffb74d 67% 100%)' }),
-        el('span', { class: 'ern-sl-z', style: 'left:30%', text: 'Männer 67 %' }), el('span', { class: 'ern-sl-z', style: 'left:85%', text: 'Paare 33 %' }),
-        el('span', { class: 'ern-sl-k', style: 'left:67%' })));
-      s.append(w);
-
-      const b = sektion('Sicherung');
-      b.zeile('Alle Daten sichern', 'Einstellungen, Listen, Notizen', [el('span', { text: 'Sicherung herunterladen' }), knopf('Sichern')]);
-      b.zeile('Gedächtnis sichern', 'Mitglieder-Wissen, Fickliste', [el('span', { text: 'Zum Mischen auf einem anderen Konto oder Rechner' }), knopf('Exportieren')]);
-      b.zeile('Wiederherstellen', 'aus einer Sicherung', [knopf('Datei wählen …')]);
-      s.append(b);
-
-      s.append(el('div', { class: 'ern-s-fuss' }, grau('Entwurf – Speichern kommt mit dem Swinger Companion'), knopf('Speichern', { aus: true, rot: true })));
-      return s;
-    }
 
     // ---- Seite: Fickliste
     function seiteFickliste() {
@@ -36699,37 +35180,6 @@
         gesperrt: f ? f.querySelectorAll('input:disabled, select:disabled').length : 0,
         umkreis: f && f.querySelector('select[name="geodistance"]') ? [...f.querySelector('select[name="geodistance"]').options].map((o) => o.textContent.trim()) : [],
       };
-    }
-    // eroNity-Koerperbau -> Stufe: Mollig = 1, Uebergewichtig = 2; Stufe 3 (XXL) gibt es nur durch Vermessen (BMI aus Groesse/Gewicht im Profil).
-    // Gesucht wird nach Mollig und Uebergewichtig; wer sich vermessen laesst, kommt in die Stufe nach BMI, sonst gilt die Stufe laut Profil.
-    const QUALLEN_KOERPER = { 10: 'Stufe 1 (Mollig)', 11: 'Stufe 2 (\u00dcbergewichtig)' };
-    async function quallenPopup() {
-      const hinweis = el('div', { class: 'ern-scan-hinweis', text: 'Prüfe die Suchfilter dieses Kontos …' });
-      const koerper = el('div', { class: 'ern-scan-felder' }, el('span', { class: 'ern-s-grau', text: 'Körperbau wird geladen …' }));
-      const umkreisWahl = el('select', {}, ...['ganz Deutschland', '50 km', '100 km', '200 km'].map((x) => el('option', { text: x })));
-      scanFenster(`<span style="display:flex;align-items:center;gap:10px;color:#f2a7c3">${QUALLE_SVG(30)}<span style="color:#fff">${quallenName()}-Scan</span></span>`, [
-        el('p', { class: 'ern-scan-stand', text: 'Sucht üppige Frauen und Paare über den Körperbau-Filter der Mitgliedersuche und sammelt sie in der Quallen-Liste.' }),
-        hinweis,
-        frage('Frauen', 'Geschlecht „Frau“', true), frage('Paare', 'Geschlecht „Paar“', false),
-        koerper,
-        el('div', { class: 'ern-scan-felder' }, el('label', {}, 'Alter von', el('input', { type: 'number', value: 18 })), el('label', {}, 'Alter bis', el('input', { type: 'number', value: 60 })),
-          el('label', {}, 'PLZ', el('input', { type: 'text', placeholder: 'leer = ganz Deutschland' })), el('label', {}, 'Umkreis', umkreisWahl)),
-        frage('Selbst vermessen', 'Gr\u00f6\u00dfe und Gewicht aus dem Profil lesen, BMI berechnen und die Stufe danach setzen (ruft jedes Profil einmal auf; ohne Angaben gilt die Stufe laut Profil)', true),
-        frage('Nur aktive User', 'Länger nicht eingeloggte auslassen', true),
-      ], quallenName() + '-Scan starten');
-      try {
-        const f = await suchFilter();
-        koerper.textContent = '';
-        for (const [v, name] of f.optionen.filter(([x]) => QUALLEN_KOERPER[x])) {
-          koerper.append(el('label', { class: 'ern-reihe' }, el('input', { type: 'checkbox', checked: true, disabled: !f.koerper }), `${name} \u2192 ${QUALLEN_KOERPER[v]}`));
-        }
-        koerper.append(el('span', { class: 'ern-s-grau', style: 'grid-column:1/-1', text: 'Stufe 3 (XXL) nur durch Vermessen' }));
-        if (f.koerper) {
-          hinweis.textContent = 'Der Körperbau-Filter ist mit diesem Konto verfügbar.';
-          hinweis.classList.add('ern-ok');
-          if (f.umkreis.length) umkreisWahl.replaceChildren(el('option', { text: 'ganz Deutschland' }), ...f.umkreis.filter((x) => !/^0 /.test(x)).map((x) => el('option', { text: x })));
-        } else hinweis.textContent = `Mit diesem Konto ist der Körperbau-Filter gesperrt (${f.gesperrt} Suchfilter gesperrt; eroNity gibt sie erst nach einem RealityCheck frei). Für den Quallen-Scan mit einem Konto anmelden, das einen RealityCheck hat.`;
-      } catch (e) { hinweis.textContent = 'Suchfilter nicht lesbar.'; }
     }
     // ---- Seite: Quallen-Liste
     function seiteQuallen() {
@@ -37150,11 +35600,7 @@
   // =====================================================================
   // Start
   // =====================================================================
-  if (location.hostname === BRUECKE.BK_HOST) {
-    if (BRUECKE.imRahmen()) { try { BRUECKE.rahmen(); } catch (e) { console.warn('[Swinger Companion] Briefkasten', e); } }
-    return;
-  }
-  BRUECKE.einbetten();
+  SC.aufraeumen();
   SC.starten();
-  if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC, BRUECKE);   // nur für die Tests
+  if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC);   // nur für die Tests
 })();
