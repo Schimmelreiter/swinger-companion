@@ -56,6 +56,7 @@ from .entity import async_move_to_fickliste, async_person_device, async_remove_s
 from .konto import Konto
 from .sync import CalendarSync
 from . import video_parts
+from .app_config import AWO_MAX_LATEST
 from .media_import import _remux_ts, import_dir
 
 _LOGGER = logging.getLogger(__name__)
@@ -441,8 +442,14 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         ans["fick_pending"] = len(entry.runtime_data.data.pending())
         return web.json_response(encrypt(key, ans))
     if payload.get("kind") == "awocheck":
-        ok = hass.data[DOMAIN]["awo_checks"].add(entry.entry_id, payload)
-        return web.json_response(encrypt(key, {"ok": ok}))
+        res = hass.data[DOMAIN]["awo_checks"].add(entry.entry_id, payload, source="script")
+        return web.json_response(encrypt(key, {"ok": False} if res is None else {"ok": True, **res}))
+    if payload.get("kind") == "awoget":
+        # 0.16: neueste AWO-Werte dieser Person für die Event-Listen des Skripts (auch aus JOY+), ohne Gästeliste
+        ids = [str(e) for e in (payload.get("event_ids") or []) if str(e).isdigit()][:AWO_MAX_LATEST]
+        items = [{k: c.get(k) for k in ("event_id", "awo", "computed_at", "source", "guest_hash", "script")}
+                 for c in hass.data[DOMAIN]["awo_checks"].latest(ids, {entry.entry_id})]
+        return web.json_response(encrypt(key, {"ok": True, "items": items}))
     platform = str(payload.get("platform") or "")
     acc = payload.get("account") if isinstance(payload.get("account"), dict) else {}
     uid, nick = str(acc.get(CONF_UID) or ""), str(acc.get(CONF_NICK) or "").strip()

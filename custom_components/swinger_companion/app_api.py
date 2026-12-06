@@ -6,7 +6,7 @@ QR-Code in einer HA-Meldung. Die App löst den Code ein und bekommt einen eigene
 nur dessen SHA-256. Kein Zugriff auf HA selbst: die Endpunkte prüfen nur diesen Token.
 
 0.9.0 liefert ``pair_v1`` und ``GET /v1/info``, 0.10.0 ``config_v1`` (``/v1/config``) und ``awo_check_v1``
-(``/v1/awo_checks``), 0.11.0 ``fickliste_v1``, ``media_v1`` und ``media_thumbs``
+(``/v1/awo_checks``, ab 0.16.0 auch schreibend: ``awo_write_v1``), 0.11.0 ``fickliste_v1``, ``media_v1`` und ``media_thumbs``
 (``/v1/fickliste``, ``/v1/media``); weitere Bereiche folgen als eigene Capabilities.
 """
 
@@ -33,7 +33,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .app_config import ConfigError, app_config_of, awo_checks_of
+from .app_config import AWO_MAX_GUESTS, AWO_MAX_LATEST, AWO_SOURCES, ConfigError, app_config_of, awo_checks_of
 from .app_fick import THUMB_DIR, THUMB_SIZES, apply_upsert, check_create, make_thumb
 from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, PIC_DIR, SUBENTRY_ACCOUNT
 
@@ -41,13 +41,14 @@ _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 CAPABILITIES = ["pair_v1", "config_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "fickliste_write_v2", "config_src_v1",
-                "config_raw_v1", "fickliste_write_v3"]
+                "config_raw_v1", "fickliste_write_v3", "awo_write_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
 NOTIFICATION_ID = f"{DOMAIN}_joyplus_pair"
 API = "/api/swinger_companion"
 MAX_TEXT = 100
+AWO_MAX_BODY = 2 * 1024 * 1024  # awo_write_v1: bis zu 3000 Gäste
 MAX_ACCOUNTS = 20
 
 
@@ -350,7 +351,13 @@ class PersonConfigView(HomeAssistantView):
 
 
 class AwoChecksView(HomeAssistantView):
-    """GET /api/swinger_companion/v1/awo_checks?event=<id> – Prüfdatensätze des Skripts (Gäste, Einstellungen, Ergebnis)."""
+    """Prüfdatensätze des AWO-Faktors (awo_check_v1, ab 0.16 awo_write_v1).
+
+    GET  /api/swinger_companion/v1/awo_checks?event=<id> – alle Datensätze eines Events (mit Gästen).
+    GET  /api/swinger_companion/v1/awo_checks?events=<id>,<id>…&latest=1 – je Event und Person der neueste,
+         ohne Gästeliste; optional ``account``/``person_id`` und ``source`` (script|joyplus).
+    POST /api/swinger_companion/v1/awo_checks – Datensatz aus JOY+ im Format des Userscripts.
+    """
 
     url = f"{API}/v1/awo_checks"
     name = "api:swinger_companion:v1_awo_checks"
@@ -360,8 +367,54 @@ class AwoChecksView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         if clients_of(hass).client_for(request) is None:
             return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        source = request.query.get("source") or None
+        if source is not None and source not in AWO_SOURCES:
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "source: script oder joyplus")
+        pids = None
+        if request.query.get("account") or request.query.get("person_id"):
+            pids = {e.entry_id for e in _entries_for(hass, request)}
+        if events := request.query.get("events"):
+            ids = [e.strip() for e in events.split(",") if e.strip()]
+            if not ids or len(ids) > AWO_MAX_LATEST or not all(e.isdigit() for e in ids):
+                return _error(HTTPStatus.BAD_REQUEST, "bad_request", f"events: 1–{AWO_MAX_LATEST} Event-IDs")
+            return web.json_response({"items": awo_checks_of(hass).latest(ids, pids, source)})
         event = request.query.get("event") or None
-        return web.json_response({"items": awo_checks_of(hass).get(event)})
+        return web.json_response({"items": awo_checks_of(hass).get(event, pids, source)})
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        if (request.content_length or 0) > AWO_MAX_BODY:
+            return _error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large", "Datensatz zu groß")
+        try:
+            body = await request.json()
+        except ValueError:
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "kein JSON")
+        if not isinstance(body, dict):
+            return _error(HTTPStatus.BAD_REQUEST, "bad_request", "kein JSON-Objekt")
+        acc = body.get("account") if isinstance(body.get("account"), dict) else {}
+        keys = {str(v).strip().lower() for v in (acc.get("joy_id"), acc.get("nick")) if v not in (None, "")}
+        entries = [e for e in _entries(hass) if hasattr(e, "runtime_data") and keys & {
+            str(v).lower() for v in _joyclub_accounts(e)}]
+        if len(entries) != 1:
+            return _error(HTTPStatus.UNPROCESSABLE_ENTITY, "unknown_account",
+                          "JOYclub-Konto keiner Person zugeordnet" if not entries else "JOYclub-Konto mehreren Personen zugeordnet")
+        res = awo_checks_of(hass).add(entries[0].entry_id, body, source="joyplus")
+        if res is None:
+            return _error(HTTPStatus.UNPROCESSABLE_ENTITY, "invalid",
+                          f"event_id (Ziffern), guests (Liste, höchstens {AWO_MAX_GUESTS}) und awo (Objekt) nötig")
+        # docs/SYNC.md: accepted=false → HA hat einen jünger berechneten Wert, der Partner übernimmt „current“
+        return web.json_response({"ok": True, "person_id": entries[0].entry_id, **res})
+
+
+def _joyclub_accounts(entry: Any) -> list[Any]:
+    """JOYclub-Konten einer Person als User-ID und Name (für awo_write_v1)."""
+    out: list[Any] = []
+    for sub in entry.subentries.values():
+        if sub.subentry_type == SUBENTRY_ACCOUNT and sub.data.get(CONF_PLATFORM) == "joyclub":
+            out.extend(v for v in (sub.data.get(CONF_UID), sub.data.get(CONF_NICK)) if v not in (None, ""))
+    return out
 
 
 class ConfigRawView(HomeAssistantView):

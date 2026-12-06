@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.8.37
+// @version      0.8.38
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -5996,7 +5996,7 @@
         if (id) awoCheckToHa(id, a);
         if (id && a.value != null) {
           const ev = getEvents();
-          ev[id] = Object.assign(ev[id] || {}, { awo: Math.round(a.value * 1000) / 10, awoTs: Date.now() });
+          ev[id] = Object.assign(ev[id] || {}, { awo: Math.round(a.value * 1000) / 10, awoTs: Date.now(), awoSrc: 'script' });
           gmSet(K_EVENTS, ev);
         }
       }
@@ -6110,12 +6110,14 @@
         w.style.background = wc.bg; w.style.color = wc.fg;
         if (w.textContent !== wt) {
           w.textContent = wt;
-          w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : `AWO-Faktor, berechnet am ${fmtTs(ev.awoTs || 0)}`;
+          w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : `AWO-Faktor, berechnet am ${fmtTs(ev.awoTs || 0)}${ev.awoSrc === 'joyplus' ? ' in JOY+' : ''}`;
         }
       }
       function updateEventBadges() {
         if (isRegistrationsPage()) updateRegAwo();
-        for (const e of readAppointments()) eventCardBadges(e.a, e.id, true);
+        const apps = readAppointments();
+        for (const e of apps) eventCardBadges(e.a, e.id, true);
+        try { awoFromHa(apps.map((e) => e.id).concat(isRegistrationsPage() ? regEventIds() : [])); } catch (e) { /* egal */ }
         try { renderGenderShares(); } catch (e) { console.warn('[Alter-Filter] Geschlechterverteilung', e); }
       }
       // ---- Geschlechterverteilung anzeigen: Diagramm (Detailkarte „Meine Event-Anmeldungen“), sonst Textzeile ----
@@ -6330,6 +6332,13 @@
         return readAppointments();
       }
       // AWO-Faktor hinter „… Personen angemeldet.“ (im selben Link)
+      function regEventIds() {
+        const out = [];
+        for (const a of document.querySelectorAll('a.guest_list_link[href*="/event/"]')) {
+          try { out.push(eventIdOf(new URL(a.getAttribute('href'), location.origin).pathname)); } catch (e) { /* egal */ }
+        }
+        return out;
+      }
       function updateRegAwo() {
         const m = getEvents();
         for (const a of document.querySelectorAll('a.guest_list_link[href*="/event/"]')) {
@@ -6350,7 +6359,7 @@
             const txt = awo == null ? 'AWO – (--.--.----)' : `AWO ${String(awo).replace('.', ',')} %${ts ? ` (${fmtTs(ts)})` : ''}`;
             const c = awoColor(awo == null ? null : awo);
             w.style.background = c.bg; w.style.color = c.fg;
-            if (w.textContent !== txt) { w.textContent = txt; w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : ts ? `AWO-Faktor, berechnet am ${fmtTs(ts)}` : 'AWO-Faktor'; }
+            if (w.textContent !== txt) { w.textContent = txt; w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : ts ? `AWO-Faktor, berechnet am ${fmtTs(ts)}${ev.awoSrc === 'joyplus' ? ' in JOY+' : ''}` : 'AWO-Faktor'; }
           }
         }
       }
@@ -9071,7 +9080,7 @@
               try { saveGenderShares(e.id, genderCountsOf(guests), 'Scan'); } catch (err) { /* egal */ }
               const awo = computeAwo(guests);
               if (awo.value != null) {
-                const m = getEvents(); m[e.id] = Object.assign(m[e.id] || {}, { awo: Math.round(awo.value * 1000) / 10, awoTs: Date.now() }); gmSet(K_EVENTS, m);
+                const m = getEvents(); m[e.id] = Object.assign(m[e.id] || {}, { awo: Math.round(awo.value * 1000) / 10, awoTs: Date.now(), awoSrc: 'script' }); gmSet(K_EVENTS, m);
                 note(`${party.name}: AWO ${pct(awo.value)}`);
               }
               updateEventBadges();
@@ -17816,7 +17825,14 @@
             tabs[assigned][guestStage(g, assigned, CONFIG, 'Party', { tab: true }) - 1]++;
           }
           const awo = { value: a.value, wsum: a.wsum, groups: a.groups };
-          const ans = await haCall({ kind: 'awocheck', event_id: String(eid), guest_hash: hash, guests, tabs, awo, cfg, computed_at: Date.now() });
+          const ans = await haCall({ kind: 'awocheck', event_id: String(eid), guest_hash: hash, guests, tabs, awo, cfg, computed_at: Date.now(), now: Date.now() });
+          // docs/SYNC.md: HA hat einen jünger berechneten Wert (z. B. aus JOY+) → den übernehmen
+          const cur = ans && ans.accepted === false && ans.current;
+          if (cur && cur.awo && cur.awo.value != null) {
+            const m = getEvents();
+            m[eid] = Object.assign(m[eid] || {}, { awo: Math.round(cur.awo.value * 1000) / 10, awoTs: Number(cur.computed_at) || Date.now(), awoSrc: cur.source || '' });
+            gmSet(K_EVENTS, m);
+          }
           if (ans && ans.ok) {
             sent[eid] = { sig, at: Date.now() };
             const keys = Object.keys(sent).sort((x, y) => sent[y].at - sent[x].at);
@@ -17824,6 +17840,35 @@
             GM_setValue(K_AWOCHECK, sent);
           }
         } catch (e) { console.warn('[Alter-Filter] AWO-Prüfdaten an Home Assistant', e); }
+      }
+      // 0.8.38: AWO-Werte aus Home Assistant holen (auch aus JOY+ berechnete); eine neuere Berechnung ersetzt die eigene
+      const K_AWOGET = 'jaf_awoget_at';  // { <event-id>: Zeitpunkt der letzten Abfrage }
+      let awoGetBusy = false;
+      async function awoFromHa(ids) {
+        if (awoGetBusy || IN_FRAME || window.top !== window || !haParse(SC.haUrl())) return;
+        const asked = GM_getValue(K_AWOGET, {}) || {};
+        const due = [...new Set(ids.filter(Boolean).map(String))].filter((id) => Date.now() - (asked[id] || 0) > 10 * 60000).slice(0, 100);
+        if (!due.length) return;
+        awoGetBusy = true;
+        try {
+          const ans = await haCall({ kind: 'awoget', event_ids: due });
+          if (!ans || !ans.ok) return;  // ältere Swinger Companion (vor 0.16.0) kennen awoget nicht
+          for (const id of due) asked[id] = Date.now();
+          for (const k of Object.keys(asked).sort((x, y) => asked[y] - asked[x]).slice(500)) delete asked[k];
+          GM_setValue(K_AWOGET, asked);
+          const m = getEvents();
+          let changed = false;
+          for (const it of ans.items || []) {
+            const v = it && it.awo && it.awo.value;
+            const ts = Number(it && it.computed_at) || 0;
+            if (v == null || !ts || !it.event_id) continue;
+            const ev = m[it.event_id] || {};
+            if (ev.awoTs && ev.awoTs >= ts) continue;  // eigene Berechnung ist neuer oder gleich alt
+            m[it.event_id] = Object.assign(ev, { awo: Math.round(v * 1000) / 10, awoTs: ts, awoSrc: it.source || '' });
+            changed = true;
+          }
+          if (changed) { gmSet(K_EVENTS, m); try { updateEventBadges(); } catch (e) { /* egal */ } }
+        } catch (e) { console.warn('[Alter-Filter] AWO-Werte aus Home Assistant', e); } finally { awoGetBusy = false; }
       }
       // 2.14: Änderungen aus Home Assistant (Status, Anmerkung, neue Treffen) übernehmen; Quittung mit der nächsten Übertragung
       const K_HA_ACK = 'jaf_ha_ack';
