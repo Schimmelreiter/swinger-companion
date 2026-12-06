@@ -117,6 +117,8 @@ def item_of(entry_id: str, p: dict[str, Any], view: dict[str, Any], pics: dict[s
         "avatar": images[0]["sha"] if images else None,
         "thumb": f"data:{thumb['type']};base64,{thumb['data']}" if thumb and thumb.get("data") else None,
         "media": media,
+        # 0.19: Bezüge zu anderen Einträgen (nicht dieselbe Person); ``name`` setzt collect()
+        "bezug": [{k: b[k] for k in ("id", "art", "text") if k in b} for b in view.get("bezug") or []],
         "created_at": _ms_iso(app.get("created")),
         "updated_at": _ms_iso(app.get("updated")),
         "pending": bool(view.get("pending")),
@@ -149,13 +151,17 @@ class AppFick:
         d = entry.runtime_data.data
         known = self.items.setdefault(entry.entry_id, {})
         out, seen, changed = [], set(), False
-        for p in [*d.persons, *d.created()]:
+        alle = [*d.persons, *d.created()]
+        names = {p["id"]: p.get("nick") or p.get("name") for p in alle}
+        for p in alle:
             c = d.changes.get(p["id"]) or {}
             if c.get("deleteAt"):
                 continue  # 0.18.4: Löschauftrag offen – für die App schon gelöscht (Löschmarke unten)
             view = dict(d.view(p))
             view["_pending_meets"] = list(c.get("meets") or [])
             item = item_of(entry.entry_id, p, view, d.pics.get(p["id"]) or {}, d.pic_list(p["id"]), d.thumbs.get(p["id"]))
+            for b in item["bezug"]:
+                b["name"] = names.get(b["id"])
             h = _hash(item)
             k = known.get(p["id"])
             if k is None or k.get("h") != h or k.get("deleted"):

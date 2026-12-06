@@ -373,3 +373,44 @@ async def test_delete_visible_older_loses_media_delete(hass: HomeAssistant, hass
     c = next(iter(hass.data[DOMAIN]["app_clients"].clients.values()))
     assert c["app_version"] == "0.9.29" and c["device_name"] == "samsung SM-N960F"
     assert hub.get(pid, f"fick/j:1/media/{sha}")["by"] == "joyplus 0.9.29 samsung SM-N960F"
+
+
+async def test_bezug_both_sides(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.19 (Format 2): Bezug zwischen zwei Einträgen – aus dem Skript und aus JOY+, immer beidseitig."""
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    pid = entry.entry_id
+    hub = hass.data[DOMAIN]["app_sync"]
+    now = int(time.time() * 1000)
+    p = _payload(now=now)
+    ids = [x["id"] for x in p["persons"]]
+    a, b = ids[0], ids[1]
+    p["persons"][0]["bezug"] = [{"id": b, "art": "partner", "text": "ihr Freund", "at": now - 60000}, {"id": a, "art": "paar"},
+                                {"id": "zz", "art": "quatsch"}]
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    assert hub.get(pid, f"fick/{a}/bezug/{b}")["v"] == {"art": "partner", "text": "ihr Freund"}
+    items = {i["id"]: i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"]}
+    bz = {x["id"]: x for x in items[a]["bezug"]}
+    assert bz[b]["art"] == "partner" and bz[b]["name"] and bz["zz"]["art"] == "sonst" and a not in bz
+
+    # JOY+ stellt die Art um: beide Seiten, mit derselben Zeit
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": f"fick/{a}/bezug/{b}", "ts": now - 1000, "value": {"art": "stamm"}},
+        {"unit": f"fick/{a}/bezug/{a}", "ts": now, "value": {"art": "paar"}},
+        {"unit": f"fick/{a}/bezug/nix", "ts": now, "value": {"art": "paar"}},
+        {"unit": f"fick/{a}/bezug/{b}", "ts": now - 900, "value": {"art": "kumpel"}}]})
+    assert [x["accepted"] for x in (await r.json())["results"]] == [True, False, False, False]
+    d = entry.runtime_data.data
+    assert d.changes[a]["bezug"][-1] == {"id": b, "at": now - 1000, "art": "stamm", "text": ""}
+    assert d.changes[b]["bezug"][-1]["id"] == a
+    assert hub.get(pid, f"fick/{b}/bezug/{a}")["v"]["art"] == "stamm"
+    items = {i["id"]: i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"]}
+    assert {x["id"]: x["art"] for x in items[b]["bezug"]}[a] == "stamm"
+    # Lösen
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": f"fick/{b}/bezug/{a}", "ts": now - 500, "deleted": True}]})
+    assert (await r.json())["results"][0]["accepted"]
+    items = {i["id"]: i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"]}
+    assert b not in {x["id"] for x in items[a]["bezug"]} and a not in {x["id"] for x in items[b]["bezug"]}
+    assert hub.get(pid, f"fick/{a}/bezug/{b}")["del"] is True

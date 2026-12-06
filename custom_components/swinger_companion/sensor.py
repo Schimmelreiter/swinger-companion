@@ -166,4 +166,7 @@ class FickLastMeet(FickEntity, SensorEntity):
         v = person_view(self.entry, p)
         m = v.get("last_meet") or {}
         return {"status": v.get("status"), "meets": v.get("meets") or 0, "where": m.get("where") or "", "club": m.get("club") or "",
-                "profiles": v.get("profiles") or [], "pics": v.get("pics") or [], "videos": v.get("videos") or [], "pending": bool(v.get("pending"))}
+                "profiles": v.get("profiles") or [], "pics": v.get("pics") or [], "videos": v.get("videos") or [], "pending": bool(v.get("pending")),
+                # 0.19: Bezug zu anderen Einträgen (nicht dieselbe Person)
+                "bezug": [{"id": b["id"], "art": b["art"], "text": b.get("text") or "",
+                           "name": (self.entry.runtime_data.data.person(b["id"]) or {}).get("name") or b["id"]} for b in v.get("bezug") or []]}

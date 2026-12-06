@@ -40,7 +40,7 @@ MAX_CHANGES = 2000            # je Anfrage
 MAX_ITEMS = 1000              # je Antwort, Rest mit ``more``
 TOMBSTONE_DAYS = 90
 _UNIT_RE = re.compile(r"^(cfg|fick|ign|white)/[^\s]{1,400}$")
-_FICK_RE = re.compile(r"^fick/([^/]{1,80})(?:/(status|note|alias|create|meet/[A-Za-z0-9_.:-]{1,40}|media/[0-9a-f]{64}))?$")
+_FICK_RE = re.compile(r"^fick/([^/]{1,80})(?:/(status|note|alias|create|meet/[A-Za-z0-9_.:-]{1,40}|media/[0-9a-f]{64}|bezug/[^/]{1,80}))?$")
 
 
 class SyncError(ValueError):
@@ -369,7 +369,7 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
     """Einheiten ↔ bisherige Ablagen. Läuft einmal beim Start (nach dem Laden von Einstellungen und Speicher)."""
     from .app_config import app_config_of  # noqa: PLC0415
     from .app_fick import MAX_NOTES, check_create  # noqa: PLC0415
-    from .data import STATUSES  # noqa: PLC0415
+    from .data import BEZUG_ARTEN, BEZUG_TEXT_MAX, STATUSES  # noqa: PLC0415
 
     cfg = app_config_of(hass)
 
@@ -410,6 +410,17 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
         if entry is None:
             raise SyncError("Person unbekannt")
         d = entry.runtime_data.data
+        if field.startswith("bezug/"):
+            other = field[6:]
+            if other == fid:
+                raise SyncError("bezug: nicht auf sich selbst")
+            if not isinstance(value, dict) or value.get("art") not in BEZUG_ARTEN:
+                raise SyncError(f"bezug: {{art: {'|'.join(BEZUG_ARTEN)}, text?}}")
+            for x in (fid, other):
+                if not (d.person(x) is not None or (x in d.changes and d.changes[x].get("create"))
+                        or hub.get(pid, f"fick/{x}/create") is not None):
+                    raise SyncError(f"{x}: Eintrag unbekannt")
+            return {"art": value["art"], "text": str(value.get("text") or "").strip()[:BEZUG_TEXT_MAX]}
         if field.startswith("media/"):
             raise SyncError("Medien: hochladen über /v1/sync/announce, entfernen mit deleted: true")
         if field == "create":
@@ -439,9 +450,9 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
 
     def fick_del_check(pid: str, unit: str, _v: Any, _c: Any, _h: bool) -> None:
         fu = fick_unit(unit)
-        if fu is None or not (fu[1] == "" or fu[1].startswith(("meet/", "media/"))):
-            raise SyncError("löschen: ganze Einträge (fick/<id>), Treffen (fick/<id>/meet/<id>) oder Medien "
-                            "(fick/<id>/media/<sha256>); Felder leer setzen")
+        if fu is None or not (fu[1] == "" or fu[1].startswith(("meet/", "media/", "bezug/"))):
+            raise SyncError("löschen: ganze Einträge (fick/<id>), Treffen (fick/<id>/meet/<id>), Medien "
+                            "(fick/<id>/media/<sha256>) oder Bezüge (fick/<id>/bezug/<id>); Felder leer setzen")
         if fu[1].startswith("media/"):
             # 0.18.4 (media_delete_v1): nur Medien, die JOY+ hochgeladen hat; Bilder des Skripts kämen sofort wieder
             entry = _entry(hass, pid)
@@ -481,6 +492,15 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
                     else:
                         d.change(fid, now, ts=ts, delete=True)
                     done = True
+                continue
+            if field.startswith("bezug/"):
+                # 0.19: ein Bezug gilt für beide Einträge – die Gegenseite bekommt dieselbe Änderung mit derselben Zeit
+                other = field[6:]
+                val = None if x.get("del") else x.get("v")
+                d.change(fid, now, ts=ts, bezug=(other, val))
+                d.change(other, now, ts=ts, bezug=(fid, val))
+                hub.observe(pid, f"fick/{other}/bezug/{fid}", val, ts, who, deleted=val is None)
+                done = True
                 continue
             if field.startswith("media/"):
                 hit = _media_key(entry, fid, field[6:]) if x.get("del") else None
@@ -566,6 +586,17 @@ def observe_fick(hub: SyncHub, entry: Any, offset: int, who: str) -> int:
                 listed.add(str(m["id"]))
                 v = {k: m[k] for k in ("id", "date", "time", "where", "club", "note", "link") if k in m}
                 n += hub.observe(pid, f"fick/{fid}/meet/{m['id']}", v, t(m.get("at")), who)
+        # 0.19: Bezüge mit ihrer Zeit; nicht mehr gemeldete (außer noch wartende) gelten als gelöst
+        bz = set()
+        for b in p.get("bezug") or []:
+            bz.add(b["id"])
+            n += hub.observe(pid, f"fick/{fid}/bezug/{b['id']}", {"art": b["art"], "text": b.get("text") or ""}, t(b.get("at")), who)
+        wait_bz = {str(b.get("id")) for b in c.get("bezug") or []}
+        for unit, x in list((hub.persons.get(pid) or {}).items()):
+            if unit.startswith(f"fick/{fid}/bezug/") and not x.get("del"):
+                oid = unit.split("/bezug/", 1)[1]
+                if oid not in bz and oid not in wait_bz:
+                    n += hub.observe(pid, unit, None, server, who, deleted=True)
         # Treffen, die das Skript nicht mehr meldet (dort gelöscht) – außer solchen, die noch auf das Skript warten
         waiting = {str(m.get("id")) for m in c.get("meets") or []}
         for unit, x in list((hub.persons.get(pid) or {}).items()):

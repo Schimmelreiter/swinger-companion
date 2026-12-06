@@ -19,6 +19,23 @@ from .const import MAX_PART, MAX_PIC, MAX_THUMB, NEED_PICS_MAX, STATUS_DONE, STA
 
 STATUSES = (STATUS_WANT, STATUS_DONE, STATUS_NO, STATUS_NEVER)
 NOTES_MAX = 300
+# 0.19 (Format 2): Bezug zu einem anderen Eintrag (nicht dieselbe Person), docs/FORMAT.md
+BEZUG_ARTEN = ("paar", "partner", "stamm", "sonst")
+BEZUG_TEXT_MAX = 60
+
+
+def bezug_of(raw: Any) -> list[dict[str, Any]]:
+    """``bezug[]`` eines Eintrags bereinigt: je anderem Eintrag einmal, unbekannte Art → ``sonst``."""
+    out: dict[str, dict[str, Any]] = {}
+    for b in raw if isinstance(raw, list) else []:
+        if not isinstance(b, dict) or not b.get("id") or b.get("deleted"):
+            continue
+        art = b.get("art") if b.get("art") in BEZUG_ARTEN else "sonst"
+        x = {"id": str(b["id"])[:80], "art": art, "text": str(b.get("text") or "").strip()[:BEZUG_TEXT_MAX]}
+        if isinstance(b.get("at"), (int, float)) and not isinstance(b.get("at"), bool):
+            x["at"] = int(b["at"])
+        out[x["id"]] = x
+    return list(out.values())
 PIC_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif",
              "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}
 UPLOAD_TYPES = {k for k in PIC_TYPES if k.startswith("image/")}  # the scripts send pictures only
@@ -230,6 +247,7 @@ def summarize(p: dict[str, Any]) -> dict[str, Any] | None:
         "notes_full": notes,
         "thumb": None,
         "pic_keys": pic_keys(p),
+        "bezug": [b for b in bezug_of(p.get("bezug")) if b["id"] != str(p["id"])],
         "app": _app_extra(p, main, ext, meets),
     }
 
@@ -313,6 +331,12 @@ class PersonData:
             if not c["meets"]:
                 del c["meets"]
             c["meetsDel"] = [x for x in c.get("meetsDel") or [] if x.get("id") != kw["meet_del"]] + [{"id": kw["meet_del"], "at": at}]
+        if "bezug" in kw:
+            # 0.19: Bezug aus JOY+ gesetzt (Wert) oder gelöst (None) – das Skript übernimmt, was jünger ist als sein Stand
+            other, val = kw["bezug"]
+            rest = [x for x in c.get("bezug") or [] if x.get("id") != other]
+            c["bezug"] = rest + [{"id": other, "at": at, **({"deleted": True} if val is None else
+                                                            {"art": val["art"], "text": val.get("text") or ""})}]
         if kw.get("create"):
             # 0.13: neue Person aus der App JOY+ – das JOYclub-Skript legt sie an (Hauptprofil: create)
             c["create"] = kw["create"]
@@ -356,6 +380,14 @@ class PersonData:
             out["alias"] = str(c["alias"] or "").strip()[:60]
             nick = out.get("nick") or out["name"]
             out["name"] = f"{out['alias']} ({nick})" if out["alias"] else nick
+        if c.get("bezug"):
+            have = {b["id"]: b for b in out.get("bezug") or []}
+            for b in c["bezug"]:
+                if b.get("deleted"):
+                    have.pop(b["id"], None)
+                else:
+                    have[b["id"]] = {k: b[k] for k in ("id", "art", "text", "at") if k in b}
+            out["bezug"] = list(have.values())
         if c.get("meets"):
             out["meets"] = int(out.get("meets") or 0) + len(c["meets"])
             last = max(c["meets"], key=_meet_dt)

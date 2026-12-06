@@ -67,12 +67,20 @@ eines dieser Profile enthält (ID, Nick oder Link).
 ### `fick` – gemeinsame Fickliste
 Eine Person je Eintrag. Alle Felder sind optional außer `id`.
 
+**Personen-Modell (Format 2, Userscript 0.11 / Integration 0.19):** Ein Eintrag ist genau eine natürliche Person oder
+ein Paarprofil.
+- **Dieselbe Person** mit weiteren Konten (auf derselben oder einer anderen Plattform) steht im selben Eintrag unter
+  `profiles[]`. Sie hat genau einen Status, den des Eintrags. Die Konten haben keinen eigenen Status.
+- **Andere Personen mit Bezug** (Partner, Paarprofil, Stammstecher …) haben einen eigenen Eintrag mit eigenem Status.
+  Sie sind nur über `bezug[]` verknüpft, ohne Einfluss auf den Status.
+
 | Feld | Bedeutung |
 |---|---|
 | `status` | `null` · `"want"` (Will ich) · `"done"` (Gefickt) · `"no"` (Nein, danke!) · `"never"` (Nie wieder!) |
 | `statusAt` | Zeitpunkt der Statusänderung (ms) |
 | `main` | Hauptprofil `{ pf, uid, nick, url? }` (bei poppen: `uid` + `nick`; bei anderen Plattformen `url`). Jedes Skript darf sein Profil zum Hauptprofil machen; das poppen-Profil steht dann in `profiles[]` (`pf:"poppen"`, `uid`). Das poppen-Skript findet eine Person über die uid in `main` **oder** `profiles[]` und baut Hauptprofil und `id` nicht um (seit 2.38). |
-| `profiles[]` | weitere Profile („Auch auf …“), siehe unten |
+| `profiles[]` | weitere Konten derselben Person („Auch als …“), siehe unten |
+| `bezug[]` | Bezug zu anderen Einträgen (nicht dieselbe Person), siehe unten (Format 2) |
 | `meets[]` | Treffen, siehe unten |
 | `notes`, `notesAt`, `notesBy` | Anmerkungen (bis 8000 Zeichen), Zeitpunkt, `{ pf, acc }` |
 | `history[]` | `{ at, what }`: Verlauf als Klartext |
@@ -95,9 +103,23 @@ Eine Person je Eintrag. Alle Felder sind optional außer `id`.
 | `uid` | Plattform-ID, falls bekannt |
 | `text` | statt Link nur Text (z. B. Signal-Benutzername) |
 | `pfName` | Plattformname bei `pf: "other"` |
-| `status`, `statusAt` | eigener Status dieses Profils (z. B. ein Paar auf JOYclub anders als auf poppen) |
-| `sync` | `true` = Status folgt dem Status der Person |
+| `status`, `statusAt` | **veraltet (Format 2)**: Ersatz ist der Status des Eintrags. Beim Umzug gewinnt der jüngste Status aller Konten; danach wird das Feld nicht mehr geschrieben. |
+| `sync` | **veraltet (Format 2)**, Ersatz: entfällt (dieselbe Person hat immer einen Status) |
 | `dead` | `true` = Profil gelöscht. **Veraltet:** `deleted`, `gone`; beim Lesen gelten alle drei, geschrieben wird nur `dead`. |
+
+**`bezug[]`** (Format 2)
+
+| Feld | Bedeutung |
+|---|---|
+| `id` | `id` des anderen Eintrags |
+| `art` | `"paar"` (Paarprofil ↔ Person darin) · `"partner"` (Freund/Freundin, Ehemann/Ehefrau) · `"stamm"` (Stammstecher/Stammstute) · `"sonst"`; unbekannte Codes gelten als `"sonst"` |
+| `text` | freie Ergänzung, bis 60 Zeichen (z. B. „ihr Freund“) |
+| `at` | Zeitpunkt der letzten Änderung dieses Bezugs (ms) |
+| `deleted` | `true` = Bezug gelöst (Löschmarke, damit andere Skripte es mitbekommen) |
+
+Ein Bezug steht auf **beiden** Einträgen mit derselben `art`, demselben `text` und demselben `at`. Wer einen Bezug
+setzt, ändert oder löst, schreibt beide Einträge. Findet ein Skript einen einseitigen Bezug, ergänzt es die Gegenseite
+(der jüngere `at` gewinnt). Ein Bezug auf einen gelöschten oder unbekannten Eintrag bleibt stehen und wird nicht angezeigt.
 
 **`meets[]`**
 
@@ -113,7 +135,7 @@ Eine Person je Eintrag. Alle Felder sind optional außer `id`.
 | `imported` | Nick des Exporteurs, wenn aus einer fremden Fickliste übernommen |
 
 **Felder, die das JOYclub-Skript bisher evtl. nicht kennt** (mitführen, nie entfernen): `meets[].pf`, `meets[].imported`,
-`profiles[].sync`, `profiles[].dead`, `profiles[].pfName`, `profiles[].text`, `notesBy`, `ext.*`, `imported`, `history[]`, `pics[]`, `alias`, `aliasAt`, `thumb` und die
+`bezug[]`, `profiles[].sync`, `profiles[].dead`, `profiles[].pfName`, `profiles[].text`, `notesBy`, `ext.*`, `imported`, `history[]`, `pics[]`, `alias`, `aliasAt`, `thumb` und die
 Versionsfelder `rev`, `updatedAt`, `updatedBy`, `deleted`.
 
 ### `tpl` – gemeinsame Textvorlagen
