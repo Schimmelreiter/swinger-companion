@@ -1,6 +1,20 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.10.0 (06.12.2026)
+- Gemeinsamer Kern statt Kopien je Seite (keine Verhaltensänderung beabsichtigt):
+  - Grafiken und Farben (Opa/Oma, Fickliste-Symbole, Ruhrgebiet/Regional, Stufenfarben) liegen einmal im Kern
+  - Einstufung nach Alter, Größe, Moppel-Grenzen und Ausnahmen für poppen.de, xHamster und eroNity aus einer Funktion
+    (JOYclub behält wegen eigener Grenzen seine Einstufung)
+  - Fickliste-Status ändern (mit 3 Versuchen und Verlaufszeile) für xHamster und eroNity aus einer Funktion
+  - Warteschlangen (JOYclub, xHamster) und die Prüfung „gehört die gemeinsame Ablage diesem Konto?“
+    (JOYclub, poppen.de) aus dem Kern
+- Testmodus (Trockenlauf): JOYclub nutzt jetzt den globalen Schalter der Einstellungen statt eines eigenen
+- Whitelist je Plattform: neue Einträge gelten nur auf der Plattform, auf der sie angelegt wurden. Bestehende Einträge
+  gelten weiter überall, bis sie einer Plattform zugeordnet werden (Auswahl je Eintrag im Editor auf poppen.de;
+  eroNity zeigt den Geltungsbereich)
+- Moppel-Grenzen ohne eigene Einstellung kommen aus den globalen Standardwerten
+
 0.9.10 (06.12.2026)
 - eroNity: Entblocken bestätigt die Rückfrage („Ja, begnadigen!“, Formular mit Schlüssel); vorher wurde nur die
   Rückfrage geöffnet und nichts entblockt

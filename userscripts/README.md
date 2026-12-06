@@ -1,6 +1,6 @@
 # Swinger Companion – ein Skript für alle Seiten
 
-Stand: Version 0.9.6 – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Version 0.10.0 – Änderungen siehe [changelog.txt](changelog.txt)
 
 Ein Tampermonkey-Userscript für JOYclub, poppen.de, xHamster und eroNity:
 [`swinger-companion.user.js`](swinger-companion.user.js)
@@ -23,6 +23,9 @@ Updates holt Tampermonkey automatisch.
   Moppel-Liebhaber, AWO-Faktor, Automatik). JOYclub kann wegen der 1000er-Grenze eigene Grenzen haben.
 - **Home Assistant:** Fickliste, Einstellungen, interne Ignorierliste und Ausnahmen über `sync_v1`
   ([docs/SYNC.md](../docs/SYNC.md)).
+- **Gemeinsame Bausteine (0.10.0):** Grafiken (`SC.Gfx`), Einstufung (`SC.Regeln.einstufen`), Whitelist je Plattform
+  (`SC.Regeln.aufWhitelist`: Einträge ohne `pf` gelten überall), Fickliste-Status ändern (`SC.Fick.aendern`),
+  Warteschlangen (`SC.Warteliste`) und Besitzprüfung der Ablage (`SC.ablageGehoertMir`).
 - **Schalter je Seite:** Tampermonkey-Menü „Swinger Companion: <Seite> ausschalten / einschalten“.
 - **Aufräumen (0.9.0, einmalig):** löscht Schlüssel alter Stände. Daten, deren Übernahme nicht belegt ist, bleiben
   stehen; dann gibt es den Menüpunkt „Swinger Companion: Altdaten sichern und löschen“.
