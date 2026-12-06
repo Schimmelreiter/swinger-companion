@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.9.6
+// @version      0.9.7
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -34075,7 +34075,12 @@
       for (const del of d.querySelectorAll('.content_box a[href*="job=igdel"]')) {
         let b = del, a = null;
         for (let i = 0; i < 5 && b && !a; i++) { b = b.parentElement; a = b && b.querySelector('a[href^="profil.php?n="]'); }
-        if (a && nk(a.textContent) === nk(nick)) { await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' }); return !(nk(nick) in (await ignoreAbgleichen())); }
+        if (a && nk(a.textContent) === nk(nick)) {
+          await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' });
+          // 0.9.7: die Liste zeigt den Eintrag direkt danach noch an (Prüflauf 06.12.: später war er weg) – kurz nachsehen
+          for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 2000)); if (!(nk(nick) in (await ignoreAbgleichen()))) return true; }
+          return false;
+        }
       }
       return false;
     }
