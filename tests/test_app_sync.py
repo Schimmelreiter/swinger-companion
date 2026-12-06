@@ -258,3 +258,37 @@ def test_gedaechtnis_clock(tmp_path) -> None:
     assert b["items"][0]["t"] == 1500
     assert "gesamt" not in g.abgleichen(1, [], "b")
     g.schliessen()
+
+
+async def test_meet_delete(hass: HomeAssistant, hass_client_no_auth) -> None:
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    pid = entry.entry_id
+    hub = hass.data[DOMAIN]["app_sync"]
+    now = int(time.time() * 1000)
+    p = _payload(now=now)
+    p["persons"][1]["meets"] = [{"id": "m1", "date": "2026-10-03", "club": "Club X", "at": now - 60000},
+                                {"id": "m2", "date": "2026-11-03", "club": "Club Z", "at": now - 60000}]
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    assert hub.get(pid, "fick/p:7/meet/m1")["v"]["club"] == "Club X"
+    # JOY+ löscht m1: geht als meetsDel ans Skript; ein Feld kann man nicht löschen
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/p:7/meet/m1", "ts": now - 1000, "deleted": True},
+        {"unit": "fick/p:7/status", "ts": now - 1000, "deleted": True}]})
+    assert [x["accepted"] for x in (await r.json())["results"]] == [True, False]
+    c = entry.runtime_data.data.changes["p:7"]
+    assert c["meetsDel"] == [{"id": "m1", "at": now - 1000}] and "deleteAt" not in c
+    # Skript meldet m1 noch (älter): Löschmarke bleibt
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    assert hub.get(pid, "fick/p:7/meet/m1")["del"] is True
+    # Skript hat m2 selbst gelöscht: Löschmarke
+    p2 = copy.deepcopy(p)
+    p2["persons"][1]["meets"] = [p["persons"][1]["meets"][0]]
+    assert (await client.post(url, json=encrypt(key, p2))).status == 200
+    assert hub.get(pid, "fick/p:7/meet/m2")["del"] is True
+    # dasselbe Treffen wieder angelegt (jünger) → lebt, ersetzt die offene Löschung
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": pid, "now": now, "changes": [
+        {"unit": "fick/p:7/meet/m1", "ts": now - 500, "value": {"date": "2026-10-03", "club": "Club X"}}]})
+    assert (await r.json())["results"][0]["accepted"]
+    assert "meetsDel" not in entry.runtime_data.data.changes.get("p:7", {})

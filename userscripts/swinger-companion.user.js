@@ -18085,8 +18085,16 @@
             q.notes = String(c.notes || '').slice(0, 8000); q.notesAt = at(c.notesAt) || Date.now(); q.notesBy = { pf: 'ha', acc: 'Home Assistant' };
             what.push('Anmerkung geändert');
           }
+          // 0.8.39: in JOY+ gelöschte Treffen entfernen, außer sie wurden hier seither geändert
+          for (const dm of c.meetsDel || []) {
+            const i = (q.meets || []).findIndex((y) => y.id === dm.id);
+            if (i < 0 || at(dm.at) <= (Number(q.meets[i].at) || 0)) continue;
+            const old = q.meets.splice(i, 1)[0];
+            what.push(`Treffen ${fmtDate(old.date)}${old.club ? ' · ' + old.club : ''} entfernt`);
+          }
           for (const m of c.meets || []) {
             const keyOf = (o) => [o.date || '', o.time || '', norm(o.wo || o.where || ''), norm(o.club || '')].join('|');
+            if ((c.meetsDel || []).some((dm) => dm.id === m.id)) continue;
             if ((q.meets || []).some((y) => y.id === m.id || keyOf(y) === keyOf(m))) continue;
             (q.meets = q.meets || []).push(flMeetIn(m));
             what.push(`Treffen ${fmtDate(m.date)}${m.club ? ' · ' + m.club : ''}`);

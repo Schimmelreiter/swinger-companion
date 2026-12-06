@@ -304,6 +304,15 @@ class PersonData:
             c.pop("deleteAt", None)  # jüngere Änderung desselben Eintrags: er lebt wieder
         if "meet" in kw:
             c.setdefault("meets", []).append(kw["meet"])
+            c["meetsDel"] = [x for x in c.get("meetsDel") or [] if x.get("id") != kw["meet"].get("id")]
+            if not c["meetsDel"]:
+                del c["meetsDel"]
+        if "meet_del" in kw:
+            # 0.17: Treffen in JOY+ gelöscht – das Skript entfernt es, wenn es dort seither nicht geändert wurde
+            c["meets"] = [m for m in c.get("meets") or [] if m.get("id") != kw["meet_del"]]
+            if not c["meets"]:
+                del c["meets"]
+            c["meetsDel"] = [x for x in c.get("meetsDel") or [] if x.get("id") != kw["meet_del"]] + [{"id": kw["meet_del"], "at": at}]
         if kw.get("create"):
             # 0.13: neue Person aus der App JOY+ – das JOYclub-Skript legt sie an (Hauptprofil: create)
             c["create"] = kw["create"]

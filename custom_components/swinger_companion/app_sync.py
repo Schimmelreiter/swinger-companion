@@ -410,8 +410,8 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
 
     def fick_del_check(_pid: str, unit: str, _v: Any, _c: Any, _h: bool) -> None:
         fu = fick_unit(unit)
-        if fu is None or fu[1] != "":
-            raise SyncError("löschen: nur ganze Einträge (fick/<id>), keine einzelnen Felder oder Treffen")
+        if fu is None or not (fu[1] == "" or fu[1].startswith("meet/")):
+            raise SyncError("löschen: ganze Einträge (fick/<id>) oder Treffen (fick/<id>/meet/<id>); Felder leer setzen")
 
     hub.checks["fick"] = fick_check
     hub.checks["fick:del"] = fick_del_check
@@ -441,7 +441,7 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
                 continue
             # eine jüngere Änderung belebt einen gelöschten Eintrag wieder
             pres = hub.get(pid, f"fick/{fid}")
-            if pres is not None and pres.get("del") and pres.get("ts", 0) < ts:
+            if not x.get("del") and pres is not None and pres.get("del") and pres.get("ts", 0) < ts:
                 hub.observe(pid, f"fick/{fid}", True, ts, who)
             if field == "create":
                 d.change(fid, now, ts=ts, create=x.get("v"))
@@ -451,10 +451,20 @@ def setup_bridges(hass: HomeAssistant, hub: SyncHub) -> None:
                 d.change(fid, now, ts=ts, notes=x.get("v") or "")
             elif field == "alias":
                 d.change(fid, now, ts=ts, alias=x.get("v") or "")
+            elif field.startswith("meet/") and x.get("del"):
+                d.change(fid, now, ts=ts, meet_del=field.split("/", 1)[1])
             elif field.startswith("meet/"):
                 have = {m.get("id") for p in d.persons if p["id"] == fid for m in (p.get("app") or {}).get("meets") or []}
-                if (x.get("v") or {}).get("id") not in have:
+                mid = (x.get("v") or {}).get("id")
+                if mid not in have:
                     d.change(fid, now, ts=ts, meet={**x.get("v"), "at": ts})
+                elif (c := d.changes.get(fid)) and any(m.get("id") == mid for m in c.get("meetsDel") or []):
+                    # das Skript hat es noch: eine offene Löschung desselben Treffens entfällt
+                    c["meetsDel"] = [m for m in c["meetsDel"] if m.get("id") != mid]
+                    if not c["meetsDel"]:
+                        del c["meetsDel"]
+                    if set(c) <= {"rev"}:
+                        del d.changes[fid]
             done = True
         if done:
             entry.runtime_data.store.async_delay_save(d.as_dict, 1)
@@ -498,10 +508,19 @@ def observe_fick(hub: SyncHub, entry: Any, offset: int, who: str) -> int:
         n += hub.observe(pid, f"fick/{fid}/status", p.get("status"), t(p.get("status_at")), who)
         n += hub.observe(pid, f"fick/{fid}/note", p.get("notes_full") or "", t(p.get("notes_at")), who)
         n += hub.observe(pid, f"fick/{fid}/alias", p.get("alias") or "", t(p.get("alias_at")), who)
+        listed = set()
         for m in (p.get("app") or {}).get("meets") or []:
             if m.get("id"):
+                listed.add(str(m["id"]))
                 v = {k: m[k] for k in ("id", "date", "time", "where", "club", "note", "link") if k in m}
                 n += hub.observe(pid, f"fick/{fid}/meet/{m['id']}", v, t(m.get("at")), who)
+        # Treffen, die das Skript nicht mehr meldet (dort gelöscht) – außer solchen, die noch auf das Skript warten
+        waiting = {str(m.get("id")) for m in c.get("meets") or []}
+        for unit, x in list((hub.persons.get(pid) or {}).items()):
+            if unit.startswith(f"fick/{fid}/meet/") and not x.get("del"):
+                mid = unit.rsplit("/", 1)[1]
+                if mid not in listed and mid not in waiting:
+                    n += hub.observe(pid, unit, None, server, who, deleted=True)
     created = {fid for fid, c in d.changes.items() if c.get("create")}
     for unit, x in list((hub.persons.get(pid) or {}).items()):
         fu = fick_unit(unit)

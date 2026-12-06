@@ -95,7 +95,7 @@ Faustregel für Neues: **unter 16 KB je Einheit direkt, darüber ankündigen.**
 |---|---|---|---|
 | AWO (`awo_check_v1`/`awo_write_v1`) | je Event und Person | `/v1/awo_checks`, Webhook `awocheck`/`awoget` | umgestellt (0.16): gültig ist der jüngste `computed_at` |
 | Einstellungen | je Einstellung: `cfg/general/<pfad>`, `cfg/joyclub/<pfad>`, `cfg/joyclub_special` | `sync_v1`, Webhook `sync` | umgestellt (0.17) |
-| Fickliste | je Feld: `fick/<id>/status`, `…/note`, `…/alias`; Treffen `fick/<id>/meet/<treffen-id>`; neu `fick/<id>/create`; Löschen `fick/<id>` | `sync_v1`; Skript wie bisher über die Übertragung der Liste | umgestellt (0.17) |
+| Fickliste | je Feld: `fick/<id>/status`, `…/note`, `…/alias`; Treffen `fick/<id>/meet/<treffen-id>`; neu `fick/<id>/create`; Löschen `fick/<id>` und Treffen | `sync_v1`; Skript wie bisher über die Übertragung der Liste | umgestellt (0.17) |
 | Fickliste: Bilder, Videos | je Medium `fick/<id>/media/<sha256>` | `POST /v1/sync/announce`, dann `PUT /v1/media/<sha256>` (`media_upload_v1`) | neu (0.17), nur JOY+ → HA |
 | Interne Ignorierliste | je Profil: `ign/<plattform>/<schlüssel>` | `sync_v1`, Webhook `sync` | neu (0.17) |
 | Ausnahmen der internen Ignorierliste | je Eintrag: `white/<plattform>/<schlüssel>` | `sync_v1`, Webhook `sync` | neu (0.17) |
@@ -136,7 +136,9 @@ Zeitpunkt. Das Skript übernimmt je Feld nur, was jünger ist als sein Stand; ei
 nicht geändert wurde, und dann in seinen Papierkorb (Bilder und Archiv bleiben; eine jüngere Änderung holt ihn zurück).
 Das Skript meldet seine Felder mit seinen Zeitpunkten (`statusAt`, `notesAt`, `aliasAt`) bei jeder Übertragung;
 Einträge, die es nicht mehr meldet, gelten als gelöscht. `/v1/fickliste` liefert je Eintrag `field_ts`.
-Einzelne Felder oder Treffen lassen sich nicht löschen.
+Ein Feld leert man mit einem leeren Wert (`null` bzw. `""`). Ein Treffen löscht man mit `fick/<id>/meet/<treffen-id>`
+und `deleted: true`: Das Skript entfernt es, wenn es dort seither nicht geändert wurde; ein Treffen, das das Skript
+nicht mehr meldet, gilt als gelöscht.
 
 **Medien aus JOY+.** `POST /v1/sync/announce` mit `{person_id|account, items: [{unit: "fick/<id>/media/<sha256>", ts,
 bytes, sha256, mime}]}` → je Eintrag `have: "same"` oder `have: "older", send: true, upload: "<adresse>"`. Hochladen mit
