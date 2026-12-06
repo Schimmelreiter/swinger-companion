@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.10.0
+// @version      0.10.1
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -33393,6 +33393,27 @@
   // 3. Ausblenden nach Wahl (Tampermonkey-Menü)
   // 4./5. Opa-Schutz, Fickliste, Quallen-Scan, „Wollen mich ficken“
   SC.seite('eronity', 'eroNity', (host) => /(^|\.)eronity\.com$/.test(host), function () {
+    // 0.10.1: eigener Nick – Desktop-Kopfzeile, sonst der eigene Profil-Link neben „Logout“ im mobilen Menü
+    // (schmale Bildschirme, z. B. JOY+ auf dem Note9, haben keine Kopfzeile #idlogin)
+    function ernIchNick() {
+      const a = document.querySelector('#idlogin .logincheck a[href^="profil.php"]');
+      if (a && a.textContent.trim()) return a.textContent.trim();
+      for (const out of document.querySelectorAll('a[href*="logout"]')) {
+        let box = out.parentElement;
+        for (let i = 0; i < 5 && box && box !== document.body; i++, box = box.parentElement) {
+          const l = box.querySelector('a[href^="profil.php?n="]');
+          if (!l) continue;
+          let n = '';
+          try { n = decodeURIComponent((/[?&]n=([^&]+)/.exec(l.getAttribute('href')) || [])[1] || '').replace(/\+/g, ' ').trim(); } catch (e) { n = ''; }
+          if (n) return n;
+        }
+      }
+      if (!ernIchNick.gemeldet && document.querySelector('a[href*="logout"]')) {
+        ernIchNick.gemeldet = true;
+        SC.Dbg.add('eronity', 'Warnung', 'eigener Nick nicht gefunden (angemeldet, unbekannter Seitenaufbau)');
+      }
+      return '';
+    }
     if (window.top !== window) return;
     const K_HIDE = 'ern_hide';      // [{ sel, page ('' = alle Seiten), label, at }]
     const K_ON = 'ern_design_on';   // Design an/aus
@@ -33616,8 +33637,7 @@
 
       // Banner: linke Haelfte -> Startseite, rechts Brief + Avatar/Nick mit Aufklappmenue
       head1.appendChild(Object.assign(link('', 'start.php'), { id: 'ern-home', title: 'Startseite' }));
-      const nickA = document.querySelector('#idlogin .logincheck a[href^="profil.php"]');
-      const nick = nickA ? nickA.textContent.trim() : '';
+      const nick = ernIchNick();
       if (!nick) {
         const gast = document.createElement('div');
         gast.id = 'ern-me';
@@ -33708,7 +33728,7 @@
     // eigene Angaben (Sterne, Checks, Premium, Punkte) nur noch im eigenen Profil, rechts neben dem Namen
     function profilStatus() {
       if (!gm(K_ON, true) || document.getElementById('ern-status') || !/^\/profil\.php$/.test(location.pathname)) return;
-      const nick = (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+      const nick = ernIchNick();
       if (!nick || new URLSearchParams(location.search).get('n') !== nick) return;
       const h3 = [...document.querySelectorAll('.content_box h3')].find((h) => h.textContent.trim().startsWith(nick));
       if (!h3) return;
@@ -33948,7 +33968,7 @@
       // 6. Mitglieder: Schilder mit echten Daten setzt schilderSetzen() (Abschnitt 6)
       // 7. fremdes Profil: Leiste mit Einstufung und Knoepfen
       if (datei === 'profil.php') {
-        const nick = (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+        const nick = ernIchNick();
         const n = new URLSearchParams(location.search).get('n');
         const h3 = [...document.querySelectorAll('.content_box h3')].find((h) => n && h.textContent.trim().startsWith(n));
         if (n && n !== nick && h3) {
@@ -34116,7 +34136,7 @@
     const STUFE_FARBE = SC.Gfx.STUFE_FARBE;
     const heute = () => Math.floor(Date.now() / 864e5);
     const nk = (n) => String(n || '').trim().toLowerCase();
-    const ichNick = () => (document.querySelector('#idlogin .logincheck a[href^="profil.php"]')?.textContent || '').trim();
+    const ichNick = ernIchNick;
     // 0.9.3: Konto in Home Assistant bekannt machen (wird dort ein Gerät; nötig u. a. für die Prüfläufe). Ohne das schickte
     // eroNity nur nach eigenen Änderungen, und meist übernahm der JOYclub-Teil das Senden – das Konto tauchte nie auf.
     setTimeout(() => {
@@ -34126,17 +34146,24 @@
     }, 15000);
     // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; eroNity kennt hier keine uid)
     async function entblocke(nick) {
-      const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
-      for (const { nick: n, del } of ignoreEintraege(d)) {
-        if (nk(n) === nk(nick)) {
+      const such = await ignoreAlle((e) => nk(e.nick) === nk(nick));
+      for (const { del } of such.treffer ? [such.treffer] : []) {
+        {
           // 0.9.10: der Link „Begnadigen“ führt nur zur Rückfrage; erst „Ja, begnadigen!“ schickt das Formular
           // (POST ignore.php: job=ignoredelete, ignored_user, csrf_token; Aufbau geprüft 06.12.2026)
           const q = new DOMParser().parseFromString(await fetch(new URL(del.getAttribute('href'), location.href).href, { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
           const f = [...q.querySelectorAll('form')].find((x) => x.querySelector('input[name="ignored_user"]'));
           if (!f) throw new Error('Rückfrage „Begnadigen“ nicht gefunden');
           await fetch(new URL(f.getAttribute('action') || 'ignore.php', location.href).href, { method: 'POST', body: new FormData(f), credentials: 'same-origin' });
-          // 0.9.7: die Liste zeigt den Eintrag direkt danach noch an (Prüflauf 06.12.: später war er weg) – kurz nachsehen
-          for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 2000)); if (!(nk(nick) in (await ignoreAbgleichen()))) return true; }
+          // 0.9.7: die Liste zeigt den Eintrag direkt danach noch an (Prüflauf 06.12.: später war er weg) – kurz nachsehen.
+          // 0.10.1: auf seiner Seite und der davor (die Einträge rücken nach), nicht in der ganzen Liste
+          const seiten = [...new Set([such.start, Math.max(0, such.start - such.schritt)])];
+          for (let i = 0; i < 6; i++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            let noch = false;
+            for (const st of seiten) if (ignoreEintraege(await ignoreSeite(st)).some((e) => nk(e.nick) === nk(nick))) noch = true;
+            if (!noch) { const ign = ignoriert(); delete ign[nk(nick)]; SC.gs(K_IGN, ign); return true; }
+          }
           return false;
         }
       }
@@ -34152,7 +34179,7 @@
       stand: async (p) => ({ gesperrt: nk(p.nick) in (await ignoreAbgleichen()) }),
       aktionen: [
         { name: 'Blocken',
-          tun: async (p) => { const r = await blockiere(p.nick); if (!r.ok) throw new Error(r.msg || 'nicht geblockt'); return { at: Date.now() }; },
+          tun: async (p) => { const r = await blockiere(p.nick); if (!r.ok) throw new Error(r.msg || 'nicht geblockt'); return r.schon ? { at: Date.now(), info: 'war schon blockiert' } : { at: Date.now() }; },
           pruefen: async () => ({ status: 'beobachtet', info: 'Sperre ist für das gesperrte Konto nicht lesbar' }),
           zurueck: async (p) => { if (!(await entblocke(p.nick))) throw new Error('nicht entblockt'); return 'entblockt'; } },
       ],
@@ -34293,11 +34320,28 @@
       }
       return out;
     }
-    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege }); } catch (e) { /* nur für die Tests */ }
+    // 0.10.1: die Ignorierliste ist geblättert (10 je Seite, ?start=10,20,…; bei SizeQueenAC 63 Seiten). Bis 0.10.0 las das
+    // Skript nur die erste Seite. fund(e) → true beendet das Lesen; Rückgabe { liste, treffer, start } (start: Seite des Treffers)
+    const ignoreSeite = async (start) => new DOMParser().parseFromString(await fetch('ignore.php' + (start ? '?start=' + start : ''), { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+    async function ignoreAlle(fund) {
+      const liste = [], gesehen = new Set();
+      let start = 0, schritt = 0, max = 0;
+      for (let i = 0; i < 400; i++) {
+        const d = await ignoreSeite(start);
+        const alle = ignoreEintraege(d);
+        if (!schritt) schritt = alle.length || 10;
+        const neu = alle.filter((e) => { const k = e.id || nk(e.nick); if (!k || gesehen.has(k)) return false; gesehen.add(k); return true; });
+        for (const e of neu) { liste.push(e); if (fund && fund(e)) return { liste, treffer: e, start, schritt }; }
+        for (const a of d.querySelectorAll('a[href*="start="]')) if (/ignore\.php/.test(a.getAttribute('href') || '')) max = Math.max(max, +(/start=(\d+)/.exec(a.getAttribute('href')) || [0, 0])[1]);
+        if (!neu.length || start + schritt > max) break;
+        start += schritt;
+      }
+      return { liste, treffer: null, start: -1, schritt };
+    }
+    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick }); } catch (e) { /* nur für die Tests */ }
     async function ignoreAbgleichen() {
-      const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
       const liste = {};
-      for (const e of ignoreEintraege(d)) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
+      for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
       SC.gs(K_IGN, liste);
       SC.gs('ern_ign_at', Date.now());
       return liste;
@@ -34832,8 +34876,11 @@
       // Erfolg: Name steht in der Liste (erste Seite) oder eroNity meldet Erfolg ohne Fehlermeldung (lange, geblätterte Listen)
       const ok = drin || (!!d2.querySelector('.content_box .tellok') && !d2.querySelector('.content_box .tellerror'));
       if (!ok) return { ok: false, msg: meldung.replace(/\s+/g, ' ').trim().slice(0, 160) || 'nicht in der Liste' };
+      // 0.10.1: „Mitglied bereits auf deiner Ignoreliste“ kommt ebenfalls als Erfolg (tellok) – eigener Fall
+      const schon = /bereits auf deiner Ignoreliste/i.test(meldung);
       const ign = ignoriert(); ign[nk(nick)] = { nick, at: Date.now(), von: 'eronity-sc' }; SC.gs(K_IGN, ign);
-      return { ok: true };
+      if (schon) SC.Dbg.add('eronity', 'Blocken', { nick: '(Profil)', ergebnis: 'war schon blockiert' });
+      return schon ? { ok: true, schon: true } : { ok: true };
     }
     function blockPanel(text, fertig) {
       let p = document.getElementById('ern-scan-panel');
@@ -35318,8 +35365,9 @@
     async function zahlenHolen() {
       const z = { ign: '–', grp: null };
       try {
-        const d = new DOMParser().parseFromString(await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
-        z.ign = String(d.querySelectorAll('.content_box a[href*="job=igdel"]').length);
+        // 0.10.1: alle Seiten (vorher nur die erste: höchstens 10); die gemerkte Liste, solange sie jünger als 30 min ist
+        const frisch = Date.now() - (SC.gm('ern_ign_at', 0) || 0) < 30 * 60000;
+        z.ign = String(Object.keys(frisch ? ignoriert() : await ignoreAbgleichen()).length);
       } catch (e) { /* egal */ }
       try {
         const d = new DOMParser().parseFromString(await fetch('mygroups.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
@@ -35590,7 +35638,7 @@
     }
     let styleEl = null;
     // Nicht eingeloggt: kein eigener Nick – statt Brief/Avatar die Knöpfe „Registrieren“ und „Login“ (eroNitys login.php/join.php)
-    const ausgeloggt = () => !document.querySelector('#idlogin .logincheck a[href^="profil.php"]');
+    const ausgeloggt = () => !ernIchNick();
     function applyStyles() {
       // Sanfter Seitenwechsel: bis der Umbau fertig ist, bleibt die Seite unsichtbar (dunkler Hintergrund), dann kurz einblenden
       const sanft = 'html:not(.ern-bereit) body { opacity: 0 !important; } html { background: #141518 !important; } html.ern-bereit body { transition: opacity .12s ease-out; }\n';

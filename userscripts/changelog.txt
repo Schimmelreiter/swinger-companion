@@ -1,6 +1,15 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.10.1 (06.12.2026)
+- eroNity: die Ignorierliste wird über alle Seiten gelesen (10 je Seite). Vorher kannte das Skript nur die ersten 10
+  Einträge: „Jetzt abgleichen“, die Zahl in den Einstellungen, Schilder und das Entblocken fanden spätere Einträge
+  nicht (gefunden in der Gegenprobe mit JOY+, Liste mit 621 Einträgen)
+- eroNity: Entblocken sucht über alle Seiten und prüft danach auf der Seite des Eintrags und der davor nach
+- eroNity: das eigene Konto wird auch im mobilen Layout erkannt (Profil-Link neben „Logout“); vorher galt man dort
+  als abgemeldet, ohne Gerät in Home Assistant und ohne Prüflauf
+- eroNity: „Mitglied bereits auf deiner Ignoreliste“ zählt weiter als Erfolg, wird aber als „war schon blockiert“ gemeldet
+
 0.10.0 (06.12.2026)
 - Gemeinsamer Kern statt Kopien je Seite (keine Verhaltensänderung beabsichtigt):
   - Grafiken und Farben (Opa/Oma, Fickliste-Symbole, Ruhrgebiet/Regional, Stufenfarben) liegen einmal im Kern
