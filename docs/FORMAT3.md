@@ -114,15 +114,18 @@ Medien des Kontos, damit jedes zugeordnet werden kann).
 
 ### Duplikate
 
-Dasselbe Bild kann in mehreren Konten liegen (z. B. im Paarkonto und in den Einzelkonten). Innerhalb eines Kontos ist
-das kein Duplikat – es wird erst eines, wenn ein Eintrag Medien aus mehreren Konten zusammenstellt. Deshalb:
+Dasselbe Bild kann in mehreren Konten liegen (z. B. im Paarkonto und in den Einzelkonten) und zusätzlich manuell
+zugefügt sein (`person.medien[]`, z. B. das hochaufgelöste Original zur von der Seite komprimierten Fassung). Innerhalb
+eines Kontos ist das kein Duplikat – es wird erst eines, wenn ein Eintrag Medien aus mehreren Quellen zusammenstellt.
+Deshalb:
 
-- **Gespeichert wird nie zusammengelegt.** Jedes Konto behält seine Medien.
+- **Gespeichert wird nie zusammengelegt.** Jedes Konto und jede Person behält ihre Medien.
 - **Fingerabdrücke** am Medium, gesetzt von dem, der die Datei hat (Home Assistant beim Speichern, das Skript beim
   Laden): `sha` (SHA-256 der Datei), `dhash` (64-Bit-Differenzhash als 16 Hex-Zeichen, nur Bilder), `px` (Pixelzahl).
 - **Duplikat** = gleicher `sha`, oder zwei Bilder mit `dhash`-Abstand ≤ 6 Bit, oder Videos mit gleicher `vid`.
-- **Beim Anzeigen** (`medienFuer`) werden Duplikate zu einem Bild zusammengefasst: gezeigt wird eine Kopie – zuerst aus
-  einem eigenen Konto der Person, dann die größte (`px`), dann die älteste –, mit dem Hinweis „auch in: …“.
+- **Beim Anzeigen** (`medienFuer`) werden Duplikate zu einem Bild zusammengefasst: gezeigt wird die beste Kopie – die
+  größte (`px`; ein manuell zugefügtes Original schlägt so die komprimierte Fassung), bei gleicher Größe die aus einem
+  eigenen Konto der Person, dann die älteste –, mit dem Hinweis „auch in: …“ (Konten bzw. „selbst zugefügt“).
 - **Markieren** einer Kopie markiert alle Kopien derselben Gruppe (jede Kopie bekommt ihr eigenes Element, gleicher
   Inhalt), damit alle Konten dieselbe Tatsache tragen.
 
