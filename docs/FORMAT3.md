@@ -1,0 +1,156 @@
+# Fickliste – Datenmodell Format 3
+
+Stand: 07.12.2026 · festgelegt, Umsetzung: Home-Assistant-Integration 0.20, Userscript 0.13. Ersetzt Format 2 in
+`FORMAT.md` (Abschnitt `fick`); die übrigen Ablagen (`meta`, `ich`, `tpl`, `arch`) bleiben dort beschrieben.
+
+## 1. Grundsätze
+
+- **Eine Fickliste je eigener Person** (z. B. zwei Menschen eines Haushalts). Personen und Konten sind gemeinsam; Status,
+  eigener Name, Notizen, Medienauswahl und Treffen gehören jeweils einer eigenen Person.
+- **Person ≠ Konto.** Eine Person hat 0…n Konten, ein Konto gehört 1…n Personen (Paarprofil; auch mehrere Personen
+  mit eigenem Status, z. B. bei Sex mit beiden Teilen eines Paars).
+- **Getroffen werden Personen, nicht Konten.** Ein Paarkonto zerfällt für jede Person in einen **Kontoanteil**
+  (Konto × Person): Treffen, Status und Medienauswahl beziehen sich auf Personen; nur ein Treffen mit beiden nennt beide.
+- **Jede Tatsache steht genau einmal.** Kontozugehörigkeit nur am Konto, ein Bezug als ein Datensatz für beide Seiten,
+  ein Treffen als ein Datensatz für alle Beteiligten. Keine gespiegelten Kopien, die auseinanderlaufen können.
+- **IDs sind stabil und bedeutungslos** (`p:`, `t:`, `i:` + Zufall). Nur Konten tragen eine sprechende ID
+  (`<pf>:<Plattform-ID>`), weil die Plattform sie vergibt. Eine Person bekommt nie die ID eines Kontos.
+- **Ablageort ist austauschbar.** Jedes Exemplar (Browser, Home Assistant, Datei) hält denselben Datenbestand; abgeglichen
+  wird über Änderungseinheiten mit Zeitstempel (Abschnitt 4). Ohne Abgleichsziel ist der Browser das einzige Exemplar.
+- **Löschen** = Löschmarke (`deleted: true` mit Zeit), nie physisch, damit andere Exemplare es mitbekommen.
+
+## 2. Sammlungen
+
+### `ich` – eigene Personen (je eine Fickliste)
+| Feld | Bedeutung |
+|---|---|
+| `id` | `i:<zufall>` |
+| `name` | Anzeigename (z. B. „eigene Person 1“) |
+| `konten[]` | eigene Konten `<pf>:<uid>` (zur Zuordnung: welches Skript/Konto schreibt für wen) |
+
+### `person` – andere Menschen
+| Feld | Bedeutung |
+|---|---|
+| `id` | `p:<zufall>` |
+| `typ` | `frau` · `mann` · `divers` · leer |
+| `ext` | Angaben ohne Konto: `{ ort, kurz, texte, bild }` (früher externe Person `x:`) |
+| `deleted`, `at` | Löschmarke, letzte Änderung |
+
+Anzeigename: `eintrag.name` der eigenen Person, sonst Nick des ersten eigenen Kontos der Person (nicht eines
+Paarkontos), sonst `ext`.
+
+### `konto` – Profile auf Plattformen
+| Feld | Bedeutung |
+|---|---|
+| `id` | `<pf>:<uid>` (`joyclub:<AB>`, `poppen:<uid>`, `xhamster:<id>`, `eronity:<name>`); ohne Plattform-ID `<pf>:u:<sha16(Link)>` |
+| `pf`, `uid`, `nick`, `url` | Plattform, Plattform-ID, Nick, Link |
+| `typ` | wie die Plattform es nennt (Frau, Mann, Paar, …) |
+| `personen[]` | IDs der Personen, denen das Konto gehört (Paarprofil: zwei) |
+| `tot` | Profil gelöscht/gesperrt, mit Zeit |
+| `thumb` | Vorschaubild (klein, data-URL) |
+| `medien[]` | Bilder und Videos: `{ k, art: "bild"·"video", src, vid?, at, personen[]? }` – `k` stabile Kennung wie bisher; `personen[]`: wer zu sehen ist – Personen- oder eigene IDs (`p:`/`i:`), auch Menschen, denen das Konto nicht gehört (z. B. die Partnerin auf einem Bild im eigenen Profil). Fehlt die Angabe, gelten alle Personen des Kontos (Paarkonto: beide) |
+
+### `eintrag` – die Fickliste einer eigenen Person
+| Feld | Bedeutung |
+|---|---|
+| `id` | `<ich-id>/<person-id>` |
+| `status`, `statusAt` | `want` · `done` · `no` · `never` · leer |
+| `name`, `nameAt` | eigener Name dieser eigenen Person für diese Person (früher `alias`) |
+| `notiz`, `notizAt` | Anmerkungen dieser eigenen Person zu dieser Person |
+| `medien` | je Konto der Person, welche Bilder/Videos im Eintrag erscheinen: `{ "<konto-id>": "alle" · "person" · "keine" }` |
+| `fremdMedien` | Medien aus Konten anderer Personen, auf denen diese Person markiert ist: `true` (Standard) · `false` |
+| `verlauf[]` | `{ at, was }` |
+
+Nur Personen mit `status` stehen in der Fickliste. Ein Eintrag ohne Status kann trotzdem Name, Notiz und Medienauswahl
+tragen. Ohne Status ist eine Person nur über Konto, Treffen oder Bezug sichtbar.
+
+**Medienauswahl:** `person` (Standard) – nur Medien, auf denen diese Person zu sehen ist (`personen[]`, ohne Angabe:
+alle Personen des Kontos); `alle` – alle Medien des Kontos; `keine` – keine (das Konto bleibt verknüpft).
+
+**Markierungen sind Tatsachen, keine Vorlieben:** Wer auf einem Medium zu sehen ist, hängt am Medium des Kontos und gilt
+für alle eigenen Personen. Welche eigene Person was sieht, ergibt sich daraus über ihre Einträge. Beispiel: Anna und
+Bernd haben je Bilder von sich und vom anderen in ihren Profilen. Eigene Person 1 hatte Sex mit Anna, eigene Person 2
+mit Bernd. Wird ein Bild aus Annas Konto als „zeigt Bernd“ markiert, verschwindet es aus dem Eintrag „Anna“ von
+eigener Person 1 und erscheint im Eintrag „Bernd“ von eigener Person 2 (über `fremdMedien`) – eine Markierung, beide
+Listen richtig.
+
+Beispiel: Im Eintrag für Anna erscheinen ihre eigenen Bilder und aus dem Paarkonto zunächst alle (ohne Markierung
+gelten beide). Ein Bild, das nur Bernd zeigt, wird auf `[Bernd]` gestellt und verschwindet aus ihrem Eintrag.
+
+**Aus fremden Konten:** Ist die Person auf einem Medium eines anderen Kontos markiert (z. B. auf einem Bild aus
+Bernds eigenem Konto), erscheint es ebenfalls in ihrem Eintrag; abschaltbar je Eintrag (`fremdMedien: false`).
+
+**Markieren:** an jedem Medium ein Schalter mit den Personen; vorbelegt mit den Personen des Kontos, ergänzbar um jede
+andere Person (auch eine eigene: Bilder im eigenen Profil, auf denen die Partnerin zu sehen ist).
+
+### Medien anzeigen
+
+Gespeichert werden nur Tatsachen (wer ist auf einem Medium zu sehen, am Konto) und die Auswahl je Eintrag. Ausgewertet
+wird erst beim Anzeigen, von **einer** Funktion im Kern des Userscripts: `medienFuer(ich, person)`.
+
+1. Konten der Person (alle, an denen sie hängt, auch Paarkonten), je Konto nach `eintrag.medien`:
+   `person` (Standard) – Medien, deren `personen[]` sie enthält (ohne Angabe: die Personen des Kontos); `alle`; `keine`.
+2. Mit `fremdMedien` (Standard an): Medien anderer Konten, auf denen sie ausdrücklich markiert ist.
+
+Ergebnis: zwei Listen – **ihre Medien** (1 + 2) und **Medien verknüpfter Personen** (der Rest aus ihren Konten).
+
+| Ort | Wie |
+|---|---|
+| Userscript (alle Plattformen) | Eintragung und Galerie zeigen „ihre Medien“; Markieren an jedem Medium (Personen-Schalter) |
+| JOY+ | übernimmt die Funktion aus dem Userscript (gleicher Kern) |
+| Home Assistant | bekommt beide Listen; die Karte hat den Umschalter **„Auch Bilder von verknüpften Personen“**: blendet die zweite Liste kurzzeitig ein, ändert weder Zuordnungen noch Einstellungen (nicht gespeichert) |
+
+Nicht gefiltert wird: auf der Profilseite selbst, im Profil-Archiv eines Kontos und in der Markier-Ansicht (dort alle
+Medien des Kontos, damit jedes zugeordnet werden kann).
+
+### `treffen`
+| Feld | Bedeutung |
+|---|---|
+| `id` | `t:<zufall>` |
+| `ich` | eigene Person |
+| `personen[]` | die Personen, die man tatsächlich getroffen hat (bei einem Paar eine oder beide) |
+| `konto` | über welches Konto verabredet (optional, z. B. das Paarkonto) |
+| `datum`, `zeit`, `wo`, `club`, `link`, `notiz` | wie bisher |
+
+### `bezug` – Beziehungen zwischen Personen
+| Feld | Bedeutung |
+|---|---|
+| `id` | `b:<p-a>|<p-b>` (IDs sortiert – ein Datensatz für beide Seiten) |
+| `art` | `partner` · `stamm` · `sonst` (der frühere Bezug „paar“ entfällt: gemeinsames Konto) |
+| `text` | freier Zusatz, bis 60 Zeichen |
+
+### Nur lokal (kein Abgleich)
+- **Profil-Archiv** (Stände einer Profilseite) und Bilddaten: Zwischenspeicher je Konto-ID im Browser bzw. Medien in
+  Home Assistant; nicht Teil der Fickliste.
+- Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
+
+## 3. Beispiel
+
+Anna (Fick), Bernd (ihr Stammstecher), AnnaUndBernd (Paarprofil der beiden):
+
+```
+person p:s1  (Anna)        person p:g1  (Bernd)
+konto joyclub:<S>  personen [p:s1]
+konto joyclub:<G>  personen [p:g1]
+konto joyclub:<AB> (AnnaUndBernd, typ Paar)  personen [p:s1, p:g1]
+bezug b:p:g1|p:s1  art stamm
+eintrag i:wild/p:s1  status done  medien { joyclub:<S>: alle, joyclub:<AB>: person }
+treffen t:x1  ich i:wild  personen [p:s1]  konto joyclub:<AB>   (nur Anna getroffen, über das Paarkonto)
+```
+
+## 4. Abgleich
+
+- Einheit = ein Feld eines Datensatzes: `<sammlung>/<id>/<feld>`; Listen mit Identität als eigene Einheiten
+  (`konto/<id>/person/<p-id>`, `treffen/<id>/person/<p-id>`, `konto/<id>/medium/<k>`), Wert oder Löschmarke.
+- Jede Einheit trägt `ts` (Zeit der Änderung) und `by` (Exemplar). Der jüngere Stand gewinnt je Einheit.
+- Abgleichsziele, austauschbar:
+  - **keins** – nur der Browser;
+  - **Home Assistant** – `sync_v1` (bestehend, um die neuen Sammlungen erweitert); JOY+ liest und schreibt dort;
+  - **Datei** (später) – dieselben Einheiten als Änderungsprotokoll in einer Datei (z. B. Google Drive), für mehrere
+    PCs ohne Home Assistant.
+
+## 5. Umzug aus Format 2
+
+Nicht automatisch. Für die eigene Installation sortiert Claude die Daten in Home Assistant um und fragt jeden unklaren
+Fall einzeln (Paarprofil oder dieselbe Person, wer ist der eigentliche Fick, welcher Status). Danach holen die Skripte
+den neuen Bestand aus Home Assistant; die alten Daten (JOYclub-Kopie, Ablage Format 2) bleiben als Sicherung liegen.

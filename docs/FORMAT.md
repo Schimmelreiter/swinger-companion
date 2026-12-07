@@ -65,6 +65,9 @@ Die eigenen Profile. Jedes Skript, das in die Fickliste schreibt, trägt sich be
 eines dieser Profile enthält (ID, Nick oder Link).
 
 ### `fick` – gemeinsame Fickliste
+
+> **Abgelöst durch Format 3** ([FORMAT3.md](FORMAT3.md)): Person, Konto, Eintrag je eigener Person, Treffen, Bezug.
+> Dieser Abschnitt beschreibt Format 2 bis zum Umzug.
 Eine Person je Eintrag. Alle Felder sind optional außer `id`.
 
 **Personen-Modell (Format 2, Userscript 0.11 / Integration 0.19):** Ein Eintrag ist genau eine natürliche Person oder
