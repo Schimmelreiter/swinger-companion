@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.8
+// @version      0.13.9
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -7254,8 +7254,7 @@
         try { renderGenderShares(); } catch (e) { console.warn('[Alter-Filter] Geschlechterverteilung', e); }
       }
       // ---- Geschlechterverteilung anzeigen: Diagramm (Detailkarte „Meine Event-Anmeldungen“), sonst Textzeile ----
-      // 0.8.35: Kreise in den Farben der JOYCE-App (wie JOY+, Deckkraft 0,76); die Textzeile ohne Kreis in helleren Tönen (lesbar auf Dunkel)
-      const GV_COL = { f: '#7d221a', p: '#972722', m: '#ca773c' };
+      // Textzeile ohne Kreis in helleren Tönen (lesbar auf Dunkel); Kreise siehe gvKreiseHtml
       const GV_TXT = { f: '#d9534a', p: '#e8736b', m: '#e39a5e' };
       const GV_SYM = { f: '♀', p: '⚤', m: '♂' };
       const gvPct = (gv) => { const n = gv.n || ((gv.m || 0) + (gv.f || 0) + (gv.p || 0)) || 1; return { f: Math.round((gv.f || 0) * 100 / n), p: Math.round((gv.p || 0) * 100 / n), m: Math.round((gv.m || 0) * 100 / n) }; };
@@ -7263,22 +7262,24 @@
         const q = gvPct(gv);
         return ['f', 'p', 'm'].map((k) => `<span style="color:${GV_TXT[k]}">${GV_SYM[k]}</span> ${q[k]} %`).join(' · ');
       }
-      // Blasen wie in der App: Fläche ∝ Anteil, überlappend, ♀ dunkelrot, ⚤ rot, ♂ orange-braun
-      function gvBubblesSvg(gv, W = 160) {
-        const q = gvPct(gv), keys = ['f', 'p', 'm'];
-        const mx = Math.max(q.f, q.p, q.m, 1), Rmax = W * 0.30;
-        const rs = keys.map((k) => Math.max(W * 0.075, Rmax * Math.sqrt(q[k] / mx)));
-        const xs = []; let x = 0;
-        rs.forEach((r, i) => { x = i ? x + rs[i - 1] + r - 0.28 * Math.min(r, rs[i - 1]) : r; xs.push(x); });
-        const sc = W / (xs[2] + rs[2]), H = Math.max(...rs) * 2 * sc;
-        let g = '';
-        keys.forEach((k, i) => {
-          const cx = xs[i] * sc, r = rs[i] * sc, cy = H / 2, fs = Math.max(9, Math.min(15, r * 0.42));
-          g += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${GV_COL[k]}" fill-opacity=".76"/>` +
-            `<text x="${cx.toFixed(1)}" y="${(cy - fs * 0.15).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" fill="#fff" font-family="system-ui,sans-serif">${GV_SYM[k]}</text>` +
-            `<text x="${cx.toFixed(1)}" y="${(cy + fs * 1.05).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="bold" fill="#fff" font-family="system-ui,sans-serif">${q[k]}%</text>`;
-        });
-        return `<svg width="${W}" height="${H.toFixed(0)}" viewBox="0 0 ${W} ${H.toFixed(1)}" role="img" aria-label="Frauen ${q.f} %, Paare ${q.p} %, Männer ${q.m} %">${g}</svg>`;
+      // 0.13.9: Kreise exakt wie in der JOYCE-App 6.44 (GuestsDistributionView, aus der APK; Übergabe von JOY+ 07.12.2026):
+      // Durchmesser 65 dp + 1,35 dp je Prozentpunkt (0 % = kein Kreis), Reihenfolge ♀ ⚤ ♂, senkrecht mittig, je 20 dp
+      // Überlappung, der kleinste Wert liegt oben; Farben #A11A17/#C51A1B/#FF8533 mit Deckkraft 0,64; „NN%“ weiß 16 px fett,
+      // Symbol darüber. W = verfügbare Breite: passt die Gruppe nicht hinein, wird alles gleichmäßig verkleinert.
+      const GV_KREIS = { f: 'rgba(161,26,23,.64)', p: 'rgba(197,26,27,.64)', m: 'rgba(255,133,51,.64)' };
+      function gvKreiseHtml(gv, W = 0) {
+        const q = gvPct(gv), keys = ['f', 'p', 'm'].filter((k) => q[k] > 0);
+        if (!keys.length) return '';
+        const dm = (k) => 65 + 1.35 * q[k];
+        const breite = keys.reduce((s0, k) => s0 + dm(k), 0) - 20 * (keys.length - 1);
+        const f = W > 0 ? Math.min(1, W / breite) : 1;
+        const rang = keys.slice().sort((x, y) => q[y] - q[x]);   // absteigend: größter unten
+        const px = (v) => `${(v * f).toFixed(1)}px`;
+        const kreise = keys.map((k, i) => `<div style="flex:none;width:${px(dm(k))};height:${px(dm(k))};border-radius:50%;background:${GV_KREIS[k]};` +
+          `display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;z-index:${10 + rang.indexOf(k) * 10 + i};` +
+          `${i ? `margin-left:${px(-20)};` : ''}color:#fff;font:700 ${px(16)}/${px(21)} 'Proxima Nova Soft',system-ui,sans-serif">` +
+          `<span style="margin-bottom:${px(4)}">${GV_SYM[k]}</span><span>${q[k]}%</span></div>`).join('');
+        return `<div class="jaf-gv-kreise" role="img" aria-label="Frauen ${q.f} %, Paare ${q.p} %, Männer ${q.m} %" style="display:flex;align-items:center;justify-content:center">${kreise}</div>`;
       }
       const gvTitle = (gv) => `Anmeldungen: ${gv.f} Frauen, ${gv.p} Paare, ${gv.m} Männer (Stand ${fmtTs(gv.ts || 0)})`;
       function gvSetText(el, gv) {
@@ -7319,7 +7320,7 @@
                 av.insertAdjacentElement('afterend', d);
                 left.style.display = 'flex'; left.style.flexDirection = 'column'; left.style.alignSelf = 'stretch';
               }
-              const h = gvBubblesSvg(gv, 160);
+              const h = gvKreiseHtml(gv, Math.max(120, left.clientWidth - 8));
               if (d.__jafGv !== h) { d.__jafGv = h; d.innerHTML = h; d.title = gvTitle(gv); }
             } else if (d) d.remove();
           } else {
@@ -15869,7 +15870,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();

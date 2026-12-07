@@ -201,3 +201,29 @@ test('JOYclub: Veranstaltungen eines Clubs – AWO und Verteilung nur für bekan
   assert.equal(calls.filter((c) => /\/event\/|graph/.test(c.url)).length, 0, 'kein Abruf von Partys');
   await ctx.close();
 });
+
+test('JOYclub: Geschlechterverteilung als Kreise wie in der JOYCE-App (Größe, Überlappung, Stapel, Farben)', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html: JOY_HTML, api: joyApi(() => ({ data: null })), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const r = await page.evaluate(() => {
+    const box = document.createElement('div'); document.body.append(box);
+    box.innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 });
+    const k = [...box.querySelectorAll('.jaf-gv-kreise > div')].map((d) => { const b = d.getBoundingClientRect(); const cs = getComputedStyle(d); return { w: +b.width.toFixed(1), x: +b.left.toFixed(1), z: +cs.zIndex, bg: cs.backgroundColor, t: d.textContent }; });
+    box.innerHTML = window.__joy.gvKreiseHtml({ f: 0, p: 0, m: 100, n: 1 });
+    const eins = box.querySelectorAll('.jaf-gv-kreise > div').length;
+    box.innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 }, 150);
+    const ks = [...box.querySelectorAll('.jaf-gv-kreise > div')].map((d) => d.getBoundingClientRect());
+    const klein = ks[ks.length - 1].right - ks[0].left;
+    return { k, eins, leer: window.__joy.gvKreiseHtml({ f: 0, p: 0, m: 0, n: 0 }), klein };
+  });
+  assert.deepEqual(r.k.map((x) => x.w), [78.5, 119, 132.5], '65 + 1,35 je Prozentpunkt');
+  assert.equal(+(r.k[1].x - (r.k[0].x + r.k[0].w)).toFixed(1), -20, '20 px Überlappung');
+  assert.ok(r.k[0].z > r.k[1].z && r.k[1].z > r.k[2].z, 'kleinster Wert oben');
+  assert.deepEqual(r.k.map((x) => x.bg), ['rgba(161, 26, 23, 0.64)', 'rgba(197, 26, 27, 0.64)', 'rgba(255, 133, 51, 0.64)']);
+  assert.deepEqual(r.k.map((x) => x.t), ['♀10%', '⚤40%', '♂50%']);
+  assert.equal(r.eins, 1, '0 % = kein Kreis'); assert.equal(r.leer, '');
+  assert.ok(Math.abs(r.klein - 150) < 1, 'auf verfügbare Breite verkleinert');
+  await page.evaluate(() => { document.body.style.background = '#1b1c1f'; document.body.innerHTML = '<div id="b" style="padding:20px;display:inline-block"></div>'; document.getElementById('b').innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 }); });
+  await page.locator('#b').screenshot({ path: process.env.GV_SHOT || '/tmp/gv.png' });
+  await ctx.close();
+});

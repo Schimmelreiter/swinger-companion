@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.9 (07.12.2026)
+- Geschlechterverteilung („Meine Event-Anmeldungen“, Detailkarte): Kreise exakt wie in der JOYCE-App – Durchmesser
+  65 + 1,35 je Prozentpunkt, 20 px Überlappung, kleinster Wert oben, Farben #A11A17/#C51A1B/#FF8533 (Deckkraft 0,64),
+  „NN%“ weiß fett mit Symbol darüber; bei wenig Platz gleichmäßig verkleinert
+
 0.13.8 (07.12.2026)
 - JOYclub, Veranstaltungen eines Clubs (auch „Archiv“): AWO-Faktor und Geschlechterverteilung bei Partys, die das Skript
   schon kennt (z. B. aus „Meine Event-Anmeldungen“); kein Scan, kein Abruf weiterer Partys, keine Knöpfe
