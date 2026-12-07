@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.11 (07.12.2026)
+- Gastgeber-Schnittstelle: mit window.__scHost.kontobindung === false (JOY+, eigener Speicher und eigene Sitzung je
+  Konto) fragt das Skript nicht mehr „Daten zuordnen“ und sperrt nicht; der Besitzer der Daten (JOYclub, poppen.de,
+  xHamster) folgt still dem angemeldeten Konto, „Experten › Kontobindung“ ist ausgeblendet. Im Browser unverändert
+
 0.13.10 (07.12.2026)
 - Geschlechterverteilung: die Symbole der JOYCE-App (genormte Geschlechtszeichen, in ihren Maßen) statt Schriftzeichen;
   ein Klick auf einen Kreis öffnet die Party-Seite mit dem Reiter „Frauen“, „Paare“ bzw. „Männer“ der Gästeliste

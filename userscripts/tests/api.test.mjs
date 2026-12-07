@@ -240,3 +240,24 @@ test('JOYclub: Party-Seite mit #jaf-gaeste=p öffnet den Reiter „Paare“ der 
   assert.equal(await page.evaluate(() => location.hash), '');
   await ctx.close();
 });
+
+test('poppen in der App (kontobindung: false): fremder Besitzer wird still ersetzt, keine Sperre', async () => {
+  const api = poppenApi({ 'user/session/info': () => sessionInfo('premium') });
+  const gm = { vaf2_owner: { uid: '999', nick: 'Alt', seit: 1 } };
+  const host = "window.__scHost = { name: 'JOY+', massenScans: false, kontobindung: false };";
+  const { page, ctx, store } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm, api, init: host + HOOK_POP });
+  assert.ok(await waitFor(page, () => !!window.__pop && window.__pop.Owner.state !== 'unknown'), 'Kontobindung geprüft');
+  assert.equal(await page.evaluate(() => window.__pop.Owner.state), 'ok');
+  assert.ok(await waitFor(page, () => true) && store.vaf2_owner && store.vaf2_owner.uid === '1001' && store.vaf2_owner.nick === 'TestNick', JSON.stringify(store.vaf2_owner));
+  assert.equal(await page.evaluate(() => !!document.getElementById('vaf-owner-off')), false, 'kein roter Hinweis');
+  await ctx.close();
+});
+
+test('poppen im Browser (ohne Schalter): fremder Besitzer sperrt wie bisher', async () => {
+  const api = poppenApi({ 'user/session/info': () => sessionInfo('premium') });
+  const { page, ctx, store } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm: { vaf2_owner: { uid: '999', nick: 'Alt', seit: 1 } }, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!document.getElementById('vaf-owner-off')), 'roter Hinweis');
+  assert.equal(await page.evaluate(() => !!window.__pop), false, 'Skript bleibt aus');
+  assert.equal(store.vaf2_owner.uid, '999');
+  await ctx.close();
+});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.10
+// @version      0.13.11
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -547,6 +547,8 @@
   // =====================================================================
   // Kern: Gastgeber (0.13) – JOY+ setzt vor dem Start window.__scHost = { name, massenScans: false,
   //   einstellungen: { <pf>: { label, oeffnen() } } }; ohne Angabe gilt alles wie im Userscript
+  //   0.13.11: kontobindung: false – jeder Konto-Slot der App hat eigenen Speicher und eigene Sitzung; keine Frage
+  //   „Daten zuordnen“, keine Sperre, der Besitzer (jaf_owner, vaf2_owner, xh_owner) folgt still dem angemeldeten Konto
   // =====================================================================
   SC.host = (() => { try { const h = SC.W && SC.W.__scHost; return h && typeof h === 'object' ? h : null; } catch (e) { return null; } })();
   SC.hostErlaubt = (was) => !(SC.host && SC.host[was] === false);
@@ -13067,8 +13069,8 @@
             if (!confirm('Alle laufenden Vorgänge und die Tab-Sperre zurücksetzen? Listen bleiben erhalten.')) return;
             resetAll(); location.reload();
           }), '');
+          if (SC.hostErlaubt('kontobindung')) {   // 0.13.11: in der App ohne Kontobindung ausgeblendet
           tb2 = section('Kontobindung');
-          {
             const o = GM_getValue(K_OWNER, null);
             const info = document.createElement('span');
             info.textContent = o ? `${o.nick || o.uid}, seit ${fmtTs(o.seit || 0)}` : 'noch nicht gebunden';
@@ -15226,6 +15228,11 @@
         const nick = ownNick() || '';
         const o = GM_getValue(K_OWNER, null);
         const bind = () => GM_setValue(K_OWNER, { uid: String(uid), nick, seit: Date.now() });
+        if (!SC.hostErlaubt('kontobindung')) {   // 0.13.11: App mit eigenem Speicher je Konto – Besitzer still nachführen
+          if (!o || String(o.uid) !== String(uid)) GM_setValue(K_OWNER, { uid: String(uid), nick, seit: Date.now(), ...(o ? { prev: { uid: o.uid, nick: o.nick } } : {}) });
+          else if (nick && o.nick !== nick) GM_setValue(K_OWNER, Object.assign({}, o, { nick }));
+          return true;
+        }
         if (o && String(o.uid) === String(uid)) { if (nick && o.nick !== nick) GM_setValue(K_OWNER, Object.assign({}, o, { nick })); return true; }
         if (o) {
           if (o.handover && Date.now() - o.handover < OWNER_HANDOVER_MS) {
@@ -17122,6 +17129,12 @@
         const me = await loadMe(true);
         if (!me || !me.uid) { this.state = 'off'; this.why = 'nologin'; return false; }
         let o = this.get();
+        if (!SC.hostErlaubt('kontobindung')) {   // 0.13.11: App mit eigenem Speicher je Konto – Besitzer still nachführen
+          if (!o || String(o.uid) !== String(me.uid)) this.bind(me);
+          else if (o.nick !== me.nick || o.handover) { const { handover, ...rest } = o; G.set('owner', { ...rest, nick: me.nick }); }
+          this.state = 'ok';
+          return true;
+        }
         if (o && o.handover && String(o.uid) !== String(me.uid)) {
           if (now() - (o.handover || 0) < 7 * DAY) {
             const v = await ask('Opa-Schutz: Daten übernehmen?', `<p>Die Opa-Schutz-Daten von <b>${esc(o.nick)}</b> wurden zur Übergabe freigegeben.</p><p>Sollen sie ab jetzt zu <b>${esc(me.nick)}</b> gehören?</p>`,
@@ -20067,7 +20080,7 @@
           if (v === 'yes') { Owner.handover(); owInfo(); owBtn.textContent = 'Übergabe zurücknehmen'; }
         });
         if ((Owner.get() || {}).handover) owBtn.textContent = 'Übergabe zurücknehmen';
-        row(ce, 'Kontobindung', 'Die Daten in diesem Browser-Profil gehören genau einem poppen-Konto; bei einem anderen bleibt der Opa-Schutz aus', owSt, owBtn);
+        if (SC.hostErlaubt('kontobindung')) row(ce, 'Kontobindung', 'Die Daten in diesem Browser-Profil gehören genau einem poppen-Konto; bei einem anderen bleibt der Opa-Schutz aus', owSt, owBtn);
 
         const work = btn('Jetzt abarbeiten', () => workQueue(work));
         if (Etappe.running && Etappe.manual) work.textContent = 'Anhalten';
@@ -26088,7 +26101,7 @@
             zurueck: async (p, info) => { if (info && info.mod) { await apiPost('group/moderator/promote', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 }); return 'wieder Moderator'; } return 'nichts zu tun'; } },
         ],
       });
-      if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure });   // nur für die Tests
+      if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner });   // nur für die Tests
       if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }
@@ -28389,6 +28402,10 @@
       const m = me();
       if (!m || !m.id || !meLive) return true;
       const o = gm(OWNER_K, null);
+      if (!SC.hostErlaubt('kontobindung')) {   // 0.13.11: App mit eigenem Speicher je Konto – Besitzer still nachführen
+        if (!o || String(o.id) !== String(m.id)) gs(OWNER_K, { id: m.id, nick: m.nick, seit: now(), also: [] });
+        return true;
+      }
       if (!o) { gs(OWNER_K, { id: m.id, nick: m.nick, seit: now(), also: [] }); return true; }
       return String(o.id) === String(m.id) || (o.also || []).some((x) => String(x.id) === String(m.id));
     }
