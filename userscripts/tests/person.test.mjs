@@ -81,3 +81,42 @@ test('Dialog „Bezug hinzufügen“ liegt über einem Popup mit höchstem z-ind
   assert.equal(await p, false);
   await page.evaluate(() => document.getElementById('popup-test').remove());
 });
+
+// 0.12: Bezug auf Personen, die nicht in der Fickliste stehen („nur Bezug“)
+async function bezugPer(text, art = 'paar') {
+  const p = page.evaluate(() => window.__SC.Person.dialog('j:2', 'Test'));
+  await page.waitForSelector('input[list="sc-bezug-dl"]');
+  await page.fill('input[list="sc-bezug-dl"]', text);
+  await page.evaluate((a) => { const s = [...document.querySelectorAll('select')].pop(); s.value = a; }, art);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Verknüpfen').click());
+  return p;
+}
+
+test('Link aus JOYclub: neuer Eintrag nur als Bezug (j:<ID>, ohne Status), beidseitig verknüpft', async () => {
+  assert.equal(await bezugPer('https://www.joyclub.de/profile/4711.PaarKonto.html'), true);
+  const z = await get('j:4711');
+  assert.ok(z && !z.status);
+  assert.deepEqual([z.main.pf, z.main.uid, z.main.nick], ['joyclub', '4711', 'PaarKonto']);
+  assert.equal(z.bezug.find((x) => x.id === 'j:2').art, 'paar');
+  assert.ok((await get('j:2')).bezug.some((x) => x.id === 'j:4711' && !x.deleted));
+  assert.equal(await page.evaluate((v) => window.__SC.Person.nurBezug(v), z), true);
+  assert.equal(await page.evaluate((v) => window.__SC.Person.nurBezug(v), await get('j:2')), false, 'hat einen Status');
+});
+
+test('Derselbe Link noch einmal: kein zweiter Eintrag; nur ein Name: Eintrag mit ext.name', async () => {
+  const vorher = (await page.evaluate(() => window.__SC.SH.call('all', { s: 'fick' }))).length;
+  assert.equal(await bezugPer('joyclub.de/profile/4711.PaarKonto.html', 'partner'), true);
+  assert.equal((await page.evaluate(() => window.__SC.SH.call('all', { s: 'fick' }))).length, vorher);
+  assert.equal(await bezugPer('Ihr Mann Klaus', 'partner'), true);
+  const alle = await page.evaluate(() => window.__SC.SH.call('all', { s: 'fick' }));
+  const k = alle.find((x) => x.ext && x.ext.name === 'Ihr Mann Klaus');
+  assert.ok(k && /^x:/.test(k.id) && !k.status && k.bezug[0].id === 'j:2' && k.bezug[0].art === 'partner');
+});
+
+test('Profil-Links anderer Seiten werden erkannt', async () => {
+  const r = await page.evaluate(() => ['https://www.poppen.de/p/Maus77', 'https://xhamster.com/users/abc-def', 'https://example.org/u/zz', 'kein link'].map((t) => window.__SC.Person.linkProfil(t)));
+  assert.deepEqual([r[0].pf, r[0].nick], ['poppen', 'Maus77']);
+  assert.deepEqual([r[1].pf, r[1].nick], ['xhamster', 'abc-def']);
+  assert.deepEqual([r[2].pf, r[2].pfName], ['other', 'example.org']);
+  assert.equal(r[3], null);
+});

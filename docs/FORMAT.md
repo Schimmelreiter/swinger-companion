@@ -73,6 +73,10 @@ ein Paarprofil.
   `profiles[]`. Sie hat genau einen Status, den des Eintrags. Die Konten haben keinen eigenen Status.
 - **Andere Personen mit Bezug** (Partner, Paarprofil, Stammstecher …) haben einen eigenen Eintrag mit eigenem Status.
   Sie sind nur über `bezug[]` verknüpft, ohne Einfluss auf den Status.
+- **Nur Bezug** (seit Userscript 0.12): Ein Eintrag ohne Status und ohne Treffen, der nur Ziel eines Bezugs ist, steht
+  in keiner Fickliste als eigene Zeile, nur unter „Bezug zu:“. Angelegt wird er über „+ Bezug …“ mit Profil-Link
+  (`main`, bei JOYclub `id: "j:<ID>"`) oder Namen (`ext.name`, `id: "x:<zufall>"`). Mit Status oder Treffen ist er
+  ein normaler Eintrag.
 
 | Feld | Bedeutung |
 |---|---|

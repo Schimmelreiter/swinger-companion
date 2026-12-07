@@ -301,6 +301,11 @@ class PersonData:
     def person(self, pid: str) -> dict[str, Any] | None:
         return next((p for p in self.persons if p["id"] == pid), None)
 
+    def nur_bezug(self, p: dict[str, Any]) -> bool:
+        """0.19.1: only there as the target of a bezug (no status, no meeting) – not an entry of the Fickliste itself."""
+        v = self.view(p)
+        return not v.get("status") and not v.get("meets") and bool([b for b in v.get("bezug") or [] if not b.get("deleted")])
+
     def change(self, pid: str, now_ms: int, ts: int | None = None, **kw: Any) -> None:
         """Remember a change made in Home Assistant (status, notes or a new meeting) for the scripts.
 

@@ -119,6 +119,8 @@ def item_of(entry_id: str, p: dict[str, Any], view: dict[str, Any], pics: dict[s
         "media": media,
         # 0.19: Bezüge zu anderen Einträgen (nicht dieselbe Person); ``name`` setzt collect()
         "bezug": [{k: b[k] for k in ("id", "art", "text") if k in b} for b in view.get("bezug") or []],
+        # 0.19.1: only there as the target of a bezug (no status, no meeting) – show it under the bezug, not as an entry
+        "nur_bezug": not view.get("status") and not view.get("meets") and any(not b.get("deleted") for b in view.get("bezug") or []),
         "created_at": _ms_iso(app.get("created")),
         "updated_at": _ms_iso(app.get("updated")),
         "pending": bool(view.get("pending")),

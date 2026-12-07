@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.11.4
+// @version      0.12.0
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -643,6 +643,38 @@
     const art = (a) => (ARTEN[a] ? a : 'sonst');
     const name = (v) => (v ? String(v.alias || (v.main && (v.main.nick || v.main.name)) || (v.ext && v.ext.name) || v.id || '') : '');
     const sichtbar = (v) => ((v && v.bezug) || []).filter((b) => b && b.id && !b.deleted && b.id !== v.id);
+    // 0.12: nur als Ziel eines Bezugs da (Paarkonto, Partner …): kein Status, kein Treffen – keine eigene Zeile in Ficklisten
+    const nurBezug = (v) => !!v && !v.status && !((v.meets || []).length) && sichtbar(v).length > 0;
+    // 0.12: Profil-Link → Hauptprofil { pf, uid?, nick, url } (ohne Netz; unbekannte Seiten als „other“)
+    function linkProfil(t) {
+      let u; try { u = new URL(/^https?:\/\//i.test(t) ? t : 'https://' + t); } catch (e) { return null; }
+      if (!/\./.test(u.hostname)) return null;
+      const host = u.hostname.replace(/^www\./, '').toLowerCase(), pfad = decodeURIComponent(u.pathname);
+      let m;
+      if (/joyclub\.(de|com|ch|at)$/.test(host) && (m = /\/profile\/(\d+)\.([^./]+)\.html/.exec(pfad))) return { pf: 'joyclub', uid: m[1], nick: m[2], url: u.origin + u.pathname };
+      if (/poppen\.de$/.test(host) && (m = /^\/p\/([^/]+)/.exec(pfad))) return { pf: 'poppen', nick: m[1], url: u.origin + u.pathname };
+      if (/xhamster\./.test(host) && (m = /^\/users\/([^/]+)/.exec(pfad))) return { pf: 'xhamster', nick: m[1], url: u.origin + u.pathname };
+      if (/eronity\./.test(host)) { const n = u.searchParams.get('u') || u.searchParams.get('user') || pfad.split('/').filter(Boolean).pop() || host; return { pf: 'eronity', nick: n.replace(/\.php$/, ''), url: u.href }; }
+      return { pf: 'other', nick: pfad.split('/').filter(Boolean).pop() || host, url: u.href, pfName: host };
+    }
+    const gleichesProfil = (a, b) => !!a && !!b && a.pf === b.pf && ((a.uid && b.uid && String(a.uid) === String(b.uid)) || (a.url && b.url && a.url.replace(/\/$/, '') === b.url.replace(/\/$/, '')) || (!a.uid && !b.uid && a.nick && b.nick && a.nick.toLowerCase() === b.nick.toLowerCase() && a.pf !== 'other'));
+    // 0.12: Eintrag „nur Bezug“ anlegen (oder einen vorhandenen mit diesem Profil finden): Link oder Name
+    async function zielAnlegen(eingabe, seite) {
+      const t = String(eingabe || '').trim();
+      if (!t) throw new Error('Bitte einen Namen oder Profil-Link eingeben.');
+      const pr = /[./]/.test(t) && !/\s/.test(t) ? linkProfil(t) : null;
+      const alle = ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted);
+      if (pr) { const da = alle.find((x) => [x.main, ...(x.profiles || [])].some((y) => gleichesProfil(y, pr))); if (da) return da.id; }
+      const at = SC.now();
+      const v = { id: pr && pr.pf === 'joyclub' ? 'j:' + pr.uid : 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6),
+        status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at, history: [{ at, what: `angelegt als Bezug (${seite})` }] };
+      if (pr) v.main = Object.fromEntries(Object.entries(pr).filter(([k, x]) => x != null && k !== 'pfName')); else v.ext = { name: t.slice(0, 60) };
+      if (pr && pr.pf === 'other') v.main.pfName = pr.pfName;
+      if (alle.some((x) => x.id === v.id)) return v.id;
+      const r = await SC.SH.call('put', { s: 'fick', v, expect: null, by: { pf: String(seite || '').toLowerCase(), ver: SC.VER } });
+      if (!r || !r.ok) throw new Error('Eintrag konnte nicht angelegt werden');
+      return v.id;
+    }
     // b in die Liste von v eintragen (ersetzt den alten Stand derselben id, wenn b nicht älter ist); false = nichts geändert
     function eintragen(v, b) {
       const l = Array.isArray(v.bezug) ? v.bezug.filter((x) => x && x.id) : [];
@@ -766,9 +798,9 @@
         const hg = h('div', 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center');
         const box = h('div', 'background:#1f2024;color:#eee;border-radius:10px;padding:16px;width:min(420px,calc(100vw - 32px));font:14px system-ui;box-shadow:0 8px 30px rgba(0,0,0,.5)');
         box.append(h('div', 'font-weight:bold;font-size:17px;margin-bottom:4px', 'Bezug hinzufügen'));
-        box.append(h('div', 'opacity:.75;font-size:12.5px;margin-bottom:10px', `${name(v)} – eine andere Person aus der Fickliste (nicht dieselbe Person; deren Konten gehören unter „Auch als …“).`));
+        box.append(h('div', 'opacity:.75;font-size:12.5px;margin-bottom:10px', `${name(v)} – eine andere Person (nicht dieselbe Person; deren Konten gehören unter „Auch als …“). Aus der Liste wählen oder einen Profil-Link bzw. Namen eingeben: Wer noch nicht da ist, wird nur als Bezug angelegt und steht nicht als eigener Eintrag in der Fickliste.`));
         const inp = h('input', 'width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:8px');
-        inp.placeholder = 'Name aus der Fickliste …'; inp.setAttribute('list', 'sc-bezug-dl');
+        inp.placeholder = 'Name oder Profil-Link …'; inp.setAttribute('list', 'sc-bezug-dl');
         const dl = h('datalist'); dl.id = 'sc-bezug-dl';
         const nach = new Map();
         for (const x of alle.sort((a, b) => name(a).localeCompare(name(b), 'de'))) {
@@ -789,16 +821,18 @@
         ab.addEventListener('click', () => zu(false));
         hg.addEventListener('click', (e) => { if (e.target === hg) zu(false); });
         ok.addEventListener('click', async () => {
-          const ziel = nach.get(inp.value);
-          if (!ziel) { msg.textContent = 'Bitte einen Eintrag aus der Liste wählen.'; return; }
-          try { await setzen(id, ziel, sel.value, txt.value, seite); zu(true); } catch (e) { msg.textContent = e.message; }
+          try {
+            const ziel = nach.get(inp.value) || await zielAnlegen(inp.value, seite);
+            if (ziel === id) throw new Error('Das ist dieser Eintrag selbst.');
+            await setzen(id, ziel, sel.value, txt.value, seite); zu(true);
+          } catch (e) { msg.textContent = e.message; }
         });
         zeile.append(ab, ok);
         box.append(inp, dl, sel, txt, msg, zeile);
         hg.append(box); document.body.append(hg); inp.focus();
       });
     }
-    return Object.freeze({ ARTEN, ARTEN_LANG, name, sichtbar, eintragen, mischen, setzen, loesen, uebernehmen, reparieren, adresse, bereich, dialog });
+    return Object.freeze({ ARTEN, ARTEN_LANG, name, sichtbar, nurBezug, linkProfil, zielAnlegen, eintragen, mischen, setzen, loesen, uebernehmen, reparieren, adresse, bereich, dialog });
   })();
 
   // =====================================================================
@@ -23997,7 +24031,7 @@
     async function renderFickList(el) {
       ensureStyle();
       setTimeout(() => flLiveCheck().then((n) => { if (n) toast(`Lebendprüfung: ${n} Profile geändert (gelöscht/wieder da)`); }).catch(() => {}), 3000);
-      const persons = await Fick.all();
+      const persons = (await Fick.all()).filter((p) => !SC.Person.nurBezug(p));   // 0.12: Bezug-Ziele nur unter „Bezug zu“
       const st = { sort: 'date', dir: -1, member: '', where: '', club: '', from: '', to: '', pfs: [], status: '' };
       try { Object.assign(st, JSON.parse(sessionStorage.getItem('vaf_fl') || '{}')); } catch {}
       if (!Array.isArray(st.pfs)) st.pfs = [];
@@ -30977,7 +31011,7 @@
     async function flRender(box) {
       box.innerHTML = '<span style="opacity:.6">Lade die Fickliste …</span>';
       let list = [];
-      try { list = await fickAll(true); } catch (e) { box.innerHTML = `<span style="color:#e53935">Fickliste nicht erreichbar: ${esc(e.message)}</span>`; return; }
+      try { list = (await fickAll(true)).filter((r) => !SC.Person.nurBezug(r)); } catch (e) { box.innerHTML = `<span style="color:#e53935">Fickliste nicht erreichbar: ${esc(e.message)}</span>`; return; }
       box.innerHTML = `<div data-f style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px"></div>
         <button type="button" data-add style="float:right;border:0;border-radius:6px;padding:5px 12px;cursor:pointer;color:#fff;background:#e34449;font:600 13px system-ui,sans-serif">+ Person hinzufügen</button>
         <input data-q type="search" placeholder="Name suchen …" style="width:100%;max-width:360px;box-sizing:border-box;border:1px solid rgba(128,128,128,.5);border-radius:6px;padding:6px 8px;margin-bottom:6px;background:transparent;color:inherit">
@@ -31003,7 +31037,7 @@
         for (const b of l.querySelectorAll('.xhsc-fl-ed')) b.onclick = () => { const r = list.find((x) => x.id === b.dataset.id); if (r) flEdit(r, null, reload); };
         for (const b of l.querySelectorAll('.xhsc-fl-ar')) b.onclick = () => archShow(b.dataset.uid, b.dataset.name);
       };
-      const reload = async () => { try { list = await fickAll(true); } catch (e) { /* alter Stand */ } draw(); };
+      const reload = async () => { try { list = (await fickAll(true)).filter((r) => !SC.Person.nurBezug(r)); } catch (e) { /* alter Stand */ } draw(); };
       box.querySelector('[data-add]').onclick = () => flAddPerson(reload);
       q.oninput = draw;
       draw();
@@ -35580,7 +35614,7 @@
       const box = s.querySelector('.ern-fl-liste');
       if (!box) return;
       let liste = [];
-      try { liste = await flAlle(); } catch (e) { box.replaceChildren(grau('Fickliste nicht lesbar: ' + e.message)); return; }
+      try { liste = (await flAlle()).filter((r) => !SC.Person.nurBezug(r)); } catch (e) { box.replaceChildren(grau('Fickliste nicht lesbar: ' + e.message)); return; }
       const filterN = s.querySelector('.ern-fl-filter input[type=text]');
       const plattform = s.querySelector('.ern-fl-filter select:nth-of-type(1)');
       const zeigen = () => {

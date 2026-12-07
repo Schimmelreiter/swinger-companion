@@ -91,8 +91,11 @@ def async_track_persons(hass: HomeAssistant, entry, make: Callable[[str], list[E
     @callback
     def _new() -> None:
         ents: list[Entity] = []
-        for p in entry.runtime_data.data.persons:
-            if p["id"] not in known:
+        data = entry.runtime_data.data
+        for p in data.persons:
+            # 0.19.1: persons that are only the target of a bezug get no device of their own (they get one once they
+            # have a status or a meeting)
+            if p["id"] not in known and not data.nur_bezug(p):
                 known.add(p["id"])
                 ents.extend(make(p["id"]))
         if ents:

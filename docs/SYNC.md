@@ -147,7 +147,9 @@ nicht mehr meldet, gilt als gelöscht.
 **Bezug** (seit 0.19, Format 2): `fick/<id>/bezug/<andere-id>` mit `{art: "paar"|"partner"|"stamm"|"sonst", text?}`,
 Lösen mit `deleted: true`. Beide Einträge müssen bekannt sein, ein Bezug auf sich selbst wird abgelehnt. HA trägt jede
 angenommene Änderung auch auf der Gegenseite ein (`fick/<andere-id>/bezug/<id>`, gleiche Zeit) und gibt sie an das
-Skript weiter. `/v1/fickliste` liefert je Eintrag `bezug: [{id, art, text, name}]`. Einen Status je Konto gibt es nicht
+Skript weiter. `/v1/fickliste` liefert je Eintrag `bezug: [{id, art, text, name}]`. Seit 0.19.1 (Fähigkeit `nur_bezug_v1`) außerdem
+`nur_bezug: true`, wenn der Eintrag keinen Status und kein Treffen hat und nur Ziel eines Bezugs ist (Paarkonto, Partner …):
+JOY+ zeigt ihn nur unter dem Bezug, nicht als eigenen Eintrag. Home Assistant legt für ihn kein eigenes Gerät an. Einen Status je Konto gibt es nicht
 mehr: Dieselbe Person hat genau einen Status (`fick/<id>/status`).
 
 **Medien aus JOY+.** `POST /v1/sync/announce` mit `{person_id|account, items: [{unit: "fick/<id>/media/<sha256>", ts,

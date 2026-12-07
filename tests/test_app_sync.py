@@ -414,3 +414,25 @@ async def test_bezug_both_sides(hass: HomeAssistant, hass_client_no_auth) -> Non
     items = {i["id"]: i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"]}
     assert b not in {x["id"] for x in items[a]["bezug"]} and a not in {x["id"] for x in items[b]["bezug"]}
     assert hub.get(pid, f"fick/{a}/bezug/{b}")["del"] is True
+
+
+async def test_nur_bezug(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.19.1: ein Eintrag ohne Status und Treffen, nur Ziel eines Bezugs: ``nur_bezug`` für JOY+, kein eigenes Gerät."""
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    now = int(time.time() * 1000)
+    p = _payload(now=now)
+    a = p["persons"][0]["id"]
+    p["persons"].append({"id": "x:paar1", "ext": {"name": "Paarkonto"}, "status": None, "meets": [],
+                         "bezug": [{"id": a, "art": "paar", "at": now}]})
+    p["persons"][0]["bezug"] = [{"id": "x:paar1", "art": "paar", "at": now}]
+    assert (await client.post(url, json=encrypt(key, p))).status == 200
+    await hass.async_block_till_done()
+    items = {i["id"]: i for i in (await (await client.get(f"{API}/fickliste", headers=auth)).json())["items"]}
+    assert items["x:paar1"]["nur_bezug"] is True
+    assert items[a]["nur_bezug"] is False
+    d = entry.runtime_data.data
+    assert d.nur_bezug(d.person("x:paar1")) and not d.nur_bezug(d.person(a))
+    info = await (await client.get(f"{API}/info", headers=auth)).json()
+    assert "nur_bezug_v1" in info["capabilities"]
