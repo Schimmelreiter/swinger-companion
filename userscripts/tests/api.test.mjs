@@ -120,6 +120,20 @@ test('JOYclub: Gästeliste über GraphQL, seitenweise, als Karten für parseGues
   await ctx.close();
 });
 
+test('JOYclub: eigene Events für den Kalender über GraphQL (GetEventsOfUserQuery), sonst null', async () => {
+  let antwort = { data: { eventAttendeeAdministration: { getProfileEvents: { __typename: 'ProfileEventList', list: [{ eventId: 111, title: 'A' }, { eventId: 222, title: 'B' }] } } } };
+  const graph = (b) => (b.operationName === 'GetEventsOfUserQuery' ? antwort : { data: null });
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.joyclub.de/', html: JOY_HTML, api: joyApi(graph), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const a = await page.evaluate(async () => [...(await window.__joy.jcEigeneEvents('4711'))].sort());
+  assert.deepEqual(a, ['111', '222']);
+  const q = calls.filter((c) => c.url.startsWith('https://apiv2.joyclub.com/graph/') && c.body.operationName === 'GetEventsOfUserQuery');
+  assert.deepEqual(q[0].body.variables, { userId: 4711, ageRestriction: 'FSK18', timezone: 'Europe/Berlin' });
+  antwort = { errors: [{ message: 'nope' }] };
+  assert.equal(await page.evaluate(() => window.__joy.jcEigeneEvents('4711')), null, 'unlesbar → null (dann wird nichts gesendet)');
+  await ctx.close();
+});
+
 test('JOYclub: Profilbesucher über GraphQL, Namen über getUserListByIdList, nichts als gelesen markiert', async () => {
   const graph = (b) => {
     if (b.operationName === 'GetMyJoyVisitors') return { data: { profileVisiting: { visitors: { list: { __typename: 'ProfileVisitorList', items: { edges: [

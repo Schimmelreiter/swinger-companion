@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.6 (07.12.2026)
+- JOYclub-Kalender (Eigene Partys an Home Assistant): nur noch Events, die die GraphQL-Schnittstelle als eigene führt
+  (getProfileEvents); Altlasten der Seite „Meine Anmeldungen“ fallen weg. Ist die Schnittstelle nicht lesbar, wird
+  nichts gesendet (Grund im Prüflauf)
+
 0.13.5 (07.12.2026)
 - Fickliste: keine Vermutungen mehr über die Schreibweise eines Nicks in der Anzeige (aus 0.13.4 wieder entfernt)
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.5
+// @version      0.13.6
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -15641,6 +15641,15 @@
         const nm = (t.match(/"@type"\s*:\s*"Event"[\s\S]{0,400}?"name"\s*:\s*"([^"]+)"/) || [])[1] || '';
         return st ? { start: st, end: en, name: nm } : null;
       }
+      // 0.13.6: eigene Events laut GraphQL (getProfileEvents) – nur diese kommen in den Kalender; null = nicht lesbar
+      const EIGENE_EVENTS_Q = `query GetEventsOfUserQuery($userId: Int!, $ageRestriction: EventAgeRestriction!, $timezone: String!) { eventAttendeeAdministration {
+        getProfileEvents(guestId: $userId, ageRestriction: $ageRestriction, timezone: $timezone) { __typename ... on ProfileEventList { list { eventId title startDate: start isBookmarked onGuestlist onWaitinglist } } } } }`;
+      async function jcEigeneEvents(uid) {
+        const r = await api2('POST', '/graph/', { operationName: 'GetEventsOfUserQuery', query: EIGENE_EVENTS_Q, variables: { userId: Number(uid), ageRestriction: 'FSK18', timezone: 'Europe/Berlin' } });
+        const l = r && r.data && r.data.eventAttendeeAdministration && r.data.eventAttendeeAdministration.getProfileEvents;
+        if (!l || l.__typename !== 'ProfileEventList' || !Array.isArray(l.list)) return null;
+        return new Set(l.list.map((e) => String(e.eventId)));
+      }
       let jcKalLauf = false;
       async function jcKalender() {
         if (window.top !== window || jcKalLauf) return;
@@ -15663,8 +15672,14 @@
             await sleep(700);
           }
           m = getEvents();
+          // nur Events, die auch die GraphQL-Schnittstelle als eigene führt (die Seite „Meine Anmeldungen“ zeigt auch Altlasten)
+          let gql = null;
+          try { gql = await jcEigeneEvents(uid); } catch (err) { console.warn('[Swinger Companion] eigene Events (GraphQL)', err); }
+          if (!gql) { SC.haGrund('joyclub', 'cal', 'eigene Events per GraphQL nicht lesbar – nichts gesendet'); return; }
+          let ohneGql = 0;
           const events = [];
           for (const x of c.ids) {
+            if (!gql.has(String(x.id))) { ohneGql++; continue; }
             const e = m[x.id] || {};
             const start = e.start ? new Date(Date.parse(e.start)) : null;
             if (!start || isNaN(start)) { fehlt++; continue; }
@@ -15675,7 +15690,7 @@
             events.push(o);
           }
           await SC.haMelden(SC.haUrl(), 'joyclub', { uid, nick }, 'cal',
-            { complete: !!c.complete && !fehlt, events, diag: { gefunden: events.length, ohne_beginn: fehlt, liste_vollstaendig: !!c.complete } },
+            { complete: !!c.complete && !fehlt, events, diag: { gefunden: events.length, ohne_beginn: fehlt, nicht_in_graphql: ohneGql, liste_vollstaendig: !!c.complete } },
             { min: 0, max: 6 * 3600000 });
         } finally { jcKalLauf = false; }
       }
@@ -15780,7 +15795,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
