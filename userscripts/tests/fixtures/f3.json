@@ -1,0 +1,606 @@
+{
+ "units": {
+  "f3/ich/i:anna": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/ich/i:anna/name": {
+   "ts": 10,
+   "by": "t",
+   "v": "Anna"
+  },
+  "f3/ich/i:anna/konten": {
+   "ts": 10,
+   "by": "t",
+   "v": [
+    "joyclub:1"
+   ]
+  },
+  "f3/ich/i:bernd": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/ich/i:bernd/name": {
+   "ts": 10,
+   "by": "t",
+   "v": "Bernd"
+  },
+  "f3/person/p:anna": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/person/p:bernd": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/person/p:x": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/person/p:y": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/person/p:z": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/person/p:anna/ich": {
+   "ts": 10,
+   "by": "t",
+   "v": "i:anna"
+  },
+  "f3/person/p:bernd/ich": {
+   "ts": 10,
+   "by": "t",
+   "v": "i:bernd"
+  },
+  "f3/konto/joyclub:10": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/joyclub:10/nick": {
+   "ts": 10,
+   "by": "t",
+   "v": "PaarXY"
+  },
+  "f3/konto/joyclub:10/pf": {
+   "ts": 10,
+   "by": "t",
+   "v": "joyclub"
+  },
+  "f3/konto/joyclub:10/uid": {
+   "ts": 10,
+   "by": "t",
+   "v": "10"
+  },
+  "f3/konto/joyclub:10/person/p:x": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/joyclub:10/person/p:y": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/joyclub:10/medium/a": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "art": "bild",
+    "src": "https://x/a.jpg",
+    "px": 500,
+    "dhash": "0f0f0f0f0f0f0f0f",
+    "at": 5
+   }
+  },
+  "f3/konto/joyclub:10/medium/a/personen": {
+   "ts": 10,
+   "by": "t",
+   "v": [
+    "p:x"
+   ]
+  },
+  "f3/konto/joyclub:10/medium/b": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "art": "bild",
+    "src": "https://x/b.jpg",
+    "px": 400
+   }
+  },
+  "f3/konto/joyclub:10/medium/c": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "art": "bild",
+    "src": "https://x/c.jpg"
+   }
+  },
+  "f3/konto/joyclub:10/medium/c/personen": {
+   "ts": 10,
+   "by": "t",
+   "v": []
+  },
+  "f3/konto/xhamster:20": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/xhamster:20/nick": {
+   "ts": 10,
+   "by": "t",
+   "v": "Xsolo"
+  },
+  "f3/konto/xhamster:20/person/p:x": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/xhamster:20/medium/d": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "art": "bild",
+    "src": "https://h/d.jpg",
+    "px": 900,
+    "dhash": "0f0f0f0f0f0f0f0e",
+    "at": 9
+   }
+  },
+  "f3/konto/joyclub:30": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/joyclub:30/nick": {
+   "ts": 10,
+   "by": "t",
+   "v": "Fremd"
+  },
+  "f3/konto/joyclub:30/person/p:z": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/konto/joyclub:30/medium/e": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "art": "video",
+    "src": "https://v/e",
+    "vid": "v1"
+   }
+  },
+  "f3/konto/joyclub:30/medium/e/personen": {
+   "ts": 10,
+   "by": "t",
+   "v": [
+    "p:z",
+    "p:x"
+   ]
+  },
+  "f3/eintrag/i:anna/p:x": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/eintrag/i:anna/p:x/status": {
+   "ts": 20,
+   "by": "t",
+   "v": "done"
+  },
+  "f3/eintrag/i:anna/p:x/notiz": {
+   "ts": 10,
+   "by": "t",
+   "v": "nett"
+  },
+  "f3/eintrag/i:anna/p:x/verlauf/15": {
+   "ts": 10,
+   "by": "t",
+   "v": "Status done"
+  },
+  "f3/eintrag/i:anna/p:x/verlauf/12": {
+   "ts": 10,
+   "by": "t",
+   "v": "neu"
+  },
+  "f3/eintrag/i:anna/p:y": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/eintrag/i:anna/p:y/status": {
+   "ts": 10,
+   "by": "t",
+   "v": "want"
+  },
+  "f3/eintrag/i:anna/p:y/medien/joyclub:10": {
+   "ts": 10,
+   "by": "t",
+   "v": "alle"
+  },
+  "f3/eintrag/i:bernd/p:x": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/eintrag/i:bernd/p:x/status": {
+   "ts": 10,
+   "by": "t",
+   "v": "never"
+  },
+  "f3/eintrag/i:bernd/p:x/fremdMedien": {
+   "ts": 10,
+   "by": "t",
+   "v": false
+  },
+  "f3/treffen/t:1": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/treffen/t:1/ich": {
+   "ts": 10,
+   "by": "t",
+   "v": "i:anna"
+  },
+  "f3/treffen/t:1/datum": {
+   "ts": 10,
+   "by": "t",
+   "v": "2026-11-01"
+  },
+  "f3/treffen/t:1/person/p:x": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/bezug/p:x|p:y": {
+   "ts": 10,
+   "by": "t",
+   "v": true
+  },
+  "f3/bezug/p:x|p:y/art": {
+   "ts": 10,
+   "by": "t",
+   "v": "partner"
+  },
+  "f3/person/p:weg": {
+   "ts": 30,
+   "by": "t",
+   "del": true
+  },
+  "f3/person/p:weg/typ": {
+   "ts": 20,
+   "by": "t",
+   "v": "frau"
+  },
+  "f3/eintrag/i:anna/p:y/notiz": {
+   "ts": 11,
+   "by": "t",
+   "del": true
+  }
+ },
+ "view": {
+  "ich": {
+   "i:anna": {
+    "id": "i:anna",
+    "_ts": {
+     ".": 10,
+     "konten": 10,
+     "name": 10
+    },
+    "_by": {
+     ".": "t",
+     "konten": "t",
+     "name": "t"
+    },
+    "konten": [
+     "joyclub:1"
+    ],
+    "name": "Anna"
+   },
+   "i:bernd": {
+    "id": "i:bernd",
+    "_ts": {
+     ".": 10,
+     "name": 10
+    },
+    "_by": {
+     ".": "t",
+     "name": "t"
+    },
+    "name": "Bernd"
+   }
+  },
+  "person": {
+   "p:anna": {
+    "id": "p:anna",
+    "_ts": {
+     ".": 10,
+     "ich": 10
+    },
+    "_by": {
+     ".": "t",
+     "ich": "t"
+    },
+    "ich": "i:anna"
+   },
+   "p:bernd": {
+    "id": "p:bernd",
+    "_ts": {
+     ".": 10,
+     "ich": 10
+    },
+    "_by": {
+     ".": "t",
+     "ich": "t"
+    },
+    "ich": "i:bernd"
+   },
+   "p:x": {
+    "id": "p:x",
+    "_ts": {
+     ".": 10
+    },
+    "_by": {
+     ".": "t"
+    }
+   },
+   "p:y": {
+    "id": "p:y",
+    "_ts": {
+     ".": 10
+    },
+    "_by": {
+     ".": "t"
+    }
+   },
+   "p:z": {
+    "id": "p:z",
+    "_ts": {
+     ".": 10
+    },
+    "_by": {
+     ".": "t"
+    }
+   }
+  },
+  "konto": {
+   "joyclub:10": {
+    "id": "joyclub:10",
+    "_ts": {
+     ".": 10,
+     "medium/a": 10,
+     "medium/a/personen": 10,
+     "medium/b": 10,
+     "medium/c": 10,
+     "medium/c/personen": 10,
+     "nick": 10,
+     "person/p:x": 10,
+     "person/p:y": 10,
+     "pf": 10,
+     "uid": 10
+    },
+    "_by": {
+     ".": "t",
+     "medium/a": "t",
+     "medium/a/personen": "t",
+     "medium/b": "t",
+     "medium/c": "t",
+     "medium/c/personen": "t",
+     "nick": "t",
+     "person/p:x": "t",
+     "person/p:y": "t",
+     "pf": "t",
+     "uid": "t"
+    },
+    "medien": [
+     {
+      "k": "a",
+      "art": "bild",
+      "src": "https://x/a.jpg",
+      "px": 500,
+      "dhash": "0f0f0f0f0f0f0f0f",
+      "at": 5,
+      "personen": [
+       "p:x"
+      ]
+     },
+     {
+      "k": "b",
+      "art": "bild",
+      "src": "https://x/b.jpg",
+      "px": 400
+     },
+     {
+      "k": "c",
+      "art": "bild",
+      "src": "https://x/c.jpg",
+      "personen": []
+     }
+    ],
+    "nick": "PaarXY",
+    "personen": [
+     "p:x",
+     "p:y"
+    ],
+    "pf": "joyclub",
+    "uid": "10"
+   },
+   "joyclub:30": {
+    "id": "joyclub:30",
+    "_ts": {
+     ".": 10,
+     "medium/e": 10,
+     "medium/e/personen": 10,
+     "nick": 10,
+     "person/p:z": 10
+    },
+    "_by": {
+     ".": "t",
+     "medium/e": "t",
+     "medium/e/personen": "t",
+     "nick": "t",
+     "person/p:z": "t"
+    },
+    "medien": [
+     {
+      "k": "e",
+      "art": "video",
+      "src": "https://v/e",
+      "vid": "v1",
+      "personen": [
+       "p:z",
+       "p:x"
+      ]
+     }
+    ],
+    "nick": "Fremd",
+    "personen": [
+     "p:z"
+    ]
+   },
+   "xhamster:20": {
+    "id": "xhamster:20",
+    "_ts": {
+     ".": 10,
+     "medium/d": 10,
+     "nick": 10,
+     "person/p:x": 10
+    },
+    "_by": {
+     ".": "t",
+     "medium/d": "t",
+     "nick": "t",
+     "person/p:x": "t"
+    },
+    "medien": [
+     {
+      "k": "d",
+      "art": "bild",
+      "src": "https://h/d.jpg",
+      "px": 900,
+      "dhash": "0f0f0f0f0f0f0f0e",
+      "at": 9
+     }
+    ],
+    "nick": "Xsolo",
+    "personen": [
+     "p:x"
+    ]
+   }
+  },
+  "eintrag": {
+   "i:anna/p:x": {
+    "id": "i:anna/p:x",
+    "_ts": {
+     ".": 10,
+     "notiz": 10,
+     "status": 20,
+     "verlauf/12": 10,
+     "verlauf/15": 10
+    },
+    "_by": {
+     ".": "t",
+     "notiz": "t",
+     "status": "t",
+     "verlauf/12": "t",
+     "verlauf/15": "t"
+    },
+    "notiz": "nett",
+    "status": "done",
+    "verlauf": [
+     {
+      "at": 12,
+      "was": "neu"
+     },
+     {
+      "at": 15,
+      "was": "Status done"
+     }
+    ]
+   },
+   "i:anna/p:y": {
+    "id": "i:anna/p:y",
+    "_ts": {
+     ".": 10,
+     "medien/joyclub:10": 10,
+     "status": 10
+    },
+    "_by": {
+     ".": "t",
+     "medien/joyclub:10": "t",
+     "status": "t"
+    },
+    "medien": {
+     "joyclub:10": "alle"
+    },
+    "status": "want",
+    "verlauf": []
+   },
+   "i:bernd/p:x": {
+    "id": "i:bernd/p:x",
+    "_ts": {
+     ".": 10,
+     "fremdMedien": 10,
+     "status": 10
+    },
+    "_by": {
+     ".": "t",
+     "fremdMedien": "t",
+     "status": "t"
+    },
+    "fremdMedien": false,
+    "status": "never",
+    "verlauf": []
+   }
+  },
+  "treffen": {
+   "t:1": {
+    "id": "t:1",
+    "_ts": {
+     ".": 10,
+     "datum": 10,
+     "ich": 10,
+     "person/p:x": 10
+    },
+    "_by": {
+     ".": "t",
+     "datum": "t",
+     "ich": "t",
+     "person/p:x": "t"
+    },
+    "datum": "2026-11-01",
+    "ich": "i:anna",
+    "personen": [
+     "p:x"
+    ]
+   }
+  },
+  "bezug": {
+   "p:x|p:y": {
+    "id": "p:x|p:y",
+    "_ts": {
+     ".": 10,
+     "art": 10
+    },
+    "_by": {
+     ".": "t",
+     "art": "t"
+    },
+    "art": "partner"
+   }
+  }
+ }
+}

@@ -909,6 +909,241 @@
   // =====================================================================
   // SC.Warteliste(schluessel, feld, eintrag) → { all, set, add(liste, quelle), remove(wert), clear }
   //  feld: eindeutiges Feld der Einträge ('path', 'id' …); eintrag(x, quelle) baut den gespeicherten Eintrag.
+  // =====================================================================
+  // Kern: Fickliste Format 3 (docs/FORMAT3.md) – ein Datenbestand für alle Plattformen (0.13)
+  // =====================================================================
+  // Einheiten wie in Home Assistant: { unit: { ts, by, v | del } }. Jede Einheit ist ein Element mit eigener Zeit; der
+  // jüngere Stand gewinnt. Lokal im Tampermonkey-Speicher (sc_f3_units); mit Home Assistant über sync_v1 (f3/…).
+  SC.F3 = (() => {
+    const K_U = 'sc_f3_units', K_V = 'sc_f3_v', K_P = 'sc_f3_pend';
+    const I = 'i:[A-Za-z0-9_-]{1,40}', P = 'p:[A-Za-z0-9_-]{1,40}', T = 't:[A-Za-z0-9_-]{1,40}';
+    const K = '[a-z][a-z0-9]{1,15}:[^/\\s|]{1,120}', MK = '[^/\\s]{1,120}';
+    const FORMEN = [
+      `ich/(${I})`, `ich/(${I})/(name|konten)`,
+      `person/(${P})`, `person/(${P})/(typ|ext|ich)`, `person/(${P})/(medium/${MK})`, `person/(${P})/(medium/${MK}/personen)`,
+      `konto/(${K})`, `konto/(${K})/(pf|uid|nick|typ|url|tot|thumb)`, `konto/(${K})/(person/${P})`,
+      `konto/(${K})/(medium/${MK})`, `konto/(${K})/(medium/${MK}/personen)`,
+      `eintrag/(${I}/${P})`, `eintrag/(${I}/${P})/(status|name|notiz|fremdMedien)`, `eintrag/(${I}/${P})/(medien/${K})`,
+      `eintrag/(${I}/${P})/(verlauf/[0-9]{1,16})`,
+      `treffen/(${T})`, `treffen/(${T})/(ich|konto|datum|zeit|wo|club|link|notiz)`, `treffen/(${T})/(person/${P})`,
+      `bezug/(${P}\\|${P})`, `bezug/(${P}\\|${P})/(art|text)`,
+    ].map((f) => new RegExp(`^f3/${f}$`));
+    const COLS = ['ich', 'person', 'konto', 'eintrag', 'treffen', 'bezug'];
+    function parse(unit) {
+      for (const rx of FORMEN) {
+        const m = rx.exec(unit);
+        if (m) return { col: unit.split('/')[1], id: m[1], rest: m[2] || '' };
+      }
+      return null;
+    }
+    const einheiten = () => SC.gm(K_U, {}) || {};
+    let cacheV = null, cache = null;
+    function view() {
+      const v = SC.gm(K_V, 0);
+      if (cache && cacheV === v) return cache;
+      const us = einheiten();
+      const out = Object.fromEntries(COLS.map((c) => [c, {}]));
+      const lebt = new Set();
+      for (const [u, x] of Object.entries(us)) { const p = parse(u); if (p && !p.rest && !x.del && x.v === true) lebt.add(p.col + ' ' + p.id); }
+      for (const u of Object.keys(us).sort()) {
+        const x = us[u], p = parse(u);
+        if (!p || x.del || !lebt.has(p.col + ' ' + p.id)) continue;
+        const rec = out[p.col][p.id] || (out[p.col][p.id] = { id: p.id, _ts: {}, _by: {} });
+        rec._ts[p.rest || '.'] = x.ts || 0; rec._by[p.rest || '.'] = x.by || '';
+        if (!p.rest) continue;
+        const teile = p.rest.split('/'), v2 = x.v;
+        if ((p.col === 'konto' || p.col === 'treffen') && teile[0] === 'person') (rec.personen || (rec.personen = [])).push(teile[1]);
+        else if ((p.col === 'konto' || p.col === 'person') && teile[0] === 'medium') {
+          const m = (rec.medien || (rec.medien = {}))[teile[1]] || (rec.medien[teile[1]] = { k: teile[1] });
+          if (teile.length === 3) m.personen = v2; else if (v2 && typeof v2 === 'object') Object.assign(m, v2);
+        } else if (p.col === 'eintrag' && teile[0] === 'medien') (rec.medien || (rec.medien = {}))[teile[1]] = v2;
+        else if (p.col === 'eintrag' && teile[0] === 'verlauf') (rec.verlauf || (rec.verlauf = [])).push({ at: Number(teile[1]), was: v2 });
+        else if (v2 !== null && v2 !== undefined) rec[teile[0]] = v2;
+      }
+      for (const k of Object.values(out.konto)) k.medien = Object.values(k.medien || {});
+      for (const k of Object.values(out.person)) if (k.medien) k.medien = Object.values(k.medien);
+      for (const e of Object.values(out.eintrag)) e.verlauf = (e.verlauf || []).sort((a, b) => a.at - b.at);
+      cache = out; cacheV = v;
+      return out;
+    }
+    // lokale Änderungen: [{ unit, value } | { unit, deleted: true }] – je Einheit mit der Zeit jetzt
+    function aendern(liste, quelle) {
+      const us = einheiten(), pend = SC.gm(K_P, {}) || {};
+      let ts = SC.now();
+      const by = String(quelle || `script ${SC.VER}`).slice(0, 80);
+      for (const c of liste || []) {
+        if (!c || !parse(c.unit)) throw new Error('Format 3: unbekannte Einheit ' + (c && c.unit));
+        const alt = us[c.unit];
+        if (alt && alt.ts >= ts) ts = alt.ts + 1;
+        us[c.unit] = c.deleted ? { ts, by, del: true } : { ts, by, v: JSON.parse(JSON.stringify(c.value)) };
+        pend[c.unit] = ts;
+      }
+      SC.gs(K_U, us); SC.gs(K_P, pend); SC.gs(K_V, SC.now() + Math.random());
+      bald();
+      return ts;
+    }
+    // Stände aus Home Assistant (oder einem anderen Exemplar): { unit, ts, by, value | deleted }; der jüngere gewinnt
+    function empfangen(items) {
+      const us = einheiten(), pend = SC.gm(K_P, {}) || {};
+      let n = 0;
+      for (const it of items || []) {
+        if (!it || !parse(String(it.unit || ''))) continue;
+        const ts = Number(it.ts) || 0, alt = us[it.unit];
+        if (alt && alt.ts >= ts) continue;
+        us[it.unit] = it.deleted ? { ts, by: it.by || '', del: true } : { ts, by: it.by || '', v: it.value };
+        if (pend[it.unit] && pend[it.unit] <= ts) delete pend[it.unit];
+        n++;
+      }
+      if (n) { SC.gs(K_U, us); SC.gs(K_P, pend); SC.gs(K_V, SC.now() + Math.random()); }
+      return n;
+    }
+    function ausstehend(max = 400) {
+      const us = einheiten(), pend = SC.gm(K_P, {}) || {};
+      return Object.keys(pend).slice(0, max).map((u) => (us[u] && us[u].del ? { unit: u, ts: us[u].ts, deleted: true } : { unit: u, ts: us[u] ? us[u].ts : pend[u], value: us[u] ? us[u].v : null }));
+    }
+    function quittiert(units) {
+      const pend = SC.gm(K_P, {}) || {};
+      for (const u of units || []) delete pend[u];
+      SC.gs(K_P, pend);
+    }
+    const neueId = (prefix) => prefix + ':' + SC.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+    // ---- Abfragen ----
+    const kontenVon = (p, V = view()) => Object.values(V.konto).filter((k) => (k.personen || []).includes(p));
+    const eintrag = (ich, p, V = view()) => V.eintrag[`${ich}/${p}`] || null;
+    function anzeigename(ich, p, V = view()) {
+      const e = eintrag(ich, p, V);
+      if (e && e.name) return e.name;
+      const eigen = kontenVon(p, V).find((k) => (k.personen || []).length === 1);
+      const k = eigen || kontenVon(p, V)[0];
+      const pr = V.person[p] || {};
+      return (k && k.nick) || (pr.ext && pr.ext.kurz) || p;
+    }
+    // die Fickliste einer eigenen Person: nur Einträge mit Status
+    const fickliste = (ich, V = view()) => Object.values(V.eintrag).filter((e) => e.id.startsWith(ich + '/') && e.status)
+      .map((e) => Object.assign({ person: e.id.split('/')[1] }, e));
+    const bezuegeVon = (p, V = view()) => Object.values(V.bezug).filter((b) => b.id.split('|').includes(p))
+      .map((b) => ({ id: b.id, art: b.art, text: b.text || '', mit: b.id.split('|').find((x) => x !== p) }));
+    const treffenVon = (ich, p, V = view()) => Object.values(V.treffen).filter((t) => t.ich === ich && (t.personen || []).includes(p));
+
+    // ---- Medien eines Eintrags (docs/FORMAT3.md „Medien anzeigen“, „Duplikate“) ----
+    const hamming = (a, b) => { let n = 0; for (let i = 0; i < 16; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { n += x & 1; x >>= 1; } } return n; };
+    const gleich = (a, b) => (a.sha && a.sha === b.sha) || (a.art === 'bild' && b.art === 'bild' && a.dhash && b.dhash && hamming(a.dhash, b.dhash) <= 6) || (a.art === 'video' && a.vid && a.vid === b.vid);
+    function medienFuer(ich, p, V = view()) {
+      const e = eintrag(ich, p, V) || {};
+      const auswahl = e.medien || {}, fremd = e.fremdMedien !== false;
+      const ihre = [], verkn = [];
+      const meine = kontenVon(p, V);
+      const meineIds = new Set(meine.map((k) => k.id));
+      for (const k of meine) {
+        const modus = auswahl[k.id] || 'person';
+        for (const m of k.medien || []) {
+          const wer = Array.isArray(m.personen) ? m.personen : (k.personen || []);
+          if (Array.isArray(m.personen) && !m.personen.length) continue;   // zeigt niemanden
+          const x = Object.assign({}, m, { quelle: { konto: k.id, nick: k.nick || k.id }, eigen: (k.personen || []).length === 1 });
+          if (modus === 'alle' || (modus === 'person' && wer.includes(p))) ihre.push(x); else verkn.push(x);
+        }
+      }
+      for (const m of (V.person[p] && V.person[p].medien) || []) {
+        if (Array.isArray(m.personen) && !m.personen.length) continue;
+        const wer = Array.isArray(m.personen) ? m.personen : [p];
+        (wer.includes(p) ? ihre : verkn).push(Object.assign({}, m, { quelle: { selbst: true }, eigen: true }));
+      }
+      if (fremd) {
+        for (const k of Object.values(V.konto)) {
+          if (meineIds.has(k.id)) continue;
+          for (const m of k.medien || []) if (Array.isArray(m.personen) && m.personen.includes(p)) ihre.push(Object.assign({}, m, { quelle: { konto: k.id, nick: k.nick || k.id }, eigen: false }));
+        }
+        for (const [q, pr] of Object.entries(V.person)) {
+          if (q === p) continue;
+          for (const m of pr.medien || []) if (Array.isArray(m.personen) && m.personen.includes(p)) ihre.push(Object.assign({}, m, { quelle: { selbst: true }, eigen: false }));
+        }
+      }
+      // Duplikate zusammenfassen: die beste Kopie (größte, dann aus eigenem Konto, dann älteste), „auch in“ die übrigen
+      const gruppen = [];
+      for (const [liste, ist] of [[ihre, true], [verkn, false]]) {
+        for (const m of liste) {
+          const g = gruppen.find((x) => x.alle.some((y) => gleich(y, m)));
+          if (g) { g.alle.push(m); g.ihre = g.ihre || ist; } else gruppen.push({ alle: [m], ihre: ist });
+        }
+      }
+      const besser = (a, b) => ((b.px || 0) - (a.px || 0)) || ((b.eigen ? 1 : 0) - (a.eigen ? 1 : 0)) || ((a.at || 0) - (b.at || 0));
+      const raus = { ihre: [], verknuepft: [] };
+      for (const g of gruppen) {
+        const s = g.alle.slice().sort(besser);
+        const auch = s.slice(1).map((y) => (y.quelle.selbst ? 'selbst zugefügt' : y.quelle.nick));
+        raus[g.ihre ? 'ihre' : 'verknuepft'].push(Object.assign({}, s[0], { auch: [...new Set(auch)] }));
+      }
+      return raus;
+    }
+    // Markieren: wer auf einem Medium zu sehen ist – gilt für alle Kopien derselben Gruppe
+    function markieren(ziel, k, personen, quelle) {
+      const V = view();
+      const alle = [];
+      for (const [col, recs] of [['konto', V.konto], ['person', V.person]]) for (const r of Object.values(recs)) for (const m of r.medien || []) alle.push({ col, id: r.id, m });
+      const start = alle.find((x) => x.col === ziel.col && x.id === ziel.id && x.m.k === k);
+      if (!start) throw new Error('Medium nicht gefunden');
+      const gruppe = alle.filter((x) => x === start || gleich(x.m, start.m));
+      return aendern(gruppe.map((x) => ({ unit: `f3/${x.col}/${x.id}/medium/${x.m.k}/personen`, value: personen === null ? null : [...new Set(personen)] })), quelle);
+    }
+    // ---- Abgleich mit Home Assistant (sync_v1, nur f3/…; docs/SYNC.md) ----
+    // Je Runde bis 400 eigene Änderungen hin, alles Neue aus HA zurück. HA rechnet unsere Uhr auf seine um (clock_offset_ms);
+    // Zeiten aus HA werden auf unsere Uhr zurückgerechnet, damit der Vergleich „jünger gewinnt“ hier wie dort gilt.
+    const K_S = 'sc_f3_sync', K_L = 'sc_f3_lock';
+    let busy = false;
+    async function abgleichen() {
+      if (busy || window.top !== window) return null;
+      const adr = SC.haUrl();
+      if (!SC.haAdresse(adr)) return null;
+      if (SC.now() - (SC.gm(K_L, 0) || 0) < 30000) return null;   // ein anderer Tab gleicht gerade ab
+      busy = true; SC.gs(K_L, SC.now());
+      const st = Object.assign({ seq: 0, off: 0 }, SC.gm(K_S, null) || {});
+      let rein = 0, raus = 0;
+      try {
+        for (let runde = 0, more = true; runde < 80; runde++) {
+          const changes = ausstehend(400);
+          if (!changes.length && !more) break;
+          const ans = await SC.haFrage(adr, { kind: 'sync', changes, since: st.seq || 0, now: SC.now(), script: SC.VER, prefixes: ['f3/'] });
+          if (!ans || !ans.ok) throw new Error((ans && ans.error) || 'keine Antwort');
+          st.off = Number(ans.clock_offset_ms) || 0;
+          const back = [], fertig = [];
+          for (const r of ans.results || []) {
+            if (!r || !r.unit) continue;
+            fertig.push(r.unit);
+            if (r.accepted) { raus++; continue; }
+            if (r.error) console.warn('[Swinger Companion] Format 3: von Home Assistant abgelehnt', r.unit, r.error);
+            if (r.ts !== undefined && r.error !== 'Eintrag gelöscht') back.push({ unit: r.unit, ts: Number(r.ts) - st.off, by: r.by, value: r.value, deleted: !!r.deleted });
+          }
+          quittiert(fertig);
+          for (const it of ans.items || []) if (it && String(it.unit || '').startsWith('f3/')) back.push({ unit: it.unit, ts: Number(it.ts) - st.off, by: it.by, value: it.value, deleted: !!it.deleted });
+          rein += empfangen(back);
+          st.seq = Number(ans.seq) || st.seq || 0; st.at = SC.now(); delete st.err;
+          more = !!ans.more;
+          SC.gs(K_S, st); SC.gs(K_L, SC.now());
+          if (!changes.length && !more) break;
+        }
+        return { rein, raus };
+      } catch (e) {
+        st.err = String((e && e.message) || e); st.errAt = SC.now(); SC.gs(K_S, st);
+        throw e;
+      } finally { busy = false; SC.gs(K_L, 0); }
+    }
+    const stand = () => Object.assign({ seq: 0 }, SC.gm(K_S, null) || {}, { offen: Object.keys(SC.gm(K_P, {}) || {}).length });
+    // Änderungen aus einem anderen Tab (Tampermonkey meldet geänderte Werte) und regelmäßig mit HA
+    const hoerer = new Set();
+    function beiAenderung(fn) { hoerer.add(fn); return () => hoerer.delete(fn); }
+    try { GM_addValueChangeListener(K_V, () => { for (const fn of hoerer) { try { fn(); } catch (e) { console.warn(e); } } }); } catch (e) { /* egal */ }
+    let geplant = null;
+    function bald(ms = 1500) { clearTimeout(geplant); geplant = setTimeout(() => abgleichen().catch((e) => console.warn('[Swinger Companion] Format 3 Abgleich', e)), ms); }
+    function startAbgleich() {
+      if (window.top !== window) return;
+      bald(3000);
+      setInterval(() => bald(0), 60000);
+      beiAenderung(() => { if (Object.keys(SC.gm(K_P, {}) || {}).length) bald(); });
+    }
+    return Object.freeze({ parse, view, aendern, empfangen, ausstehend, quittiert, neueId, kontenVon, eintrag, anzeigename, fickliste, bezuegeVon, treffenVon, medienFuer, markieren, abgleichen, stand, beiAenderung, bald, startAbgleich });
+  })();
+
   SC.Warteliste = (schluessel, feld, eintrag) => {
     const L = {
       all: () => SC.gm(schluessel, []) || [],

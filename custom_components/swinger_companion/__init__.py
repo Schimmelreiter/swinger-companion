@@ -541,7 +541,9 @@ def _handle_sync(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, A
     except (TypeError, ValueError):
         since = 0
     mine = {r["unit"] for r in results if r.get("accepted")}
-    items, seq, more = hub.since(since, {entry.entry_id}, SYNC_SCRIPT_PREFIXES)
+    # 0.21: das Skript kann sich auf einen Teil beschränken (z. B. nur ``f3/`` für die Fickliste)
+    want = tuple(p for p in SYNC_SCRIPT_PREFIXES if p in (payload.get("prefixes") or SYNC_SCRIPT_PREFIXES))
+    items, seq, more = hub.since(since, {entry.entry_id}, want or SYNC_SCRIPT_PREFIXES)
     return {"ok": True, "seq": seq, "more": more, "clock_offset_ms": offset,
             "fick_pending": len(entry.runtime_data.data.pending()),
             "results": [r for r in results if not r.get("accepted")] + [{"unit": u, "accepted": True} for u in sorted(mine)],

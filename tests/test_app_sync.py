@@ -436,3 +436,19 @@ async def test_nur_bezug(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert d.nur_bezug(d.person("x:paar1")) and not d.nur_bezug(d.person(a))
     info = await (await client.get(f"{API}/info", headers=auth)).json()
     assert "nur_bezug_v1" in info["capabilities"]
+
+
+async def test_script_sync_only_f3(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.21: das Skript (0.13) gleicht nur Format 3 ab (prefixes) – Einstellungen kommen nicht mit."""
+    entry, _auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    now = int(time.time() * 1000)
+    ch = [{"unit": "cfg/joyclub_special", "ts": now, "value": True}, {"unit": "f3/person/p:a", "ts": now, "value": True},
+          {"unit": "f3/person/p:a/typ", "ts": now, "value": "frau"}]
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync(ch)))).json())
+    assert all(r["accepted"] for r in ans["results"])
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([], prefixes=["f3/"])))).json())
+    assert sorted(i["unit"] for i in ans["items"]) == ["f3/person/p:a", "f3/person/p:a/typ"]
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([])))).json())
+    assert "cfg/joyclub_special" in {i["unit"] for i in ans["items"]}
