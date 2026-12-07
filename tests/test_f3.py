@@ -98,3 +98,13 @@ async def test_api(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert (await client.get(f"{API}/f3")).status == 401
     info = await (await client.get(f"{API}/info", headers=auth)).json()
     assert "f3_v1" in info["capabilities"]
+
+
+def test_manual_media_on_person() -> None:
+    hub = SyncHub(None)
+    r = _put(hub, "e", ("f3/person/p:a", True, NOW - 10),
+             ("f3/person/p:a/medium/local-ab12", {"art": "bild", "src": ""}, NOW - 10),
+             ("f3/person/p:a/medium/local-ab13/personen", [], NOW - 10))
+    assert all(x["accepted"] for x in r)
+    m = {x["k"]: x for x in f3_view(hub)["person"]["p:a"]["medien"]}
+    assert m["local-ab12"]["art"] == "bild" and m["local-ab13"]["personen"] == []

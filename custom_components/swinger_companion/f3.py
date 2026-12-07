@@ -33,6 +33,8 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"person/({_P})", "rec"),
     (f"person/({_P})/typ", "str40"),
     (f"person/({_P})/ext", "ext"),
+    (f"person/({_P})/medium/{_MK}", "medium"),            # manuell zugefügt (ohne Konto)
+    (f"person/({_P})/medium/{_MK}/personen", "personen"),
     (f"konto/({_K})", "rec"),
     (f"konto/({_K})/(?:pf|uid|nick|typ)", "str120"),
     (f"konto/({_K})/url", "url"),
@@ -196,7 +198,7 @@ def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         parts = rest.split("/")
         if col == "konto" and parts[0] == "person":
             rec.setdefault("personen", []).append(parts[1])
-        elif col == "konto" and parts[0] == "medium":
+        elif col in ("konto", "person") and parts[0] == "medium":
             m = rec.setdefault("medien", {}).setdefault(parts[1], {"k": parts[1]})
             if len(parts) == 3:
                 m["personen"] = v
@@ -212,6 +214,9 @@ def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
             rec[parts[0]] = v
     for k in out["konto"].values():
         k["medien"] = list(k.get("medien", {}).values())
+    for k in out["person"].values():
+        if "medien" in k:
+            k["medien"] = list(k["medien"].values())
     for e in out["eintrag"].values():
         e["verlauf"] = sorted(e.get("verlauf", []), key=lambda x: x["at"])
     return out

@@ -38,6 +38,7 @@ Stand: 07.12.2026 · festgelegt, Umsetzung: Home-Assistant-Integration 0.20, Use
 | `id` | `p:<zufall>` |
 | `typ` | `frau` · `mann` · `divers` · leer |
 | `ext` | Angaben ohne Konto: `{ ort, kurz, texte, bild }` (früher externe Person `x:`) |
+| `medien[]` | **manuell zugefügte** Bilder/Videos (ohne Konto, früher `local-…`): wie `konto.medien[]`; ohne `personen[]` gilt diese Person |
 | (Löschen) | Löschmarke auf dem Datensatz |
 
 Anzeigename: `eintrag.name` der eigenen Person, sonst Nick des ersten eigenen Kontos der Person (nicht eines
@@ -95,6 +96,7 @@ andere Person (auch eine eigene: Bilder im eigenen Profil, auf denen die Partner
 Gespeichert werden nur Tatsachen (wer ist auf einem Medium zu sehen, am Konto) und die Auswahl je Eintrag. Ausgewertet
 wird erst beim Anzeigen, von **einer** Funktion im Kern des Userscripts: `medienFuer(ich, person)`.
 
+0. Ihre manuell zugefügten Medien (`person.medien[]`, ohne Auswahl, außer „zeigt niemanden“).
 1. Konten der Person (alle, an denen sie hängt, auch Paarkonten), je Konto nach `eintrag.medien`:
    `person` (Standard) – Medien, deren `personen[]` sie enthält (ohne Angabe: die Personen des Kontos); `alle`; `keine`.
 2. Mit `fremdMedien` (Standard an): Medien anderer Konten, auf denen sie ausdrücklich markiert ist.
