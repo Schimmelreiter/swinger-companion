@@ -1,3 +1,4 @@
+import pytest
 """Config flow, webhook, sensors, account subentries, signed pictures."""
 
 import base64
@@ -8,6 +9,9 @@ from homeassistant.helpers import device_registry as dr
 
 from custom_components.swinger_companion.const import CONF_KEY, CONF_WEBHOOK_ID, DOMAIN, SUBENTRY_ACCOUNT
 from custom_components.swinger_companion.data import decrypt, encrypt
+
+pytestmark = pytest.mark.usefixtures("format2_open")  # 0.21: Format 2 der alten Fickliste (JOY+)
+
 
 JPG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff fake jpeg").decode()
 

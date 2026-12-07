@@ -221,6 +221,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     app_fick = AppFick(hass)
     await app_fick.async_load()
     hass.data[DOMAIN]["app_fick"] = app_fick
+    # 0.21: Dateien der Fickliste Format 3 (nach SHA-256, gemeinsam für alle eigenen Personen)
+    from .f3media import F3Media
+
+    f3m = F3Media(hass)
+    await f3m.async_load()
+    hass.data[DOMAIN]["f3media"] = f3m
+    hass.async_add_executor_job(f3m.cleanup_parts)
     # 0.17: Abgleich je Einheit nach docs/SYNC.md (sync_v1)
     from .app_sync import SyncHub, setup_bridges
 
@@ -454,6 +461,14 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     if payload.get("format") != PAYLOAD_FORMAT or payload.get("v") != 1:
         _LOGGER.warning("Swinger Companion %s: data in an unknown format (%s %s) rejected", entry.title, payload.get("format"), payload.get("v"))
         return web.json_response({"error": "format"}, status=HTTPStatus.BAD_REQUEST)
+    if payload.get("kind") in F3_KINDS:
+        return web.json_response(encrypt(entry.data[CONF_KEY], await _handle_f3media(hass, payload)))
+    # 0.21: die Fickliste kommt aus dem Skript nur noch als Format 3 (sync_v1, f3/…); alte Skripte werden abgewiesen
+    if FORMAT2_SCRIPT_LOCKED and payload.get("kind") in FORMAT2_KINDS:
+        _LOGGER.info("Swinger Companion %s: Fickliste Format 2 from script %s rejected (update the script)",
+                     entry.title, str(payload.get("script") or "")[:12])
+        return web.json_response(encrypt(key, {"ok": False, "error": "format2", "text": "Fickliste Format 2 wird nicht mehr angenommen – Skript aktualisieren"}),
+                                 status=HTTPStatus.GONE)
     if payload.get("kind") == "pic":
         return await _handle_pic(hass, entry, payload)
     if payload.get("kind") == "vidpart":
@@ -651,6 +666,92 @@ async def _handle_pic(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[s
     rt.store.async_delay_save(rt.data.as_dict, 5)
     async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id))
     return web.json_response(encrypt(key, {"ok": True, "stored": pkey, "needPics": rt.data.need_pics()}))
+
+
+F3_KINDS = ("f3have", "f3put", "f3get", "f3vid")
+FORMAT2_KINDS = (None, "", "fick", "pic", "vidpart", "vidresume")   # ohne kind: Personen der Fickliste (Format 2)
+# Die Format-2-Verarbeitung bleibt für JOY+ (bis dort Format 3 läuft) und die Tests ihrer Logik; Skripte schreiben nicht mehr hinein.
+FORMAT2_SCRIPT_LOCKED = True
+
+
+def _f3_finish_video(part: Path, tmp: Path) -> tuple[str, int] | None:
+    """Empfangene MPEG-TS-Stücke → MP4; SHA-256 und Größe (None, wenn es nicht ging)."""
+    from .app_fick import file_sha256  # noqa: PLC0415
+
+    if not _finish_video(part, tmp):
+        return None
+    sha = file_sha256(tmp)
+    return (sha, tmp.stat().st_size) if sha else None
+
+
+async def _handle_f3media(hass: HomeAssistant, payload: dict[str, Any]) -> dict[str, Any]:
+    """0.21 (Format 3): Dateien nach SHA-256 – ``f3have`` (welche fehlen), ``f3put`` (Stück einer Datei),
+    ``f3get`` (Stück oder Vorschaubild einer Datei), ``f3vid`` (Video aus HLS-Stücken, SHA erst am Ende)."""
+    from .app_fick import THUMB_DIR, THUMB_SIZES, make_thumb  # noqa: PLC0415
+    from .f3media import F3MediaError  # noqa: PLC0415
+
+    f3m = hass.data[DOMAIN]["f3media"]
+    kind = payload.get("kind")
+    try:
+        if kind == "f3have":
+            have = set(f3m.have(payload.get("shas") or []))
+            return {"ok": True, "have": sorted(have), "infos": {s: {k: v for k, v in f3m.info(s).items() if k != "file"} for s in have}}
+        if kind == "f3put":
+            try:
+                raw = base64.b64decode(str(payload.get("data") or ""), validate=False)
+            except ValueError:
+                return {"ok": False, "error": "data"}
+            res = await hass.async_add_executor_job(f3m.put_part, payload.get("sha"), payload.get("mime"), payload.get("size"),
+                                                    payload.get("off"), raw)
+            if res.get("new"):
+                f3m.add(str(payload["sha"]).lower(), res["info"])
+            info = res.get("info")
+            return {"ok": True, **({"next": res["next"]} if "next" in res else {"done": True, "px": info.get("px"), "dhash": info.get("dhash")})}
+        if kind == "f3get":
+            sha = str(payload.get("sha") or "").lower()
+            info = f3m.info(sha)
+            if info is None:
+                return {"ok": False, "error": "unbekannt"}
+            if (w := payload.get("w")) and info["type"].startswith("image/"):
+                size = next((x for x in THUMB_SIZES if x >= int(w)), THUMB_SIZES[-1])
+                thumb = f3m.base / THUMB_DIR / f"{sha}_{size}.jpg"
+                if not await hass.async_add_executor_job(thumb.is_file) and not await hass.async_add_executor_job(
+                        make_thumb, f3m.path(sha), thumb, size):
+                    return {"ok": False, "error": "nicht lesbar"}
+                data = await hass.async_add_executor_job(thumb.read_bytes)
+                return {"ok": True, "mime": "image/jpeg", "size": len(data), "off": 0, "data": base64.b64encode(data).decode()}
+            off = int(payload.get("off") or 0)
+            got = await hass.async_add_executor_job(f3m.read, sha, off, int(payload.get("len") or (2 << 20)))
+            if got is None:
+                return {"ok": False, "error": "Datei fehlt"}
+            info, data = got
+            return {"ok": True, "mime": info["type"], "size": info["size"], "off": off, "data": base64.b64encode(data).decode()}
+        if kind == "f3vid":
+            up = str(payload.get("up") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", up):
+                return {"ok": False, "error": "up"}
+            raw = parse_part(payload.get("mime"), payload.get("data"))
+            i = payload.get("i")
+            if raw is None or not isinstance(i, int) or i < 0:
+                return {"ok": False, "error": "bad part"}
+            part = f3m.base / ".parts" / f"vid-{up}.ts"
+            res = await hass.async_add_executor_job(video_parts.put_part, part, i, raw)
+            if res != "ok":
+                return {"ok": False, "error": res}
+            if not payload.get("last"):
+                return {"ok": True, "next": i + 1}
+            tmp = f3m.base / ".parts" / f"vid-{up}.mp4"
+            got = await hass.async_add_executor_job(_f3_finish_video, part, tmp)
+            if got is None:
+                return {"ok": False, "error": "bad video"}
+            sha, size = got
+            rel = f"{sha[:2]}/{sha}.mp4"
+            await hass.async_add_executor_job(lambda: ((f3m.base / rel).parent.mkdir(parents=True, exist_ok=True), tmp.replace(f3m.base / rel)))
+            f3m.add(sha, {"file": rel, "type": "video/mp4", "size": size, "at": int(dt_util.utcnow().timestamp() * 1000)})
+            return {"ok": True, "done": True, "sha": sha, "size": size}
+    except (F3MediaError, TypeError, ValueError) as err:
+        return {"ok": False, "error": str(err)}
+    return {"ok": False, "error": "kind"}
 
 
 def _part_file(hass: HomeAssistant, entry: SCConfigEntry, pid: str, pkey: str) -> Path:

@@ -1,3 +1,4 @@
+import pytest
 """0.7: Termine und Nachrichten je Konto (Push), Zusammenführen, poppen-Links, Einstellungen je Konto."""
 
 from datetime import timedelta
@@ -12,6 +13,9 @@ from custom_components.swinger_companion.data import decrypt, encrypt
 from custom_components.swinger_companion.termine import Stand, Termin, termin_aus_push, zusammenfuehren
 
 from .test_integration import _entry
+
+pytestmark = pytest.mark.usefixtures("format2_open")  # 0.21: Format 2 der alten Fickliste (JOY+)
+
 
 
 def _base(platform="joyclub", uid="123", nick="TestNick", **kw):

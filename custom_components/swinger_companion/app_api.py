@@ -600,11 +600,16 @@ class MediaView(HomeAssistantView):
         sha = sha.lower()
         if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
             return _error(HTTPStatus.BAD_REQUEST, "bad_request", "SHA-256 erwartet")
-        hit = app_fick_of(hass).find_media([e for e in _entries(hass) if hasattr(e, "runtime_data")], sha)
-        if hit is None:
-            return _error(HTTPStatus.NOT_FOUND, "not_found", "Medium unbekannt")
-        entry, _pid, info = hit
-        base = Path(hass.config.path(PIC_DIR, entry.entry_id))
+        # 0.21: zuerst die gemeinsame Ablage von Format 3, dann die Bilder der alten Fickliste (je Person)
+        f3m = hass.data.get(DOMAIN, {}).get("f3media")
+        if f3m is not None and (info := f3m.info(sha)) is not None:
+            base = f3m.base
+        else:
+            hit = app_fick_of(hass).find_media([e for e in _entries(hass) if hasattr(e, "runtime_data")], sha)
+            if hit is None:
+                return _error(HTTPStatus.NOT_FOUND, "not_found", "Medium unbekannt")
+            entry, _pid, info = hit
+            base = Path(hass.config.path(PIC_DIR, entry.entry_id))
         path = base / info["file"]
         cache = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{sha}"'}
         if request.headers.get("If-None-Match") == f'"{sha}"':

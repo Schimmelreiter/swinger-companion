@@ -289,6 +289,52 @@
    "ts": 11,
    "by": "t",
    "del": true
+  },
+  "f3/person/p:z/tel": {
+   "ts": 10,
+   "by": "t",
+   "v": [
+    {
+     "nr": "0171 1",
+     "art": "privat"
+    },
+    {
+     "nr": "0171 2",
+     "art": "WhatsApp"
+    }
+   ]
+  },
+  "f3/person/p:z/anschrift": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "strasse": "Weg 1",
+    "plz": "12345",
+    "ort": "Ort"
+   }
+  },
+  "f3/person/p:z/kommentar": {
+   "ts": 10,
+   "by": "t",
+   "v": "gemeinsam"
+  },
+  "f3/konto/joyclub:30/stand/200": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "nick": "Fremd",
+    "daten": {
+     "t": 2
+    }
+   }
+  },
+  "f3/konto/joyclub:30/stand/100": {
+   "ts": 10,
+   "by": "t",
+   "v": {
+    "nick": "Alt",
+    "bild": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   }
   }
  },
  "view": {
@@ -369,11 +415,33 @@
    "p:z": {
     "id": "p:z",
     "_ts": {
-     ".": 10
+     ".": 10,
+     "anschrift": 10,
+     "kommentar": 10,
+     "tel": 10
     },
     "_by": {
-     ".": "t"
-    }
+     ".": "t",
+     "anschrift": "t",
+     "kommentar": "t",
+     "tel": "t"
+    },
+    "anschrift": {
+     "strasse": "Weg 1",
+     "plz": "12345",
+     "ort": "Ort"
+    },
+    "kommentar": "gemeinsam",
+    "tel": [
+     {
+      "nr": "0171 1",
+      "art": "privat"
+     },
+     {
+      "nr": "0171 2",
+      "art": "WhatsApp"
+     }
+    ]
    }
   },
   "konto": {
@@ -445,14 +513,18 @@
      "medium/e": 10,
      "medium/e/personen": 10,
      "nick": 10,
-     "person/p:z": 10
+     "person/p:z": 10,
+     "stand/100": 10,
+     "stand/200": 10
     },
     "_by": {
      ".": "t",
      "medium/e": "t",
      "medium/e/personen": "t",
      "nick": "t",
-     "person/p:z": "t"
+     "person/p:z": "t",
+     "stand/100": "t",
+     "stand/200": "t"
     },
     "medien": [
      {
@@ -469,6 +541,20 @@
     "nick": "Fremd",
     "personen": [
      "p:z"
+    ],
+    "staende": [
+     {
+      "nick": "Alt",
+      "bild": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "at": 100
+     },
+     {
+      "nick": "Fremd",
+      "daten": {
+       "t": 2
+      },
+      "at": 200
+     }
     ]
    },
    "xhamster:20": {

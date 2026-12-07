@@ -16,6 +16,9 @@ from custom_components.swinger_companion.data import decrypt, encrypt
 from .test_app_config import _setup
 from .test_integration import _payload
 
+pytestmark = pytest.mark.usefixtures("format2_open")  # 0.21: Format 2 der alten Fickliste (JOY+)
+
+
 FIX = json.loads((Path(__file__).parent / "cfg_fixture.json").read_text())
 API = "/api/swinger_companion/v1"
 
@@ -452,3 +455,57 @@ async def test_script_sync_only_f3(hass: HomeAssistant, hass_client_no_auth) -> 
     assert sorted(i["unit"] for i in ans["items"]) == ["f3/person/p:a", "f3/person/p:a/typ"]
     ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([])))).json())
     assert "cfg/joyclub_special" in {i["unit"] for i in ans["items"]}
+
+
+async def test_script_format2_rejected(hass: HomeAssistant, hass_client_no_auth, monkeypatch) -> None:
+    """0.21: alte Skripte schicken Format 2 – abgewiesen (410), Format 3 und Einstellungen gehen weiter."""
+    import custom_components.swinger_companion as sc
+
+    monkeypatch.setattr(sc, "FORMAT2_SCRIPT_LOCKED", True)
+    entry, _auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    r = await client.post(url, json=encrypt(key, _payload()))
+    assert r.status == 410 and decrypt(key, await r.json())["error"] == "format2"
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _sync([{"unit": "f3/person/p:b", "ts": 5, "value": True}])))).json())
+    assert ans["results"][0]["accepted"]
+
+
+async def test_f3_media_upload_and_get(hass: HomeAssistant, hass_client_no_auth, tmp_path) -> None:
+    """0.21: Dateien von Format 3 in Stücken hoch (SHA-256 geprüft), Fingerabdrücke zurück, Vorschaubild und Datei abholen."""
+    import base64
+    import hashlib
+    from io import BytesIO
+
+    from PIL import Image
+
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    buf = BytesIO()
+    Image.new("RGB", (40, 30), (200, 10, 10)).save(buf, "PNG")
+    raw = buf.getvalue()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    async def call(**kw):
+        return decrypt(key, await (await client.post(url, json=encrypt(key, {"format": "swinger-companion", "v": 1, **kw}))).json())
+
+    first = await call(kind="f3have", shas=[sha])
+    assert first.get("have") == [], first
+    half = len(raw) // 2
+    r = await call(kind="f3put", sha=sha, mime="image/png", size=len(raw), off=0, data=base64.b64encode(raw[:half]).decode())
+    assert r == {"ok": True, "next": half}
+    r = await call(kind="f3put", sha=sha, mime="image/png", size=len(raw), off=0, data=base64.b64encode(raw[:half]).decode())
+    assert r["next"] == half, "doppelt geschicktes Stück: dort weitermachen"
+    r = await call(kind="f3put", sha=sha, mime="image/png", size=len(raw), off=half, data=base64.b64encode(raw[half:]).decode())
+    assert r["ok"] and r["done"] and r["px"] == 1200 and len(r["dhash"]) == 16
+    assert (await call(kind="f3have", shas=[sha, "0" * 64]))["have"] == [sha]
+    r = await call(kind="f3get", sha=sha)
+    assert base64.b64decode(r["data"]) == raw and r["mime"] == "image/png"
+    r = await call(kind="f3get", sha=sha, w=160)
+    assert r["mime"] == "image/jpeg" and base64.b64decode(r["data"])[:2] == b"\xff\xd8"
+    # falscher Inhalt
+    bad = await call(kind="f3put", sha="1" * 64, mime="image/png", size=3, off=0, data=base64.b64encode(b"abc").decode())
+    assert bad["ok"] is False and "SHA-256" in bad["error"]
+    # JOY+ findet die Datei über /v1/media
+    assert (await client.get(f"{API}/media/{sha}", headers=auth)).status == 200

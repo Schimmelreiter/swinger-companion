@@ -1,3 +1,4 @@
+import pytest
 """Prüfdatensätze des AWO-Faktors (awo_check_v1, awo_write_v1)."""
 
 import json
@@ -12,6 +13,9 @@ from custom_components.swinger_companion.const import CONF_KEY, CONF_WEBHOOK_ID,
 from custom_components.swinger_companion.data import decrypt, encrypt
 
 from .test_integration import _entry, _payload
+
+pytestmark = pytest.mark.usefixtures("format2_open")  # 0.21: Format 2 der alten Fickliste (JOY+)
+
 
 # Werkswerte, wie das Userscript sie liefert (SC.Regeln.load() und die JOYclub-Gruppen)
 FIX = json.loads((Path(__file__).parent / "cfg_fixture.json").read_text())

@@ -24,3 +24,11 @@ def _device_info_attrs(monkeypatch):
 
     monkeypatch.setattr(entity, "person_device", wrap)
     yield
+
+
+@pytest.fixture
+def format2_open(monkeypatch):
+    """0.21: Skripte dürfen keine Fickliste Format 2 mehr schicken. Tests der alten Verarbeitung (für JOY+) öffnen sie."""
+    import custom_components.swinger_companion as sc
+
+    monkeypatch.setattr(sc, "FORMAT2_SCRIPT_LOCKED", False)

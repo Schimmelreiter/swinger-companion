@@ -8,6 +8,7 @@ wird mit einer Löschmarke auf derselben Einheit gelöscht (danach werden älter
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -25,6 +26,8 @@ STATUS = ("want", "done", "no", "never")
 MEDIEN_MODI = ("alle", "person", "keine")
 BEZUG_ARTEN = ("partner", "stamm", "sonst")
 THUMB_MAX = 64 * 1024
+STAND_MAX = 32 * 1024
+_SHA = re.compile(r"^[0-9a-f]{64}$")
 
 _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) for rx, kind in (
     (f"ich/({_I})", "rec"),
@@ -36,6 +39,9 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"person/({_P})/ich", "ich"),                        # diese Person ist eine eigene Person (z. B. Partner/in)
     (f"person/({_P})/medium/{_MK}", "medium"),            # manuell zugefügt (ohne Konto)
     (f"person/({_P})/medium/{_MK}/personen", "personen"),
+    (f"person/({_P})/tel", "tel"),                        # 0.21: Personen ohne Konto (auch mit Konto möglich)
+    (f"person/({_P})/anschrift", "anschrift"),
+    (f"person/({_P})/kommentar", "notiz"),                # gemeinsam (die Anmerkung im Eintrag ist je eigener Person)
     (f"konto/({_K})", "rec"),
     (f"konto/({_K})/(?:pf|uid|nick|typ)", "str120"),
     (f"konto/({_K})/url", "url"),
@@ -44,6 +50,7 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"konto/({_K})/person/{_P}", "true"),
     (f"konto/({_K})/medium/{_MK}", "medium"),
     (f"konto/({_K})/medium/{_MK}/personen", "personen"),
+    (f"konto/({_K})/stand/[0-9]{{1,16}}", "stand"),       # 0.21: Profil-Archiv
     (f"eintrag/({_I}/{_P})", "rec"),
     (f"eintrag/({_I}/{_P})/status", "status"),
     (f"eintrag/({_I}/{_P})/name", "str60"),
@@ -158,6 +165,30 @@ def check(unit: str, value: Any) -> Any:
         if isinstance(value.get("px"), int) and not isinstance(value.get("px"), bool) and value["px"] > 0:
             out["px"] = value["px"]
         return out
+    if kind == "tel":
+        if not isinstance(value, list) or len(value) > 10:
+            raise F3Error("Liste [{nr, art}] (bis 10)")
+        out = []
+        for x in value:
+            if not isinstance(x, dict) or not isinstance(x.get("nr"), str) or not x["nr"].strip():
+                raise F3Error("{nr, art}")
+            out.append({"nr": _str(x["nr"].strip(), 40), "art": _str(str(x.get("art") or ""), 40)})
+        return out
+    if kind == "anschrift":
+        if not isinstance(value, dict):
+            raise F3Error("{strasse, plz, ort, land}")
+        return {k: _str(str(value[k]), 120) for k in ("strasse", "plz", "ort", "land") if value.get(k)}
+    if kind == "stand":
+        if not isinstance(value, dict) or len(json.dumps(value, separators=(",", ":"))) > STAND_MAX:
+            raise F3Error(f"Stand als Objekt bis {STAND_MAX // 1024} KB")
+        for k in ("bild", "seite"):
+            if value.get(k) is not None and not (isinstance(value[k], str) and _SHA.match(value[k])):
+                raise F3Error(f"{k}: SHA-256")
+        out = {k: value[k] for k in ("nick", "typ", "ort", "alter", "warum", "stufe", "bild", "seite", "daten") if value.get(k) is not None}
+        for k in ("nick", "typ", "ort", "warum"):
+            if k in out:
+                _str(out[k], 200)
+        return out
     if kind == "ich":
         if not isinstance(value, str) or not re.match(f"^{_I}$", value):
             raise F3Error("ID einer eigenen Person (i:…)")
@@ -178,7 +209,11 @@ def record_unit(unit: str) -> str | None:
 
 
 def max_bytes(unit: str, default: int) -> int:
-    return THUMB_MAX + 100 if unit.endswith("/thumb") and unit.startswith("f3/konto/") else default
+    if unit.startswith("f3/konto/") and unit.endswith("/thumb"):
+        return THUMB_MAX + 100
+    if unit.startswith("f3/konto/") and "/stand/" in unit:
+        return STAND_MAX + 100
+    return default
 
 
 # ---------- Lesen: Datensätze aus den Einheiten ----------
@@ -212,6 +247,8 @@ def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 m["personen"] = v
             elif isinstance(v, dict):
                 m.update(v)
+        elif col == "konto" and parts[0] == "stand":
+            rec.setdefault("staende", []).append(dict(v, at=int(parts[1])) if isinstance(v, dict) else {"at": int(parts[1])})
         elif col == "treffen" and parts[0] == "person":
             rec.setdefault("personen", []).append(parts[1])
         elif col == "eintrag" and parts[0] == "medien":
@@ -225,6 +262,9 @@ def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for k in out["person"].values():
         if "medien" in k:
             k["medien"] = list(k["medien"].values())
+    for k in out["konto"].values():
+        if "staende" in k:
+            k["staende"].sort(key=lambda x: x["at"])
     for e in out["eintrag"].values():
         e["verlauf"] = sorted(e.get("verlauf", []), key=lambda x: x["at"])
     return out

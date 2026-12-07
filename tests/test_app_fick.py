@@ -14,6 +14,9 @@ from custom_components.swinger_companion.data import decrypt, encrypt
 
 from .test_integration import _entry, _payload
 
+pytestmark = pytest.mark.usefixtures("format2_open")  # 0.21: Format 2 der alten Fickliste (JOY+)
+
+
 API = "/api/swinger_companion/v1"
 
 

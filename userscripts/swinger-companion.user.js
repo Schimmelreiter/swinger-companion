@@ -920,9 +920,9 @@
     const K = '[a-z][a-z0-9]{1,15}:[^/\\s|]{1,120}', MK = '[^/\\s]{1,120}';
     const FORMEN = [
       `ich/(${I})`, `ich/(${I})/(name|konten)`,
-      `person/(${P})`, `person/(${P})/(typ|ext|ich)`, `person/(${P})/(medium/${MK})`, `person/(${P})/(medium/${MK}/personen)`,
+      `person/(${P})`, `person/(${P})/(typ|ext|ich)`, `person/(${P})/(medium/${MK})`, `person/(${P})/(medium/${MK}/personen)`, `person/(${P})/(tel|anschrift|kommentar)`,
       `konto/(${K})`, `konto/(${K})/(pf|uid|nick|typ|url|tot|thumb)`, `konto/(${K})/(person/${P})`,
-      `konto/(${K})/(medium/${MK})`, `konto/(${K})/(medium/${MK}/personen)`,
+      `konto/(${K})/(medium/${MK})`, `konto/(${K})/(medium/${MK}/personen)`, `konto/(${K})/(stand/[0-9]{1,16})`,
       `eintrag/(${I}/${P})`, `eintrag/(${I}/${P})/(status|name|notiz|fremdMedien)`, `eintrag/(${I}/${P})/(medien/${K})`,
       `eintrag/(${I}/${P})/(verlauf/[0-9]{1,16})`,
       `treffen/(${T})`, `treffen/(${T})/(ich|konto|datum|zeit|wo|club|link|notiz)`, `treffen/(${T})/(person/${P})`,
@@ -956,12 +956,14 @@
         else if ((p.col === 'konto' || p.col === 'person') && teile[0] === 'medium') {
           const m = (rec.medien || (rec.medien = {}))[teile[1]] || (rec.medien[teile[1]] = { k: teile[1] });
           if (teile.length === 3) m.personen = v2; else if (v2 && typeof v2 === 'object') Object.assign(m, v2);
-        } else if (p.col === 'eintrag' && teile[0] === 'medien') (rec.medien || (rec.medien = {}))[teile[1]] = v2;
+        } else if (p.col === 'konto' && teile[0] === 'stand') (rec.staende || (rec.staende = [])).push(Object.assign({}, v2 && typeof v2 === 'object' ? v2 : {}, { at: Number(teile[1]) }));
+        else if (p.col === 'eintrag' && teile[0] === 'medien') (rec.medien || (rec.medien = {}))[teile[1]] = v2;
         else if (p.col === 'eintrag' && teile[0] === 'verlauf') (rec.verlauf || (rec.verlauf = [])).push({ at: Number(teile[1]), was: v2 });
         else if (v2 !== null && v2 !== undefined) rec[teile[0]] = v2;
       }
       for (const k of Object.values(out.konto)) k.medien = Object.values(k.medien || {});
       for (const k of Object.values(out.person)) if (k.medien) k.medien = Object.values(k.medien);
+      for (const k of Object.values(out.konto)) if (k.staende) k.staende.sort((a, b) => a.at - b.at);
       for (const e of Object.values(out.eintrag)) e.verlauf = (e.verlauf || []).sort((a, b) => a.at - b.at);
       cache = out; cacheV = v;
       return out;
@@ -10691,7 +10693,7 @@
           }
           if (!menu.querySelector('.jaf-menu-schutz')) {
             const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
-            const li = menuLi('jaf-menu-schutz', opaIconSvg(18), opaT('Opa-Schutz'), settingsUrl(), null);
+            const li = menuLi('jaf-menu-schutz', opaIconSvg(18), 'JOYclub+-Einstellungen', settingsUrl(), null);
             if (inv) inv.closest('li').before(li); else menu.appendChild(li);
           }
         }
@@ -10729,7 +10731,7 @@
           li = document.createElement('li');
           li.id = 'jaf-top-opa';
           li.className = 'hidden-xs hidden-sm';
-          li.title = opaT('Opa-Schutz');
+          li.title = 'JOYclub+-Einstellungen';
           li.innerHTML = `<a href="${settingsUrl()}"><span class="nav_link_icon" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center">${opaIconSvg(20)}</span><span class="item_text"></span></a>`;
           if (kontakte && kontakte.parentElement === links) kontakte.after(li); else links.appendChild(li);
           // 0.8.15: Klick schaltet den Schutz an/aus (wie auf allen Plattformen); Einstellungen über das Menü
@@ -11599,9 +11601,9 @@
           settingsDraft.autoDel = [];
           settingsDraft.OWN = jafOwn();
         }
-        document.title = opaT('Opa-Schutz - JOYclub');
+        document.title = 'JOYclub+-Einstellungen - JOYclub';
         const tb = document.querySelector('.navigation_title_bar_title');
-        if (tb) tb.textContent = opaT('Opa-Schutz');
+        if (tb) tb.textContent = 'JOYclub+-Einstellungen';
         if (!window.__jafSettingsGuard) {
           window.__jafSettingsGuard = true;
           document.addEventListener('click', settingsGuardClick, true);
@@ -11611,7 +11613,7 @@
         const expOpen = !!c.__jafExp;
         c.innerHTML = '';
         c.className = c.className || 'col-lg-6 col-md-8 sp_bb clearfix';
-        const h1 = document.createElement('h1'); h1.className = 'hide_for_mobile sp_bs'; h1.textContent = opaT('Opa-Schutz'); c.appendChild(h1);
+        const h1 = document.createElement('h1'); h1.className = 'hide_for_mobile sp_bs'; h1.textContent = 'JOYclub+-Einstellungen'; c.appendChild(h1);
         // Kopf: Versionsnummer (→ Changelog), „Anleitung“ (README), „Fehler melden“ (Issues) – alle in neuem Tab; keine Brotkrümel
         {
           const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -11972,7 +11974,7 @@
       }
       window.addEventListener('hashchange', () => {
         if (isSettingsPage()) { settingsDraft = null; renderSettingsPage(); }
-        else if (cleanPath(location.pathname) === cleanPath(SETTINGS_PATH) && document.querySelector('#c h1') && document.querySelector('#c h1').firstChild && document.querySelector('#c h1').firstChild.nodeValue === opaT('Opa-Schutz')) location.reload();
+        else if (cleanPath(location.pathname) === cleanPath(SETTINGS_PATH) && document.querySelector('#c h1') && document.querySelector('#c h1').firstChild && document.querySelector('#c h1').firstChild.nodeValue === 'JOYclub+-Einstellungen') location.reload();
       });
 
       // ---- Popup „Whitelist bearbeiten“ ----
@@ -22290,7 +22292,7 @@
         return a;
       };
       const fick = mk('vaf-nav-fick', 'Meine Fickliste', 'fickliste', fickIcon(2, 18));
-      const opa = mk('vaf-nav-opa', `${word()}-Schutz`, 'opa-schutz', oldManSvg(1.1));
+      const opa = mk('vaf-nav-opa', 'poppen+-Einstellungen', 'opa-schutz', oldManSvg(1.1));
       const after = nav.querySelector('a[href="/dating/my-dates"]');
       const before = nav.querySelector('a[href="/setting/privacy/home"]');
       if (after && fick.previousElementSibling !== after) after.after(fick);
@@ -22452,7 +22454,7 @@
       settingsDirty = false;
       el.id = 'vaf-set';
       const W1 = word();
-      el.innerHTML = `<h2 style="margin-top:4px">${esc(W1)}-Schutz <a class="vaf-ver" href="${REPO_URL}/blob/main/userscripts/poppen/changelog.txt" target="_blank" rel="noopener" title="Was ist neu? (Changelog)">${esc(VERSION)}</a><a class="vaf-hlink" href="${REPO_URL}/tree/main/userscripts/poppen#readme" target="_blank" rel="noopener">Anleitung</a><a class="vaf-hlink" href="${REPO_URL}/issues" target="_blank" rel="noopener">Fehler melden</a></h2><div class="vaf-info"><div>Derzeit blockiert: <span id="vaf-cur-n">…</span></div><div>Mit neuen Einstellungen: <b id="vaf-after-n">…</b></div></div><div id="vaf-set-body"></div>`;
+      el.innerHTML = `<h2 style="margin-top:4px">poppen+-Einstellungen <a class="vaf-ver" href="${REPO_URL}/blob/main/userscripts/poppen/changelog.txt" target="_blank" rel="noopener" title="Was ist neu? (Changelog)">${esc(VERSION)}</a><a class="vaf-hlink" href="${REPO_URL}/tree/main/userscripts/poppen#readme" target="_blank" rel="noopener">Anleitung</a><a class="vaf-hlink" href="${REPO_URL}/issues" target="_blank" rel="noopener">Fehler melden</a></h2><div class="vaf-info"><div>Derzeit blockiert: <span id="vaf-cur-n">…</span></div><div>Mit neuen Einstellungen: <b id="vaf-after-n">…</b></div></div><div id="vaf-set-body"></div>`;
       const body = el.querySelector('#vaf-set-body');
       const touch = () => { settingsDirty = true; projectLater(); };
       const lab = (text, path) => `<span data-path="${path}">${text}</span>`;
@@ -23006,7 +23008,7 @@
         // 0.8.15: „Quallen-Liste“ (XXL-Seite unter Entdecken) direkt hinter der Fickliste, nur für Moppel-Liebhaber
         if (mopOn()) item.before(mk('vaf-pm-xxl', `${xxlName()}-Liste`, () => { location.href = XXL_PATH + '#' + XXL_HASH; }, `<span style="display:inline-flex;font-size:18px">${xxlIconSvg(mopSeek())}</span>`));
         item.before(mk('vaf-pm-scan', `${W1}-Scan`, () => openScanPopup(), oldManSvg(1)));
-        item.after(mk('vaf-pm-conf', `${W1}-Schutz`, () => goHash('opa-schutz'), oldManPenSvg()));
+        item.after(mk('vaf-pm-conf', 'poppen+-Einstellungen', () => goHash('opa-schutz'), oldManPenSvg()));
         // Schalter vor „Unsichtbar“
         const inv = leafWithText(pop, 'Unsichtbar');
         if (inv) {
@@ -32319,7 +32321,7 @@
       li.classList.add('xhsc-set-li');
       li.setAttribute('aria-current', 'false');
       const lab = li.querySelector('[class*="label-"]') || li;
-      lab.textContent = ` ${OW()}-Schutz `;
+      lab.textContent = ' xHamster+-Einstellungen ';
       priv.after(li);
       li.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setOpen(); }, true);
     }
@@ -33751,7 +33753,7 @@
       { g: 'fl', icon: 'xxl', label: () => `${(rules().moppel.labels || [])[5] || 'XXL'}-Liste`, fn: () => { location.href = mopUrl(mopCountries()[0] || ''); }, dd: () => !!rules().moppel.on, tm: false },
       // 0.8.15: Profil-Menü wie auf poppen.de – ein Scan-Eintrag (Probelauf oder Blockieren wählt das Popup), Schutz mit Stift, Schalter
       { g: 'fl', icon: 'figur', label: () => `${OW()}-Scan`, fn: scanWahl, dd: () => !running() },
-      { g: 'fl', icon: 'figurStift', label: () => `${OW()}-Schutz (Einstellungen)`, ddLabel: () => `${OW()}-Schutz`, fn: setOpen },
+      { g: 'fl', icon: 'figurStift', label: () => 'xHamster+-Einstellungen', ddLabel: () => 'xHamster+-Einstellungen', fn: setOpen },
       { g: 'fl', icon: 'schutz', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
       { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
@@ -34735,7 +34737,7 @@
       neu.push(eintrag('Opa-Scan', opaScanFrage));
       if (profil) profil.after(...neu); else dd.prepend(...neu);
       const einst = oben.find((a) => /^settings\.php$/.test(a.getAttribute('href') || ''));
-      const schutz = eintrag('Opa-Schutz', gehe(SEITE_OPA), 'stift', 'ern-sub');
+      const schutz = eintrag('eroNity+-Einstellungen', gehe(SEITE_OPA), 'stift', 'ern-sub');
       if (einst) einst.after(schutz); else dd.insertBefore(schutz, vor);
       // Quallen-Suche ist (wie auf poppen.de) ein an-/abwählbarer Teil des Opa-Scans; „Gedächtnis exportieren“ nur in den Einstellungen
       // 3. Knopf "Opa-Scan starten" auf Seiten mit Mitgliederlisten
@@ -35829,7 +35831,7 @@
       const zahlE = (v, setze) => { const z = zahl(v); z.addEventListener('input', () => { setze(+z.value || 0); neu(); }); return z; };
       const textE = (v, setze) => { const t = txt(v); t.addEventListener('input', () => { setze(t.value.trim()); neu(); }); return t; };
       const s = el('div', { class: 'ern-seite' });
-      s.append(el('h1', {}, el('span', { html: OPA_SVG(30, ' style="fill:currentColor;align-self:center"') }), 'Opa-Schutz', el('small', { text: 'Swinger Companion ' + SC.VER })));
+      s.append(el('h1', {}, el('span', { html: OPA_SVG(30, ' style="fill:currentColor;align-self:center"') }), 'eroNity+-Einstellungen', el('small', { text: 'Swinger Companion ' + SC.VER })));
       const ign = ignoriert();
       s.append(el('div', { class: 'ern-s-info' }, el('span', { text: 'Derzeit blockiert (eroNity):' }), el('b', { text: String(Object.keys(ign).length) }),
         el('span', { text: 'Mitglieder mit bekanntem Alter:' }), el('b', { text: String(Object.keys(mitglieder()).length) })));
@@ -36376,7 +36378,7 @@
       const seite = welche === 'opa' ? seiteOpaEcht() : welche === 'qu' ? seiteQuallen() : seiteFickliste();
       seite.dataset.welche = welche;
       box.prepend(seite);
-      document.title = ({ opa: 'Opa-Schutz', fl: 'Meine Fickliste', qu: quallenName() + '-Liste' })[welche] + ' – eroNity';
+      document.title = ({ opa: 'eroNity+-Einstellungen', fl: 'Meine Fickliste', qu: quallenName() + '-Liste' })[welche] + ' – eroNity';
       window.scrollTo(0, 0);
     }
     window.addEventListener('hashchange', () => { try { eigeneSeite(); } catch (e) { console.warn('[eroNity-SC]', e); } });
