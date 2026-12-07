@@ -63,7 +63,9 @@ def gaeste_mischen(alt: list[dict[str, Any]], neu: list[dict[str, Any]], ab_begi
     unterscheidbar: ab Beginn bleibt je Art (Typ, Alter) die größere Anzahl."""
     if not ab_beginn:
         return list(neu)
-    out = list(alt)
+    # 0.22.5: ein Vorschaubild, das der alte Eintrag noch nicht hat, kommt dazu
+    bilder = {_gast_schluessel(g): g["b"] for g in neu if g.get("b")}
+    out = [dict(g, b=bilder[k]) if not g.get("b") and (k := _gast_schluessel(g)) in bilder else g for g in alt]
     anzahl_alt: dict[str, int] = {}
     for g in alt:
         anzahl_alt[_gast_schluessel(g)] = anzahl_alt.get(_gast_schluessel(g), 0) + 1
@@ -83,9 +85,10 @@ def _zeit(v: Any) -> datetime | None:
 class PartyHistorie:
     """Hält ``f3/party/…`` aktuell (aus den Terminen aller Konten)."""
 
-    def __init__(self, hub: Any, konten: Callable[[], Iterable[Any]]) -> None:
+    def __init__(self, hub: Any, konten: Callable[[], Iterable[Any]], bilder: Any = None) -> None:
         self.hub = hub
         self.konten = konten
+        self.bilder = bilder   # 0.22.5: GastBilder (Vorschaubilder der Gäste als Dateien) oder None
         self._gaeste_at: dict[str, datetime] = {}
         self._ts = 0   # Zeitstempel je Lauf streng steigend (zwei Läufe in derselben Millisekunde)
 
@@ -165,6 +168,8 @@ class PartyHistorie:
                         _LOGGER.debug("Gästeliste %s: %s", pid, err)
             if neu is None:
                 continue
+            if self.bilder is not None:
+                await self.bilder.zuordnen(neu)
             try:
                 neu = f3.check(f"f3/party/{pid}/gaeste", neu)
             except f3.F3Error as err:
@@ -394,6 +399,9 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
                 ch.append((f"f3/party/{pid}/konto/{kid}", st))
             elif alt_konten[kid] != st:
                 hinweis.append(f"{kid}: bleibt „{alt_konten[kid]}“ (Liste: „{st}“)")
+        bilder_z = None
+        if gaeste is not None and historie.bilder is not None:
+            bilder_z = await historie.bilder.zuordnen(gaeste, probelauf)
         if gaeste is not None:
             try:
                 g = f3.check(f"f3/party/{pid}/gaeste", gaeste)
@@ -404,7 +412,7 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
                 hinweis.append(f"Gästeliste: {err}")
         out.append({"link": x["link"], "party": pid, "name": werte.get("name", ""), "datum": werte["start"][:10],
                     "gaeste": len(gaeste) if gaeste is not None else None, "eigene_konten": sorted(stand),
-                    "staende": dict(sorted(stand.items())), "abgerufen_von": abgerufen_von,
+                    "staende": dict(sorted(stand.items())), "abgerufen_von": abgerufen_von, "bilder": bilder_z,
                     "ergebnis": ("Probelauf: " if probelauf else "") + ("unverändert" if len(ch) == vorher else
                                 ("neu" if not rec else "ergänzt") + ("" if stand else ", ohne eigenes Konto")),
                     "hinweise": hinweis})

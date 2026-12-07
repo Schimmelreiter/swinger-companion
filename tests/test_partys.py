@@ -280,3 +280,55 @@ def test_gaeste_karten() -> None:
     assert gs == [{"t": "Frau", "a": [57], "n": "Anna_B", "l": "https://www.joyclub.de/profile/123.anna_b.html"},
                   {"t": "Paar", "a": [45, 48], "anon": True},
                   {"t": "Mann (extern)", "a": [], "anon": True}]
+
+
+async def test_gastbilder(tmp_path) -> None:
+    """0.22.5: Vorschaubilder der Gäste – Adresse aus Karte/GraphQL, einmal laden, 120 px JPEG, b = SHA-256."""
+    import io
+
+    from PIL import Image
+
+    from custom_components.swinger_companion.f3media import F3Media
+    from custom_components.swinger_companion.gastbilder import GastBilder, bild_schluessel
+
+    url = "https://image-user.feig-partner.de/u-1/1-1/bild.jpg?cache=abc"
+    karte = ('<li class="date_card"><a class="card" href="https://www.joyclub.de/my/5.eva.html"><img alt="" class="core-img" '
+             f'data-src="{url}" src="/img/_.gif"/><strong>Eva</strong><div>30 Jahre <j-gender-icon universal-gender="2"></j-gender-icon></div></a></li>')
+    assert parser.guest_cards(karte)[0][1]["_bild"] == url
+    node = {"__typename": "RegularEventGuestView", "guestId": 5, "name": "Eva", "registrationGender": "FEMALE", "age": 30,
+            "avatar": {"__typename": "ImageUIData", "system_image": None,
+                       "webp_image_source_set": {"source_list": [{"resource_path": url, "width": 720}, {"resource_path": url, "width": 120}]}}}
+    assert parser.guest_from_graph(node)["_bild"] == url
+    assert bild_schluessel("https://evil.example/x.jpg") is None and bild_schluessel(url) == "image-user.feig-partner.de/u-1/1-1/bild.jpg"
+
+    roh = io.BytesIO()
+    Image.new("RGB", (720, 540), (200, 10, 10)).save(roh, "JPEG")
+    f3m = F3Media(None, tmp_path)
+
+    class HassFake:
+        async def async_add_executor_job(self, fn, *a):
+            return fn(*a)
+
+    gb = GastBilder(None, f3m)
+    gb.hass = HassFake()
+    geladen = []
+
+    async def laden(u):
+        geladen.append(u)
+        return roh.getvalue()
+
+    gb._laden = laden
+    gaeste = [{"t": "Frau", "a": [30], "n": "Eva", "_bild": url}, {"t": "Mann", "a": [40], "anon": True}]
+    assert await gb.zuordnen([dict(g) for g in gaeste], probelauf=True) == {"vorhanden": 0, "geladen": 1, "fehlt": 0} and not geladen
+    z = await gb.zuordnen(gaeste)
+    assert z["geladen"] == 1 and "_bild" not in gaeste[0] and len(gaeste[0]["b"]) == 64
+    with Image.open(f3m.path(gaeste[0]["b"])) as im:
+        assert max(im.size) == 120 and im.format == "JPEG"
+    # dieselbe Adresse (anderer cache-Wert): nicht noch einmal laden
+    zweite = [{"t": "Frau", "a": [30], "n": "Eva", "_bild": url.replace("abc", "neu")}]
+    assert (await gb.zuordnen(zweite))["vorhanden"] == 1 and len(geladen) == 1 and zweite[0]["b"] == gaeste[0]["b"]
+    assert f3.check("f3/party/joyclub:1/gaeste", gaeste)[0]["b"] == gaeste[0]["b"]
+    # ab Beginn: ein alter Eintrag ohne Bild bekommt das Bild des neuen
+    alt = [{"t": "Frau", "a": [30], "n": "Eva", "l": "https://www.joyclub.de/profile/5.eva.html"}]
+    neu = [dict(alt[0], b=gaeste[0]["b"])]
+    assert gaeste_mischen(alt, neu, True) == neu

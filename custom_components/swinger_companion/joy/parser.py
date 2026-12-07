@@ -580,6 +580,12 @@ def guest_from_graph(node: dict) -> dict:
         g["n"] = name
         slug = re.sub(r"[^a-z0-9_-]", "", name.lower()) or "x"
         g["l"] = f"https://www.joyclub.de/profile/{int(node['guestId'])}.{slug}.html"
+        av = node.get("avatar") or {}
+        quellen = ((av.get("webp_image_source_set") or {}).get("source_list") or []) if not av.get("system_image") else []
+        if quellen:   # 0.22.5: Vorschaubild; alle Breiten zeigen auf dieselbe Datei
+            klein = min(quellen, key=lambda q: q.get("width") or 9999)
+            if str(klein.get("resource_path") or "").startswith("https://"):
+                g["_bild"] = klein["resource_path"]
     else:
         g["anon"] = True
         if node.get("__typename") == "ExternalEventGuestView":
@@ -620,6 +626,10 @@ def guest_cards(html: str) -> list[tuple[str, dict]]:
             name = html_lib.unescape(re.sub(r"<[^>]+>", "", name_m.group(1))).strip() if name_m else link.group(2)
             g["n"] = name
             g["l"] = f"https://www.joyclub.de/profile/{int(link.group(1))}.{link.group(2)}.html"
+            bild = re.search(r'<img\b[^>]*\bclass="[^"]*\bcore-img\b[^"]*"[^>]*\bdata-src="(https://[^"]+)"', teil) or \
+                re.search(r'<img\b[^>]*\bdata-src="(https://[^"]+)"[^>]*\bclass="[^"]*\bcore-img\b', teil)
+            if bild:   # 0.22.5: Vorschaubild (data-src, src zeigt nur den Platzhalter)
+                g["_bild"] = html_lib.unescape(bild.group(1))
             key = "p" + link.group(1)
         else:
             g["anon"] = True

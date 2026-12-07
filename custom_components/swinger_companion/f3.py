@@ -27,7 +27,7 @@ MEDIEN_MODI = ("alle", "person", "keine")
 BEZUG_ARTEN = ("partner", "stamm", "sonst")
 THUMB_MAX = 64 * 1024
 STAND_MAX = 32 * 1024
-GAESTE_MAX = 128 * 1024   # Gästeliste einer Party
+GAESTE_MAX = 256 * 1024   # Gästeliste einer Party (0.22.5: mit Vorschaubild je Gast)
 TEILNAHME = ("registered", "waitlist", "bookmarked")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 
@@ -224,6 +224,10 @@ def check(unit: str, value: Any) -> Any:
                 x["l"] = lk
             if g.get("anon"):
                 x["anon"] = True
+            if g.get("b"):   # 0.22.5: Vorschaubild (SHA-256 einer Datei in _f3/)
+                if not isinstance(g["b"], str) or not re.match(r"^[0-9a-f]{64}$", g["b"]):
+                    raise F3Error("Vorschaubild: SHA-256")
+                x["b"] = g["b"]
             out.append(x)
         return out
     if kind == "kontoid":

@@ -184,7 +184,7 @@ Vervollständigen von Treffen („Party wählen …“, Vorschlag bei leeren Tre
 | `party/<id>/name`, `club`, `wo`, `start`, `ende` | Text (Beginn/Ende ISO; Ende unbekannt: Beginn + 8 h) |
 | `party/<id>/link` | Link zur Party (`https://…`), bleibt auch nach dem Löschen der Party |
 | `party/<id>/konto/<k>` | eigener Stand des Kontos: `registered` \| `waitlist` \| `bookmarked` |
-| `party/<id>/gaeste` | Gästeliste `[{ n?, t, a, l?, anon? }]` (Name, Typ, Alter, Link zum Profil), höchstens 128 KB |
+| `party/<id>/gaeste` | Gästeliste `[{ n?, t, a, l?, anon?, b? }]` (Name, Typ, Alter, Link zum Profil, Vorschaubild), höchstens 256 KB |
 
 Ablauf (`partys.py`, alle 10 Minuten): ab 24 h vor Beginn bis zum Ende aus den Terminen der Konten (Push und Pull).
 Verschwindet eine Party vor ihrem Ende aus einem vollständigen Stand eines Kontos, fällt dessen Stand weg; steht nach
@@ -209,6 +209,9 @@ angemeldeten; scheitert ein Konto (Veranstalter ignoriert es, Altersgrenze, gesp
 Ab 0.22.4: sperrt GraphQL eine Party für alle Konten (`EventAccessRestrictedByAge`, `OrganiserContentRestricted` –
 ein Merkmal der Party, nicht des Kontos oder des FSK-Werts), holt HA Angaben (Event-Seite, iCal) und Gästeliste
 (`POST /event/guests_scroll_data`, Karten wie auf der Seite) über die Webseite (`abgerufen_von`: „Web <Konto>“).
+Ab 0.22.5 hat jeder Gast mit Profilbild `b`: den SHA-256 eines Vorschaubilds (JPEG, 120 px), das HA einmal vom
+Bildserver lädt und in `_f3/` ablegt (`/v1/media/<sha>`) – es bleibt, wenn das Profil gelöscht wird. Dieselbe
+Bildadresse wird nur einmal geladen (Speicher `swinger_companion.gastbilder`).
 
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).

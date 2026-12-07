@@ -242,7 +242,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     from .partys import PartyHistorie
 
-    historie = PartyHistorie(hub, lambda: alle_konten(hass))
+    from .gastbilder import GastBilder
+
+    bilder = GastBilder(hass, f3m)
+    await bilder.async_load()
+    historie = PartyHistorie(hub, lambda: alle_konten(hass), bilder)
     hass.data[DOMAIN]["partys"] = historie
 
     async def _partys(_now: Any = None) -> None:

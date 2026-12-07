@@ -51,7 +51,8 @@ Q_GUESTS = """query GetEventGuestListQuery($eventId: Int!, $registrationGenders:
   $ageRestriction: EventAgeRestriction!) { eventAttendeeAdministration { getEventGuestsByRelevance(eventId: $eventId,
   registrationGenders: $registrationGenders, pagination: $pagination, ageRestriction: $ageRestriction) {
     __typename ... on GetEventGuestsByRelevanceResponse { guests { edges { node { __typename
-      ... on RegularEventGuestView { guestId name registrationGender age agePartner }
+      ... on RegularEventGuestView { guestId name registrationGender age agePartner
+        avatar { __typename ... on ImageUIData { system_image webp_image_source_set { source_list { resource_path width } } } } }
       ... on AnonymousEventGuestView { registrationGender age agePartner }
       ... on ExternalEventGuestView { registrationGender age } } }
       pageInfo { endCursor hasNextPage } totalCount } } ... on BaseError { message } } } }"""
