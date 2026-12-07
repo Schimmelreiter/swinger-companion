@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.16
+// @version      0.13.17
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -20944,7 +20944,8 @@
       // 0.13.16: mobil liegt der Nick nicht im Block mit „Nachricht senden“, sondern in main h1 > span; Typ, Alter und Ort
       // stehen dort in der h1 hinter dem Nick (nicht in ganz main suchen: zuerst käme die Kopfzeile des eigenen Kontos)
       const h1 = document.querySelector('main h1');
-      const h1Nick = h1 && h1.querySelector(':scope > span:first-child');
+      // 0.13.17: der Nick-span liegt mobil eine Ebene tiefer (h1 > div > span) – erstes Blatt mit Text
+      const h1Nick = h1 && [...h1.querySelectorAll('span')].find((x) => !x.children.length && x.textContent.trim());
       const slug = slugOf(location.pathname);
       const passt = (t) => !!t && (!slug || t.toLowerCase() === String(slug).toLowerCase());
       const nameEl = box && box.querySelector('[class*="ellipsis"]');
@@ -20953,9 +20954,10 @@
       if (!nick) nick = slug;
       let desc = box && [...box.querySelectorAll('div,span')].find((e) => e.children.length === 0 && /\d+\s*Jahre/.test(e.textContent));
       desc = desc ? desc.textContent : '';
-      if (!desc && h1 && h1Nick) {
-        const rest = [...h1.childNodes].filter((n) => n !== h1Nick).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
-        if (/\d+\s*Jahre/.test(rest)) desc = rest;
+      if (!desc && h1) {   // Blatt in der h1 mit „… Jahre“, unabhängig vom Nick
+        const blatt = [...h1.querySelectorAll('*')].find((x) => x !== h1Nick && !x.children.length && /\d+\s*Jahre/.test(x.textContent));
+        const rest = blatt ? blatt.textContent : h1.textContent.replace(h1Nick ? h1Nick.textContent : '', '');
+        if (/\d+\s*Jahre/.test(rest)) desc = rest.replace(/\s+/g, ' ').trim();
       }
       const img = document.querySelector('main img[alt]');
       return { send, nick, desc, avatar: img ? img.getAttribute('src') : '' };

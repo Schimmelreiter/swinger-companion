@@ -288,7 +288,7 @@ test('JOYclub: von GraphQL gesperrte Party → Gästeliste über die Webseite (g
 test('poppen mobil: Nick in richtiger Schreibweise, Typ und Alter aus der Überschrift (nicht aus der eigenen Kopfzeile)', async () => {
   const api = poppenApi({ 'user/session/info': () => sessionInfo('premium') });
   const html = '<html><head></head><body><header><a href="/inbox">Post</a><div><span>TestNick</span><div>Mann &middot; 51 Jahre &middot; 1 km</div></div></header>'
-    + '<main><h1><span>SizeQueenAC</span> Frau &middot; 48 Jahre &middot; Teststadt</h1><div class="MUCgIb"><div>Suche nach …</div><button>Nachricht senden</button></div></main></body></html>';
+    + '<main><h1><div class="S9U2mZ"><span>SizeQueenAC</span><span class="l1a5kH"><svg></svg></span><div class="wP3kQ4"><span class="ggpmlG">Frau &middot; 48 Jahre &middot; Teststadt, 1 km</span></div></div></h1><div class="MUCgIb"><div>Suche nach …</div><button>Nachricht senden</button></div></main></body></html>';
   const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/p/sizequeenac', html, gm: POP_GM, api, init: HOOK_POP });
   assert.ok(await waitFor(page, () => !!window.__pop));
   const pi = await page.evaluate(() => { const x = window.__pop.profileHeaderInfo(); return { nick: x.nick, desc: x.desc }; });

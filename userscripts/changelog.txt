@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.17 (07.12.2026)
+- poppen.de, mobile Seite: Nick und „Frau · 48 Jahre · Ort“ auch, wenn sie in der Überschrift eine Ebene tiefer liegen
+  (h1 > div > span) – 0.13.16 fand sie dort nicht
+
 0.13.16 (07.12.2026)
 - poppen.de, mobile Seite: Nick (in richtiger Schreibweise), Typ, Alter und Ort eines Profils kommen aus der
   Überschrift; bisher fiel der Nick auf die kleingeschriebene Adresse zurück und Typ/Alter blieben leer (Meldung JOY+)
