@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.7
+// @version      0.13.8
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -7335,6 +7335,43 @@
         }
         gvPrefetch(want);
       }
+      // ---- 0.13.8: Veranstaltungen eines Clubs (auch „Archiv“): AWO-Faktor und Geschlechterverteilung nur für Partys, die das
+      // Skript schon kennt (aus „Meine Event-Anmeldungen“) – kein Scan, kein Vorab-Sammeln, keine Knöpfe ----
+      const isClubEventsPage = () => /^\/club\/veranstaltungen\/\d+(-archive)?\.[^/]+\.html$/.test(location.pathname);
+      let clubAwoHa = '';
+      function clubEventBadges() {
+        if (IN_FRAME || !isClubEventsPage()) return;
+        const m = getEvents(), bekannt = [];
+        for (const a of document.querySelectorAll('a.organiser-event-card[href*="/event/"]')) {
+          let id = ''; try { id = eventIdOf(new URL(a.getAttribute('href'), location.origin).pathname); } catch (e) { /* egal */ }
+          const ev = id && m[id];
+          if (!ev) { a.querySelectorAll('.jaf-awo-badge, .jaf-gv-line').forEach((x) => x.remove()); continue; }
+          bekannt.push(id);
+          // AWO-Faktor oben rechts auf dem Bild
+          let w = a.querySelector('.jaf-awo-badge');
+          if (ev.awo != null) {
+            if (!w) {
+              w = document.createElement('div'); w.className = 'jaf-awo-badge';
+              w.style.cssText = 'position:absolute;top:8px;right:8px;z-index:5;font:bold 12px system-ui;padding:2px 7px;border-radius:10px;pointer-events:none';
+              a.style.position = 'relative'; a.appendChild(w);
+            }
+            const wt = `AWO ${String(ev.awo).replace('.', ',')} %`, wc = awoColor(ev.awo);
+            w.style.background = wc.bg; w.style.color = wc.fg;
+            if (w.textContent !== wt) { w.textContent = wt; w.title = `AWO-Faktor, berechnet am ${fmtTs(ev.awoTs || 0)}${ev.awoSrc === 'joyplus' ? ' in JOY+' : ''}`; }
+          } else if (w) w.remove();
+          // Geschlechterverteilung als Textzeile unter der Gästezahl
+          const gc = a.querySelector('.organiser-event-card__guest-count') || a.querySelector('.organiser-event-card__info');
+          let t = a.querySelector('.jaf-gv-line');
+          if (ev.gv && gc) {
+            if (!t) { t = document.createElement('div'); t.className = 'jaf-gv-line'; t.style.cssText = 'font-size:.85em;color:#9aa0a6;margin:2px 0'; gc.insertAdjacentElement('afterend', t); }
+            gvSetText(t, ev.gv);
+          } else if (t) t.remove();
+        }
+        // gespeicherte AWO-Faktoren aus Home Assistant/JOY+ nur für bekannte Partys (einmal je Seite)
+        const sig = location.pathname + '|' + bekannt.join(',');
+        if (bekannt.length && sig !== clubAwoHa) { clubAwoHa = sig; try { awoFromHa(bekannt); } catch (e) { /* egal */ } }
+      }
+      if (!IN_FRAME) setInterval(() => { try { clubEventBadges(); } catch (e) { console.warn('[Swinger Companion] Club-Veranstaltungen', e); } }, 2000);
       // ---- Vorab sammeln (Weg A): Party-Seite abrufen und die Reiter-Zahlen lesen; sonst Gästeliste über die Schnittstelle ----
       // nur sichtbare/nahe Partys, nacheinander mit Pause, Ergebnis 6 h gültig, bei Fehlern aufhören
       const GV_TTL = 6 * 3600e3;

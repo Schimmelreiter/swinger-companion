@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.8 (07.12.2026)
+- JOYclub, Veranstaltungen eines Clubs (auch „Archiv“): AWO-Faktor und Geschlechterverteilung bei Partys, die das Skript
+  schon kennt (z. B. aus „Meine Event-Anmeldungen“); kein Scan, kein Abruf weiterer Partys, keine Knöpfe
+
 0.13.7 (07.12.2026)
 - Event-Historie (Home Assistant 0.22): „Party wählen …“ findet auch vergangene Partys der eigenen Konten (über alle
   Plattformen); ein leeres Treffen schlägt die Party der letzten zwei Tage vor

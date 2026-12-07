@@ -187,3 +187,17 @@ test('JOYclub: Gästekarten mit Bild über guests_scroll_data, seitenweise bis n
   assert.equal(new URLSearchParams(q[0].body).get('cache_killer'), 'abcdef0123456789abcdef0123456789abcdef01');
   await ctx.close();
 });
+
+test('JOYclub: Veranstaltungen eines Clubs – AWO und Verteilung nur für bekannte Partys, ohne Abruf', async () => {
+  const card = (id) => `<a class="organiser-event-card" href="https://www.joyclub.de/event/${id}.party.html"><j-card><div class="organiser-event-card__header"><span class="organiser-event-card__title">P${id}</span></div>
+    <div class="organiser-event-card__info"></div><div class="organiser-event-card__guest-count"><span class="organiser-event-card__text">300 Gäste</span></div></j-card></a>`;
+  const html = `<html><head></head><body data-session-user-id="9000"><main><div class="profile_content_main"><div class="organiser-event-list">${card(111)}${card(222)}${card(333)}</div></div></main></body></html>`;
+  const gm = { jaf_events: { 111: { awo: 12.5, awoTs: 1, gv: { f: 10, p: 20, m: 70, n: 100, ts: 1 } }, 222: { name: 'bekannt ohne Werte' } } };
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.joyclub.de/club/veranstaltungen/2030474-archive.club.html', html, gm, api: joyApi(() => ({ data: null })), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!document.querySelector('.jaf-awo-badge')));
+  const r = await page.evaluate(() => [...document.querySelectorAll('a.organiser-event-card')].map((a) => [a.querySelector('.jaf-awo-badge')?.textContent || '', a.querySelector('.jaf-gv-line')?.textContent || '']));
+  assert.deepEqual(r[0], ['AWO 12,5 %', '♀ 10 % · ⚤ 20 % · ♂ 70 %']);
+  assert.deepEqual(r[1], ['', ''], 'bekannt, aber ohne Werte'); assert.deepEqual(r[2], ['', ''], 'unbekannte Party');
+  assert.equal(calls.filter((c) => /\/event\/|graph/.test(c.url)).length, 0, 'kein Abruf von Partys');
+  await ctx.close();
+});
