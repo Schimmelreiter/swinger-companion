@@ -1,6 +1,14 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.11.2 (07.12.2026)
+- JOYclub: Profile, die bei der Durchsicht zum Bezug wurden, standen mit dem Status der Person in der Fickliste (er war
+  bis 0.11 nur übernommen). Neue Bezüge nehmen einen übernommenen Status ohne eigene Treffen nicht mehr mit; für die
+  schon umgestellten zeigt ein einmaliger Dialog die betroffenen Einträge (Haken = Status entfernen), auch im
+  Tampermonkey-Menü „Fickliste: übernommenen Status bei Bezügen prüfen“
+- JOYclub: die Frage „Gleiche Person?“ beim Abgleich kommt nicht mehr für Personen, die schon durch einen Bezug
+  verbunden sind (z. B. Paarkonto, das die andere Plattform noch als ein Eintrag führt) – sie bleiben getrennt
+
 0.11.1 (06.12.2026)
 - JOYclub: Bezüge gehen aus der gemeinsamen Ablage an Home Assistant (vorher aus der lokalen Kopie, die älter sein
   konnte: Home Assistant sah einen Bezug dann nur auf einer Seite; gefunden in der Gegenprobe mit JOY+)

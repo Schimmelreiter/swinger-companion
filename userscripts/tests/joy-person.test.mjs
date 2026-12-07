@@ -65,3 +65,71 @@ test('Export an Home Assistant: Bezug aus der gemeinsamen Ablage, nicht aus der 
   assert.deepEqual(ex[0].bezug.map((b) => [b.id, b.art]), [['j:7', 'stamm']]);
   await ctx.close();
 });
+
+// 0.11.2: übernommener Status bei Bezügen
+test('Durchsicht 0.11.2: ein Profil mit „folgt der Person“ wird Bezug ohne den übernommenen Status', async () => {
+  const gm = { ...GM, jaf_fl: { ...GM.jaf_fl, 102: P('102', 'IhrZweitkonto', 'want', 1000) } };   // 102 folgte (sync), gleicher Status
+  const { page, ctx, store } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  const p = page.evaluate(() => window.__joy.flDurchsicht());
+  await page.waitForSelector('#jaf-fl-durchsicht select');
+  const sels = await page.$$('#jaf-fl-durchsicht select');
+  await sels[0].selectOption('bz:paar');      // 102 → Paarkonto
+  await sels[1].selectOption('bz:partner');   // 103 → Partner (eigener Status „nein“)
+  await page.evaluate(() => [...document.querySelectorAll('#jaf-fl-durchsicht button')].find((b) => b.textContent === 'Übernehmen').click());
+  assert.equal(await p, true);
+  assert.equal(store.jaf_fl['102'].status, '', 'übernommener Status ist weg');
+  assert.ok(store.jaf_fl['102'].hist.some((h) => /übernommen/.test(h.why || '')));
+  assert.equal(store.jaf_fl['103'].status, 'nein', 'eigener Status bleibt');
+  assert.equal(store.jaf_fl['101'].status, 'want');
+  await ctx.close();
+});
+
+test('Reparatur 0.11.2: Dialog zeigt Bezug-Einträge mit gleichem Status ohne Treffen, Haken entfernt ihn', async () => {
+  const withMeet = { ...P('203', 'MitTreffen', 'gef', 900), meets: [{ id: 'm1', at: 800 }] };
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0112: 1, jaf_fl_groups: {},
+    jaf_fl: { 201: { ...P('201', 'Echt', 'gef', 1000), xid: 'j:201' }, 202: { ...P('202', 'Paarkonto', 'gef', 1000), xid: 'j:202' }, 203: { ...withMeet, xid: 'j:203' }, 204: { ...P('204', 'Fremd', 'want', 1000), xid: 'j:204' } },
+    sc_db_fick: {
+      'j:201': { id: 'j:201', main: { pf: 'joyclub', uid: '201' }, rev: 1, bezug: [{ id: 'j:202', art: 'paar', at: 1 }, { id: 'j:203', art: 'partner', at: 1 }] },
+      'j:202': { id: 'j:202', main: { pf: 'joyclub', uid: '202' }, rev: 1, bezug: [{ id: 'j:201', art: 'paar', at: 1 }] },
+      'j:203': { id: 'j:203', main: { pf: 'joyclub', uid: '203' }, rev: 1, bezug: [{ id: 'j:201', art: 'partner', at: 1 }] },
+      'j:204': { id: 'j:204', main: { pf: 'joyclub', uid: '204' }, rev: 1, bezug: [] } } };
+  const { page, ctx, store } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  const p = page.evaluate(() => window.__joy.flBezugStatusPruefen());
+  await page.waitForSelector('#jaf-fl-bezugstatus input[type=checkbox]');
+  const rows = await page.$$eval('#jaf-fl-bezugstatus label', (l) => l.map((x) => x.textContent));
+  // 201 und 202 haben beide „gef“ ohne Treffen und sind verbunden; 203 hat ein Treffen, 204 keinen Bezug
+  assert.equal(rows.length, 2, rows.join(' | '));
+  assert.ok(rows.some((r) => r.includes('Paarkonto')) && !rows.some((r) => r.includes('MitTreffen') || r.includes('Fremd')));
+  // nur das Paarkonto abhaken lassen: Haken beim echten Eintrag (Zeile beginnt mit „Echt“) entfernen
+  await page.evaluate(() => { for (const l of document.querySelectorAll('#jaf-fl-bezugstatus label')) if (l.textContent.trim().startsWith('Echt')) l.querySelector('input').checked = false; });
+  await page.evaluate(() => [...document.querySelectorAll('#jaf-fl-bezugstatus button')].find((b) => b.textContent === 'Übernehmen').click());
+  assert.equal(await p, true);
+  assert.equal(store.jaf_fl['202'].status, '');
+  assert.equal(store.jaf_fl['201'].status, 'gef', 'abgewählt: bleibt');
+  assert.equal(store.jaf_fl['203'].status, 'gef');
+  assert.ok(store.jaf_bezugstatus_0112);
+  await ctx.close();
+});
+
+test('Import 0.11.2: keine Rückfrage für Personen, die durch einen Bezug verbunden sind', async () => {
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0112: 1, jaf_fl_groups: {},
+    jaf_fl: { 301: { ...P('301', 'Sie', 'gef', 1000), xid: 'j:301' }, 302: { ...P('302', 'Paar', '', 1000), xid: 'j:302' } },
+    sc_db_fick: {
+      'j:301': { id: 'j:301', main: { pf: 'joyclub', uid: '301' }, rev: 1, bezug: [{ id: 'j:302', art: 'paar', at: 1 }] },
+      'j:302': { id: 'j:302', main: { pf: 'joyclub', uid: '302' }, rev: 1, bezug: [{ id: 'j:301', art: 'paar', at: 1 }] } } };
+  const { page, ctx } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  const r = await page.evaluate(async () => {
+    let asked = 0;
+    const X = { id: 'x:9', main: { pf: 'joyclub', uid: '301', url: 'https://www.joyclub.de/profile/301.Sie.html', nick: 'Sie' },
+      profiles: [{ pf: 'joyclub', uid: '302', url: 'https://www.joyclub.de/profile/302.Paar.html', name: 'Paar' }], meets: [] };
+    const linked = await window.__joy.flRootsLinked(['301', '302']);
+    const st = await window.__joy.flImportRun({ platform: 'poppen', persons: [X] }, () => { asked++; return true; });
+    return { asked, linked, st };
+  });
+  assert.equal(r.linked, true);
+  assert.equal(r.asked, 0, JSON.stringify(r.st));
+  await ctx.close();
+});
