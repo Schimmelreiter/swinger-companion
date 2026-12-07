@@ -52,7 +52,7 @@ Paarkontos), sonst `ext`.
 | `personen[]` | IDs der Personen, denen das Konto gehört (Paarprofil: zwei) |
 | `tot` | Profil gelöscht/gesperrt, mit Zeit |
 | `thumb` | Vorschaubild (klein, data-URL) |
-| `medien[]` | Bilder und Videos: `{ k, art: "bild"·"video", src, vid?, at, personen[]? }` – `k` stabile Kennung wie bisher; `personen[]`: wer zu sehen ist – Personen- oder eigene IDs (`p:`/`i:`), auch Menschen, denen das Konto nicht gehört (z. B. die Partnerin auf einem Bild im eigenen Profil). Fehlt die Angabe, gelten alle Personen des Kontos (Paarkonto: beide) |
+| `medien[]` | Bilder und Videos: `{ k, art: "bild"·"video", src, vid?, at, personen[]? }` – `k` stabile Kennung wie bisher; `personen[]`: wer zu sehen ist – Personen- oder eigene IDs (`p:`/`i:`), auch Menschen, denen das Konto nicht gehört (z. B. die Partnerin auf einem Bild im eigenen Profil). Fehlt die Angabe, gelten alle Personen des Kontos (Paarkonto: beide). Leere Liste `[]` = **zeigt niemanden** (Dinge, Sprüche als Bild …) |
 
 ### `eintrag` – die Fickliste einer eigenen Person
 | Feld | Bedeutung |
@@ -67,6 +67,9 @@ Paarkontos), sonst `ext`.
 
 Nur Personen mit `status` stehen in der Fickliste. Ein Eintrag ohne Status kann trotzdem Name, Notiz und Medienauswahl
 tragen. Ohne Status ist eine Person nur über Konto, Treffen oder Bezug sichtbar.
+
+**Zeigt niemanden** (`personen: []`): Ein solches Medium erscheint in keinem Eintrag, auch nicht bei `alle` und nicht
+über `fremdMedien` – nur auf der Profilseite, im Profil-Archiv und in der Markier-Ansicht.
 
 **Medienauswahl:** `person` (Standard) – nur Medien, auf denen diese Person zu sehen ist (`personen[]`, ohne Angabe:
 alle Personen des Kontos); `alle` – alle Medien des Kontos; `keine` – keine (das Konto bleibt verknüpft).

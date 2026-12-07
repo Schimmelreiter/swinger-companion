@@ -34,6 +34,7 @@ def test_parse_and_check() -> None:
         except f3.F3Error:
             pass
     assert f3.check("f3/konto/joyclub:1/medium/k1/personen", ["p:a", "i:w", "p:a"]) == ["p:a", "i:w"]
+    assert f3.check("f3/konto/joyclub:1/medium/k1/personen", []) == [], "zeigt niemanden"
 
 
 def test_hub_view_shared_and_timestamps() -> None:
@@ -56,7 +57,13 @@ def test_hub_view_shared_and_timestamps() -> None:
     v = f3_view(hub)
     k = v["konto"]["joyclub:11"]
     assert sorted(k["personen"]) == ["p:a", "p:b"] and k["typ"] == "Paar"
-    assert k["medien"] == [{"k": "joyclub-1", "art": "bild", "src": "https://x/1.jpg", "at": 1, "personen": ["p:b"]}]
+    assert k["medien"][0] == {"k": "joyclub-1", "art": "bild", "src": "https://x/1.jpg", "at": 1, "personen": ["p:b"]}
+    _put(hub, "entryW", ("f3/konto/joyclub:11/medium/joyclub-2", {"art": "bild", "src": "https://x/2.jpg"}, NOW - 4000),
+         ("f3/konto/joyclub:11/medium/joyclub-2/personen", [], NOW - 3000))
+    m2 = next(m for m in f3_view(hub)["konto"]["joyclub:11"]["medien"] if m["k"] == "joyclub-2")
+    assert m2["personen"] == [], "„zeigt niemanden“ bleibt von „nicht angegeben“ unterscheidbar"
+    k = f3_view(hub)["konto"]["joyclub:11"]
+    assert k["medien"][0]["k"] == "joyclub-1"
     assert k["_ts"]["person/p:b"] == NOW - 4000 and k["_ts"]["medium/joyclub-1/personen"] == NOW - 3000
     e = v["eintrag"]["i:w/p:a"]
     assert e["status"] == "done" and e["medien"] == {"joyclub:11": "person"} and e["_ts"]["status"] == NOW - 2000
