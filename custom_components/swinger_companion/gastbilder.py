@@ -86,8 +86,13 @@ class GastBilder:
             try:
                 async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
                     if r.status == 200 and str(r.headers.get("Content-Type", "")).startswith("image/"):
-                        raw = await r.content.read(MAX_LADEN + 1)
-                        return (raw, "") if len(raw) <= MAX_LADEN else (None, "zu groß")
+                        # 0.23.1: ganz lesen – content.read(n) liefert nur, was gerade da ist (abgeschnittene Bilder)
+                        raw = bytearray()
+                        async for stueck in r.content.iter_chunked(1 << 16):
+                            raw += stueck
+                            if len(raw) > MAX_LADEN:
+                                return None, "zu groß"
+                        return bytes(raw), ""
                     grund = f"HTTP {r.status}" if r.status != 200 else f"Typ {r.headers.get('Content-Type', '')[:30]}"
                     if r.status != 429 and r.status < 500:
                         return None, grund

@@ -366,8 +366,9 @@ async def test_gastbilder_wiederholen_und_gruende(monkeypatch) -> None:
             self.status, self.headers = status, {"Content-Type": "image/jpeg"}
             self.content = self
 
-        async def read(self, n):
-            return b"x"
+        async def iter_chunked(self, n):
+            for teil in (b"x", b"y"):   # in Stücken – das ganze Bild zählt
+                yield teil
 
         async def __aenter__(self):
             return self
@@ -389,5 +390,5 @@ async def test_gastbilder_wiederholen_und_gruende(monkeypatch) -> None:
             return None
 
     gb = gbm.GastBilder(None, F3M())
-    assert await gb._laden("https://image-user.feig-partner.de/x/a") == (b"x", "")
+    assert await gb._laden("https://image-user.feig-partner.de/x/a") == (b"xy", "")
     assert await gb._laden("https://image-user.feig-partner.de/x/b") == (None, "HTTP 404")

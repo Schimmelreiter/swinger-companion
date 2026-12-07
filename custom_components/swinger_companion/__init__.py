@@ -979,14 +979,24 @@ def async_umzug_f3(hass: HomeAssistant, entry: SCConfigEntry) -> None:
         return
     karte = f3_kennungen(f3_view(hass.data[DOMAIN]["app_sync"]), rt.data.persons, ich)
     dreg, ereg = dr.async_get(hass), er.async_get(hass)
+    # Fickliste-Geräte hängen unter der Person (via_device_id): async_get_device findet solche Kind-Geräte nicht (HA 2026.12)
+    geraete = {i: d for d in dr.async_entries_for_config_entry(dreg, entry.entry_id) for dom, i in d.identifiers if dom == DOMAIN}
     for alt, neu in karte.items():
         alt_ident, neu_ident = f"{entry.entry_id}_p_{alt}", f"{entry.entry_id}_p_{neu}"
-        dev = dreg.async_get_device(identifiers={(DOMAIN, alt_ident)})
-        if dev is None or dreg.async_get_device(identifiers={(DOMAIN, neu_ident)}) is not None:
+        dev = geraete.get(alt_ident)
+        if dev is not None and neu_ident not in geraete:
+            dreg.async_update_device(dev.id, new_identifiers={(DOMAIN, neu_ident)})
+            for ent in er.async_entries_for_device(ereg, dev.id, include_disabled_entities=True):
+                if ent.unique_id.startswith(alt_ident + "_"):
+                    neu_uid = neu_ident + ent.unique_id[len(alt_ident):]
+                    if ereg.async_get_entity_id(ent.domain, DOMAIN, neu_uid) is None:
+                        ereg.async_update_entity(ent.entity_id, new_unique_id=neu_uid)
             continue
-        dreg.async_update_device(dev.id, new_identifiers={(DOMAIN, neu_ident)})
-        for ent in er.async_entries_for_device(ereg, dev.id, include_disabled_entities=True):
-            if ent.unique_id.startswith(alt_ident + "_"):
-                neu_uid = neu_ident + ent.unique_id[len(alt_ident):]
-                if ereg.async_get_entity_id(ent.domain, DOMAIN, neu_uid) is None:
-                    ereg.async_update_entity(ent.entity_id, new_unique_id=neu_uid)
+        # 0.23.1: schon (ohne Umzug) neu angelegt, die alte Entität gelöscht → die neue bekommt die alte entity_id zurück,
+        # damit Verlauf, Dashboards und Automationen weiter passen
+        for (dom, plattform, uid), geloescht in list(getattr(ereg, "deleted_entities", {}).items()):
+            if plattform != DOMAIN or not uid.startswith(alt_ident + "_"):
+                continue
+            neu_id = ereg.async_get_entity_id(dom, DOMAIN, neu_ident + uid[len(alt_ident):])
+            if neu_id and neu_id != geloescht.entity_id and ereg.async_get(geloescht.entity_id) is None:
+                ereg.async_update_entity(neu_id, new_entity_id=geloescht.entity_id)

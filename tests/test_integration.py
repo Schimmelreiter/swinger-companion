@@ -399,3 +399,27 @@ async def test_recorder_upload(hass: HomeAssistant, hass_client_no_auth, tmp_pat
     assert bad == {"ok": False, "error": "no data"}
     # recorder data is no person list: the entry keeps no account device for it
     assert not [s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT]
+
+
+async def test_umzug_nach_neuanlage(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.23.1: wurde die Format-3-Entität schon neu angelegt (…_2) und die alte gelöscht, bekommt sie die alte entity_id."""
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _entry(hass)
+    client = await hass_client_no_auth()
+    await client.post(f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", json=encrypt(entry.data[CONF_KEY], _payload()))
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    rt = entry.runtime_data
+    rt.data.persons[0]["profiles"] = [{"pf": "joyclub", "uid": "1", "name": "Lisa", "url": ""}]
+    await rt.store.async_save(rt.data.as_dict())
+    ereg = er.async_get(hass)
+    alt = ereg.async_get_or_create("select", DOMAIN, f"{entry.entry_id}_p_j:1_status", suggested_object_id="lisa_status")
+    _f3(hass)
+    await hass.async_block_till_done()
+    neu = ereg.async_get_entity_id("select", DOMAIN, f"{entry.entry_id}_p_p:lisa_status")
+    assert neu and neu != alt.entity_id
+    ereg.async_remove(alt.entity_id)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert ereg.async_get_entity_id("select", DOMAIN, f"{entry.entry_id}_p_p:lisa_status") == alt.entity_id
