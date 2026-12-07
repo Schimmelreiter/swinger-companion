@@ -39,9 +39,11 @@ def async_move_to_fickliste(hass: HomeAssistant, entry) -> None:
 def async_person_device(hass: HomeAssistant, entry) -> str:
     """Gerät der Person anlegen bzw. finden; seine ID ist via_device_id der Fickliste- und Konto-Geräte."""
     info = person_device(entry)
+    # DeviceInfo ist bis HA 2026.11 ein dict, ab 2026.12 ein Objekt mit Attributen – beides lesen
+    get = info.get if isinstance(info, dict) else (lambda k: getattr(info, k, None))
     return dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers=info.identifiers, name=info.name,
-        manufacturer=info.manufacturer, model=info.model, entry_type=info.entry_type).id
+        config_entry_id=entry.entry_id, identifiers=get("identifiers"), name=get("name"),
+        manufacturer=get("manufacturer"), model=get("model"), entry_type=get("entry_type")).id
 
 
 def _via(entry) -> str | None:

@@ -50,7 +50,7 @@ async def test_flow_webhook_sensors(hass: HomeAssistant, hass_client_no_auth) ->
     r = await client.post(url, json=encrypt(key, _payload()))
     assert r.status == 200
     ans = decrypt(key, await r.json())
-    assert ans == {"ok": True, "count": 3, "need": ["j:1"], "needPics": [], "changes": []}
+    assert ans == {"ok": True, "count": 3, "need": ["j:1"], "needPics": [], "changes": [], "picsBack": {}}
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
     subs = [s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT]
