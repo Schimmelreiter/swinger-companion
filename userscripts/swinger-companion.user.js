@@ -58,8 +58,8 @@
 
     // ---------- gemeinsame Ablagen ----------
     const SCHEMA = 1;
-    const STORES = { meta: { keyPath: 'k' }, fick: { keyPath: 'id' }, tpl: { keyPath: 'id' }, ich: { keyPath: 'id' }, arch: { keyPath: 'id', autoIncrement: true } };
-    const VERSIONED = new Set(['fick', 'tpl']);
+    const STORES = { meta: { keyPath: 'k' }, tpl: { keyPath: 'id' }, ich: { keyPath: 'id' } };   // 0.13: die Fickliste ist Format 3 (SC.F3)
+    const VERSIONED = new Set(['tpl']);
     const dbKey = (s) => 'sc_db_' + s;
     const verKey = (s) => 'sc_dbv_' + s;
     const tabelle = (s) => Object.assign({}, gm(dbKey(s), {}) || {});
@@ -165,15 +165,7 @@
       const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const keys = (() => { try { return GM_listValues(); } catch (e) { return []; } })();
       return kinds.map((kind) => {
-        // 0.8.0: die Fickliste ist gemeinsam – es zählt der letzte Versuch von irgendeiner Plattform (auch der JOYclub-Teil)
-        const fremd = kind === 'fick';
-        const kand = keys.filter((k) => k.startsWith(fremd ? 'sc_ha_meld_' : `sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean);
-        if (fremd) {
-          const j = gm('jaf_ha_stat', null);
-          if (j && (j.at || j.errAt)) kand.push({ at: j.at, versuch: Math.max(j.at || 0, j.errAt || 0), fehler: j.err, fehlerAt: j.errAt, von: 'JOYclub' });
-          const f = gm('sc_ha_fick', null);
-          for (const x of kand) if (!x.von && f && f.at === x.at && f.by) x.von = { joyclub: 'JOYclub', poppen: 'poppen.de', xhamster: 'xHamster' }[f.by] || f.by;
-        }
+        const kand = keys.filter((k) => k.startsWith(`sc_ha_meld_${platform}_`) && k.endsWith(`_${kind}`)).map((k) => gm(k, null)).filter(Boolean);
         const st = kand.sort((a, b) => (b.versuch || 0) - (a.versuch || 0))[0];
         const g = gm(`sc_ha_grund_${platform}_${kind}`, null);
         if (st && st.von && st.at && !(st.fehler && (st.fehlerAt || 0) >= (st.at || 0))) return { kind, art: 'ok', text: `zuletzt angenommen ${de(st.at)} (gesendet von ${st.von})` };
@@ -188,56 +180,6 @@
     const haUrl = () => { for (const k of HA_KEYS) { const v = gm(k, ''); if (haAdresse(v)) return v; } return ''; };
     function haUrlSet(v) { v = String(v || '').trim(); for (const k of HA_KEYS) gs(k, v); }
     try { const v = haUrl(); if (v && HA_KEYS.some((k) => gm(k, '') !== v)) haUrlSet(v); } catch (e) { /* egal */ }
-    // 0.8.0: Fickliste an Home Assistant von jeder Plattform – gemeinsames Format, nur einmal (gemeinsamer Stand sc_ha_fick).
-    // Hat der JOYclub-Teil in den letzten 6 Stunden gesendet (mit Bildern), übernimmt er das weiter.
-    let fickBusy = false;
-    async function haFickliste(platform, account, { force = false } = {}) {
-      if (fickBusy || window.top !== window) return null;
-      const adr = haUrl();
-      if (!haAdresse(adr)) { haGrund(platform, 'fick', 'keine Home-Assistant-Adresse'); return null; }
-      if (!account || !(account.uid || account.nick)) { haGrund(platform, 'fick', 'eigenes Konto nicht erkannt'); return null; }
-      const joy = gm('jaf_ha_stat', null);
-      if (!force && platform !== 'joyclub' && joy && joy.at && now() - joy.at < 6 * 3600000 && !joy.err) { haGrund(platform, 'fick', 'sendet der JOYclub-Teil'); return null; }
-      const recs = Object.values(tabelle('fick')).filter((r) => r && !r.deleted && r.id);
-      const sig = String(recs.length) + '|' + recs.reduce((m, r) => Math.max(m, r.updatedAt || 0), 0);
-      const st = gm('sc_ha_fick', null) || {};
-      const ack = gm('sc_ha_fick_ack', []) || [];
-      if (!force && !ack.length && st.sig === sig && now() - (st.at || 0) < 6 * 3600000) return null;
-      const lk = gm('sc_ha_fick_lock', 0) || 0;
-      if (now() - lk < 90000) return null;
-      gs('sc_ha_fick_lock', now()); fickBusy = true;
-      const k = `sc_ha_meld_${platform}_${account.uid || account.nick}_fick`;
-      const alt = gm(k, null) || {};
-      gs(k, Object.assign({}, alt, { versuch: now() }));
-      try {
-        const persons = recs.map((r) => { const x = clone(r); delete x.rev; delete x.updatedBy; return x; });
-        const r = await haFrage(adr, { platform, account, persons, thumbKeys: {}, thumbs: {}, ack, dropPics: [] });
-        if (!r || !r.ok) throw new Error((r && r.error) || 'keine Bestätigung');
-        if (ack.length) gs('sc_ha_fick_ack', (gm('sc_ha_fick_ack', []) || []).filter((a) => !ack.some((b) => b.id === a.id && b.rev === a.rev)));
-        // Änderungen aus Home Assistant (Status, eigener Name, Anmerkung, Treffen) in die gemeinsame Fickliste
-        const acks = gm('sc_ha_fick_ack', []) || [];
-        for (const c of r.changes || []) {
-          const cur = clone(tabelle('fick')[String(c.id)]);
-          if (cur && !cur.deleted) {
-            let ch = false;
-            if ('status' in c && (cur.status || null) !== (c.status || null)) { cur.status = c.status || null; cur.statusAt = c.statusAt || now(); ch = true; }
-            if ('alias' in c && (cur.alias || '') !== String(c.alias || '')) { cur.alias = String(c.alias || '').slice(0, 60); cur.aliasAt = c.aliasAt || now(); ch = true; }
-            if ('notes' in c && (cur.notes || '') !== String(c.notes || '')) { cur.notes = String(c.notes || '').slice(0, 8000); cur.notesAt = c.notesAt || now(); cur.notesBy = { pf: 'ha', acc: 'Home Assistant' }; ch = true; }
-            for (const m of c.meets || []) if (!(cur.meets || []).some((y) => y.id === m.id)) { (cur.meets = cur.meets || []).push(clone(m)); ch = true; }
-            if (ch) await op('put', { s: 'fick', v: cur, expect: cur.rev, by: { pf: platform, ver: VER } });
-          }
-          if (!acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev });
-        }
-        gs('sc_ha_fick_ack', acks);
-        gs('sc_ha_fick', { sig, at: now(), by: platform });
-        gs(k, { sig, at: now(), versuch: now(), antwort: { count: r.count } });
-        haGrund(platform, 'fick', 'gesendet');
-        return r;
-      } catch (e) {
-        gs(k, Object.assign({}, alt, { versuch: now(), fehler: String(e && e.message || e), fehlerAt: now() }));
-        return null;
-      } finally { fickBusy = false; gs('sc_ha_fick_lock', 0); }
-    }
     async function haMelden(adresse, platform, account, kind, inhalt, { min = 60000, max = 6 * 3600000 } = {}) {
       if (!haAdresse(adresse)) { haGrund(platform, kind, 'keine Home-Assistant-Adresse'); return null; }
       if (!account || !(account.uid || account.nick)) { haGrund(platform, kind, 'eigenes Konto nicht erkannt'); return null; }
@@ -299,7 +241,7 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { DEBUG: SC_DEBUG, W, VER, TAB_ID, now, sleep, gm, gs, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, haFickliste, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+    return { DEBUG: SC_DEBUG, W, VER, TAB_ID, now, sleep, gm, gs, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();
 
   // =====================================================================
@@ -603,308 +545,6 @@
   });
 
   // =====================================================================
-  // Kern: Fickliste ändern (0.10.0; vorher je Seite eine eigene Schleife)
-  // =====================================================================
-  // Liest die Liste, sucht den Eintrag, ändert ihn (oder legt ihn an), schreibt mit Versionsprüfung („expect“) und
-  // versucht es bei gleichzeitigem Schreiben bis zu dreimal. Der Verlauf bekommt eine Zeile „<was> (<Seite>)“.
-  //  o = { alle() → Liste, finden(liste) → Eintrag|null, neu(at) → neuer Eintrag|null (null: nichts anlegen),
-  //        anpassen(v, cur, at) → false = nichts zu tun, was: Text, seite: 'xHamster' …, schreiben(v, expect) → { ok, v } }
-  SC.Fick = {
-    async aendern(o) {
-      for (let i = 0; i < 3; i++) {
-        const cur = o.finden(await o.alle());
-        const at = SC.now();
-        let v, expect;
-        if (cur) {
-          v = JSON.parse(JSON.stringify(cur)); expect = cur.rev || 0;
-          if (o.anpassen(v, cur, at) === false) return { ok: true, v: cur, unveraendert: true };
-        } else {
-          v = o.neu(at); expect = null;
-          if (!v) return { ok: true };
-        }
-        v.history = (v.history || []).concat([{ at, what: `${typeof o.was === 'function' ? o.was(v) : o.was} (${o.seite})` }]).slice(-200);
-        const r = await o.schreiben(v, expect);
-        if (r && r.ok) return r;
-      }
-      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
-    },
-  };
-
-  // =====================================================================
-  // Kern: Personen-Modell (0.11, Format 2, docs/FORMAT.md): Bezug zwischen Einträgen
-  // =====================================================================
-  // Dieselbe Person (weitere Konten) steht im selben Eintrag unter profiles[] und hat einen Status. Andere Personen mit
-  // Bezug (Paarprofil, Partner, Stammstecher …) haben einen eigenen Eintrag; verknüpft über bezug[] auf BEIDEN Einträgen:
-  // { id, art: paar|partner|stamm|sonst, text, at, deleted? }. Wer setzt oder löst, schreibt beide; der jüngere „at“ gewinnt.
-  SC.Person = (() => {
-    const ARTEN = { paar: 'Paar', partner: 'Partner', stamm: 'Stamm', sonst: 'Bezug' };
-    const ARTEN_LANG = { paar: 'Paar (Paarprofil ↔ Person darin)', partner: 'Partner (Freund/Freundin, Ehemann/Ehefrau)', stamm: 'Stamm (Stammstecher/Stammstute)', sonst: 'Sonstiger Bezug' };
-    const clone = (v) => JSON.parse(JSON.stringify(v));
-    const art = (a) => (ARTEN[a] ? a : 'sonst');
-    const name = (v) => (v ? String(v.alias || (v.main && (v.main.nick || v.main.name)) || (v.ext && v.ext.name) || v.id || '') : '');
-    const sichtbar = (v) => ((v && v.bezug) || []).filter((b) => b && b.id && !b.deleted && b.id !== v.id);
-    // 0.12: nur als Ziel eines Bezugs da (Paarkonto, Partner …): kein Status, kein Treffen – keine eigene Zeile in Ficklisten
-    const nurBezug = (v) => !!v && !v.status && !((v.meets || []).length) && sichtbar(v).length > 0;
-    // 0.12: Profil-Link → Hauptprofil { pf, uid?, nick, url } (ohne Netz; unbekannte Seiten als „other“)
-    function linkProfil(t) {
-      let u; try { u = new URL(/^https?:\/\//i.test(t) ? t : 'https://' + t); } catch (e) { return null; }
-      if (!/\./.test(u.hostname)) return null;
-      const host = u.hostname.replace(/^www\./, '').toLowerCase(), pfad = decodeURIComponent(u.pathname);
-      let m;
-      if (/joyclub\.(de|com|ch|at)$/.test(host) && (m = /\/profile\/(\d+)\.([^./]+)\.html/.exec(pfad))) return { pf: 'joyclub', uid: m[1], nick: m[2], url: u.origin + u.pathname };
-      if (/poppen\.de$/.test(host) && (m = /^\/p\/([^/]+)/.exec(pfad))) return { pf: 'poppen', nick: m[1], url: u.origin + u.pathname };
-      if (/xhamster\./.test(host) && (m = /^\/users\/([^/]+)/.exec(pfad))) return { pf: 'xhamster', nick: m[1], url: u.origin + u.pathname };
-      if (/eronity\./.test(host)) { const n = u.searchParams.get('u') || u.searchParams.get('user') || pfad.split('/').filter(Boolean).pop() || host; return { pf: 'eronity', nick: n.replace(/\.php$/, ''), url: u.href }; }
-      return { pf: 'other', nick: pfad.split('/').filter(Boolean).pop() || host, url: u.href, pfName: host };
-    }
-    const joyUid = (x) => (x && x.pf === 'joyclub' && (x.uid || ((/\/profile\/(\d+)\./.exec(x.url || '') || [])[1]))) || '';
-    const gleichesProfil = (a, b) => !!a && !!b && a.pf === b.pf && ((joyUid(a) && joyUid(a) === joyUid(b)) || (a.uid && b.uid && String(a.uid) === String(b.uid)) || (a.url && b.url && a.url.replace(/\/$/, '') === b.url.replace(/\/$/, '')) || (!a.uid && !b.uid && a.nick && b.nick && a.nick.toLowerCase() === b.nick.toLowerCase() && a.pf !== 'other'));
-    // 0.12: Eintrag „nur Bezug“ anlegen (oder einen vorhandenen mit diesem Profil finden): Link oder Name
-    // 0.12.1: ein Konto, das unter „Auch als …“ eines Eintrags steht, als eigene Person abtrennen (ohne Status).
-    // Rückgabe: id des neuen (oder schon vorhandenen) Eintrags. Erst danach kann ein Bezug darauf zeigen.
-    // Rückgabe: { ziel, selbst } – ziel = Eintrag des abgetrennten Kontos, selbst = id des bisherigen Eintrags (kann
-    // sich ändern, s. u.). Erst danach kann ein Bezug darauf zeigen.
-    async function abspalten(id, pr, seite) {
-      const cur = await SC.SH.call('get', { s: 'fick', k: id });
-      if (!cur || cur.deleted) throw new Error('Eintrag nicht in der Fickliste');
-      const hit = (cur.profiles || []).find((x) => gleichesProfil(x, pr)) || (gleichesProfil(cur.main, pr) && (cur.profiles || []).length ? cur.main : null);
-      if (!hit) throw new Error('Das ist dieser Eintrag selbst.');
-      const at = SC.now();
-      const by = { pf: String(seite || '').toLowerCase(), ver: SC.VER };
-      const rid = () => 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6);
-      const uid = joyUid(hit) || hit.uid;
-      const nid = hit.pf === 'joyclub' && uid ? 'j:' + uid : rid();
-      const nick = hit.name || hit.nick || pr.nick || '';
-      const kontoEintrag = (rev0) => ({ id: nid, status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at,
-        main: Object.fromEntries(Object.entries({ pf: hit.pf, uid: uid || undefined, nick, url: hit.url }).filter(([, x]) => x != null && x !== '')),
-        history: [{ at, what: `abgetrennt von ${name(cur)} (${seite})` }] });
-      if (nid !== id && hit !== cur.main) {
-        await aendern(id, (v) => { const n = (v.profiles || []).length; v.profiles = (v.profiles || []).filter((x) => !gleichesProfil(x, hit)); return v.profiles.length !== n; }, `Konto abgetrennt: ${nick}`, seite);
-        const alt = await SC.SH.call('get', { s: 'fick', k: nid });
-        if (alt && !alt.deleted) return { ziel: nid, selbst: id };
-        const r = await SC.SH.call('put', { s: 'fick', v: kontoEintrag(), expect: alt ? (alt.rev || 0) : null, by });
-        if (!r || !r.ok) throw new Error('Konto konnte nicht abgetrennt werden');
-        return { ziel: nid, selbst: id };
-      }
-      // 0.12.2: Der Eintrag trägt die id des abzutrennenden Kontos (j:<dessen ID>, z. B. nach einem Zusammenführen).
-      // Die Person zieht auf eine eigene id um (j:<ID ihres Hauptprofils> bzw. x:…), samt Status, Treffen und Bezügen;
-      // die alte id bleibt dem Konto. Bezüge anderer Einträge zeigen danach auf die neue id.
-      const rest = (cur.profiles || []).filter((x) => !gleichesProfil(x, hit));
-      const neuMain = gleichesProfil(cur.main, hit) ? rest.shift() : cur.main;
-      if (!neuMain) throw new Error('Das ist dieser Eintrag selbst.');
-      const mu = joyUid(neuMain) || neuMain.uid;
-      let sid = neuMain.pf === 'joyclub' && mu ? 'j:' + mu : rid();
-      const schon = await SC.SH.call('get', { s: 'fick', k: sid });
-      if (schon && !schon.deleted) sid = rid();
-      const person = clone(cur);
-      for (const k of ['rev', 'updatedAt', 'updatedBy']) delete person[k];
-      Object.assign(person, { id: sid, main: neuMain === cur.main ? cur.main : { pf: neuMain.pf, uid: mu || undefined, nick: neuMain.name || neuMain.nick, url: neuMain.url }, profiles: rest });
-      person.history = (person.history || []).concat([{ at, what: `umgezogen von ${id}: Konto ${nick} abgetrennt (${seite})` }]).slice(-200);
-      const r1 = await SC.SH.call('put', { s: 'fick', v: person, expect: schon && schon.id === sid ? (schon.rev || 0) : null, by });
-      if (!r1 || !r1.ok) throw new Error('Eintrag konnte nicht umziehen');
-      const r2 = await SC.SH.call('put', { s: 'fick', v: Object.assign(kontoEintrag(), { id, history: (cur.history || []).concat([{ at, what: `Person ${name(person)} nach ${sid} umgezogen, bleibt Konto ${nick} (${seite})` }]).slice(-200) }), expect: cur.rev || 0, by });
-      if (!r2 || !r2.ok) throw new Error('Konto konnte nicht abgetrennt werden');
-      // Gegenseiten der Bezüge umhängen
-      for (const b of sichtbar(cur)) {
-        try {
-          await aendern(b.id, (v) => { const x = (v.bezug || []).find((y) => y.id === id); if (!x) return false; v.bezug = v.bezug.filter((y) => y.id !== id).concat([Object.assign({}, x, { id: sid, at })]); }, `Bezug umgehängt: ${id} → ${sid}`, seite);
-        } catch (e) { /* Eintrag fehlt – reparieren() ergänzt */ }
-      }
-      // Zuordnung der Plattform-Skripte (JOYclub: lokale Person → id in der Ablage)
-      try {
-        const ids = SC.gm('jaf_sh_ids', null);
-        if (ids && typeof ids === 'object') {
-          for (const [lid, x] of Object.entries(ids)) if (x === id && String(lid) !== String(uid)) ids[lid] = sid;
-          SC.gs('jaf_sh_ids', ids);
-          const st = SC.gm('jaf_sh_fick', null);
-          if (st && typeof st === 'object') { st[sid] = { rev: r1.rev || 1, h: null }; st[id] = { rev: r2.rev || 0, h: null }; SC.gs('jaf_sh_fick', st); }
-        }
-      } catch (e) { /* egal */ }
-      return { ziel: id, selbst: sid };
-    }
-    async function zielAnlegen(eingabe, seite, selbst) {
-      const t = String(eingabe || '').trim();
-      if (!t) throw new Error('Bitte einen Namen oder Profil-Link eingeben.');
-      const pr = /[./]/.test(t) && !/\s/.test(t) ? linkProfil(t) : null;
-      const alle = ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted);
-      if (pr) {
-        const da = alle.find((x) => [x.main, ...(x.profiles || [])].some((y) => gleichesProfil(y, pr)));
-        // 0.12.1: steht das Konto unter „Auch als …“ dieses Eintrags, wird es abgetrennt (dieselbe Person → andere Person)
-        if (da && da.id === selbst) return abspalten(selbst, pr, seite);
-        if (da) return da.id;
-      }
-      const at = SC.now();
-      const v = { id: pr && pr.pf === 'joyclub' ? 'j:' + pr.uid : 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6),
-        status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at, history: [{ at, what: `angelegt als Bezug (${seite})` }] };
-      if (pr) v.main = Object.fromEntries(Object.entries(pr).filter(([k, x]) => x != null && k !== 'pfName')); else v.ext = { name: t.slice(0, 60) };
-      if (pr && pr.pf === 'other') v.main.pfName = pr.pfName;
-      if (alle.some((x) => x.id === v.id)) return v.id;
-      const r = await SC.SH.call('put', { s: 'fick', v, expect: null, by: { pf: String(seite || '').toLowerCase(), ver: SC.VER } });
-      if (!r || !r.ok) throw new Error('Eintrag konnte nicht angelegt werden');
-      return v.id;
-    }
-    // b in die Liste von v eintragen (ersetzt den alten Stand derselben id, wenn b nicht älter ist); false = nichts geändert
-    function eintragen(v, b) {
-      const l = Array.isArray(v.bezug) ? v.bezug.filter((x) => x && x.id) : [];
-      const alt = l.find((x) => x.id === b.id);
-      if (alt && (alt.at || 0) > (b.at || 0)) return false;
-      if (alt && JSON.stringify(alt) === JSON.stringify(b)) return false;
-      v.bezug = l.filter((x) => x.id !== b.id).concat([b]);
-      return true;
-    }
-    // zwei Stände derselben Person zusammenführen (Import, Konflikt): je id gewinnt der jüngere „at“
-    function mischen(a, b) {
-      const out = new Map();
-      for (const x of [...(a || []), ...(b || [])]) if (x && x.id && (!out.has(x.id) || (x.at || 0) > (out.get(x.id).at || 0))) out.set(x.id, Object.assign({}, x));
-      return [...out.values()];
-    }
-    async function schemaZwei() {
-      try { const m = await SC.SH.call('get', { s: 'meta', k: 'schema' }); if (!m || Number(m.schema || 0) < 2) await SC.SH.call('put', { s: 'meta', v: Object.assign({}, m || { k: 'schema' }, { schema: 2 }) }); } catch (e) { /* egal */ }
-    }
-    async function aendern(id, fn, was, seite) {
-      for (let i = 0; i < 3; i++) {
-        const cur = await SC.SH.call('get', { s: 'fick', k: id });
-        if (!cur || cur.deleted) throw new Error('Eintrag nicht in der Fickliste');
-        const v = clone(cur);
-        if (fn(v) === false) return cur;
-        v.history = (v.history || []).concat([{ at: SC.now(), what: `${was} (${seite})` }]).slice(-200);
-        const r = await SC.SH.call('put', { s: 'fick', v, expect: cur.rev || 0, by: { pf: String(seite || '').toLowerCase(), ver: SC.VER } });
-        if (r && r.ok) return r.v;
-      }
-      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
-    }
-    async function beide(aId, bId, b0, wasA, wasB, seite) {
-      if (!aId || !bId || aId === bId) throw new Error('Bezug braucht zwei verschiedene Einträge');
-      const [A, B] = await Promise.all([SC.SH.call('get', { s: 'fick', k: aId }), SC.SH.call('get', { s: 'fick', k: bId })]);
-      if (!A || A.deleted || !B || B.deleted) throw new Error('Eintrag nicht in der Fickliste');
-      await schemaZwei();
-      await aendern(aId, (v) => eintragen(v, Object.assign({ id: bId }, b0)), wasA(B), seite);
-      await aendern(bId, (v) => eintragen(v, Object.assign({ id: aId }, b0)), wasB(A), seite);
-    }
-    const setzen = (aId, bId, a, text, seite) => {
-      const b0 = { art: art(a), text: String(text || '').trim().slice(0, 60), at: SC.now() };
-      return beide(aId, bId, b0, (B) => `Bezug ${ARTEN[b0.art]}: ${name(B)}`, (A) => `Bezug ${ARTEN[b0.art]}: ${name(A)}`, seite);
-    };
-    // ein Bezug aus Home Assistant (JOY+): b = { id, art, text, at, deleted? } mit dessen eigener Zeit; der jüngere gewinnt
-    async function uebernehmen(aId, b, seite) {
-      const at = Number(b && b.at) || SC.now();
-      const b0 = b.deleted ? { at, deleted: true } : { art: art(b.art), text: String(b.text || '').trim().slice(0, 60), at };
-      try { await beide(aId, b.id, b0, () => 'Bezug aus Home Assistant', () => 'Bezug aus Home Assistant', seite); return true; } catch (e) { return false; }
-    }
-    const loesen = (aId, bId, seite) => beide(aId, bId, { at: SC.now(), deleted: true }, (B) => `Bezug gelöst: ${name(B)}`, (A) => `Bezug gelöst: ${name(A)}`, seite);
-    // Einseitige Bezüge ergänzen (z. B. nach einem Import oder einer Änderung aus Home Assistant). Rückgabe: Anzahl
-    async function reparieren(seite) {
-      const alle = (await SC.SH.call('all', { s: 'fick' })) || [];
-      const by = new Map(alle.filter((v) => v && v.id && !v.deleted).map((v) => [v.id, v]));
-      let n = 0;
-      // Format 2: kein Status je Konto mehr – ein jüngerer Konto-Status wird zum Status des Eintrags, dann fällt er weg
-      for (const v of by.values()) {
-        const pr = [v.main, ...(v.profiles || [])].filter((x) => x && ('status' in x || 'statusAt' in x || 'sync' in x));
-        if (!pr.length) continue;
-        try {
-          await aendern(v.id, (x) => {
-            const ps = [x.main, ...(x.profiles || [])].filter(Boolean);
-            const j = ps.filter((y) => y.status && (y.statusAt || 0) > (x.statusAt || 0)).sort((a, b) => (b.statusAt || 0) - (a.statusAt || 0))[0];
-            if (j) { x.status = j.status; x.statusAt = j.statusAt; }
-            for (const y of ps) { delete y.status; delete y.statusAt; delete y.sync; }
-          }, 'Format 2: Status je Konto zusammengeführt', seite);
-          n++;
-        } catch (e) { /* später */ }
-      }
-      for (const v of by.values()) {
-        for (const b of v.bezug || []) {
-          const o = b && by.get(b.id);
-          if (!o || o.id === v.id) continue;
-          const g = (o.bezug || []).find((x) => x && x.id === v.id);
-          if (g && (g.at || 0) >= (b.at || 0)) continue;
-          const neu = Object.assign({}, b, { id: v.id });
-          try { await aendern(o.id, (x) => eintragen(x, neu), `Bezug ergänzt: ${name(v)}`, seite); n++; o.bezug = mischen(o.bezug, [neu]); } catch (e) { /* später */ }
-        }
-      }
-      return n;
-    }
-    // ---------- Bedienung: Liste „Bezug zu …“ und Dialog „Bezug hinzufügen“ ----------
-    const h = (t, st, txt) => { const e = document.createElement(t); if (st) e.style.cssText = st; if (txt != null) e.textContent = txt; return e; };
-    const KNOPF = 'cursor:pointer;border:1px solid #666;border-radius:6px;background:transparent;color:inherit;padding:2px 8px;font:inherit;font-size:12px';
-    // Ein Block für den Eintrag id; oeffne(v) öffnet einen anderen Eintrag (je Seite), fertig() nach jeder Änderung
-    // Adresse des Hauptprofils (Standard für „oeffne“): main.url, sonst bei poppen.de aus dem Nick
-    const adresse = (o) => (o && o.main && (o.main.url || (o.main.pf === 'poppen' && o.main.nick ? 'https://www.poppen.de/p/' + encodeURIComponent(o.main.nick) : ''))) || '';
-    async function bereich(id, seite, { oeffne = (o) => { const u = adresse(o); if (u) window.open(u, '_blank', 'noopener'); }, fertig } = {}) {
-      const box = h('div', 'margin-top:8px;font-size:13px');
-      const zeichnen = async () => {
-        box.replaceChildren();
-        const v = await SC.SH.call('get', { s: 'fick', k: id });
-        if (!v || v.deleted) return;
-        const alle = new Map(((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted).map((x) => [x.id, x]));
-        const kopf = h('div', 'display:flex;gap:8px;align-items:center;flex-wrap:wrap');
-        kopf.append(h('span', 'opacity:.75', 'Bezug zu:'));
-        const liste = sichtbar(v).filter((b) => alle.has(b.id));
-        if (!liste.length) kopf.append(h('span', 'opacity:.6', '–'));
-        for (const b of liste) {
-          const o = alle.get(b.id);
-          const z = h('span', 'display:inline-flex;gap:4px;align-items:center');
-          const a = h('a', 'cursor:pointer;text-decoration:underline', name(o));
-          a.addEventListener('click', (e) => { e.preventDefault(); if (oeffne) oeffne(o); });
-          z.append(a, h('span', 'opacity:.75', `(${ARTEN[art(b.art)]}${b.text ? ', ' + b.text : ''})`));
-          const x = h('button', KNOPF + ';padding:0 6px', '✕'); x.title = 'Bezug lösen';
-          x.addEventListener('click', async () => { if (!confirm(`Bezug zu ${name(o)} lösen?`)) return; try { await loesen(id, b.id, seite); } catch (e) { alert(e.message); } await zeichnen(); if (fertig) fertig(); });
-          z.append(x); kopf.append(z);
-        }
-        const plus = h('button', KNOPF, '+ Bezug …');
-        plus.addEventListener('click', () => dialog(id, seite).then(async (ok) => { if (ok && ok.umgezogen) id = ok.umgezogen; if (ok) { await zeichnen(); if (fertig) fertig(); } }));
-        kopf.append(plus);
-        box.append(kopf);
-      };
-      await zeichnen();
-      return box;
-    }
-    function dialog(id, seite) {
-      return new Promise(async (fertig) => {
-        const alle = ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted && x.id !== id);
-        const v = await SC.SH.call('get', { s: 'fick', k: id });
-        // 0.11.4: ganz oben – er öffnet sich oft aus einem Popup (JOYclub-Eintragung: z-index 2147483646/7), sonst lag er dahinter
-        const hg = h('div', 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center');
-        const box = h('div', 'background:#1f2024;color:#eee;border-radius:10px;padding:16px;width:min(420px,calc(100vw - 32px));font:14px system-ui;box-shadow:0 8px 30px rgba(0,0,0,.5)');
-        box.append(h('div', 'font-weight:bold;font-size:17px;margin-bottom:4px', 'Bezug hinzufügen'));
-        box.append(h('div', 'opacity:.75;font-size:12.5px;margin-bottom:10px', `${name(v)} – eine andere Person (nicht dieselbe Person; deren Konten gehören unter „Auch als …“). Aus der Liste wählen oder einen Profil-Link bzw. Namen eingeben: Wer noch nicht da ist, wird nur als Bezug angelegt und steht nicht als eigener Eintrag in der Fickliste.`));
-        const inp = h('input', 'width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:8px');
-        inp.placeholder = 'Name oder Profil-Link …'; inp.setAttribute('list', 'sc-bezug-dl');
-        const dl = h('datalist'); dl.id = 'sc-bezug-dl';
-        const nach = new Map();
-        for (const x of alle.sort((a, b) => name(a).localeCompare(name(b), 'de'))) {
-          let lab = name(x) + (x.main && x.main.pf ? ` (${x.main.pf})` : '');
-          while (nach.has(lab)) lab += ' ·';
-          nach.set(lab, x.id);
-          const o = h('option'); o.value = lab; dl.append(o);
-        }
-        const sel = h('select', 'width:100%;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:8px');
-        for (const [k, t] of Object.entries(ARTEN_LANG)) { const o = h('option', '', t); o.value = k; sel.append(o); }
-        const txt = h('input', 'width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;margin-bottom:10px');
-        txt.placeholder = 'Zusatz, z. B. „ihr Freund“ (freiwillig)'; txt.maxLength = 60;
-        const msg = h('div', 'color:#ffb020;font-size:12.5px;min-height:1.2em;margin-bottom:6px');
-        const zeile = h('div', 'display:flex;gap:8px;justify-content:flex-end');
-        const ab = h('button', KNOPF + ';font-size:14px;padding:4px 12px', 'Abbrechen');
-        const ok = h('button', KNOPF + ';font-size:14px;padding:4px 12px;background:#c2185b;border-color:#c2185b;color:#fff', 'Verknüpfen');
-        const zu = (r) => { hg.remove(); fertig(r); };
-        ab.addEventListener('click', () => zu(false));
-        hg.addEventListener('click', (e) => { if (e.target === hg) zu(false); });
-        ok.addEventListener('click', async () => {
-          try {
-            let ziel = nach.get(inp.value) || await zielAnlegen(inp.value, seite, id), selbst = id;
-            if (ziel && typeof ziel === 'object') ({ ziel, selbst } = ziel);   // abgetrennt (0.12.1/0.12.2)
-            if (ziel === selbst) throw new Error('Das ist dieser Eintrag selbst.');
-            await setzen(selbst, ziel, sel.value, txt.value, seite); zu(selbst === id ? true : { umgezogen: selbst });
-          } catch (e) { msg.textContent = e.message; }
-        });
-        zeile.append(ab, ok);
-        box.append(inp, dl, sel, txt, msg, zeile);
-        hg.append(box); document.body.append(hg); inp.focus();
-      });
-    }
-    return Object.freeze({ ARTEN, ARTEN_LANG, name, sichtbar, nurBezug, linkProfil, zielAnlegen, abspalten, eintragen, mischen, setzen, loesen, uebernehmen, reparieren, adresse, bereich, dialog });
-  })();
-
-  // =====================================================================
   // Kern: Warteliste im Tampermonkey-Speicher (0.10.0; JOYclub und xHamster hatten je eine gleiche Kopie)
   // =====================================================================
   // SC.Warteliste(schluessel, feld, eintrag) → { all, set, add(liste, quelle), remove(wert), clear }
@@ -1131,6 +771,12 @@
       } finally { busy = false; SC.gs(K_L, 0); }
     }
     const stand = () => Object.assign({ seq: 0 }, SC.gm(K_S, null) || {}, { offen: Object.keys(SC.gm(K_P, {}) || {}).length });
+    function standText() {
+      const st = stand(), de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      if (!SC.haAdresse(SC.haUrl())) return 'Fickliste: nur in diesem Browser (keine Home-Assistant-Adresse)';
+      if (st.err && (st.errAt || 0) >= (st.at || 0)) return `Fickliste: Abgleich mit Home Assistant fehlgeschlagen (${de(st.errAt)}): ${st.err}`;
+      return st.at ? `Fickliste: zuletzt abgeglichen ${de(st.at)}${st.offen ? ` · ${st.offen} Änderungen warten` : ''}` : 'Fickliste: noch nicht abgeglichen';
+    }
     // Änderungen aus einem anderen Tab (Tampermonkey meldet geänderte Werte) und regelmäßig mit HA
     const hoerer = new Set();
     function beiAenderung(fn) { hoerer.add(fn); return () => hoerer.delete(fn); }
@@ -1143,7 +789,7 @@
       setInterval(() => bald(0), 60000);
       beiAenderung(() => { if (Object.keys(SC.gm(K_P, {}) || {}).length) bald(); });
     }
-    return Object.freeze({ parse, view, aendern, empfangen, ausstehend, quittiert, neueId, kontenVon, eintrag, anzeigename, fickliste, bezuegeVon, treffenVon, medienFuer, markieren, abgleichen, stand, beiAenderung, bald, startAbgleich });
+    return Object.freeze({ parse, view, aendern, empfangen, ausstehend, quittiert, neueId, kontenVon, eintrag, anzeigename, fickliste, bezuegeVon, treffenVon, medienFuer, markieren, abgleichen, stand, standText, beiAenderung, bald, startAbgleich });
   })();
 
   // =====================================================================
@@ -1557,7 +1203,7 @@
       box.append(el('label', { class: 't', text: 'Treffen' }), trBox, el('button', { class: 'link', text: '+ weiteres Treffen', onclick: () => trZeile({}) }));
       // Name, Anmerkungen
       const name = el('input', { value: e0.name || '', maxlength: 60, placeholder: 'z. B. Vorname – erscheint in Home Assistant als „Name (Nick)“' });
-      const notiz = el('textarea'); notiz.value = e0.notiz || '';
+      const notiz = el('textarea'); notiz.value = e0.notiz || (l.vorgabe && l.vorgabe.notiz) || '';
       box.append(el('label', { class: 't', text: 'Eigener Name' }), name, el('label', { class: 't', text: 'Anmerkungen' }), notiz);
       // Konten der Person
       const kontenBox = el('div', { class: 'reihe' });
@@ -4581,16 +4227,9 @@
         // Protokoll-Eintrag (Skript-Sperre): Typ mitziehen
         const L = getLog();
         if (L[c.path]) { L[c.path].type = c.to; L[c.path].typeHist = (L[c.path].typeHist || []).concat({ ts: c.ts, from: c.from, to: c.to }).slice(-10); gmSet(K_LOG, L); }
-        // Fickliste: Typ, Verlauf und Archiv-Stand
+        // Fickliste (Format 3): Vermerk im Verlauf
         const id = idOf(c.path);
-        const q = id && flGet(id);
-        if (q) {
-          q.type = c.to;
-          q.hist = (q.hist || []).concat({ ts: c.ts, why });
-          q.__keepStatusAt = true;
-          flPut(q);
-          try { flAddStandData(id, why, { type: c.to }); } catch (e) { /* kein Archiv */ }
-        }
+        if (id) try { SC.FL.vermerk('joyclub', id, why); } catch (e) { /* egal */ }
       }
       let typeBusy = false;
       async function typeChangeRun() {
@@ -4843,16 +4482,9 @@
         document.body.appendChild(a); a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
       }
-      // Fickliste: verschlüsselt mit dem eigenen Nick (kein durchsuchbarer Klartext in der Datei)
       async function downloadBackup() {
         const b = fullBackup();
-        const fl = flBackupPart();
-        let hint = '';
-        if (Object.keys(fl).length) {
-          const nick = ownNick();
-          if (nick) { b.fl = await flEncrypt(fl, nick); b.flHint = 'Fickliste verschlüsselt (Schlüssel: dein Nick)'; hint = b.flHint; }
-          else hint = 'Fickliste NICHT gesichert: eigener Nick unbekannt (Seite mit Kopfzeile öffnen)';
-        }
+        const hint = 'ohne Fickliste (die sichert der Export der Fickliste)';
         downloadJson('opa-scan-sicherung', b);
         if (hint) flToast(`Sicherung gespeichert · ${hint}`, 6000);
         return Object.keys(b.data).length;
@@ -4986,14 +4618,7 @@
           platform: 'joyclub', account: nick || '', accountId: sessionId() || '', data: {} };
         for (const k of MEM_KEYS) if (all[k] !== undefined) b.data[k] = all[k];
         const notes = [];
-        try { if (Object.keys(getFl()).length) b.fl = await flExportFile(); } catch (e) { notes.push(`Fickliste nicht gesichert: ${e.message || e}`); }
         try { b.tpl = (await tplExportFile()).file; } catch (e) { notes.push(`Textvorlagen nicht gesichert: ${e.message || e}`); }
-        // 0.8.0: wahlweise mit den Bildern der Fickliste (wie auf poppen.de „mit Bildern“)
-        if (withImages) {
-          b.images = {};
-          for (const k of GM_listValues()) if (k.startsWith(K_FLI)) { const v = GM_getValue(k, ''); if (v) b.images[k.slice(K_FLI.length)] = v; }
-          notes.push(`${Object.keys(b.images).length} Bilder`);
-        }
         downloadJson('opa-scan-gedaechtnis', b); // 0.8.10: immer mit Bildern
         flToast(`Gedächtnis gesichert${notes.length ? ' · ' + notes.join(' · ') : ''}`, notes.length ? 7000 : 3000);
       }
@@ -5048,22 +4673,6 @@
         const st = mergeForeignData(b.data);
         lines.push(`Konten: ${st.neu} neu · ${st.akt} aktualisiert · ${st.eigen} eigene behalten · geprüfte Profile: ${st.checkedNeu}`);
         const askNick = (acc) => flAskText('Nick zum Entschlüsseln', `Die Datei wurde mit dem Nick „${acc || '?'}“ verschlüsselt und ließ sich damit nicht öffnen. Mit welchem Nick wurde sie exportiert?`, acc || '');
-        if (b.fl && same) {
-          try {
-            const d = await flParseImport(JSON.stringify(b.fl), askNick);
-            const f = await flImportRun(d, (X, names) => flAskMerge(X, names));
-            lines.push(`Fickliste: ${f.neu} neu · ${f.auto} ergänzt · ${f.merged} zusammengeführt · ${f.same} unverändert`);
-            try { flRefreshAll(); } catch (e) { /* egal */ }
-          } catch (e) { lines.push(`Fickliste: ${e.message || e}`); }
-        } else if (b.fl) {
-          // fremdes Konto: nur, wo man selbst „der Fick“ ist – Dialoge nach der Fallliste (FORMAT.md)
-          try {
-            const d = await flParseImport(JSON.stringify(b.fl), askNick);
-            let tpls = [];
-            if (b.tpl) { try { tpls = (await tplParse(JSON.stringify(b.tpl), askNick)).templates || []; } catch (e) { tpls = []; } }
-            lines.push(await fickImportForeign(d.persons || [], { nick: b.account || '', uid: b.accountId || '', pf: b.platform || 'joyclub' }, tpls));
-          } catch (e) { lines.push(`Fickliste: ${e.message || e}`); }
-        }
         if (b.tpl && ok.tpl) {
           try {
             const imp = await tplParse(JSON.stringify(b.tpl), askNick);
@@ -5073,11 +4682,6 @@
             for (const [, how] of r.rep) { const k = String(how).replace(/ \(.*$/, ''); cnt[k] = (cnt[k] || 0) + 1; }
             lines.push(`Textvorlagen: ${Object.entries(cnt).map(([k, v]) => `${v} ${k}`).join(' · ') || 'nichts zu tun'}`);
           } catch (e) { lines.push(`Textvorlagen: ${e.message || e}`); }
-        }
-        if (b.images && typeof b.images === 'object') {
-          let n = 0;
-          for (const [k, v] of Object.entries(b.images)) if (typeof v === 'string' && v && !GM_getValue(K_FLI + k, '')) { GM_setValue(K_FLI + k, v); n++; }
-          lines.push(`Bilder: ${n} neu`);
         }
         alert(`Gedächtnis importiert.\n\n${lines.join('\n')}`);
       }
@@ -8328,7 +7932,6 @@
         if (n.startsWith('jaf-bg-mj-')) return mjFrame();
         if (n === 'jaf-bg-reg') return regFrame();
         if (n === 'jaf-bg-grp') return grpFrame();
-        if (n.startsWith('jaf-bg-alb-')) return albFrame();
       }
 
 
@@ -8916,8 +8519,9 @@
           if (st.i >= st.steps.length) { GM_setValue('jaf_rec_scan', null); recScanLog('Scan-Lauf fertig'); flToast('Scan-Lauf fertig.'); setTimeout(() => recToHa(true), 3000); return; }
           let s = st.steps[st.i];
           if (/^@fick/.test(s)) {
-            const p = Object.values(getFl()).find((q) => q && !flIsExt(q.id) && /^\/profile\/\d+\.[^/]+\.html$/.test(q.path || ''));
-            s = !p ? '' : s === '@fick' ? p.path : p.path.replace(/^\/profile\//, s === '@fickFotos' ? '/profile/fotos/' : '/profile/fotoalbum/');
+            const ids = SC.FL.uidsMitStatus('joyclub'), k = Object.values(SC.F3.view().konto).find((x) => x.pf === 'joyclub' && ids.has(x.uid) && /^https:\/\/[^/]+\/profile\/\d+\.[^/]+\.html$/.test(x.url || ''));
+            const pth = k ? new URL(k.url).pathname : '';
+            s = !pth ? '' : s === '@fick' ? pth : pth.replace(/^\/profile\//, s === '@fickFotos' ? '/profile/fotos/' : '/profile/fotoalbum/');
             if (!s) { recScanLog('übersprungen ' + st.steps[st.i]); st.i++; GM_setValue('jaf_rec_scan', st); setTimeout(recScanTick, 500); return; }
           }
           const here = location.pathname + location.search === s;
@@ -9160,7 +8764,7 @@
         if (IN_FRAME) return;
         const idx = GM_getValue(K_PI_IDX, {}) || {};
         const nickIdx = GM_getValue('jaf_pi_nick', {}) || {};
-        const fl = getFl();
+        const fl = Object.fromEntries([...SC.FL.uidsMitStatus('joyclub')].map((x) => [x, 1]));
         const now = Date.now();
         let n = 0;
         for (const it of items) {
@@ -11350,7 +10954,7 @@
             else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
           if (!menu.querySelector('.jaf-menu-fl')) {
-            const li = menuLi('jaf-menu-fl', flIcon('will', { size: 20, shadow: false }), 'Fickliste', flOverviewUrl(), null);
+            const li = menuLi('jaf-menu-fl', flIcon('want', { size: 20, shadow: false }), 'Fickliste', '#', () => SC.FL.liste('joyclub'));
             const scan = menu.querySelector('.jaf-menu-scan');
             if (scan) scan.before(li); else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
@@ -12495,10 +12099,10 @@
           const save = async () => {
             const v = inp.value.trim();
             if (v && !haParse(v)) { st.textContent = 'Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'; return; }
-            SC.haUrlSet(v); GM_setValue(K_HA_STAT, {});
+            SC.haUrlSet(v);
             if (!v) { st.textContent = haStatusText(); return; }
-            st.textContent = 'Sende …';
-            await haSend(true);
+            st.textContent = 'Gleiche ab …';
+            try { await SC.F3.abgleichen(); } catch (e) { /* Stand zeigt den Fehler */ }
             st.textContent = haStatusText();
           };
           const st2 = txt('', 'jaf-st');
@@ -12785,122 +12389,286 @@
       }
 
       // =====================================================================
-      // ---------- Fickliste ----------
-      // Button neben „ClubMail“ (fünf Zustände), Popup „Ficklisteneintragung“ (Profilnotiz, Treffen, Ignorieren),
-      // Profil-Archiv (Stände mit Profilbild), Seite „Meine Fickliste“, externe Ficks, Löschmeldungen aus der ClubMail.
-      // Speicher: jaf_fl = { pid: Person }, jaf_fla_<pid> = [Stand], jaf_fli_<bild> = data:-URL des Profilbilds.
-      // pid = Profil-ID bzw. „x-<slug>“ für externe Ficks.
-      // =====================================================================
-      const K_FL = 'jaf_fl';
-      const K_FLA = 'jaf_fla_';
-      const K_FLI = 'jaf_fli_';
-      const K_FL_LVL = 'jaf_fl_lvl2';     // Stufe 2 (Seiten-Snapshot) – per Strg+Klick auf den Button
+      // ---------- Fickliste (0.13: gemeinsame Fickliste im Kern) ----------
+      // Status, Bezüge, Treffen und die Liste macht der Kern (SC.FL, Format 3). Hier: Profil auslesen, JOYclub-Knopf mit
+      // dem Menü des Kerns, Partys für „Party wählen …“, Archiv beim Besuch, ClubMail (gelöschte Konten).
       const K_FL_CTX = 'jaf_fl_ctx';      // Party, aus deren Gästeliste zuletzt ein Profil geöffnet wurde
-      const K_FL_UNKNOWN = 'jaf_fl_unknown'; // unklare Profilzustände (Lebendprüfung)
-      const FL_ST = {
-        will: { label: 'Will ich', menu: 'Will ich ficken' },
-        gef: { label: 'Gefickt', menu: 'Gefickt' },
-        nein: { label: 'Nein, danke!', menu: 'Nein, danke!' },
-        nie: { label: 'Nie wieder!', menu: 'Nie wieder!' },
-      };
-      const FL_ORDER = ['will', 'gef', 'nie', 'nein'];
-      const FL_ST_DEFAULT = ['will', 'gef', 'nie']; // „Nein, danke!“ beim ersten Aufruf/Zurücksetzen aus
-      const flLabel = (st) => (FL_ST[st] ? FL_ST[st].label : 'Ficken?');
-      const getFl = () => GM_getValue(K_FL, {}) || {};
-      const setFl = (m) => { GM_setValue(K_FL, m); try { haSoon(); } catch (e) { /* egal */ } };
-      const flGet = (pid) => getFl()[pid] || null;
-      function flPut(p) {
-        const m = getFl();
-        const old = m[p.id];
-        if (p.__keepStatusAt) delete p.__keepStatusAt;
-        else if (!old ? p.status : (old.status || '') !== (p.status || '')) p.statusAt = Date.now();
-        p.updated = Date.now(); m[p.id] = p; setFl(m); return p;
-      }
-      const flStands = (pid) => { const v = GM_getValue(K_FLA + pid, []); return Array.isArray(v) ? v : []; };
-      const flSetStands = (pid, l) => GM_setValue(K_FLA + pid, l);
-      const flImg = (id) => (id ? GM_getValue(K_FLI + id, '') : '');
-      // 2.23: Vorschaubild für die gemeinsame Ablage (Personen, deren Hauptprofil hier liegt) und das der anderen Seite
-      const K_FLT = 'jaf_flt_'; // Bild-ID → verkleinertes Bild (data-URL, höchstens 150 px)
-      const FL_THUMB_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-      function flXThumb(p) {
-        if (!p) return '';
-        const q = flGet(flPrimaryId(p.id)) || p;
-        const t = (q.xfer && q.xfer.thumb) || (p.xfer && p.xfer.thumb) || '';
-        return typeof t === 'string' && t.length < 200000 && FL_THUMB_RE.test(t) ? t : '';
-      }
-      const flOwnThumbSide = (q) => !!q && (!flIsExt(q.id) || !!q.wasJoy); // Hauptprofil auf JOYclub
-      async function flThumbsPrepare() {
-        let n = 0;
-        for (const q of Object.values(getFl())) {
-          if (!flOwnThumbSide(q) || !q.img || GM_getValue(K_FLT + q.img, '')) continue;
-          const t = await haShrink(GM_getValue(K_FLI + q.img, ''), 150);
-          if (t) GM_setValue(K_FLT + q.img, t);
-          if (++n >= 40) break;
-        }
-      }
-      const flIsExt = (pid) => /^x-/.test(String(pid));
-      const flPath = (p) => (flIsExt(p.id) ? `${flOwnPath()}?fl=${encodeURIComponent(p.id)}` : (p.path || `/profile/${p.id}.html`));
-      const flUrl = (p) => location.origin + flPath(p);
-      const flDead = (p) => !!p && (p.live === 'dead' || (flIsExt(p.id) && p.wasJoy));
-      const pad2f = (n) => String(n).padStart(2, '0');
-      const fmtDate = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
-      const fmtDT = (t) => { const d = new Date(t); return `${pad2f(d.getDate())}.${pad2f(d.getMonth() + 1)}.${d.getFullYear()} ${pad2f(d.getHours())}:${pad2f(d.getMinutes())}`; };
-      const meetTs = (m) => { const t = Date.parse(`${m.date || '1970-01-01'}T${m.time || '00:00'}:00`); return Number.isFinite(t) ? t : 0; };
-      const flMeetsSorted = (p, asc = false) => (p.meets || []).slice().sort((a, b) => (asc ? 1 : -1) * (meetTs(a) - meetTs(b)));
-      const flHist = (p, why) => { (p.hist = p.hist || []).push({ ts: Date.now(), why }); };
-      const flNewId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-
-      // ---- Symbole (Ficken-Icon; Quelle: SVG Repo „sex-doggy“) ----
-      const FL_D = SC.Gfx.FL_D;
-      const FL_RED = '#e01b1b';
-      // kind: '' (Umriss dünn = inaktiv) | will | gef | nein | nie | trash; opt: { size, color, shadow }
-      function flIcon(kind, opt = {}) {
-        const size = opt.size || 20;
-        const sh = opt.shadow === false ? '' : 'filter:drop-shadow(1px 2px 1.5px rgba(0,0,0,.7));';
-        const st = `width:${size}px;height:${size}px;flex:none;vertical-align:middle;${sh}`;
-        if (kind === 'trash') {
-          return `<svg class="jaf-fl-svg" viewBox="0 0 24 24" style="${st}color:${opt.color || 'currentColor'}" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm4 2v9h1.6v-9H10zm3.4 0v9H15v-9h-1.6z"/></svg>`;
-        }
-        const fill = `<path fill="currentColor" d="${FL_D}"/>`;
-        const line = `<path fill="none" stroke="currentColor" stroke-width="${kind === 'nein' ? 12 : 9}" stroke-linejoin="round" d="${FL_D}"/>`;
-        const col = opt.color || (kind === 'gef' && opt.redGef ? FL_RED : 'currentColor');
-        if (kind === 'nein' || kind === 'nie') {
-          return `<svg class="jaf-fl-svg" viewBox="-48 -71.5 352 352" style="${st}color:${col}" aria-hidden="true">` +
-            `<g transform="translate(128 104.5) scale(.78) translate(-128 -104.5)">${kind === 'nein' ? line : fill}</g>` +
-            `<circle cx="128" cy="104.5" r="158" fill="none" stroke="${FL_RED}" stroke-width="22"/>` +
-            `<line x1="16.3" y1="216.2" x2="239.7" y2="-7.2" stroke="${FL_RED}" stroke-width="22" stroke-linecap="round"/></svg>`;
-        }
-        return `<svg class="jaf-fl-svg" viewBox="${kind ? '-4 -4 264 217' : '-8 -8 272 225'}" style="${st}color:${col}" aria-hidden="true">${kind ? fill : line}</svg>`;
-      }
-
-      // ---- Seiten-Erkennung ----
-      const flOverviewPage = () => /^\/edit\/homepage\/?$/.test(location.pathname) && /[?&]fickliste(=|&|$)/.test(location.search);
-      const flExternPage = () => /^\/edit\/homepage\/?$/.test(location.pathname) && /[?&]fickextern=/.test(location.search);
-      const flExternSlug = () => decodeURIComponent((location.search.match(/[?&]fickextern=([^&]+)/) || [])[1] || '');
-      const flArchivParam = () => +((location.search.match(/[?&]archiv=(\d+)/) || [])[1] || 0);
-      const flOverviewUrl = (filter) => `${location.origin}/edit/homepage/?fickliste${filter ? '&status=' + filter : ''}`;
-      // Profil der aktuellen Seite als Fickliste-Kandidat (Mann, Frau, Paar, Transperson …; nicht das eigene Profil)
+      const flLabel = (st) => (st && SC.FL.ST[st] ? SC.FL.ST[st].label : 'Ficken?');
+      const flIcon = (st, opt = {}) => SC.FL.statusIcon(st, opt);
+      // Profil der aktuellen Seite (nicht das eigene); auch auf Unterseiten des Profils („Fotos & Videos“ …)
       function flPagePid() {
-        if (flViewerPid()) return flViewerPid();
-        if (flExternPage()) return 'x-' + flExternSlug();
         if (!isProfilePage()) {
-          // 2.22: auch auf Unterseiten des Profils (sonst fehlte der Fickliste-Knopf nach dem Neuladen z. B. von „Fotos & Videos“)
           const sid = profileSubId();
-          return sid && sid !== String(document.body.getAttribute('data-session-user-id') || ownProfileId() || '') ? sid : '';
+          return sid && sid !== String(sessionId() || ownProfileId() || '') ? sid : '';
         }
         const id = idOf(location.pathname);
-        if (!id || isOwnProfile()) return '';
-        return id;
+        return !id || isOwnProfile() ? '' : id;
       }
       function flSelectable() {
-        if (flViewerPid()) return !!flGet(flViewerPid());
-        if (flExternPage()) return !!flGet('x-' + flExternSlug());
-        if (!flPagePid()) return false;
-        if (flGet(flPagePid())) return true;
+        const pid = flPagePid();
+        if (!pid) return false;
+        if (SC.F3.view().konto['joyclub:' + pid]) return true;
         const t = profileType();
         return !!t && !!knownType(String(t).split('|')[0]);
       }
+      SC.FL.plattform('joyclub', {
+        name: 'JOYclub',
+        ich: () => { const id = sessionId() || ownProfileId(); return id ? { uid: String(id), nick: ownNick() } : null; },
+        profil: () => {
+          const pid = flPagePid();
+          if (!pid) return null;
+          const nick = profileName() || '';
+          return { uid: pid, nick, url: location.origin + cleanPath(profileSubId() ? profileSubMain() : location.pathname), typ: profileType() || '' };
+        },
+        profilnotiz: () => { if (!isProfilePage()) return null; const nh = noteHost(); return nh ? (nh.getAttribute('value') || '').trim() : null; },
+        partys: async (q) => {
+          const ctx = flCtxEvent(flPagePid());
+          const l = flPartyList(q || '', 15);
+          if (ctx && !l.some((e) => e.id === ctx.id)) l.unshift(ctx);
+          return l.map((e) => {
+            const t = flEvStart(e), d = t ? new Date(t) : null, pad = (n) => String(n).padStart(2, '0');
+            return { wo: e.name, club: e.club || e.location || '', datum: d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '', zeit: d && (d.getHours() || d.getMinutes()) ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '', link: e.url || (e.id ? `${location.origin}/event/${e.id}.html` : '') };
+          });
+        },
+      });
 
+      // ---- Knopf „Fickliste“ zwischen „Match!“/„Gefällt mir“ und „ClubMail“ (JOYclub-Komponenten, Menü des Kerns) ----
+      const flStatusHier = () => { const l = SC.FL.lage('joyclub'); return (l && l.st) || ''; };
+      function flFillMenu(cm, st) {
+        cm.querySelectorAll('j-context-menu-item').forEach((i) => i.remove());
+        for (const e of SC.FL.menuEintraege(st)) {
+          const it = document.createElement('j-context-menu-item');
+          it.setAttribute('justify-content', 'start');
+          it.setAttribute('data-k', e.k);
+          it.setAttribute('title', e.text);
+          it.innerHTML = `<span slot="icon" style="display:inline-flex;align-items:center">${e.html}</span>${escHtml(e.text)}`;
+          cm.appendChild(it);
+          try { it.text = e.text; it.label = e.text; } catch (x) { /* egal */ }
+          it.__jafText = e.text;
+        }
+        requestAnimationFrame(() => flMenuTexts(cm));
+      }
+      function flRenderButton(wrap) {
+        const st = flStatusHier();
+        const big = wrap.classList.contains('profile-label-interaction-button--is-big');
+        const ico = wrap.querySelector('.jaf-fl-ico');
+        const want = `${st}|${big}`;
+        if (ico && ico.getAttribute('data-k') !== want) { ico.setAttribute('data-k', want); ico.innerHTML = flIcon(st, { size: big ? 26 : 20 }); }
+        const jb = wrap.querySelector('j-button');
+        if (jb) { if (st === 'done') jb.setAttribute('variant', 'primary'); else jb.removeAttribute('variant'); }
+        const fb = wrap.querySelector('.jaf-fl-fallback');
+        if (fb) fb.style.background = st === 'done' ? '#c71b1b' : '#33363c';
+        const lbl = wrap.querySelector('.jaf-fl-lbl');
+        if (lbl && lbl.textContent !== flLabel(st)) lbl.textContent = flLabel(st);
+      }
+      function flInsertButtons() {
+        if (!flSelectable()) { document.querySelectorAll('.jaf-fl-wrap').forEach((w) => w.remove()); return; }
+        const haveJoy = !!(window.customElements && customElements.get('j-button') && customElements.get('j-context-menu'));
+        for (const box of document.querySelectorAll('.profile-interaction-buttons')) {
+          let wrap = box.querySelector('.jaf-fl-wrap');
+          if (!wrap) {
+            const cmBtn = box.querySelector('.profile-clubmail-button');
+            const cmWrap = cmBtn && cmBtn.closest('.profile-label-interaction-button');
+            const ref = cmWrap || box.lastElementChild;
+            const proto = cmWrap || box.querySelector('.profile-label-interaction-button');
+            if (!proto) continue;
+            const big = proto.classList.contains('profile-label-interaction-button--is-big');
+            wrap = document.createElement('div');
+            wrap.className = proto.className + ' jaf-fl-wrap';
+            for (const a of proto.attributes) if (a.name.startsWith('data-v-')) wrap.setAttribute(a.name, '');
+            const lblProto = proto.querySelector('.profile-label-interaction-button__label');
+            const lblAttrs = lblProto ? [...lblProto.attributes].filter((a) => a.name.startsWith('data-v-')).map((a) => `${a.name}=""`).join(' ') : '';
+            const size = big ? 56 : 40;
+            wrap.innerHTML = haveJoy
+              ? `<j-context-menu class="jaf-fl-cm"><j-button slot="activator" icon-only="true" circle="true" ${big ? 'big="true"' : ''} aria-label="Fickliste" title="Fickliste" type="button" role="" aria-controls="menu"><span class="jaf-fl-ico" slot="icon" style="display:inline-flex"></span></j-button></j-context-menu>`
+              : `<button type="button" class="jaf-fl-fallback" title="Fickliste" style="width:${size}px;height:${size}px;border-radius:50%;border:0;background:#33363c;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer"><span class="jaf-fl-ico" style="display:inline-flex"></span></button>`;
+            if (big) wrap.insertAdjacentHTML('beforeend', `<div ${lblAttrs} class="profile-label-interaction-button__label jaf-fl-lbl" aria-hidden="true"></div>`);
+            box.insertBefore(wrap, ref === box.lastElementChild && !cmWrap ? null : ref);
+            const act = wrap.querySelector('j-button, .jaf-fl-fallback');
+            const cm = wrap.querySelector('.jaf-fl-cm');
+            act.addEventListener('click', (ev) => {
+              if (!cm) { ev.stopPropagation(); SC.FL.menu(act, 'joyclub'); return; }
+              flFillMenu(cm, flStatusHier());
+              setTimeout(() => {
+                if (!cm.hasAttribute('open')) cm.setAttribute('open', 'true');
+                flMenuTexts(cm);
+                setTimeout(() => {
+                  const it = cm.querySelector('j-context-menu-item');
+                  if (cm.hasAttribute('open') && it && (!visible(it) || !flMenuTexts(cm))) { cm.removeAttribute('open'); SC.FL.menu(act, 'joyclub'); }
+                }, 350);
+              }, 60);
+            }, true);
+            if (cm) cm.addEventListener('click', (ev) => {
+              const it = ev.composedPath().find((e) => e && e.tagName === 'J-CONTEXT-MENU-ITEM');
+              if (!it) return;
+              ev.stopPropagation();
+              cm.removeAttribute('open');
+              SC.FL.waehle(it.getAttribute('data-k'), 'joyclub');
+            });
+          }
+          flRenderButton(wrap);
+        }
+      }
+      if (!IN_FRAME) SC.F3.beiAenderung(() => { for (const w of document.querySelectorAll('.jaf-fl-wrap')) flRenderButton(w); });
+
+      // ---- Besuch eines Profils der Fickliste: Angaben und Archiv (ein Stand bei Änderungen) ----
+      let flVisitDone = '';
+      function flBesuch() {
+        if (!isProfilePage() || isOwnProfile()) return;
+        const pid = flPagePid();
+        const key = location.pathname + location.search;
+        if (!pid || flVisitDone === key || !profileAges().length || !SC.F3.view().konto['joyclub:' + pid]) return;
+        flVisitDone = key;
+        setTimeout(() => {
+          try {
+            const d = flCollect();
+            SC.FL.profilBesucht('joyclub', { nick: d.nick, typ: d.type, ort: d.place, alter: d.ages, daten: { tagline: d.tagline, sed: d.sed, secs: d.secs, bs: d.bs, prefs: d.prefs, imgUrl: d.imgUrl } });
+          } catch (e) { console.warn('[Swinger Companion] JOYclub: Archiv', e); }
+        }, 2500);
+      }
+
+      // ---- ClubMail: gelöschte Konten erkennen (Konto der Fickliste als gelöscht vermerken), JOY-Team-Löschmeldungen ----
+      function flKontoByNick(nick) {
+        const k = norm(nick);
+        return k ? Object.values(SC.F3.view().konto).find((x) => x.pf === 'joyclub' && x.nick && norm(x.nick) === k) || null : null;
+      }
+      function flDeletedDecor(av, nameEl, k) {
+        if (nameEl && nameEl.getAttribute('data-jaf-del') !== k.id) {
+          nameEl.setAttribute('data-jaf-del', k.id);
+          nameEl.style.textDecoration = 'line-through'; nameEl.style.opacity = '.75';
+          nameEl.title = 'Gelöscht – Klick öffnet den Eintrag der Fickliste';
+          nameEl.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); flEintragZu(k); }, true);
+        }
+        if (av && av.getAttribute('data-jaf-del') !== k.id) {
+          av.setAttribute('data-jaf-del', k.id);
+          av.style.cursor = 'pointer';
+          av.title = `${k.nick} (gelöscht) – Eintrag der Fickliste`;
+          av.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); flEintragZu(k); }, true);
+          if (k.thumb) {
+            for (const so of av.querySelectorAll('picture source')) so.setAttribute('srcset', k.thumb);
+            const img = av.querySelector('img'); if (img) { img.setAttribute('src', k.thumb); img.style.filter = 'grayscale(1)'; }
+          }
+        }
+      }
+      function flEintragZu(k) {
+        const ich = SC.FL.ichAktiv('joyclub');
+        const p = (k.personen || []).find((q) => ich && (SC.F3.eintrag(ich, q) || {}).status) || (k.personen || [])[0];
+        if (ich && p) SC.FL.eintragDialog({ ich, p, pf: 'joyclub' });
+      }
+      function flClubMail() {
+        // Unterhaltungsliste: Nick vorhanden, Link leer = gelöschtes Konto
+        for (const av of document.querySelectorAll('j-avatar-image.cm-conversation-list-item__avatar[title]')) {
+          if (av.getAttribute('href') !== '') continue;
+          const item = av.closest('.cm-conversation-list-item') || av.parentElement;
+          const nameEl = item && item.querySelector('.cm-conversation-list-item__name');
+          const k = flKontoByNick(av.getAttribute('title'));
+          if (!k) { piDeletedDecor(av, nameEl); continue; }
+          if (!k.tot) SC.FL.kontoTot('joyclub', { uid: k.uid || k.id.slice(8), nick: k.nick });
+          flDeletedDecor(av, nameEl, k);
+        }
+        // Vorschau der JOY-Team-Meldungen in der Liste
+        for (const tx of document.querySelectorAll('.cm-conversation-list-item__text')) {
+          if (tx.__jafFl || !/hat sich (leider )?gelöscht/.test(tx.textContent || '')) continue;
+          tx.__jafFl = true;
+          const d = flParseDeletion((tx.textContent || '').replace(/\s+Hallo /, '\nHallo ').replace(/Deine Anmerkungen:/, '\nDeine Anmerkungen:\n').replace(/\s+Liebe Grüße/, '\nLiebe Grüße'));
+          const k = d && flKontoByNick(d.nick);
+          if (k && !k.tot) SC.FL.kontoTot('joyclub', { uid: k.uid || k.id.slice(8), nick: k.nick });
+        }
+        // geöffnete Unterhaltung: Kopf ohne Profil-Link / Fehlermeldung „existiert nicht oder wurde gelöscht“
+        const head = document.querySelector('.cm-conversation-header__name-readonly');
+        const gone = [...document.querySelectorAll('j-growl')].some((g) => /existiert nicht oder wurde gelöscht/.test(g.getAttribute('content') || g.textContent || ''));
+        if (head && gone) {
+          const nick = (head.getAttribute('data-jaf-nick') || head.textContent || '').trim();
+          const k = flKontoByNick(nick);
+          if (k && !k.tot) SC.FL.kontoTot('joyclub', { uid: k.uid || k.id.slice(8), nick: k.nick });
+          if (k) flDeletedDecor(document.querySelector('.cm-conversation-header j-avatar-image, .cm-conversation-header__avatar'), head, k);
+          // 0.8.0: auch ohne Fickliste – merken (nicht anschreibbar, gelöscht), von der Warteliste, Name durchstreichen
+          if (nick && !head.__jafGone) {
+            head.__jafGone = true;
+            const g = GM_getValue('jaf_gone', {}) || {};
+            if (!g[norm(nick)]) { g[norm(nick)] = { nick, at: Date.now(), why: 'ClubMail: Empfänger existiert nicht oder wurde gelöscht' }; GM_setValue('jaf_gone', g); }
+            try { const q = Queue.all(), r = q.filter((x) => norm(x.name || '') !== norm(nick)); if (r.length !== q.length) Queue.set(r); } catch (e) { /* egal */ }
+            if (!k && !head.getAttribute('data-jaf-del')) { head.style.textDecoration = 'line-through'; head.style.opacity = '.75'; head.title = 'Gelöscht oder nicht mehr vorhanden – nicht anschreibbar'; }
+          }
+        }
+        // JOY-Team-Meldung „Dein Kontakt … hat sich gelöscht“: Zusatz in der Sprechblase
+        for (const bub of document.querySelectorAll('.cm-message-bubble__content')) {
+          if (!/hat sich (leider )?gelöscht/.test(bub.textContent || '')) continue;
+          const d = flParseDeletion(bub.innerText || bub.textContent);
+          if (!d) continue;
+          const k = flKontoByNick(d.nick);
+          const sig = `${d.nick}|${k ? k.id + (k.tot ? 't' : '') : '-'}`;
+          let ft = bub.querySelector(':scope > .jaf-fl-cmft');
+          if (ft && ft.__sig === sig) continue;
+          if (!ft) { ft = flEl('div', 'margin-top:12px;padding-top:10px;border-top:1px solid rgba(128,128,128,.35);display:flex;align-items:center;gap:10px;flex-wrap:wrap'); ft.className = 'jaf-fl-cmft'; bub.appendChild(ft); }
+          ft.__sig = sig;
+          ft.innerHTML = '';
+          if (k) {
+            if (!k.tot) SC.FL.kontoTot('joyclub', { uid: k.uid || k.id.slice(8), nick: k.nick });
+            const st = Object.values(SC.FL.statusVon('joyclub', k.uid || k.id.slice(8)))[0] || '';
+            ft.appendChild(flEl('span', 'display:inline-flex;align-items:center;gap:7px;font-weight:600', `${flIcon(st, { size: 16, redGef: true })} In deiner Fickliste · als gelöscht vermerkt`));
+            ft.appendChild(flBtn('Eintrag öffnen', () => flEintragZu(k)));
+          } else {
+            const b = flBtn('', () => {
+              const ich = SC.FL.ichAktiv('joyclub');
+              if (!ich) { flToast('Keine eigene Person zu diesem Konto'); return; }
+              SC.FL.eintragDialog({ ich, pf: 'joyclub', prof: { uid: 'n:' + norm(d.nick), nick: d.nick, tot: true }, kid: SC.FL.kontoId('joyclub', 'n:' + norm(d.nick)), ps: [], neuerStatus: 'done', vorgabe: { notiz: d.note } });
+            }, true);
+            b.innerHTML = `+ ${flIcon('done', { size: 16 })} Zur Fickliste hinzufügen`;
+            b.style.display = 'inline-flex'; b.style.alignItems = 'center'; b.style.gap = '7px';
+            ft.appendChild(b);
+            ft.appendChild(flEl('span', 'font-size:12px;opacity:.7;flex-basis:100%', 'übernimmt Nick und Anmerkungen'));
+          }
+        }
+      }
+
+      function flTick() {
+        const on = ownNick(); if (on && on !== GM_getValue('jaf_own_nick', '')) GM_setValue('jaf_own_nick', on);
+        if (isProfilePage() && !isOwnProfile()) { flInsertButtons(); flBesuch(); }
+        else if (profileSubId() && flPagePid()) flInsertButtons();   // 2.22: Unterseiten des Profils
+        if (/^\/clubmail\//.test(location.pathname)) flClubMail();
+      }
+      if (!IN_FRAME) setInterval(() => { try { flTick(); } catch (e) { console.warn('[Swinger Companion] Fickliste', e); } }, 1500);
+
+      // ---- Hilfen (Popups, Partys, Profil auslesen) ----
+      // Bild als data:-URL holen (fremde Domain → GM_xmlhttpRequest)
+      function flFetchImage(url) {
+        return new Promise((resolve) => {
+          if (!url) { resolve(''); return; }
+          const done = (blob) => { if (!blob) { resolve(''); return; } const fr = new FileReader(); fr.onload = () => resolve(String(fr.result || '')); fr.onerror = () => resolve(''); fr.readAsDataURL(blob); };
+          if (typeof GM_xmlhttpRequest === 'function') {
+            try {
+              GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 30000,
+                onload: (r) => done(r.status >= 200 && r.status < 300 ? r.response : null), onerror: () => resolve(''), ontimeout: () => resolve('') });
+              return;
+            } catch (e) { /* weiter mit fetch */ }
+          }
+          fetch(url).then((r) => (r.ok ? r.blob() : null)).then(done).catch(() => resolve(''));
+        });
+      }
+      function flDownload(name, text) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      }
+      function flAskText(title, text, val) {
+        return new Promise((resolve) => {
+          const { ov, box } = flOverlay('jaf-fl-asktext');
+          ov.style.zIndex = '2147483647';
+          box.appendChild(flEl('div', 'font:bold 18px system-ui;margin-bottom:6px', escHtml(title)));
+          box.appendChild(flEl('div', 'font-size:13px;margin-bottom:8px', escHtml(text)));
+          const i = flEl('input', FL_INPUT_CSS + ';width:100%'); i.value = val || '';
+          box.appendChild(i);
+          const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px');
+          row.appendChild(flBtn('OK', () => { ov.remove(); resolve(i.value.trim()); }, true));
+          row.appendChild(flBtn('Abbrechen', () => { ov.remove(); resolve(''); }));
+          box.appendChild(row);
+          i.focus();
+        });
+      }
+      const fmtDate = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
       // ---- Hilfen für Popups ----
       const FL_BOX_CSS = POPUP_BOX_CSS.replace('max-width:440px', 'max-width:600px');
       const FL_INPUT_CSS = 'background:#2a2c31;border:1px solid #4a4f53;border-radius:6px;color:#fff;padding:6px 8px;font:14px system-ui,sans-serif;box-sizing:border-box';
@@ -12933,24 +12701,6 @@
         t.textContent = text;
         document.body.appendChild(t);
         setTimeout(() => t.remove(), ms);
-      }
-      // rotes Popup „nicht mehr auf JOYclub“ (mittig, 10 s, mit Schließen-Knopf)
-      function flDeadPopup(p) {
-        document.getElementById('jaf-fl-dead')?.remove();
-        const ext = p && flIsExt(p.id) && !p.wasJoy;
-        const ov = flEl('div', 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;pointer-events:none');
-        ov.id = 'jaf-fl-dead';
-        const box = flEl('div', 'pointer-events:auto;position:relative;background:#3a1c1c;border:1px solid #c71b1b;border-left:6px solid #c71b1b;border-radius:10px;' +
-          'padding:18px 46px 18px 28px;color:#fff;text-align:center;font:15px/1.5 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.6);max-width:520px');
-        box.innerHTML = ext ? '<b style="display:block;font-size:17px">Externer Kontakt</b><span style="color:#e8c9c9">Kein JOYclub-Profil – du betrachtest deine eigene Seite zu dieser Person.</span>'
-          : '<b style="display:block;font-size:17px">Dieser Benutzer ist nicht mehr auf JOYclub</b><span style="color:#e8c9c9">Du betrachtest eine statische Kopie seines alten Profils.</span>';
-        const x = flEl('button', 'position:absolute;top:8px;right:10px;background:none;border:0;color:#e8c9c9;font:20px system-ui;cursor:pointer', '✕');
-        x.title = 'Schließen';
-        x.addEventListener('click', () => ov.remove());
-        box.appendChild(x);
-        ov.appendChild(box);
-        document.body.appendChild(ov);
-        setTimeout(() => ov.remove(), 10000);
       }
       // Eingabe-Popup (ein Textfeld)
       function flPrompt(title, lines, value = '', okLabel = 'OK') {
@@ -12993,7 +12743,6 @@
         const og = doc.querySelector('meta[property="og:image"]');
         return og ? og.getAttribute('content') || '' : '';
       }
-      const flImgKey = (u) => String(u || '').replace(/[?#].*$/, '');
       function flSections(doc = document) {
         const out = [], seen = new Set();
         for (const h of doc.querySelectorAll('main h2.profile-headline, main .profile-headline')) {
@@ -13025,386 +12774,6 @@
           imgUrl: flProfileImgUrl(doc),
         };
       }
-      // Seiten-Snapshot (Stufe 2): Profilbereich inkl. Shadow DOM
-      function flPageHtml() {
-        const main = document.querySelector('main.profile-container') || document.querySelector('main');
-        if (!main) return '';
-        const clone = main.cloneNode(true);
-        const roots = [];
-        const walk = (el) => { if (el.shadowRoot) roots.push(el.shadowRoot); for (const c of el.children) walk(c); if (el.shadowRoot) for (const c of el.shadowRoot.children) walk(c); };
-        walk(main);
-        try {
-          if (typeof main.getHTML === 'function') {
-            const h = main.getHTML({ serializableShadowRoots: true, shadowRoots: roots });
-            return `<main class="${escHtml(main.className)}">${h}</main>`;
-          }
-        } catch (e) { /* älterer Browser */ }
-        clone.querySelectorAll('[class*="jaf-"]').forEach((e) => e.remove());
-        return clone.outerHTML;
-      }
-      // Bild als data:-URL holen (fremde Domain → GM_xmlhttpRequest)
-      function flFetchImage(url) {
-        return new Promise((resolve) => {
-          if (!url) { resolve(''); return; }
-          const done = (blob) => { if (!blob) { resolve(''); return; } const fr = new FileReader(); fr.onload = () => resolve(String(fr.result || '')); fr.onerror = () => resolve(''); fr.readAsDataURL(blob); };
-          if (typeof GM_xmlhttpRequest === 'function') {
-            try {
-              GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 30000,
-                onload: (r) => done(r.status >= 200 && r.status < 300 ? r.response : null), onerror: () => resolve(''), ontimeout: () => resolve('') });
-              return;
-            } catch (e) { /* weiter mit fetch */ }
-          }
-          fetch(url).then((r) => (r.ok ? r.blob() : null)).then(done).catch(() => resolve(''));
-        });
-      }
-      async function flStoreImage(url) {
-        const data = await flFetchImage(url);
-        if (!data) return '';
-        const id = flNewId();
-        GM_setValue(K_FLI + id, data);
-        return id;
-      }
-      // ---- 2.13/2.15: alle Bilder der Personen aus der Fickliste ----
-      // Gesammelt beim Besuch des Profils (keine zusätzlichen Abrufe), nie gelöscht, gleiche Bilder nur einmal.
-      // p.pics = [{ k, src, pf, at, h, full, ha }]; Bilddaten in jaf_flp_<k>: zuerst immer das Original; sobald
-      // Home Assistant ein Bild hat, bleibt ab dem 6. Bild nur eine Vorschau.
-      const K_FLP = 'jaf_flp_';
-      const FL_PICS_FULL = 5;
-      const FL_PIC_PREVIEW = 480;
-      const flPicKey = (pf, id) => `${pf}-${String(id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)}`;
-      async function flPicHash(data) {
-        try { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(data))); return [...new Uint8Array(d)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join(''); } catch (e) { return ''; }
-      }
-      // Bilder auf der aktuellen Seite (Profilbild, Vorschau im Profil, Fotoalbum): JOYclub verlinkt jedes Bild mit
-      // „#media_id_0_<Bild-ID>_0_<Profil-ID>“ – so gehört jedes Bild sicher zu seinem Profil (Stand 11/2026).
-      // Ergebnis: Map Profil-ID → [{ k, src, pf }]
-      function flPagePics(doc = document) {
-        const main = doc.querySelector('main.profile-container:not(.jaf-fl-tpl)') || doc.querySelector('main');
-        const out = new Map();
-        if (!main || /^\/profile\/fotos\//.test(location.pathname)) return out; // Albenübersicht: Titelbilder ohne Albumzuordnung
-        const album = flAlbumName(main);
-        const seen = new Set();
-        for (const a of main.querySelectorAll('a[href*="media_id_"]')) {
-          if (a.closest('[class*="jaf-"]')) continue;
-          const m = (a.getAttribute('href') || '').match(/media_id_\d+_(\d+)_\d+_(\d+)/);
-          if (!m || seen.has(m[1])) continue;
-          const srcs = [...a.querySelectorAll('source')];
-          const webp = srcs.find((x) => /webp/.test(x.getAttribute('type') || '') || /\.webp/.test(x.getAttribute('srcset') || '')) || srcs[0];
-          let u = webp ? flBestSrc(webp.getAttribute('srcset') || webp.getAttribute('data-srcset')) : '';
-          if (!u) { const img = a.querySelector('img'); u = (img && (img.currentSrc || img.getAttribute('data-src') || img.src)) || ''; }
-          if (!u || /^data:|\/_\.gif/.test(u)) continue;
-          seen.add(m[1]);
-          if (!out.has(m[2])) out.set(m[2], []);
-          // Profilbild und Vorschau sind quadratische Ausschnitte (/1-1/image_720_…); dasselbe Bild gibt es als /orig/image_1920_…
-          const abs = new URL(u, location.href).href;
-          const orig = abs.replace(/\/1-1\/image_\d+_/, '/orig/image_1920_');
-          const inAlbum = album && a.closest('.profile-album-detail-page') ? album : '';
-          out.get(m[2]).push(Object.assign({ k: flPicKey('joyclub', m[1]), src: orig, pf: 'joyclub', album: inAlbum }, orig !== abs ? { alt: abs } : {}));
-        }
-        return out;
-      }
-      // Name des gerade gezeigten Albums (Album-Seite), sonst ''
-      function flAlbumName(main) {
-        const h = main.querySelector('.profile-album-detail-page .profile-segmented-row__center-container h2, .profile-album-detail-page h2');
-        return h ? (h.textContent || '').replace(/\s+/g, ' ').trim() : '';
-      }
-      // Alben, deren Bilder nicht gesichert werden: „Aktuelles“ (von JOYclub aus dem Newsfeed erzeugt) standardmäßig nicht,
-      // je Person einschaltbar (picAlbumsOn); dazu je Person abgewählte Alben (picAlbumsSkip)
-      const FL_PIC_SKIP_ALBUMS = ['Aktuelles'];
-      const flAlbumDefaultOff = (album) => FL_PIC_SKIP_ALBUMS.some((x) => norm(x) === norm(album));
-      const flAlbumSkipped = (q, album) => !!album && (flAlbumDefaultOff(album)
-        ? !(q.picAlbumsOn || []).some((x) => norm(x) === norm(album))
-        : (q.picAlbumsSkip || []).some((x) => norm(x) === norm(album)));
-      // Bilder entfernen: aus der Person, aus dem lokalen Speicher und (mit der nächsten Übertragung) aus Home Assistant.
-      // Die Kennungen bleiben als „entfernt“ vermerkt, damit sie nicht über den Abgleich zurückkommen.
-      const K_HA_DROP = 'jaf_ha_droppics';
-      function flDropPics(pid, keys) {
-        const q = flGet(pid);
-        if (!q || !keys.length) return 0;
-        const ks = new Set(keys);
-        const before = (q.pics || []).length;
-        q.pics = (q.pics || []).filter((x) => !ks.has(x.k));
-        q.picsDrop = [...new Set([...(q.picsDrop || []), ...keys])].slice(-3000);
-        for (const k of keys) GM_deleteValue(K_FLP + k);
-        const dq = GM_getValue(K_HA_DROP, []) || [];
-        for (const k of keys) if (!dq.some((x) => x[0] === pid && x[1] === k)) dq.push([pid, k]);
-        GM_setValue(K_HA_DROP, dq);
-        flPut(q);
-        haSoon();
-        return before - q.pics.length;
-      }
-      // neue Bilder übernehmen (Original laden); gibt die Zahl neuer Bilder zurück
-      async function flAddPics(pid, found) {
-        const p0 = flGet(pid);
-        if (!p0 || !found.length) return 0;
-        const list = (p0.pics || []).slice(), byK = new Set([...list.map((x) => x.k), ...(p0.picsDrop || [])]), byH = new Set(list.map((x) => x.h).filter(Boolean));
-        let n = 0;
-        for (const f of found) {
-          if (byK.has(f.k)) continue;
-          const img = async (u) => { const d = await flFetchImage(u); return /^data:image\//.test(d || '') ? d : ''; };
-          let src = f.src, data = await img(f.src);
-          if (!data && f.alt) { src = f.alt; data = await img(f.alt); }
-          const h = data ? await flPicHash(data) : '';
-          byK.add(f.k);
-          if (h && byH.has(h)) continue; // dasselbe Bild unter neuer Kennung
-          if (data) GM_setValue(K_FLP + f.k, data);
-          list.push({ k: f.k, src, pf: f.pf, at: Date.now(), h, full: data ? 1 : 0, m: 1 });
-          if (h) byH.add(h);
-          n++;
-        }
-        if (!n) return 0;
-        const q = flGet(pid) || p0;
-        q.pics = list;
-        flPut(q);
-        haSoon();
-        return n;
-      }
-      // 2.19: Videos auf der Fotos-Übersicht (/profile/fotos/…): Karten mit data-lightbox { id, user_id, title } (Stand 11/2026).
-      // Das Video selbst wird erst beim Senden an Home Assistant geladen (flVideoParts).
-      function flPageVideos(doc = document) {
-        const out = new Map();
-        if (!/^\/profile\/fotos\//.test(location.pathname)) return out;
-        for (const c of doc.querySelectorAll('.profile-video-card [data-lightbox]')) {
-          let d = null;
-          try { d = JSON.parse(c.getAttribute('data-lightbox') || ''); } catch (e) { continue; }
-          if (!d || !d.id || !d.user_id || (d.source_type != null && Number(d.source_type) !== 4)) continue;
-          const uid = String(d.user_id);
-          if (!out.has(uid)) out.set(uid, []);
-          out.get(uid).push({ k: flPicKey('joyclub', 'v' + d.id), vid: String(d.id), vuid: uid, title: String(d.title || '').slice(0, 120) });
-        }
-        return out;
-      }
-      function flAddVideos(pid, found) {
-        const q = flGet(pid);
-        if (!q || !found.length) return 0;
-        const have = new Set([...(q.pics || []).map((x) => x.k), ...(q.picsDrop || [])]);
-        const add = found.filter((f) => !have.has(f.k)).map((f) => ({ k: f.k, src: '', pf: 'joyclub', at: Date.now(), v: 1, vid: f.vid, vuid: f.vuid, title: f.title, m: 1 }));
-        if (!add.length) return 0;
-        q.pics = [...(q.pics || []), ...add];
-        flPut(q);
-        haSoon();
-        return add.length;
-      }
-      // Ein JOYclub-Video in Teilen (Uint8Array, je ein HLS-Stück in bester Qualität) – onPart(bytes, index, last)
-      async function flVideoParts(vid, vuid, onPart) {
-        let ck = (unsafeWindow.joy && unsafeWindow.joy.my && unsafeWindow.joy.my.cache_killer) || '';
-        const ckIn = (html) => { const m = /data-cache-killer="([0-9a-f]{20,64})"/.exec(html || ''); return m ? m[1] : ''; };
-        if (!ck) ck = ckIn(document.documentElement.outerHTML) || ckIn(await (await fetch(location.origin + '/', { credentials: 'include' })).text());
-        const body = 'cache_killer=' + encodeURIComponent(ck) + '&data=' + encodeURIComponent(JSON.stringify({ media_id_list: [Number(vid)], media_set_id: 0, media_source: 4, media_user_id: Number(vuid) }));
-        const r = await fetch(location.origin + '/video/lightbox/data', { method: 'POST', credentials: 'include', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } });
-        if (!r.ok) throw new Error('Video-Angaben: HTTP ' + r.status);
-        const it = ((await r.json()).content || {}).lightbox_data_list || {};
-        const html = (it[vid] || Object.values(it)[0] || {}).media_html || '';
-        const box = document.createElement('div');
-        box.innerHTML = html;
-        const el = box.querySelector('[data-video]');
-        if (!el) throw new Error('kein Video gefunden');
-        const src = JSON.parse(el.getAttribute('data-video') || '{}').video_source;
-        // Zugang zu uservideo.joyclub.de: signierte Cookies holen und setzen (wie der Player)
-        const cfg = JSON.parse(el.getAttribute('data-cookie-config') || 'null');
-        if (cfg && cfg.payload_json) {
-          const c = ((await (await fetch(location.origin + '/aws/aws_signed_cookies?mode=' + encodeURIComponent(cfg.modus || 'user') + '&payload=' + encodeURIComponent(cfg.payload_json), { credentials: 'include' })).json()) || {}).content || {};
-          for (const [k, v] of Object.entries(c.cookie_list || {})) document.cookie = `${k}=${v}; domain=${c.domain}; path=${c.path || '/'}${c.expires ? '; expires=' + c.expires : ''}; secure`;
-        }
-        return flHlsParts(src, onPart);
-      }
-      // HLS-Video (beste Qualität) in Teilen laden: MPEG-TS-Stücke oder fMP4 (Init-Stück zuerst); gibt den Typ zurück
-      async function flHlsParts(src, onPart) {
-        const get = (u, type) => new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url: u, responseType: type, timeout: 120000,
-          onload: (x) => (x.status >= 200 && x.status < 300 ? resolve(x.response) : reject(new Error('Video: HTTP ' + x.status))),
-          onerror: () => reject(new Error('Video nicht erreichbar')), ontimeout: () => reject(new Error('Video: Zeitüberschreitung')) }));
-        const master = String(await get(src, 'text'));
-        const lines = master.split(/\r?\n/);
-        let best = '', bw = -1;
-        for (let i = 0; i < lines.length; i++) { const m = /BANDWIDTH=(\d+)/.exec(lines[i]); if (m && +m[1] > bw && lines[i + 1]) { bw = +m[1]; best = lines[i + 1].trim(); } }
-        const pl = best ? new URL(best, src).href : src;
-        const list = best ? String(await get(pl, 'text')) : master;
-        if (/#EXT-X-KEY:METHOD=(?!NONE)/.test(list)) throw new Error('Video ist verschlüsselt');
-        const segs = list.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l.trim(), pl).href);
-        if (!segs.length) throw new Error('Video ohne Inhalt');
-        const init = /#EXT-X-MAP:[^\n]*URI="([^"]+)"/.exec(list);
-        const mime = init || /\.(m4s|mp4)(\?|$)/i.test(segs[0]) ? 'video/mp4' : 'video/mp2t';
-        if (init) segs.unshift(new URL(init[1], pl).href);
-        for (let i = 0; i < segs.length; i++) await onPart(new Uint8Array(await get(segs[i], 'arraybuffer')), i, i === segs.length - 1, mime);
-        return mime;
-      }
-      let flPicsAt = 0, flPicsBusy = false;
-      // auf jeder Seite mit Profilbildern (Profil, Fotoalbum): Bilder aller Personen aus der Fickliste übernehmen
-      function flPicsTick() {
-        if (flPicsBusy || Date.now() - flPicsAt < 5000) return;
-        flPicsAt = Date.now();
-        flPicsBusy = true;
-        flPicsCollect().catch((e) => console.warn('[Alter-Filter] Fickliste-Bilder', e)).finally(() => { flPicsBusy = false; });
-      }
-      // Bilder (und Videos) der aktuellen Seite für Personen der Fickliste übernehmen; Ergebnis: Anzahl neuer Bilder
-      async function flPicsCollect() {
-        const found = [...flPagePics()].filter(([uid]) => flGet(uid));
-        for (const [uid, l] of flPageVideos()) if (flGet(uid)) flAddVideos(uid, l);
-        let n = 0;
-        for (const [uid, l] of found) {
-          const q = flGet(uid);
-          const skip = l.filter((x) => flAlbumSkipped(q, x.album)).map((x) => x.k);
-          const have = new Set((q.pics || []).map((x) => x.k));
-          if (skip.some((k) => have.has(k))) flDropPics(uid, skip.filter((k) => have.has(k)));
-          n += (await flAddPics(uid, l.filter((x) => !skip.includes(x.k)))) || 0;
-        }
-        return n;
-      }
-      // Knopf auf der Album-Seite einer Person aus der Fickliste: dieses Album sichern ja/nein
-      function flAlbumButton() {
-        const main = document.querySelector('main.profile-container:not(.jaf-fl-tpl)') || document.querySelector('main');
-        const h = main && main.querySelector('.profile-album-detail-page .profile-segmented-row__center-container h2');
-        if (!h) return;
-        const album = flAlbumName(main);
-        const ml = main.querySelector('.profile-album-detail-page a[href*="media_id_"]');
-        const uid = ml && (ml.getAttribute('href') || '').match(/media_id_\d+_\d+_\d+_(\d+)/);
-        const q = uid && flGet(uid[1]);
-        let b = h.parentElement.querySelector('.jaf-fl-albumbtn');
-        if (!q) { if (b) b.remove(); return; }
-        const off = flAlbumSkipped(q, album);
-        const label = off ? '📷 Nicht gesichert – sichern' : '📷 Gesichert – nicht mehr sichern';
-        if (b && b.__sig === album + '|' + off) return;
-        if (!b) {
-          b = document.createElement('button');
-          b.className = 'jaf-fl-albumbtn';
-          b.style.cssText = 'margin-left:10px;padding:2px 10px;border-radius:12px;border:1px solid rgba(128,128,128,.6);background:rgba(128,128,128,.18);color:inherit;font:12px system-ui;cursor:pointer;vertical-align:middle';
-          h.insertAdjacentElement('afterend', b);
-          b.addEventListener('click', (e) => {
-            e.preventDefault(); e.stopPropagation();
-            const q2 = flGet(uid[1]), al = flAlbumName(main);
-            if (!q2) return;
-            const wasOff = flAlbumSkipped(q2, al);
-            const field = flAlbumDefaultOff(al) ? 'picAlbumsOn' : 'picAlbumsSkip';
-            const l = q2[field] || [];
-            q2[field] = l.some((x) => norm(x) === norm(al)) ? l.filter((x) => norm(x) !== norm(al)) : [...l, al];
-            if (wasOff) { const back = new Set((flPagePics().get(uid[1]) || []).map((x) => x.k)); q2.picsDrop = (q2.picsDrop || []).filter((k) => !back.has(k)); }
-            flPut(q2);
-            flPicsAt = 0; flPicsTick();
-          });
-        }
-        b.__sig = album + '|' + off;
-        b.textContent = label;
-        b.title = (flAlbumDefaultOff(album) ? 'Dieses Album sichert die Fickliste standardmäßig nicht. ' : '') + 'Bilder dieses Albums in der Fickliste und in Home Assistant sichern oder entfernen.';
-      }
-      // 2.16: Bilder aus 2.13/2.14 (ohne Bild-Link erkannt, teils fremde Bilder) einmalig entfernen
-      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname) && !GM_getValue('jaf_pics_mig216', 0)) {
-        setTimeout(() => {
-          try {
-            for (const q of Object.values(getFl())) {
-              const old = (q.pics || []).filter((x) => x.pf === 'joyclub' && !x.m).map((x) => x.k);
-              if (old.length) flDropPics(q.id, old);
-            }
-            GM_setValue('jaf_pics_mig216', 1);
-          } catch (e) { console.warn('[Alter-Filter] Bilder-Umbau', e); }
-        }, 8000);
-      }
-      // lokale Kennzeichen setzen, ohne „geändert“ (kein erneuter Abgleich)
-      function flPicFlag(k, patch) {
-        const fl = getFl();
-        let hit = null;
-        for (const q of Object.values(fl)) {
-          const i = (q.pics || []).findIndex((x) => x.k === k);
-          if (i < 0) continue;
-          Object.assign(q.pics[i], patch);
-          hit = { q, i };
-        }
-        if (hit) setFl(fl);
-        return hit;
-      }
-      // Home Assistant hat das Bild: ab dem 6. Bild der Person nur noch eine Vorschau behalten
-      async function flPicStored(k) {
-        const hit = flPicFlag(k, { ha: 1 });
-        if (!hit || hit.i < FL_PICS_FULL || !hit.q.pics[hit.i].full) return;
-        const prev = await haShrink(GM_getValue(K_FLP + k, ''), FL_PIC_PREVIEW);
-        if (prev) { GM_setValue(K_FLP + k, prev); flPicFlag(k, { full: 0 }); }
-      }
-      // Bilder aller Mitglieder einer Person zusammen (Austauschformat: nur k, src, pf, at)
-      function flPicsOut(lists, drop = new Set()) {
-        const out = [], seen = new Set(drop);
-        for (const l of lists) for (const x of l || []) {
-          if (!x || !x.k) continue;
-          if (x.off) continue; // 2.25: ausgeschaltet (z. B. Video von xHamster, das nicht synchronisiert werden soll)
-          if (seen.has(x.k)) {
-            // Video von poppen: die Adresse mit der spätesten Gültigkeit gewinnt
-            const o = x.v && x.exp && out.find((y) => y.k === x.k);
-            if (o && (o.exp || 0) < x.exp) Object.assign(o, { src: x.src || '', exp: x.exp });
-            continue;
-          }
-          seen.add(x.k);
-          out.push(Object.assign({ k: x.k, src: x.src || '', pf: x.pf || '', at: x.at || 0 }, x.v ? { v: 1, vid: x.vid, vuid: x.vuid, exp: x.exp || 0 } : {}));
-        }
-        return out;
-      }
-      const flCmpData = (d) => JSON.stringify(Object.assign({}, d, { imgUrl: flImgKey(d.imgUrl) }));
-      // neuen Archiv-Stand anlegen; force = auch ohne Änderung (z. B. Statuswechsel)
-      async function flSnapshot(pid, why, force = false) {
-        if (!pid || flIsExt(pid) || !isProfilePage() || idOf(location.pathname) !== pid || flArchivParam()) return null;
-        const p = flGet(pid);
-        if (!p) return null;
-        const d = flCollect(document);
-        if (!d.ages.length && !d.sed.length) return null; // Profil (noch) nicht geladen
-        const stands = flStands(pid);
-        const last = stands[stands.length - 1];
-        const reasons = [];
-        if (last && last.data) {
-          if (last.data.nick && d.nick && last.data.nick !== d.nick) reasons.push(`Nick geändert: ${last.data.nick} → ${d.nick}`);
-          if (flImgKey(last.data.imgUrl) !== flImgKey(d.imgUrl) && d.imgUrl) reasons.push('Profilbild geändert');
-          if (last.data.pnote !== d.pnote) reasons.push('Profilnotiz geändert');
-        }
-        const changed = !last || flCmpData(last.data) !== flCmpData(d);
-        if (!changed && !force) return null;
-        if (changed && last && !reasons.length) reasons.push('Profil geändert');
-        const st = { ts: Date.now(), why: [why, ...reasons].filter(Boolean).join(' · ') || 'gespeichert', lvl: GM_getValue(K_FL_LVL, false) ? 2 : 1, data: d };
-        // Profilbild nur bei neuem Bild laden (beste Qualität, Original-WebP)
-        if (d.imgUrl && (!last || flImgKey(last.data.imgUrl) !== flImgKey(d.imgUrl) || !last.img)) st.img = await flStoreImage(d.imgUrl);
-        else if (last) st.img = last.img;
-        if (st.lvl === 2) st.html = flPageHtml();
-        stands.push(st);
-        flSetStands(pid, stands);
-        const q = flGet(pid) || p;
-        const guessed = q.nickGuess || /^html$/i.test(q.nick || '');
-        if (d.nick && q.nick && d.nick !== q.nick && !guessed) { q.nicks = [...new Set([...(q.nicks || []), q.nick])]; flHist(q, `Nick geändert: ${q.nick} → ${d.nick}`); }
-        if (d.nick) { q.nick = d.nick; delete q.nickGuess; }
-        if (d.type) q.type = d.type;
-        if (st.img) q.img = st.img;
-        q.path = cleanPath(location.pathname);
-        if (d.pnote) q.pnote = d.pnote;
-        flPut(q);
-        return st;
-      }
-
-      // ---- Button „Fickliste“ zwischen „Match!“/„Gefällt mir“ und „ClubMail“ ----
-      function flCurrentPerson() {
-        const pid = flPagePid();
-        if (!pid) return null;
-        const p = flGet(pid);
-        if (p) return p;
-        return { id: pid, nick: profileName(), type: profileType(), path: cleanPath(profileSubId() ? profileSubMain() : location.pathname), status: '', meets: [], hist: [], created: Date.now() };
-      }
-      function flCloseMenus() {
-        document.querySelectorAll('.jaf-fl-cm[open]').forEach((m) => m.removeAttribute('open'));
-        document.getElementById('jaf-fl-dd')?.remove();
-      }
-      // Einträge des Menüs (aktueller Zustand ausgeblendet; „zurücksetzen“ nur, wenn ein Zustand gesetzt ist)
-      function flMenuEntries(st) {
-        const l = FL_ORDER.filter((k) => k !== st).map((k) => ({ k, html: flIcon(k, { size: 20, redGef: true }), text: FL_ST[k].menu }));
-        if (st) l.push({ k: 'reset', html: flIcon('trash', { size: 20 }), text: 'Fickstatus zurücksetzen' });
-        return l;
-      }
-      function flFillMenu(cm, st) {
-        cm.querySelectorAll('j-context-menu-item').forEach((i) => i.remove());
-        for (const e of flMenuEntries(st)) {
-          const it = document.createElement('j-context-menu-item');
-          it.setAttribute('justify-content', 'start');
-          it.setAttribute('data-k', e.k);
-          it.setAttribute('title', e.text);
-          it.innerHTML = `<span slot="icon" style="display:inline-flex;align-items:center">${e.html}</span>${escHtml(e.text)}`;
-          cm.appendChild(it);
-          try { it.text = e.text; it.label = e.text; } catch (x) { /* egal */ }
-          it.__jafText = e.text;
-        }
-        requestAnimationFrame(() => flMenuTexts(cm));
-      }
       // JOYclub zeigt den Text im internen Feld .j-context-menu-item__text – leer → selbst füllen; false = Text fehlt weiter
       function flMenuTexts(cm) {
         let ok = true;
@@ -13416,183 +12785,11 @@
         }
         return ok;
       }
-      // Ersatz-Menü, falls die JOYclub-Komponente nicht aufklappt
-      function flFallbackMenu(anchor, st, onPick) {
-        document.getElementById('jaf-fl-dd')?.remove();
-        const r = anchor.getBoundingClientRect();
-        const dd = flEl('div', `position:fixed;z-index:2147483646;left:${Math.max(8, r.left - 80)}px;top:${r.bottom + 6}px;background:#25272b;border:1px solid #3a3d43;` +
-          'border-radius:10px;padding:6px 0;min-width:240px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:15px system-ui,sans-serif;color:#fff');
-        dd.id = 'jaf-fl-dd';
-        for (const e of flMenuEntries(st)) {
-          const row = flEl('div', 'display:flex;align-items:center;gap:12px;padding:9px 16px;cursor:pointer', `${e.html}<span>${escHtml(e.text)}</span>`);
-          row.addEventListener('mouseenter', () => { row.style.background = '#33363c'; });
-          row.addEventListener('mouseleave', () => { row.style.background = ''; });
-          row.addEventListener('click', (ev) => { ev.stopPropagation(); dd.remove(); onPick(e.k); });
-          dd.appendChild(row);
-        }
-        document.body.appendChild(dd);
-      }
-      function flRenderButton(wrap, p) {
-        const st = (p && p.status) || '';
-        const big = wrap.classList.contains('profile-label-interaction-button--is-big');
-        const ico = wrap.querySelector('.jaf-fl-ico');
-        const want = `${st}|${big}`;
-        if (ico && ico.getAttribute('data-k') !== want) {
-          ico.setAttribute('data-k', want);
-          ico.innerHTML = flIcon(st, { size: big ? 26 : 20 });
-        }
-        const jb = wrap.querySelector('j-button');
-        if (jb) { if (st === 'gef') jb.setAttribute('variant', 'primary'); else jb.removeAttribute('variant'); }
-        const fb = wrap.querySelector('.jaf-fl-fallback');
-        if (fb) fb.style.background = st === 'gef' ? '#c71b1b' : '#33363c';
-        const lbl = wrap.querySelector('.jaf-fl-lbl');
-        if (lbl && lbl.textContent !== flLabel(st)) lbl.textContent = flLabel(st);
-      }
-      function flInsertButtons() {
-        if (!flSelectable()) { document.querySelectorAll('.jaf-fl-wrap').forEach((w) => w.remove()); return; }
-        const p = flCurrentPerson();
-        const haveJoy = !!(window.customElements && customElements.get('j-button') && customElements.get('j-context-menu'));
-        for (const box of document.querySelectorAll('.profile-interaction-buttons')) {
-          let wrap = box.querySelector('.jaf-fl-wrap');
-          if (!wrap) {
-            const cmBtn = box.querySelector('.profile-clubmail-button');
-            const cmWrap = cmBtn && cmBtn.closest('.profile-label-interaction-button');
-            const ref = cmWrap || box.lastElementChild;
-            const proto = cmWrap || box.querySelector('.profile-label-interaction-button');
-            if (!proto) continue;
-            const big = proto.classList.contains('profile-label-interaction-button--is-big');
-            wrap = document.createElement('div');
-            wrap.className = proto.className + ' jaf-fl-wrap';
-            for (const a of proto.attributes) if (a.name.startsWith('data-v-')) wrap.setAttribute(a.name, '');
-            const lblProto = proto.querySelector('.profile-label-interaction-button__label');
-            const lblAttrs = lblProto ? [...lblProto.attributes].filter((a) => a.name.startsWith('data-v-')).map((a) => `${a.name}=""`).join(' ') : '';
-            const size = big ? 56 : 40;
-            wrap.innerHTML = haveJoy
-              ? `<j-context-menu class="jaf-fl-cm"><j-button slot="activator" icon-only="true" circle="true" ${big ? 'big="true"' : ''} aria-label="Fickliste" title="Fickliste" type="button" role="" aria-controls="menu"><span class="jaf-fl-ico" style="display:inline-flex;align-items:center;justify-content:center"></span></j-button></j-context-menu>`
-              : `<button type="button" class="jaf-fl-fallback" title="Fickliste" style="width:${size}px;height:${size}px;border-radius:50%;border:0;background:#33363c;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer"><span class="jaf-fl-ico" style="display:inline-flex"></span></button>`;
-            if (big) wrap.insertAdjacentHTML('beforeend', `<div ${lblAttrs} class="profile-label-interaction-button__label jaf-fl-lbl" aria-hidden="true"></div>`);
-            box.insertBefore(wrap, ref === box.lastElementChild && !cmWrap ? null : ref);
-            const act = wrap.querySelector('j-button, .jaf-fl-fallback');
-            const cm = wrap.querySelector('.jaf-fl-cm');
-            act.addEventListener('click', (ev) => {
-              if (ev.ctrlKey || ev.metaKey) {
-                ev.preventDefault(); ev.stopPropagation();
-                const on = !GM_getValue(K_FL_LVL, false);
-                GM_setValue(K_FL_LVL, on);
-                flToast(`Erinnerungen: Stufe ${on ? 2 : 1}`);
-                if (cm) cm.removeAttribute('open');
-                return;
-              }
-              const cur = flCurrentPerson();
-              if (!cm) { ev.stopPropagation(); flFallbackMenu(act, cur.status, (k) => flPick(k)); return; }
-              flFillMenu(cm, cur.status);
-              setTimeout(() => {
-                if (!cm.hasAttribute('open')) cm.setAttribute('open', 'true');
-                flMenuTexts(cm);
-                setTimeout(() => {
-                  const it = cm.querySelector('j-context-menu-item');
-                  if (cm.hasAttribute('open') && it && (!visible(it) || !flMenuTexts(cm))) { cm.removeAttribute('open'); flFallbackMenu(act, cur.status, (k) => flPick(k)); }
-                }, 350);
-              }, 60);
-            }, true);
-            if (cm) cm.addEventListener('click', (ev) => {
-              const it = ev.composedPath().find((e) => e && e.tagName === 'J-CONTEXT-MENU-ITEM');
-              if (!it) return;
-              ev.stopPropagation();
-              cm.removeAttribute('open');
-              flPick(it.getAttribute('data-k'));
-            });
-          }
-          flRenderButton(wrap, p);
-        }
-      }
-      if (!IN_FRAME) document.addEventListener('click', (ev) => {
-        const path = ev.composedPath ? ev.composedPath() : [];
-        if (path.some((e) => e && e.classList && (e.classList.contains('jaf-fl-wrap') || e.id === 'jaf-fl-dd'))) return;
-        flCloseMenus();
-      }, true);
-      async function flPick(k) {
-        const p = flCurrentPerson();
-        if (!p) return;
-        if (k === 'reset') { await flResetPopup(p); return; }
-        await flEntryPopup(p, k);
-      }
-      // „Fickstatus zurücksetzen“: Zurücksetzen | Zurücksetzen und Daten löschen | Abbrechen
-      async function flResetPopup(p) {
-        const v = await askPopup({ title: 'Fickstatus zurücksetzen', lines: [
-          `${p.nick || 'Dieses Profil'}: Status „${flLabel(p.status)}“.`,
-          '„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen und das Profil-Archiv bleiben.',
-          '„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person (auch Archiv und Bilder).'],
-        buttons: [{ label: 'Zurücksetzen', value: 'reset', primary: true }, { label: 'Zurücksetzen und Daten löschen', value: 'delete' }, { label: 'Abbrechen', value: null, focus: true }] });
-        if (v === 'reset') {
-          const q = flGet(p.id);
-          if (q) { flHist(q, `Fickstatus: ${flLabel(q.status)} → zurückgesetzt`); q.status = ''; flPut(q); }
-        } else if (v === 'delete') {
-          flDeleteAll(p.id);
-          if (flIsExt(p.id)) { location.href = flOverviewUrl(); return; }
-        }
-        flRefreshAll();
-      }
-      function flDeleteAll(pid) {
-        flLinkRemove(pid);
-        for (const s of flStands(pid)) if (s.img) { GM_deleteValue(K_FLI + s.img); GM_deleteValue(K_FLT + s.img); }
-        const p = flGet(pid);
-        if (p && p.img) { GM_deleteValue(K_FLI + p.img); GM_deleteValue(K_FLT + p.img); }
-        GM_deleteValue(K_FLA + pid);
-        const m = getFl(); delete m[pid]; setFl(m);
-      }
-      function flRefreshAll() {
-        try { flInsertButtons(); flProfileBlock(); flDecorateCards(); } catch (e) { /* weiter */ }
-        if (flOverviewPage()) flRenderOverview();
-      }
-
-      // ---- Partys (für Treffen) ----
-      const flNormName = (s) => String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
-        .replace(/\b(swingerclub|swinger|club|party|partys|events?|the|der|die|das|im|in|am|bei|und|mit)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
       function flEvStart(e) {
         if (e && e.start) { const t = Date.parse(e.start); if (Number.isFinite(t)) return t; }
         const m = String((e && e.date) || '').match(/(\d{2})\.(\d{2})\.(\d{4})/);
         return m ? new Date(+m[3], +m[2] - 1, +m[1], 20, 0).getTime() : 0;
       }
-      function flEventFromDoc(doc, url) {
-        const id = (String(url).match(/\/event\/(\d+)\./) || [])[1] || '';
-        const h = doc.querySelector('h1.event_name') || doc.querySelector('h1');
-        const name = h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
-        let start = '';
-        for (const sc of doc.querySelectorAll('script')) { const m = (sc.textContent || '').match(/"startDate"\s*:\s*"([^"]+)"/); if (m) { start = m[1]; break; } }
-        const org = doc.querySelector('.event_organizer a');
-        const club = org ? org.textContent.replace(/\s+/g, ' ').trim() : '';
-        return { id, name, start, date: start ? fmtDay(Date.parse(start)) : '', url: String(url).replace(/[?#].*$/, ''), club };
-      }
-      function flSaveEvent(ev) {
-        if (!ev || !ev.id) return;
-        const m = getEvents();
-        const o = m[ev.id] || {};
-        for (const k of ['name', 'start', 'date', 'url', 'club']) if (ev[k]) o[k] = ev[k];
-        m[ev.id] = o;
-        gmSet(K_EVENTS, m);
-      }
-      // jede geöffnete Party-Seite merken (Name, Beginn, URL, Club) – auch vergangene
-      function flSaveEventPage() {
-        if (!isEventPage() || window.__jafFlEvSaved === location.pathname) return;
-        const ev = flEventFromDoc(document, location.origin + location.pathname);
-        ev.id = eventIdOf(location.pathname);
-        ev.url = location.origin + location.pathname;
-        if (!ev.id || !ev.name) return;
-        window.__jafFlEvSaved = location.pathname;
-        flSaveEvent(ev);
-      }
-      // Klick auf ein Profil in einer Gästeliste → Party als Vorbelegung merken
-      if (!IN_FRAME) document.addEventListener('click', (ev) => {
-        if (!isEventPage()) return;
-        const a = ev.composedPath().find((e) => e && e.tagName === 'A' && /\/(profile|my)\/\d+\./.test(e.getAttribute('href') || ''));
-        if (!a) return;
-        GM_setValue(K_FL_CTX, { pid: idOf(a.getAttribute('href')), ev: eventIdOf(location.pathname), ts: Date.now() });
-      }, true);
-      const flMeetFromEvent = (e) => {
-        const t = flEvStart(e), d = t ? new Date(t) : null;
-        return { id: flNewId(), date: d ? isoDay(d) : '', time: d ? `${pad2f(d.getHours())}:${pad2f(d.getMinutes())}` : '', wo: e.name || '', url: e.url || '', club: e.club || '' };
-      };
       function flCtxEvent(pid) {
         const evs = getEvents();
         const c = GM_getValue(K_FL_CTX, null);
@@ -13614,2641 +12811,12 @@
         const past = all.filter((e) => e.t < today0.getTime()).slice(0, n);
         return [...todays, ...past].sort((a, b) => (own(b) - own(a)) || (b.t - a.t));
       }
-      function flChooseParty() {
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-party');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:8px', 'Party wählen'));
-          const inp = flEl('input', FL_INPUT_CSS + ';width:100%;margin-bottom:10px');
-          inp.placeholder = 'Ältere Partys suchen (Name oder Club) …';
-          box.appendChild(inp);
-          const list = flEl('div', 'display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto');
-          box.appendChild(list);
-          const done = (v) => { ov.remove(); resolve(v); };
-          const render = () => {
-            list.innerHTML = '';
-            const l = flPartyList(inp.value.trim());
-            if (!l.length) list.appendChild(flEl('div', 'color:#9a9a9a', inp.value ? 'Keine passende Party gespeichert.' : 'Noch keine vergangenen Partys gespeichert. Öffne die Party-Seite einmal oder füge ihren Link ins Feld „wo“ ein.'));
-            for (const e of l) {
-              const own = /angemeldet|warteliste/i.test(e.status || '');
-              const row = flEl('div', 'border:1px solid #3a3d43;border-radius:8px;padding:7px 10px;cursor:pointer;background:#24262a',
-                `<b>${own ? '★ ' : ''}${escHtml(e.name)}</b><br><span style="color:#9a9a9a;font-size:12.5px">${escHtml(fmtDT(e.t))}${e.club ? ' · ' + escHtml(e.club) : ''}${own ? ' · eigene Anmeldung' : ''}</span>`);
-              row.addEventListener('click', () => done(e));
-              list.appendChild(row);
-            }
-          };
-          inp.addEventListener('input', render);
-          render();
-          const row = flEl('div', 'display:flex;justify-content:flex-end;margin-top:12px');
-          row.appendChild(flBtn('Abbrechen', () => done(null)));
-          box.appendChild(row);
-          setTimeout(() => inp.focus(), 50);
-        });
-      }
-      async function flEventFromUrl(url) {
-        const m = String(url).match(/https?:\/\/(?:www\.)?joyclub\.de\/event\/(\d+)\.[^\s?#]*/);
-        if (!m) return null;
-        const known = getEvents()[m[1]];
-        if (known && known.name && (known.start || known.date)) return Object.assign({ id: m[1] }, known, { url: known.url || m[0] });
-        try {
-          const doc = await fetchDoc(m[0]);
-          const ev = flEventFromDoc(doc, m[0]);
-          if (!ev.name) return { id: m[1], url: m[0] };
-          flSaveEvent(ev);
-          return ev;
-        } catch (e) { return { id: m[1], url: m[0] }; }
-      }
-      // Datumsangaben in einem Notiztext → ISO-Tage
-      function flNoteDates(txt) {
-        const out = [];
-        for (const m of String(txt || '').matchAll(/\b(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})\b/g)) {
-          const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
-          const d = new Date(y, +m[2] - 1, +m[1]);
-          if (d.getMonth() === +m[2] - 1 && y > 1995) out.push(isoDay(d));
-        }
-        return [...new Set(out)];
-      }
-      // Partys zu einem Datum: sicher (Datum + Club oder Name passt) bzw. schwach (nur Datum)
-      function flPartyMatches(dayIso, txt) {
-        const note = ' ' + flNormName(txt) + ' ';
-        const noteToks = note.split(' ').filter((w) => w.length >= 3);
-        const day = Date.parse(dayIso + 'T12:00:00');
-        const strong = [], weak = [];
-        for (const [id, e] of Object.entries(getEvents())) {
-          const t = flEvStart(e);
-          if (!t || !e.name) continue;
-          const sd = isoDay(new Date(t));
-          const prev = isoDay(new Date(day - 864e5));
-          if (sd !== dayIso && !(sd === prev && new Date(t).getHours() >= 17)) continue;
-          const fields = [e.club, e.name, e.location].map(flNormName).filter(Boolean);
-          const hit = fields.some((f) => {
-            const ft = f.split(' ').filter((w) => w.length >= 3);
-            return ft.some((w) => note.includes(' ' + w) || noteToks.some((n) => w.startsWith(n) || n.startsWith(w)));
-          });
-          (hit ? strong : weak).push(Object.assign({ id }, e, { t }));
-        }
-        return { strong, weak };
-      }
-      // Auswahl „Passende Party gefunden“ → Party oder null
-      function flSuggestPopup(dayIso, txt, title = 'Passende Party gefunden') {
-        const { strong, weak } = flPartyMatches(dayIso, txt);
-        if (!strong.length && !weak.length) return Promise.resolve(undefined);
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-suggest');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', escHtml(title)));
-          box.appendChild(flEl('div', 'color:#bdbdbd;margin-bottom:10px', `Zum ${escHtml(fmtDate(dayIso))} aus „${escHtml(String(txt).slice(0, 120))}“:`));
-          let sel = strong[0] || null;
-          const mk = (e, pre) => {
-            const row = flEl('label', 'display:flex;gap:8px;align-items:flex-start;border:1px solid #3a3d43;border-radius:8px;padding:7px 10px;cursor:pointer;margin-bottom:6px;background:#24262a');
-            const r = flEl('input'); r.type = 'radio'; r.name = 'jaf-fl-sg'; r.checked = sel === e; r.style.marginTop = '4px';
-            r.addEventListener('change', () => { sel = e; });
-            row.appendChild(r);
-            row.appendChild(flEl('span', '', `<b>${escHtml(e.name)}</b><br><span style="color:#9a9a9a;font-size:12.5px">${escHtml(fmtDT(e.t))}${e.club ? ' · ' + escHtml(e.club) : ''}</span>`));
-            box.appendChild(row);
-          };
-          strong.forEach((e) => mk(e));
-          if (weak.length) { box.appendChild(flEl('div', 'color:#9a9a9a;margin:8px 0 6px', 'Am selben Tag:')); weak.forEach((e) => mk(e)); }
-          const row = flEl('div', 'display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px');
-          const done = (v) => { ov.remove(); resolve(v); };
-          row.appendChild(flBtn('Ohne Party', () => done(null)));
-          row.appendChild(flBtn('Andere Party wählen …', async () => { const e = await flChooseParty(); if (e) done(e); }));
-          row.appendChild(flBtn('Übernehmen', () => { if (sel) done(sel); }, true));
-          box.appendChild(row);
-        });
-      }
-
-      // ---- Ignorieren / Entsperren aus der Fickliste (eigene Listen haben Vorrang vor automatischen Sperren) ----
-      function flDropWhite(name) {
-        const k = norm(name);
-        const w = getDynWhite();
-        if (w[k]) { delete w[k]; gmSet(K_WHITE, w); }
-        let ch = false;
-        const W = JSON.parse(JSON.stringify(CONFIG.WHITELIST));
-        for (const r of Object.keys(W)) { const n0 = W[r].length; W[r] = W[r].filter((x) => norm(x) !== k); if (W[r].length !== n0) ch = true; }
-        if (ch) { CONFIG.WHITELIST = W; saveSettings({ WHITELIST: W }); }
-      }
-      async function flDoIgnore(p) {
-        flDropWhite(p.nick);
-        if (ignCount() >= CONFIG.IGNORE_LIMIT) {
-          const v = pickVictim({ manual: true });
-          if (v) {
-            const r = await bgUnignore(idOf(v.p));
-            if (r.ok) markUnblocked(v.p, v.e, 'entsperrt (Platz für Fickliste, Limit)');
-          }
-        }
-        return bgIgnore(p.id, p.nick);
-      }
-      async function flDoUnignore(p) {
-        const r = await bgUnignore(p.id);
-        const path = p.path || `/profile/${p.id}.html`;
-        const l = getLog();
-        const lp = Object.keys(l).find((x) => idOf(x) === p.id);
-        if (lp) markUnblocked(lp, l[lp], 'entsperrt (Fickliste)');
-        addWhite(p.nick, location.origin + path, 'Fickliste');
-        return r;
-      }
-
-
-      // ---- Verknüpfte Profile (z. B. Paar + Frau + Mann): eine Person, mehrere Einträge ----
-      // jaf_fl_groups = { gid: { primary: pid, members: { pid: { sync: bool } } } } – Einträge bleiben getrennt (lösbar)
-      const K_FL_GROUPS = 'jaf_fl_groups';
-      const flGroups = () => GM_getValue(K_FL_GROUPS, {}) || {};
-      const flSetGroups = (g) => GM_setValue(K_FL_GROUPS, g);
-      function flGroupOf(pid, G = flGroups()) {
-        for (const [gid, g] of Object.entries(G)) if (g.members && g.members[pid]) return { gid, g };
-        return null;
-      }
-      const flPrimaryId = (pid, G) => { const x = flGroupOf(pid, G); return x ? x.g.primary : pid; };
-      const flMembers = (pid, G) => { const x = flGroupOf(pid, G); return x ? Object.keys(x.g.members) : [pid]; };
-      // alle Treffen der Gruppe: [{ m, owner }]
-      function flGroupMeets(pid) {
-        const fl = getFl();
-        const out = [];
-        for (const id of flMembers(pid)) for (const m of (fl[id] && fl[id].meets) || []) out.push({ m, owner: fl[id] });
-        return out.sort((a, b) => meetTs(b.m) - meetTs(a.m));
-      }
-      function flNickFromPath(path) {
-        const m = String(path || '').match(/\/profile\/\d+\.([^./?#]+)/);
-        return m ? m[1] : '';
-      }
-      // alle dem Skript bekannten Profile (ohne Fickliste): id → { id, nick, path, type, age }
-      function flKnownProfiles() {
-        const out = new Map();
-        const yr = new Date().getFullYear();
-        const add = (path, e) => {
-          const id = idOf(path); if (!id || !e) return;
-          const nick = e.name || e.nick || '';
-          if (!nick || /^html$/i.test(nick)) return;
-          const o = out.get(id) || { id, nick, path: (String(path).match(/\/profile\/\d+\.[^?#\s]*/) || [path])[0], type: '', age: 0 };
-          if (!o.type && e.type && !/^Typ /.test(e.type)) o.type = e.type;
-          if (!o.age) { if (e.ages && e.ages.length) o.age = e.ages[0]; else if (e.persons && e.persons[0] && e.persons[0].hi) o.age = yr - Number(String(e.persons[0].hi).slice(0, 4)); }
-          out.set(id, o);
-        };
-        const src = [['acc', getAccounts], ['log', getLog], ['ign', getIgnored], ['mem', getMem]];
-        for (const [, f] of src) { try { for (const [path, e] of Object.entries(f() || {})) add(path, e); } catch (x) { /* egal */ } }
-        return out;
-      }
-      // echten Nick/Typ zu einer Profil-ID: bekannte Daten, sonst Profilseite im Hintergrund laden
-      async function flResolveProfile(id, path) {
-        const k = flKnownProfiles().get(id);
-        if (k && k.nick) return k;
-        // Nick, Geschlecht und Alter über die Schnittstelle (kein Profilaufruf)
-        try {
-          const v = (await apiUserInfo([id])).get(String(id));
-          if (v && v.name && !v.biz) {
-            const t = uiKnownType(id, path, '');
-            return { id, nick: v.name, path: path || `/profile/${id}.html`, type: uiTypeFits(t, v.gender) ? t : uiGenderType(v.gender), age: v.ages[0] || 0 };
-          }
-        } catch (x) { /* Rückfall über das Profil */ }
-        try {
-          const r = await jfetch(location.origin + (path || `/profile/${id}.html`));
-          const d = r.doc && parseProfileDoc(r.doc);
-          let nick = (d && d.name) || '';
-          if (!nick && r.doc) nick = ((r.doc.querySelector('.profile-base-info__user-name') || {}).textContent || '').trim() || ((r.doc.title || '').split(' ♥ ')[0] || '').trim();
-          let fpath = path; try { const fp = new URL(r.url).pathname; if (new RegExp(`/(profile|my)/${id}\\.`).test(fp)) fpath = fp.replace(/^\/my\//, '/profile/'); } catch (x) { /* egal */ }
-          if (nick) return { id, nick, path: fpath, type: d ? d.type : '', age: d && d.ages ? d.ages[0] : 0 };
-        } catch (x) { /* egal */ }
-        const slug = flNickFromPath(path);
-        return { id, nick: slug && !/^html$/i.test(slug) ? slug : `Profil ${id}`, path, type: '', age: 0, guess: true };
-      }
-      async function flLinkAdd(pid, otherRef) {
-        // 0.8.7: auch Unterseiten-Links (/profile/friends/<id>.<nick>.html, /profile/fotos/…) auf das Profil zurückführen
-        { const m = String(otherRef || '').match(/\/(?:profile|my)\/(?:[a-z_-]+\/)+(\d+)\.([^/?#\s]+?)(?:\.html)?(?:[?#\s]|$)/i); if (m) otherRef = `${location.origin}/profile/${m[1]}.${m[2]}.html`; }
-        const id = idOf(otherRef) || (Object.values(getFl()).find((q) => norm(q.nick) === norm(otherRef)) || {}).id ||
-          ([...flKnownProfiles().values()].find((q) => norm(q.nick) === norm(otherRef)) || {}).id;
-        if (!id) return 'Kein Profil-Link und kein bekannter Nick.';
-        if (id === pid) return 'Das ist dasselbe Profil.';
-        const G = flGroups();
-        const mine = flGroupOf(pid, G), other = flGroupOf(id, G);
-        if (other && (!mine || other.gid !== mine.gid)) return 'Dieses Profil ist schon mit anderen verknüpft – dort zuerst die Verknüpfung lösen.';
-        if (!flGet(id)) {
-          const kp = flKnownProfiles().get(id);
-          const path = (String(otherRef).match(/\/profile\/\d+\.[^?#\s]*/) || [kp && kp.path] || [])[0] || `/profile/${id}.html`;
-          const r = await flResolveProfile(id, path);
-          flPut({ id, nick: r.nick, path: r.path || path, type: r.type || '', status: '', meets: [], hist: [], created: Date.now(), nickGuess: !!r.guess });
-        }
-        let gid = mine && mine.gid;
-        if (!gid) { gid = flNewId(); G[gid] = { primary: pid, members: { [pid]: { sync: false } } }; }
-        G[gid].members[id] = { sync: false };
-        flSetGroups(G);
-        for (const x of [pid, id]) { const q = flGet(x); flHist(q, `verknüpft mit ${(flGet(x === pid ? id : pid) || {}).nick || ''}`); flPut(q); }
-        return '';
-      }
-      function flLinkRemove(pid) {
-        const G = flGroups();
-        const x = flGroupOf(pid, G);
-        if (!x) return;
-        delete x.g.members[pid];
-        const rest = Object.keys(x.g.members);
-        if (rest.length < 2) delete G[x.gid];
-        else if (x.g.primary === pid) x.g.primary = rest[0];
-        flSetGroups(G);
-        const q = flGet(pid); if (q) { flHist(q, 'Verknüpfung gelöst'); flPut(q); }
-      }
-      // 0.11: verknüpfte Profile sind dieselbe Person und haben einen Status – ein Statuswechsel gilt für alle
-      // (vorher nur vom primären Profil an Profile mit „synchron halten“)
-      function flSyncStatus(pid) {
-        const G = flGroups();
-        const x = flGroupOf(pid, G);
-        if (!x) return;
-        const st = (flGet(pid) || {}).status || '';
-        for (const id of Object.keys(x.g.members)) {
-          if (id === pid) continue;
-          const q = flGet(id);
-          if (q && q.status !== st) { flHist(q, `Fickstatus: ${q.status ? flLabel(q.status) : '–'} → ${st ? flLabel(st) : 'zurückgesetzt'} (synchron mit ${(flGet(pid) || {}).nick || ''})`); q.status = st; flPut(q); }
-        }
-      }
-      // 0.11: Kennung eines lokalen Eintrags in der gemeinsamen Ablage (wie shFickSync sie vergibt)
-      function flSid(lid) {
-        const ids = GM_getValue('jaf_sh_ids', {}) || {};
-        const q = flGet(lid) || {};
-        return ids[lid] || q.xid || (flIsExt(lid) ? 'x:' : 'j:') + lid;
-      }
-      // 0.11: Profil aus der Gruppe (dieselbe Person) lösen und als eigene Person mit Bezug verknüpfen
-      // 0.12.1: lokal vorbereiten (übernommenen Status weg, aus der Gruppe lösen) – die Durchsicht macht das für alle
-      // gewählten Profile zuerst, damit kein Zwischenabgleich den Status eines anderen Profils an die Person hängt
-      function flBezugVorbereiten(prim, mem) {
-        // 0.11.2: Ein Status, der nur der Person folgte („folgt der Person“ oder gleich dem des primären Profils),
-        // ist kein eigener – ohne eigene Treffen bekommt der neue Bezug-Eintrag ihn nicht mit
-        {
-          const x = flGroupOf(mem), q = flGet(mem), pq = flGet(prim);
-          const folgte = !!(x && x.g.members[mem] && x.g.members[mem].sync) || !!(q && pq && q.status && q.status === pq.status);
-          if (q && q.status && folgte && !(q.meets || []).length) {
-            flHist(q, `Fickstatus: ${flLabel(q.status)} → zurückgesetzt (Bezug statt dieselbe Person, Status war übernommen)`);
-            q.status = ''; flPut(q);
-          }
-        }
-        flLinkRemove(mem);
-      }
-      async function flZuBezug(prim, mem, art) {
-        if (flGroupOf(mem)) flBezugVorbereiten(prim, mem);
-        // 0.12.1: Steht das Konto in der gemeinsamen Ablage unter „Auch als …“ des Eintrags, zuerst dort abtrennen –
-        // sonst holt der Abgleich es als „dieselbe Person“ zurück und der Bezug findet keinen eigenen Eintrag
-        for (let i = 0; i < 20 && shFickBusy; i++) await sleep(500);
-        let a = flSid(prim);
-        let b = flSid(mem);
-        {
-          const A = await SC.SH.call('get', { s: 'fick', k: a });
-          const mq = flGet(mem) || {};
-          const pr = { pf: 'joyclub', uid: String(mem), nick: mq.nick || '' };
-          if (A && !A.deleted && (A.profiles || []).some((x) => x && x.pf === 'joyclub' && (String(x.uid || '') === String(mem) || new RegExp('/profile/' + mem + '\\.').test(x.url || '')))) {
-            const r = await SC.Person.abspalten(a, pr, 'JOYclub');
-            b = r.ziel; a = r.selbst;
-            const ids = GM_getValue('jaf_sh_ids', {}) || {}; ids[mem] = b; ids[prim] = a; GM_setValue('jaf_sh_ids', ids);
-          }
-        }
-        await shFickSync();   // beide stehen danach als eigene Einträge in der gemeinsamen Ablage
-        if (!(await SC.SH.call('get', { s: 'fick', k: b }))) throw new Error('Der Abgleich mit der gemeinsamen Ablage läuft nicht (Testmodus oder Ablage eines anderen Kontos?) – Bezug nicht gesetzt.');
-        await SC.Person.setzen(a, b, art, '', 'JOYclub');
-        for (const x of [prim, mem]) { const q = flGet(x); if (q) { flHist(q, `Bezug (${SC.Person.ARTEN[art] || art}) statt dieselbe Person`); flPut(q); } }
-      }
-      // 0.11.2: Bezug-Einträge, die bei der Durchsicht den Status der Person mitgenommen haben (Kopie aus
-      // „folgt der Person“): Status, aber kein eigenes Treffen, und derselbe Status wie ein Bezug-Partner.
-      // Einmalig (und über das Tampermonkey-Menü) zur Auswahl: Status entfernen ja/nein je Eintrag.
-      async function flBezugStatusKandidaten() {
-        const fl = getFl(), out = [];
-        const bySid = new Map(Object.keys(fl).map((lid) => [flSid(lid), lid]));
-        const RESET = /^Fickstatus: (.+?) → zurückgesetzt \((?:von der Person übernommen|Bezug statt dieselbe Person)/;
-        const keyOf = (label) => Object.keys(FL_ST).find((k) => FL_ST[k].label === label) || '';
-        for (const [lid, q] of Object.entries(fl)) {
-          if (!q) continue;
-          let v = null;
-          try { v = await SC.SH.call('get', { s: 'fick', k: flSid(lid) }); } catch (e) { return null; }
-          const bz = ((v && v.bezug) || []).filter((b) => !b.deleted);
-          if (!bz.length) continue;
-          const treffen = (q.meets || []).length + ((v && v.meets) || []).length;
-          const b0 = bz[0], partner = fl[bySid.get(b0.id)] || { nick: '?' };
-          if (q.status && !treffen) {
-            // 0.11.3: jeder Bezug-Eintrag mit Status ohne Treffen (0.11.2 nahm nur die mit dem Status des Partners)
-            out.push({ lid, q, art: b0.art, partner, was: 'weg', an: false });   // 0.12.4: nichts vorbelegt – welche Seite der echte Fick ist, weiß nur der Nutzer
-          } else if (!q.status && treffen) {
-            // 0.11.2 hat den Status auch bei Einträgen mit Treffen (in der gemeinsamen Ablage) entfernt: zurückholen
-            const h = (q.hist || []).filter((x) => RESET.test(x.why || '')).pop();
-            const alt = h ? keyOf(RESET.exec(h.why)[1]) : '';
-            if (alt) out.push({ lid, q, art: b0.art, partner, was: 'zurueck', alt, an: true });
-          }
-        }
-        return out;
-      }
-      function flBezugStatusPruefen(opt = {}) {
-        return new Promise(async (resolve) => {
-          const kand = await flBezugStatusKandidaten();
-          if (kand === null) { resolve(false); return; }   // gemeinsame Ablage nicht erreichbar – später noch einmal
-          if (!kand.length) { GM_setValue('jaf_bezugstatus_0113', Date.now()); if (opt.melden) flToast('Keine Bezug-Einträge mit Status ohne Treffen.', 4000); resolve(true); return; }
-          const { ov, box } = flOverlay('jaf-fl-bezugstatus');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste: Status bei Bezügen'));
-          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Einträge mit Bezug, aber ohne eigenes Treffen. Ist einer davon nur Paarkonto oder Partner (kein eigener Fick), hake ihn an: Ohne Status steht er nicht mehr als eigene Zeile in der Liste, nur noch als Bezug beim anderen Eintrag. Echte Ficks nicht anhaken. Angehakt = so ändern.'));
-          const wahl = [];
-          const gruppe = (titel, liste) => {
-            if (!liste.length) return;
-            box.appendChild(flEl('div', 'font-weight:bold;margin:8px 0 4px', titel));
-            for (const k of liste) {
-              const row = flEl('label', 'display:flex;gap:10px;align-items:center;border:1px solid #3a3d43;border-radius:8px;padding:6px 10px;margin-bottom:6px;background:#24262a;cursor:pointer');
-              const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = !!k.an;
-              row.appendChild(cb);
-              row.appendChild(flEl('span', 'flex:1', `${flNickHtml(k.q)} ${flIcon(k.was === 'weg' ? k.q.status : k.alt, { size: 15, redGef: true })} <span style="opacity:.7;font-size:12px">${escHtml(SC.Person.ARTEN[k.art] || k.art)} von ${flNickHtml(k.partner)}</span>`));
-              box.appendChild(row);
-              wahl.push({ k, cb });
-            }
-          };
-          gruppe('Status entfernen (kein eigenes Treffen)', kand.filter((k) => k.was === 'weg'));
-          gruppe('Status zurückholen (hat ein Treffen, 0.11.2 hat ihn entfernt)', kand.filter((k) => k.was === 'zurueck'));
-          const bar = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:10px');
-          bar.appendChild(flBtn('Später', () => { ov.remove(); resolve(false); }));
-          bar.appendChild(flBtn('Übernehmen', () => {
-            let n = 0;
-            for (const { k, cb } of wahl) {
-              if (!cb.checked) continue;
-              const q = flGet(k.lid);
-              if (!q) continue;
-              if (k.was === 'weg' && q.status) { flHist(q, `Fickstatus: ${flLabel(q.status)} → zurückgesetzt (nur Bezug, kein eigenes Treffen)`); q.status = ''; flPut(q); n++; }
-              if (k.was === 'zurueck' && !q.status) { flHist(q, `Fickstatus: – → ${flLabel(k.alt)} (zurückgeholt, hat ein Treffen)`); q.status = k.alt; flPut(q); n++; }
-            }
-            GM_setValue('jaf_bezugstatus_0113', Date.now());
-            ov.remove(); flToast(n ? `${n} Einträge geändert.` : 'Nichts geändert.', 5000);
-            try { flRefreshAll(); } catch (e) { /* egal */ }
-            try { shFickSync(); } catch (e) { /* egal */ }
-            resolve(true);
-          }, true));
-          box.appendChild(bar);
-        });
-      }
-      // Popup „Verknüpfte Profile“
-      function flLinkPopup(pid) {
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-links');
-          ov.style.zIndex = '2147483647';
-          const render = () => {
-            box.innerHTML = '';
-            box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Verknüpfte Profile'));
-            box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', '0.11: Hier stehen nur Konten derselben Person; sie haben einen gemeinsamen Status. Ist ein Profil eine andere Person (Partner, Paarprofil, Stammstecher …), stelle es auf „Bezug“ um: Es bekommt einen eigenen Eintrag und wird verknüpft. ' +
-              'Bisher: Mehrere Profile derselben Person (z. B. Paar, Frau, Mann). In der Fickliste steht die Person unter dem primären Profil; jedes Profil behält seine Einträge.'));
-            const G = flGroups();
-            const x = flGroupOf(pid, G);
-            const ids = x ? Object.keys(x.g.members) : [pid];
-            for (const id of ids) {
-              const q = flGet(id) || { id, nick: id };
-              const row = flEl('div', 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #3a3d43;border-radius:8px;padding:8px 10px;margin-bottom:6px;background:#24262a');
-              const prim = (x ? x.g.primary : pid) === id;
-              const r = flEl('input'); r.type = 'radio'; r.name = 'jaf-fl-prim'; r.checked = prim; r.title = 'primäres Profil';
-              r.addEventListener('change', () => { if (x) { const G2 = flGroups(); G2[x.gid].primary = id; flSetGroups(G2); render(); } });
-              row.appendChild(r);
-              row.appendChild(flEl('span', 'flex:1;min-width:120px', `${flNickHtml(q)} <span style="opacity:.6;font-size:12px">${escHtml(q.type || '')}</span> ${flIcon(q.status, { size: 15, redGef: true })}${prim ? ' <span style="font-size:11px;opacity:.7">(primär)</span>' : ''}`));
-              if (x && !prim) {
-                const sel = flEl('select', FL_INPUT_CSS + ';font-size:12.5px;padding:3px 6px');
-                for (const [k, t] of [['same', 'dieselbe Person'], ...Object.entries(SC.Person.ARTEN_LANG).map(([k, t]) => ['bz:' + k, 'Bezug: ' + t])]) { const o = flEl('option', '', escHtml(t)); o.value = k; sel.appendChild(o); }
-                sel.title = 'dieselbe Person (gemeinsamer Status) oder eine andere Person mit Bezug (eigener Eintrag)';
-                sel.addEventListener('change', async () => {
-                  if (sel.value === 'same') return;
-                  sel.disabled = true;
-                  const prim0 = x.g.primary;
-                  try { await flZuBezug(prim0, id, sel.value.slice(3)); } catch (e) { alert(e.message); }
-                  render();
-                });
-                row.appendChild(sel);
-              }
-              if (x) row.appendChild(flBtn('Verknüpfung lösen', () => { flLinkRemove(id); render(); }));
-              box.appendChild(row);
-            }
-            box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:10px 0 4px', '+ Profil verknüpfen (Profil-Link einfügen oder Nick suchen)'));
-            const r2 = flEl('div', 'display:flex;gap:8px');
-            const inp = flEl('input', FL_INPUT_CSS + ';width:100%;box-sizing:border-box');
-            inp.placeholder = 'Profil-Link oder Nick (ab 2 Zeichen)';
-            const wrap = flEl('div', 'position:relative;flex:1');
-            const sug = flEl('div', 'position:absolute;left:0;right:0;top:100%;z-index:5;background:#1f2125;border:1px solid #3a3d43;border-radius:6px;margin-top:2px;max-height:260px;overflow:auto;display:none');
-            sug.className = 'jaf-fl-linksug';
-            wrap.appendChild(inp); wrap.appendChild(sug);
-            let pickId = '';
-            const fl = getFl();
-            const known = flKnownProfiles();
-            const item = (q, inFl) => {
-              const meta = [q.type, q.age ? String(q.age) : ''].filter(Boolean).join(' · ');
-              const r = flEl('div', 'padding:5px 10px;cursor:pointer;display:flex;gap:8px;align-items:center', `<span>${escHtml(q.nick)}</span>${meta ? `<span style="opacity:.6;font-size:12px">${escHtml(meta)}</span>` : ''}${inFl && q.status ? flIcon(q.status, { size: 14, redGef: true }) : ''}`);
-              r.addEventListener('mouseenter', () => { r.style.background = '#2b2e34'; });
-              r.addEventListener('mouseleave', () => { r.style.background = ''; });
-              r.addEventListener('mousedown', (e) => { e.preventDefault(); inp.value = q.nick; pickId = q.path ? q.path : q.id; sug.style.display = 'none'; });
-              return r;
-            };
-            const showSug = () => {
-              pickId = '';
-              const t = norm(inp.value.trim());
-              sug.innerHTML = '';
-              if (t.length < 2 || /joyclub\.de|\/profile\//.test(inp.value)) { sug.style.display = 'none'; return; }
-              const a = Object.values(fl).filter((q) => !ids.includes(q.id) && !flIsExt(q.id) && norm(q.nick).includes(t))
-                .sort((x, y) => norm(x.nick).indexOf(t) - norm(y.nick).indexOf(t) || x.nick.localeCompare(y.nick, 'de')).slice(0, 15);
-              const b = a.length >= 15 ? [] : [...known.values()].filter((q) => !fl[q.id] && !ids.includes(q.id) && norm(q.nick).includes(t))
-                .sort((x, y) => norm(x.nick).indexOf(t) - norm(y.nick).indexOf(t) || x.nick.localeCompare(y.nick, 'de')).slice(0, 15 - a.length);
-              const hd = (txt) => flEl('div', 'padding:5px 10px 3px;font-size:11.5px;color:#9a9a9a;text-transform:uppercase;letter-spacing:.04em', txt);
-              if (a.length) { sug.appendChild(hd('Fickliste')); a.forEach((q) => sug.appendChild(item(q, true))); }
-              if (b.length) { sug.appendChild(hd('Weitere bekannte Profile')); b.forEach((q) => sug.appendChild(item(q, false))); }
-              if (!a.length && !b.length) sug.appendChild(flEl('div', 'padding:6px 10px;opacity:.6;font-size:13px', 'Kein bekanntes Profil – Profil-Link einfügen'));
-              sug.style.display = 'block';
-            };
-            inp.addEventListener('input', showSug);
-            inp.addEventListener('blur', () => setTimeout(() => { sug.style.display = 'none'; }, 150));
-            const err = flEl('div', 'color:#ffb020;font-size:13px;margin-top:6px;min-height:1px');
-            r2.appendChild(wrap);
-            r2.appendChild(flBtn('Verknüpfen', async () => {
-              err.textContent = 'Profil wird gelesen …';
-              const e = await flLinkAdd(pid, pickId || inp.value.trim());
-              if (e) err.textContent = e; else render();
-            }, true));
-            box.appendChild(r2);
-            box.appendChild(err);
-            const row = flEl('div', 'display:flex;justify-content:flex-end;margin-top:14px');
-            row.appendChild(flBtn('Schließen', () => { ov.remove(); resolve(); flRefreshAll(); }, true));
-            box.appendChild(row);
-          };
-          render();
-        });
-      }
-      // 0.11: einmalige Durchsicht aller Gruppen – je Profil „dieselbe Person“ (Voreinstellung, gemeinsamer Status)
-      // oder eine Bezugsart (eigener Eintrag, verknüpft). Auch später über das Tampermonkey-Menü.
-      function flDurchsicht() {
-        return new Promise((resolve) => {
-          const G = flGroups();
-          const gruppen = Object.entries(G).filter(([, g]) => g && g.members && Object.keys(g.members).length > 1);
-          const { ov, box } = flOverlay('jaf-fl-durchsicht');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste: Verknüpfungen durchsehen'));
-          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Neu in 0.11: Verknüpfte Profile sind <b>dieselbe Person</b> (weitere Konten, ein gemeinsamer Status). ' +
-            'Andere Personen (Partner, Paarprofil, Stammstecher …) bekommen einen eigenen Eintrag und werden als <b>Bezug</b> verknüpft. Bitte je Profil wählen.'));
-          if (!gruppen.length) box.appendChild(flEl('div', 'opacity:.7;margin:10px 0', 'Keine verknüpften Profile vorhanden.'));
-          const wahl = [];
-          for (const [gid, g] of gruppen) {
-            const pq = flGet(g.primary) || { id: g.primary, nick: g.primary };
-            const k = flEl('div', 'border:1px solid #3a3d43;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#24262a');
-            k.appendChild(flEl('div', 'font-weight:bold;margin-bottom:4px', flNickHtml(pq)));
-            for (const id of Object.keys(g.members)) {
-              if (id === g.primary) continue;
-              const q = flGet(id) || { id, nick: id };
-              const row = flEl('div', 'display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:4px 0');
-              row.appendChild(flEl('span', '', flNickHtml(q)));
-              const sel = flEl('select', FL_INPUT_CSS + ';font-size:13px;padding:3px 6px');
-              for (const [v, t] of [['same', 'dieselbe Person'], ...Object.entries(SC.Person.ARTEN).map(([v2, t2]) => ['bz:' + v2, 'Bezug: ' + (v2 === 'sonst' ? 'sonst' : t2)])]) { const o = flEl('option', '', escHtml(t)); o.value = v; sel.appendChild(o); }
-              row.appendChild(sel);
-              k.appendChild(row);
-              wahl.push({ gid, prim: g.primary, id, sel });
-            }
-            box.appendChild(k);
-          }
-          const msg = flEl('div', 'font-size:13px;min-height:1.3em;margin:6px 0;color:#ffb020');
-          box.appendChild(msg);
-          const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end');
-          row.appendChild(flBtn('Später', () => { ov.remove(); resolve(false); }));
-          row.appendChild(flBtn('Übernehmen', async () => {
-            let fehler = 0, bz = 0;
-            for (const w of wahl) if (w.sel.value !== 'same') flBezugVorbereiten(w.prim, w.id);
-            for (const w of wahl) {
-              if (w.sel.value === 'same') continue;
-              msg.textContent = `Bezug wird angelegt … (${++bz})`;
-              try { await flZuBezug(w.prim, w.id, w.sel.value.slice(3)); } catch (e) { fehler++; msg.textContent = e.message; }
-            }
-            // dieselbe Person: ein Status – der zuletzt gesetzte gilt für alle verbliebenen Profile
-            for (const [, g] of Object.entries(flGroups())) {
-              const ids = Object.keys(g.members || {});
-              const neu = ids.map((i) => flGet(i)).filter(Boolean).sort((a, b) => (flStatusAt(b) || 0) - (flStatusAt(a) || 0))[0];
-              if (neu) flSyncStatus(neu.id);
-            }
-            GM_setValue('jaf_durchsicht_011', Date.now());
-            if (fehler) { msg.textContent = `${fehler} Bezug/Bezüge nicht angelegt: ${msg.textContent}`; return; }
-            ov.remove(); flToast(`Verknüpfungen übernommen${bz ? ` (${bz} als Bezug)` : ''}.`, 6000); resolve(true); try { flRefreshAll(); } catch (e) { /* egal */ }
-          }, true));
-          box.appendChild(row);
-        });
-      }
-      // „verknüpft mit: A [Profil-Archiv] · B [Profil-Archiv]“
-      function flLinkedHtml(pid) {
-        const ids = flMembers(pid).filter((x) => x !== pid);
-        if (!ids.length) return '';
-        return '<div class="jaf-fl-linked" style="font-size:12.5px;margin-top:6px;opacity:.9">verknüpft mit: ' + ids.map((id) => {
-          const q = flGet(id) || { id, nick: id };
-          return `<a href="${escHtml(flIsExt(id) ? flLiveUrl(q) : flDead(q) ? flArchiveUrl(q) : flLiveUrl(q))}" target="_blank" style="color:inherit">${flNickHtml(q)}</a> ` +
-            `<a href="${escHtml(flArchiveUrl(q))}" target="_blank" style="color:inherit;opacity:.7;font-size:12px">Profil-Archiv</a>`;
-        }).join(' · ') + '</div>';
-      }
-
-
-      // ---- Profile auf anderen Plattformen („Auch auf …“) ----
-      // p.profiles = [{ pf, pfName?, url, name, uid?, dead?, …unbekannte Felder aus dem Austausch }]
-      // Personen ohne JOYclub-Profil aus dem Austausch: id „x-<pf>-<uid>“, p.main = { pf, uid, nick, url }
-      const FL_PF = {
-        joyclub: { label: 'JOYclub', ab: 'J', bg: '#c71b1b', dom: 'joyclub.de' },
-        poppen: { label: 'poppen.de', ab: 'P', bg: '#d6246e', dom: 'poppen.de' },
-        xhamster: { label: 'xHamster', ab: 'xH', bg: '#d9700b', dom: 'xhamster.com' },
-        eronity: { label: 'Eronity', ab: 'Er', bg: '#7b3fb5', dom: 'eronity.com' },
-        spicymatch: { label: 'SpicyMatch', ab: 'SM', bg: '#b4440f', dom: 'spicymatch.com' },
-        kaufmich: { label: 'Kaufmich', ab: 'KM', bg: '#a3164f', dom: 'kaufmich.com' },
-        fetish: { label: 'Fetish.com', ab: 'Fe', bg: '#3f3f46', dom: 'fetish.com' },
-        gays: { label: 'Gays.com', ab: 'G', bg: '#2563eb', dom: 'gays.com' },
-        telegram: { label: 'Telegram', ab: 'TG', bg: '#1f8bc4', dom: 'telegram.org' },
-        whatsapp: { label: 'WhatsApp', ab: 'WA', bg: '#1f8a3a', dom: 'whatsapp.com' },
-        threema: { label: 'Threema', ab: 'Th', bg: '#3c3c3c', dom: 'threema.ch' },
-        signal: { label: 'Signal', ab: 'Si', bg: '#3a6fd8', dom: 'signal.org' },
-        other: { label: 'Andere …', ab: '?', bg: '#5c6470' },
-      };
-      const FL_PF_HINT = {
-        joyclub: 'JOYclub-Profil-Link', telegram: '@Name oder t.me/Name', whatsapp: 'Telefonnummer oder wa.me-Link', threema: 'Threema-ID (8 Zeichen)',
-        signal: 'Telefonnummer, signal.me-Link oder Benutzername', other: 'Link oder Name',
-      };
-      const flPfLabel = (pf, pfName) => (pf === 'other' && pfName ? pfName : (FL_PF[pf] || FL_PF.other).label.replace(' …', ''));
-      // Favicons: einmal im Browser laden (Google-Favicon-Dienst, 32 px) und dauerhaft speichern – nicht im Skript enthalten
-      const K_PF_ICONS = 'jaf_pf_icons'; // { pf: data:-URL | { fail: ts } }
-      let pfIcons = null;
-      const pfLoading = new Set();
-      function flPfIcon(pf) {
-        const d = FL_PF[pf];
-        if (!d || !d.dom) return '';
-        if (!pfIcons) pfIcons = GM_getValue(K_PF_ICONS, {}) || {};
-        const v = pfIcons[pf];
-        if (typeof v === 'string') return v;
-        if (v && v.fail && Date.now() - v.fail < 7 * 864e5) return '';
-        if (!pfLoading.has(pf)) {
-          pfLoading.add(pf);
-          flFetchImage(`https://www.google.com/s2/favicons?sz=32&domain=${d.dom}`).then((data) => {
-            const all = GM_getValue(K_PF_ICONS, {}) || {};
-            all[pf] = /^data:image\//.test(data || '') ? data : { fail: Date.now() };
-            GM_setValue(K_PF_ICONS, all);
-            pfIcons = all;
-            if (typeof all[pf] === 'string') document.querySelectorAll(`span.jaf-pf[data-pf="${pf}"]`).forEach((e) => { e.outerHTML = flPfBadge(pf, { size: parseInt(e.style.height, 10) || 16, title: e.title }); });
-          });
-        }
-        return '';
-      }
-      function flPfBadge(pf, opt = {}) {
-        const d = FL_PF[pf] || FL_PF.other;
-        const sz = opt.size || 16;
-        const ic = pf !== 'other' ? flPfIcon(pf) : '';
-        if (ic) return `<img class="jaf-pf" data-pf="${escHtml(pf)}" src="${ic}" alt="" title="${escHtml(opt.title || flPfLabel(pf, opt.pfName))}" style="width:${sz}px;height:${sz}px;vertical-align:-3px;flex:none;border-radius:3px">`;
-        const ab = pf === 'other' && opt.pfName ? opt.pfName.slice(0, 2) : d.ab;
-        return `<span class="jaf-pf" data-pf="${escHtml(pf || 'other')}" title="${escHtml(opt.title || flPfLabel(pf, opt.pfName))}" style="display:inline-flex;align-items:center;justify-content:center;min-width:${sz}px;height:${sz}px;padding:0 3px;` +
-          `border-radius:4px;background:${d.bg};color:#fff;font:bold ${Math.round(sz * 0.58)}px system-ui,sans-serif;line-height:1;vertical-align:-3px;box-sizing:border-box;flex:none">${escHtml(ab)}</span>`;
-      }
-      function flDetectPf(u) {
-        const s = String(u || '').trim().toLowerCase();
-        if (!s) return '';
-        if (/(^|\/\/|\.)(t|telegram)\.me\//.test(s) || /^(t|telegram)\.me\//.test(s)) return 'telegram';
-        if (/(^|\/\/|\.)wa\.me\/|whatsapp\.com\//.test(s)) return 'whatsapp';
-        if (/(^|\/\/|\.)threema\.id\//.test(s)) return 'threema';
-        if (/(^|\/\/|\.)signal\.me\//.test(s)) return 'signal';
-        const h = (s.match(/^(?:[a-z]+:\/\/)?(?:www\.)?([^/?#\s]+)/) || [])[1] || '';
-        if (/(^|\.)joyclub\.(de|com|at|ch)$/.test(h)) return 'joyclub';
-        if (/(^|\.)poppen\.de$/.test(h)) return 'poppen';
-        if (/xhamster/.test(h)) return 'xhamster';
-        if (/eronity/.test(h)) return 'eronity';
-        if (/spicymatch/.test(h)) return 'spicymatch';
-        if (/kaufmich/.test(h)) return 'kaufmich';
-        if (/(^|\.)fetish\.com$/.test(h)) return 'fetish';
-        if (/(^|\.)(gays\.com|gay\.de)$/.test(h)) return 'gays';
-        return '';
-      }
-      // Link vereinheitlichen: Groß/klein, http/https, www., Umlaut-Kodierung, ?- und #-Zusätze egal
-      function flCanonLink(u) {
-        let s = String(u || '').trim();
-        if (!s) return '';
-        try { s = decodeURIComponent(s); } catch (e) { /* so lassen */ }
-        // 0.8.15: eroNity-Profile unterscheiden sich nur im Parameter (profil.php?n=Name) – ihn behalten
-        const n = /eronity\.[a-z]+\/profil\.php\?(?:[^#]*&)?n=([^&#]+)/i.exec(s);
-        const c = s.normalize('NFC').toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
-        return n ? c + '?n=' + n[1].normalize('NFC').toLowerCase() : c;
-      }
-      const flIsUrlish = (t) => /^(https?:\/\/)?(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(String(t || '').trim());
-      // Telefonnummer → nur Ziffern mit Ländervorwahl (ohne Vorwahl: +49)
-      function flPhoneDigits(x) {
-        let d = String(x || '').replace(/[^\d+]/g, '');
-        if (d.startsWith('00')) d = '+' + d.slice(2);
-        if (d.startsWith('+')) return d.slice(1).replace(/\D/g, '');
-        d = d.replace(/\D/g, '');
-        if (d.startsWith('0')) return '49' + d.slice(1);
-        return d.length >= 11 && /^(49|43|41)/.test(d) ? d : '49' + d;
-      }
-      function flPhoneFmt(d) {
-        const cc = /^(1|7)/.test(d) ? d.slice(0, 1) : d.slice(0, 2);
-        const r = d.slice(cc.length);
-        return `+${cc} ${r.slice(0, 3)} ${r.slice(3)}`.trim();
-      }
-      // Eingabe → { url, name, key, text? } (text = kein Link möglich, nur Text mit Kopieren-Knopf)
-      function flNormProfile(pf, raw) {
-        const t = String(raw || '').trim();
-        if (!t) return null;
-        switch (pf) {
-          case 'telegram': {
-            const m = t.match(/^(?:@|(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/)?([A-Za-z0-9_]{3,})\/?$/);
-            return m ? { url: `https://t.me/${m[1]}`, name: t, key: 'telegram:' + m[1].toLowerCase() } : null;
-          }
-          case 'whatsapp': {
-            const m = t.match(/wa\.me\/\+?(\d+)/i);
-            const d = m ? m[1] : (/^[+\d][\d\s()/.-]{5,}$/.test(t) ? flPhoneDigits(t) : '');
-            return d && d.length >= 8 ? { url: `https://wa.me/${d}`, name: flPhoneFmt(d), key: 'whatsapp:' + d } : null;
-          }
-          case 'threema': {
-            const m = t.match(/^(?:(?:https?:\/\/)?threema\.id\/)?([A-Za-z0-9*]{8})\/?$/i);
-            if (!m) return null;
-            const id = m[1].toUpperCase();
-            return { url: `https://threema.id/${id}`, name: id, key: 'threema:' + id };
-          }
-          case 'signal': {
-            if (/signal\.me\//i.test(t)) {
-              const ph = t.match(/#p\/\+?(\d+)/);
-              return { url: /^https?:/i.test(t) ? t : 'https://' + t, name: ph ? flPhoneFmt(ph[1]) : t, key: ph ? 'signal:' + ph[1] : 'signal:' + t.toLowerCase() };
-            }
-            if (/^[+\d][\d\s()/.-]{5,}$/.test(t)) { const d = flPhoneDigits(t); return { url: `https://signal.me/#p/+${d}`, name: flPhoneFmt(d), key: 'signal:' + d }; }
-            return { url: '', name: t, key: 'signal:u:' + t.toLowerCase(), text: true };
-          }
-          default: {
-            if (flIsUrlish(t)) { const url = /^https?:/i.test(t) ? t : 'https://' + t; return { url, name: '', key: flLinkKey(url) }; }
-            return { url: '', name: t, key: `${pf}:n:${norm(t)}`, text: true };
-          }
-        }
-      }
-      // Vergleichsschlüssel eines Links (JOYclub: Profil-ID)
-      function flLinkKey(url) {
-        const pf = flDetectPf(url);
-        if (pf === 'joyclub') { const id = idOf(String(url).replace(/^https?:\/\/[^/]+/i, '')); if (id) return 'joyclub:' + id; }
-        if (['telegram', 'whatsapp', 'threema', 'signal'].includes(pf)) { const n = flNormProfile(pf, url); if (n) return n.key; }
-        const c = flCanonLink(url);
-        return c ? 'url:' + c : '';
-      }
-      // alle Schlüssel eines Profils aus dem Austausch / der Fickliste
-      function flProfKeys(pr) {
-        if (!pr) return [];
-        const out = [];
-        const pf = pr.pf || flDetectPf(pr.url) || 'other';
-        if (pr.uid != null && pr.uid !== '') out.push(`${pf}:uid:${String(pr.uid).toLowerCase()}`);
-        if (pf === 'joyclub' && /^\d+$/.test(String(pr.uid || ''))) out.push('joyclub:' + pr.uid);
-        if (pr.url) { const k = flLinkKey(pr.url); if (k) out.push(k); }
-        // 2.22: poppen-Profile auch am Nick erkennen (Nicks sind dort eindeutig, der Link ist /p/<nick>) – sonst fanden
-        // „poppen-ID ohne Link“ (poppen-Skript) und „Link ohne ID“ (hier eingetragen) nicht zueinander → Doppel in der Ablage
-        if (pf === 'poppen' && !pr.dead) {
-          const n = (String(pr.url || '').match(/poppen\.de\/p\/([^/?#]+)/i) || [])[1] || pr.nick || pr.name || '';
-          if (n) out.push('poppen:nick:' + decodeURIComponent(String(n)).trim().toLowerCase());
-        }
-        if (!pr.url && pr.name && ['telegram', 'whatsapp', 'threema', 'signal'].includes(pf)) { const n = flNormProfile(pf, pr.name); if (n) out.push(n.key); }
-        // 2.11: gelöschtes Profil ohne ID und Link – am Nick auf der Plattform wiedererkennen (Nicks sind je Plattform eindeutig)
-        if (pr.dead && !pr.url && (pr.uid == null || pr.uid === '')) { const k = flDeadKey(pf, pr.name || pr.nick); if (k) out.push(k); }
-        // 0.8.29: ohne ID und Link am Namen auf der Plattform – sonst kam so ein Profil bei jedem Abgleich neu dazu
-        // (Ablage → hier → Ablage verdoppelte es jedes Mal)
-        if (!out.length) {
-          const n = String(pr.name || pr.nick || '').trim();
-          if (n && !/\.(php|html?|aspx?|jsp)$/i.test(n)) out.push(`${pf}:name:${n.toLowerCase()}`);
-        }
-        return [...new Set(out)];
-      }
-      // 0.8.29: gleiche Profile nur einmal (erstes bleibt, fehlende Angaben der Doppel werden ergänzt)
-      function flProfDedupe(list) {
-        const out = [], seen = new Map();
-        for (const pr of list || []) {
-          if (!pr || typeof pr !== 'object') continue;
-          // 0.8.31: Name aus einem Link wie „…/profil.php?n=Nick“ war „profil.php“ – der Nick steht im Link
-          if (/\.(php|html?|aspx?|jsp)$/i.test(String(pr.name || '')) && pr.url) { const n = flUrlNick(pr.url); if (n) pr.name = n; }
-          const ks = flProfKeys(pr);
-          const keys = ks.length ? ks : ['json:' + JSON.stringify(pr)];
-          const hit = keys.map((k) => seen.get(k)).find(Boolean);
-          if (hit) {
-            for (const [k, v] of Object.entries(pr)) if (hit[k] == null && v != null) hit[k] = v;
-            keys.forEach((k) => seen.set(k, hit));
-            continue;
-          }
-          out.push(pr);
-          keys.forEach((k) => seen.set(k, pr));
-        }
-        // 0.8.30: nur ein Name (ohne ID und Link), dieselbe Plattform hat den Namen schon mit Link oder ID → dasselbe Profil
-        const nm = (pr) => String(pr.name || pr.nick || '').trim().toLowerCase();
-        const nurName = (pr) => !pr.url && (pr.uid == null || pr.uid === '');
-        return out.filter((pr) => {
-          if (!nurName(pr) || !nm(pr)) return true;
-          const voll = out.find((q) => q !== pr && !nurName(q) && (q.pf || '') === (pr.pf || '') && nm(q) === nm(pr));
-          if (!voll) return true;
-          for (const [k, v] of Object.entries(pr)) if (voll[k] == null && v != null && !['url', 'uid', 'dead'].includes(k)) voll[k] = v;
-          return false;
-        });
-      }
-      function flDeadKey(pf, name) { return pf && name ? `dead:${pf}:${norm(name)}` : ''; }
-      // Schlüssel einer lokalen Person ohne erreichbares Profil (gelöschtes JOYclub-Profil oder gelöschtes Hauptprofil anderswo)
-      function flExtKey(q) {
-        if (!q || !flIsExt(q.id)) return '';
-        if (q.wasJoy) return flDeadKey('joyclub', q.nick);
-        if (q.main && q.main.dead && !q.main.url && (q.main.uid == null || q.main.uid === '')) return flDeadKey(q.main.pf || 'other', q.main.nick || q.nick);
-        return '';
-      }
-      // 2.11: Personen mit gelöschtem Profil, die der Abgleich bis 2.10 mehrfach angelegt hat, zu einer zusammenführen
-      // (gleiches Treffen nur einmal, Bild bleibt) → Liste der entfernten lokalen IDs
-      function flDedupeExt() {
-        const groups = new Map();
-        for (const q of Object.values(getFl())) { const k = flExtKey(q); if (k) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); } }
-        const gone = [];
-        const mkey = (m) => [m.date || '', m.time || '', norm(m.where || ''), norm(m.club || '')].join('|');
-        for (const list of groups.values()) {
-          if (list.length < 2) continue;
-          list.sort((a, b) => (Number(!!b.img) - Number(!!a.img)) || ((a.created || 0) - (b.created || 0)));
-          const intoId = list[0].id;
-          for (const a0 of list.slice(1)) {
-            const b = flGet(intoId), a = flGet(a0.id);
-            if (!a || !b) continue;
-            const have = new Set((b.meets || []).map(mkey));
-            a.meets = (a.meets || []).filter((m) => !have.has(mkey(m)));
-            if (!b.img && a.img) b.img = a.img;
-            b.__keepStatusAt = true; flPut(b);
-            a.__keepStatusAt = true; flPut(a);
-            flMergePersons(a.id, intoId);
-            gone.push(a.id);
-          }
-        }
-        return gone;
-      }
-      // 0.8.15: Name aus dem Link – eroNity steht im Parameter (profil.php?n=Name), sonst der letzte Pfadteil; Dateinamen wie
-      // „profil.php“ sind kein Name. Groß-/Kleinschreibung bleibt; ist der Name nur klein bekannt (Link), gilt die Schreibweise
-      // der Person, wenn sie sonst gleich lautet.
-      function flUrlNick(url) {
-        try {
-          const u = new URL(/^https?:/i.test(String(url)) ? String(url) : 'https://' + url);
-          const q = u.searchParams.get('n') || u.searchParams.get('nick') || u.searchParams.get('name');
-          if (q) return q.trim();
-          const seg = decodeURIComponent(u.pathname.replace(/\/+$/, '').split('/').pop() || '');
-          return /\.(php|html?|aspx?|jsp)$/i.test(seg) ? '' : seg;
-        } catch (e) { return ''; }
-      }
-      const flKeinName = (n) => !n || /\.(php|html?|aspx?|jsp)$/i.test(String(n));
-      function flProfName(x, p) {
-        let n = (!flKeinName(x.name) ? x.name : '') || x.nick || (x.url ? flUrlNick(x.url) : '');
-        if (n && p && n === n.toLowerCase()) {
-          const alle = [p.nick, p.alias, p.main && p.main.nick, ...(p.profiles || []).map((y) => (!flKeinName(y.name) ? y.name : '') || y.nick)].filter(Boolean);
-          const g = alle.find((a) => a.toLowerCase() === n.toLowerCase() && a !== a.toLowerCase());
-          if (g) n = g;
-        }
-        return n || (x.uid != null && x.uid !== '' ? 'ID ' + x.uid : '') || x.url || '';
-      }
-      // Hauptprofil einer Person (für Austausch und Links)
-      function flMainOf(q) {
-        if (!flIsExt(q.id)) { const o = { pf: 'joyclub', uid: q.id, nick: q.nick, url: 'https://www.joyclub.de' + (q.path || `/profile/${q.id}.html`) }; if (q.live === 'dead') o.dead = true; return o; }
-        if (q.main) return Object.assign({}, q.main, { nick: q.nick || q.main.nick });
-        const o = { pf: q.wasJoy ? 'joyclub' : 'other', nick: q.nick, url: '' };
-        if (q.wasJoy) o.dead = true;
-        return o;
-      }
-      // nicht-JOYclub-Hauptprofil: Nick verlinkt auf die Plattform
-      // Adresse des fremden Hauptprofils; poppen.de-Profile ohne gespeicherte Adresse aus dem Nick (/p/<nick klein>)
-      function flMainUrl(p) {
-        const m = p && p.main;
-        if (!m || !m.pf || m.pf === 'joyclub' || m.dead) return (m && m.url) || '';
-        if (m.url) return m.url;
-        const n = String(m.nick || m.name || (flIsExt(p.id) ? p.nick : '') || '').trim();
-        return m.pf === 'poppen' && n ? 'https://www.poppen.de/p/' + encodeURIComponent(n.toLowerCase()) : '';
-      }
-      const flForeignMain = (p) => !!(p && flIsExt(p.id) && p.main && p.main.pf && p.main.pf !== 'joyclub' && flMainUrl(p));
-      // Plattformen einer Person (für Filter und Symbole)
-      function flPersonPfs(ids) {
-        const fl = getFl(), s = new Set();
-        for (const id of ids) {
-          const q = fl[id]; if (!q) continue;
-          if (!flIsExt(id) || q.wasJoy) s.add('joyclub');
-          if (q.main && q.main.pf) s.add(q.main.pf);
-          if (flIsExt(id) && !q.main && !q.wasJoy && !(q.profiles || []).length) s.add('other');
-          for (const pr of q.profiles || []) s.add(pr.pf || 'other');
-        }
-        return [...s];
-      }
-      function flProfilesHtml(p, opt = {}) {
-        const l = (p.profiles || []).filter((x) => !(x.pf === 'joyclub' && x.uid && flGet(String(x.uid))));
-        if (flForeignMain(p)) l.unshift(Object.assign({ main: true }, p.main, { url: flMainUrl(p) }));
-        if (!l.length && !opt.plus) return '';
-        const plus = opt.plus ? `<button type="button" class="jaf-fl-plus" data-pid="${escHtml(p.id)}" title="Profil auf einer anderen Plattform oder Messenger-Kontakt zufügen" style="min-width:40px;height:22px;padding:0 12px;border-radius:11px;border:1px solid rgba(128,128,128,.6);background:rgba(128,128,128,.18);color:inherit;font:bold 15px/1 system-ui;cursor:pointer">+</button>` : '';
-        return '<div class="jaf-fl-also" style="font-size:12.5px;margin-top:6px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center"><span style="opacity:.8">Auch auf:</span>' + l.map((x) => {
-          const nm = escHtml(flProfName(x, p));
-          const inner = `${flPfBadge(x.pf, { pfName: x.pfName, title: flPfLabel(x.pf, x.pfName) + (x.dead ? ' (Profil gelöscht)' : '') })}<span style="${x.dead ? 'text-decoration:line-through;opacity:.6' : ''}">${nm}</span>`;
-          const url = x.url || (x.pf === 'poppen' && !x.dead && (x.name || x.nick) ? 'https://www.poppen.de/p/' + encodeURIComponent(String(x.name || x.nick).trim().toLowerCase()) : '');
-          if (url) return `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" style="color:inherit;display:inline-flex;gap:5px;align-items:center;text-decoration:none">${inner}</a>`;
-          return `<span style="display:inline-flex;gap:5px;align-items:center">${inner}<button type="button" class="jaf-fl-copy" data-t="${escHtml(x.name || '')}" title="Kopieren" style="background:none;border:0;color:inherit;opacity:.7;cursor:pointer;padding:0 2px;font-size:13px">⧉</button></span>`;
-        }).join('') + plus + '</div>';
-      }
-      document.addEventListener('click', (e) => {
-        const pb = e.target && e.target.closest && e.target.closest('.jaf-fl-plus');
-        if (pb) {
-          e.preventDefault(); e.stopPropagation();
-          const pid = pb.getAttribute('data-pid');
-          const p = flGet(pid);
-          if (p) flProfilesPopup(pid);
-          return;
-        }
-        const b = e.target && e.target.closest && e.target.closest('.jaf-fl-copy');
-        if (!b) return;
-        e.preventDefault(); e.stopPropagation();
-        copyText(b.getAttribute('data-t') || '').then((ok) => { b.textContent = ok ? '✓' : '✗'; setTimeout(() => { b.textContent = '⧉'; }, 1500); });
-      }, true);
-      // JOYclub-ID eines im Austausch/„Auch auf“ eingetragenen JOYclub-Profils (Link, uid oder bekannter Nick)
-      function flJoyIdOf(pr) {
-        if (!pr || pr.pf !== 'joyclub') return '';
-        if (/^\d+$/.test(String(pr.uid || ''))) return String(pr.uid);
-        const fromUrl = pr.url ? idOf(String(pr.url).replace(/^https?:\/\/[^/]+/i, '')) : '';
-        if (fromUrl) return fromUrl;
-        const nm = norm(pr.name || pr.nick || '');
-        if (!nm) return '';
-        const fl = Object.values(getFl()).find((q) => !flIsExt(q.id) && [q.nick, ...(q.nicks || [])].some((n) => norm(n) === nm));
-        if (fl) return fl.id;
-        const k = [...flKnownProfiles().values()].find((q) => norm(q.nick) === nm);
-        return k ? k.id : '';
-      }
-      // Eintrag ohne eigenes Hauptprofil, aber mit JOYclub-Profil → JOYclub wird Hauptprofil, das fremde bleibt in profiles (main:true)
-      function flRebaseX(X) {
-        if (!X || !X.main || X.main.pf === 'joyclub') return X;
-        const jp = (X.profiles || []).find((pr) => pr && pr.pf === 'joyclub' && flJoyIdOf(pr));
-        if (!jp) return X;
-        const id = flJoyIdOf(jp);
-        const known = flGet(id) || flKnownProfiles().get(id);
-        const url = jp.url || (known && known.path ? 'https://www.joyclub.de' + known.path : `https://www.joyclub.de/profile/${id}.html`);
-        const fm = Object.assign({}, X.main, { name: X.main.nick || X.main.name, main: true }); delete fm.nick;
-        const rest = (X.profiles || []).filter((pr) => pr !== jp);
-        const nm = Object.assign({}, jp, { pf: 'joyclub', uid: id, nick: jp.name || jp.nick || (known && known.nick) || X.main.nick, url });
-        delete nm.name; delete nm.main; delete nm.status; delete nm.statusAt; delete nm.sync;
-        return Object.assign({}, X, { main: nm, profiles: [fm, ...rest] });
-      }
-      // bereits angelegte Fremd-Einträge mit JOYclub-Profil in JOYclub-Einträge umwandeln (bzw. mit vorhandenem zusammenführen)
-      function flAdoptJoy(extId, joyId, nick, path) {
-        const a = flGet(extId);
-        if (!a || !joyId) return false;
-        if (!flGet(joyId)) flPut({ id: joyId, nick: nick || a.nick, path: path || `/profile/${joyId}.html`, type: a.type || '', status: '', meets: [], hist: [], created: Date.now() });
-        flMergePersons(extId, joyId);
-        const b = flGet(joyId);
-        b.profiles = (b.profiles || []).filter((pr) => !(pr.pf === 'joyclub' && flJoyIdOf(pr) === joyId));
-        b.__keepStatusAt = true;
-        flPut(b);
-        return true;
-      }
-      function flAdoptScan(pagePid = '', pageNick = '', pagePath = '') {
-        for (const q of Object.values(getFl())) {
-          if (!flIsExt(q.id) || !q.main || q.main.pf === 'joyclub') continue;
-          for (const pr of q.profiles || []) {
-            if (pr.pf !== 'joyclub') continue;
-            let id = flJoyIdOf(pr);
-            if (!id && pagePid && pageNick && norm(pr.name || pr.nick) === norm(pageNick)) id = pagePid;
-            if (id) { flAdoptJoy(q.id, id, pr.name || pr.nick, id === pagePid ? pagePath : ''); break; }
-          }
-        }
-      }
-      // Externer Fickliste-Eintrag mit gleichem Nick wie das gerade offene JOYclub-Profil: Hinweis mit „Zusammenführen“
-      // (nicht automatisch – gleicher Nick auf zwei Plattformen ist nicht sicher dieselbe Person). „Nein“ wird je Paar gemerkt.
-      function flAdoptOffer(pid, nick, path) {
-        const nm = norm(nick);
-        const no = GM_getValue('jaf_adopt_no', {}) || {};
-        const q = Object.values(getFl()).find((x) => flIsExt(x.id) && !x.wasJoy && !no[`${x.id}|${pid}`] &&
-          [x.nick, x.main && (x.main.nick || x.main.name)].some((n) => n && norm(n) === nm));
-        if (!q || document.getElementById('jaf-adopt-offer')) return;
-        const pf = (q.main && q.main.pf) || 'other';
-        const box = flEl('div', 'position:fixed;right:16px;bottom:16px;z-index:2147483646;max-width:380px;background:#20242c;color:#fff;border-left:4px solid #c8102e;border-radius:8px;padding:12px 14px;font:14px system-ui;box-shadow:0 6px 18px rgba(0,0,0,.5)');
-        box.id = 'jaf-adopt-offer';
-        const t = flEl('div', 'margin-bottom:8px'); t.textContent = `Fickliste: „${q.nick}“ steht bisher nur als ${flPfLabel(pf)}-Profil drin. Ist das dieselbe Person wie dieses JOYclub-Profil?`;
-        const bar = flEl('div', 'display:flex;gap:8px;flex-wrap:wrap');
-        const bt = (txt, fn, prim) => { const b = flEl('button', `border:0;border-radius:6px;padding:5px 12px;cursor:pointer;color:#fff;background:${prim ? '#c8102e' : '#3a404c'}`); b.type = 'button'; b.textContent = txt; b.onclick = fn; bar.appendChild(b); };
-        bt('Ja, zusammenführen', () => {
-          try { flAdoptJoy(q.id, pid, nick, path); flToast(`${nick}: jetzt mit JOYclub-Profil in der Fickliste.`); try { flRefreshAll(); } catch (e) { /* egal */ } }
-          catch (e) { flToast(`Zusammenführen fehlgeschlagen: ${e.message || e}`, 5000); }
-          box.remove();
-        }, true);
-        bt('Nein', () => { no[`${q.id}|${pid}`] = Date.now(); GM_setValue('jaf_adopt_no', no); box.remove(); });
-        bt('Später', () => box.remove());
-        box.append(t, bar);
-        document.body.appendChild(box);
-      }
-      // Person „from“ in Person „into“ einfügen (z. B. importierter poppen-Eintrag ist dieselbe Person)
-      function flMergePersons(fromId, intoId) {
-        const a = flGet(fromId), b = flGet(intoId);
-        if (!a || !b || fromId === intoId) return;
-        const sa = flStatusAt(a), sb = flStatusAt(b);
-        if (a.status && (!b.status || sa > sb)) { flHist(b, `Fickstatus: ${b.status ? flLabel(b.status) : '–'} → ${flLabel(a.status)} (aus ${a.nick})`); b.status = a.status; b.statusAt = sa; b.__keepStatusAt = true; }
-        const prof = b.profiles = b.profiles || [];
-        const have = new Set(prof.flatMap(flProfKeys));
-        const add = (pr) => { const ks = flProfKeys(pr); if (ks.some((k) => have.has(k))) return; ks.forEach((k) => have.add(k)); prof.push(pr); };
-        if (a.main && a.main.pf !== 'joyclub') { const mp = Object.assign({}, a.main, { name: a.main.nick || a.nick, main: true }); delete mp.nick; add(mp); }
-        for (const pr of a.profiles || []) add(Object.assign({}, pr));
-        const ids = new Set((b.meets || []).map((m) => m.id));
-        b.meets = (b.meets || []).concat((a.meets || []).filter((m) => !ids.has(m.id)));
-        b.hist = (b.hist || []).concat(a.hist || []).sort((x, y) => x.ts - y.ts);
-        if (!b.notes && a.notes) b.notes = a.notes; else if (a.notes && a.notes !== b.notes) b.notes = `${b.notes}\n${a.notes}`;
-        flHist(b, `zusammengeführt mit ${a.nick}`);
-        flPut(b);
-        flLinkRemove(fromId);
-        const m = getFl(); delete m[fromId]; setFl(m);
-      }
-      // Popup „Profile auf anderen Plattformen“
-      function flProfilesPopup(pid) {
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-prof');
-          ov.style.zIndex = '2147483647';
-          const render = () => {
-            const p = flGet(pid);
-            box.innerHTML = '';
-            box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Auch auf …'));
-            box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', `Profile von ${escHtml(p.nick || '')} auf anderen Plattformen und Messenger-Kontakte.`));
-            (p.profiles || []).forEach((x, i) => {
-              const row = flEl('div', 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #3a3d43;border-radius:8px;padding:7px 10px;margin-bottom:6px;background:#24262a');
-              row.appendChild(flEl('span', 'display:inline-flex;gap:6px;align-items:center;flex:1;min-width:150px', `${flPfBadge(x.pf, { pfName: x.pfName, size: 18, title: flPfLabel(x.pf, x.pfName) + (x.dead ? ' (Profil gelöscht)' : '') })}<span style="${x.dead ? 'text-decoration:line-through;opacity:.6' : ''}">${escHtml(flProfName(x, p))}</span>`));
-              const lb = flEl('label', 'display:flex;gap:5px;align-items:center;font-size:12.5px;cursor:pointer');
-              const c = flEl('input'); c.type = 'checkbox'; c.checked = !!x.dead;
-              c.addEventListener('change', () => { const q = flGet(pid); q.profiles[i].dead = c.checked || undefined; if (!c.checked) delete q.profiles[i].dead; flHist(q, `${flPfLabel(x.pf, x.pfName)}: Profil ${c.checked ? 'gelöscht' : 'wieder da'}`); flPut(q); render(); });
-              lb.appendChild(c); lb.appendChild(flEl('span', '', 'Profil gelöscht'));
-              row.appendChild(lb);
-              const del = flEl('button', 'background:none;border:0;color:#9a9a9a;font:17px system-ui;cursor:pointer', '✕'); del.title = 'Entfernen';
-              del.addEventListener('click', () => { const q = flGet(pid); q.profiles.splice(i, 1); flPut(q); render(); });
-              row.appendChild(del);
-              box.appendChild(row);
-            });
-            box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:10px 0 4px', '+ Profil zufügen'));
-            const r2 = flEl('div', 'display:flex;gap:8px;flex-wrap:wrap');
-            const sel = flEl('select', FL_INPUT_CSS);
-            // 0.7.7: Einträge, die auf einer anderen Seite angelegt wurden (Hauptprofil dort), bekommen hier auch ihr JOYclub-Profil
-            const ohneJoy = flIsExt(pid) && !(p.profiles || []).some((x) => x && x.pf === 'joyclub');
-            for (const k of Object.keys(FL_PF)) if (k !== 'joyclub' || ohneJoy) sel.appendChild(new Option(FL_PF[k].label, k));
-            const nm = flEl('input', FL_INPUT_CSS + ';width:130px;display:none'); nm.placeholder = 'Plattform';
-            const inp = flEl('input', FL_INPUT_CSS + ';flex:1;min-width:180px');
-            const sug = flEl('div', 'width:100%');
-            const hint = () => { inp.placeholder = FL_PF_HINT[sel.value] || 'Profil-Link oder Name'; nm.style.display = sel.value === 'other' ? '' : 'none'; showSug(); };
-            // Vorschläge: importierte Einträge dieser Plattform (ohne JOYclub-Profil) → zusammenführen
-            const showSug = () => {
-              sug.innerHTML = '';
-              const t = norm(inp.value);
-              const l = Object.values(getFl()).filter((q) => q.id !== pid && flIsExt(q.id) && q.main && q.main.pf === sel.value && (!t || norm(q.nick).includes(t) || norm(q.main.url).includes(t))).slice(0, 8);
-              if (!l.length) return;
-              sug.appendChild(flEl('div', 'font-size:12px;color:#9a9a9a;margin:6px 0 2px', `Importierte Einträge von ${escHtml(flPfLabel(sel.value))} – Klick führt sie mit dieser Person zusammen:`));
-              for (const q of l) {
-                const r = flEl('div', 'display:flex;gap:8px;align-items:center;padding:4px 8px;border-radius:6px;cursor:pointer;background:#2b2e34;margin-top:3px',
-                  `${flPfBadge(q.main.pf)}<span>${escHtml(q.nick)}</span>${flIcon(q.status, { size: 14, redGef: true })}<span style="opacity:.6;font-size:12px">${(q.meets || []).length} Treffen</span>`);
-                r.addEventListener('click', () => { flMergePersons(q.id, pid); render(); });
-                sug.appendChild(r);
-              }
-            };
-            sel.addEventListener('change', hint);
-            inp.addEventListener('input', showSug);
-            const err = flEl('div', 'color:#ffb020;font-size:13px;margin-top:6px;min-height:1px');
-            r2.appendChild(sel); r2.appendChild(nm); r2.appendChild(inp);
-            r2.appendChild(flBtn('Zufügen', () => {
-              const pf = sel.value;
-              const n = flNormProfile(pf, inp.value);
-              if (!n) { err.textContent = `Das passt nicht zu ${flPfLabel(pf)} (${FL_PF_HINT[pf] || 'Profil-Link oder Name'}).`; return; }
-              const q = flGet(pid);
-              q.profiles = q.profiles || [];
-              if (q.profiles.some((x) => flProfKeys(x).includes(n.key))) { err.textContent = 'Dieses Profil ist schon eingetragen.'; return; }
-              const pr = { pf, url: n.url, name: n.name || flUrlNick(n.url) };
-              if (pf === 'other' && nm.value.trim()) pr.pfName = nm.value.trim();
-              q.profiles.push(pr);
-              flHist(q, `Profil zugefügt: ${flPfLabel(pf, pr.pfName)} ${pr.name}`);
-              flPut(q);
-              render();
-            }, true));
-            box.appendChild(r2);
-            box.appendChild(sug);
-            box.appendChild(err);
-            hint();
-            const row = flEl('div', 'display:flex;justify-content:flex-end;margin-top:14px');
-            row.appendChild(flBtn('Schließen', () => { ov.remove(); resolve(); flRefreshAll(); }, true));
-            box.appendChild(row);
-          };
-          render();
-        });
-      }
-
-      // ---- Austausch mit poppen.de (Format „fickliste“ v1, poppen 2.1) ----
-      const FL_X_ST = { will: 'want', gef: 'done', nein: 'no', nie: 'never' };
-      const FL_X_ST_R = { want: 'will', done: 'gef', no: 'nein', never: 'nie' };
-      function flStatusAt(p) {
-        if (!p) return 0;
-        if (p.statusAt) return p.statusAt;
-        const h = (p.hist || []).filter((x) => /^Fickstatus/.test(x.why || '')).pop();
-        return h ? h.ts : (p.created || 0);
-      }
-      function flMeetOut(m, owner) {
-        const o = Object.assign({}, m);
-        delete o.wo; delete o.url; delete o.as;
-        o.where = m.wo || ''; o.club = m.club || ''; o.link = m.url || '';
-        o.pf = m.pf || flDetectPf(m.url) || (flIsExt(owner.id) ? ((owner.main && owner.main.pf) || 'other') : 'joyclub');
-        const uid = m.uid != null ? m.uid : (flIsExt(owner.id) ? (owner.main && owner.main.uid) : owner.id);
-        if (uid != null && uid !== '') o.uid = uid; else delete o.uid;
-        return o;
-      }
-      function flMeetIn(x) {
-        const o = Object.assign({}, x);
-        delete o.where; delete o.link;
-        o.wo = x.where || ''; o.url = x.link || ''; o.club = x.club || '';
-        if (!o.id) o.id = flNewId();
-        return o;
-      }
-      const flMeetKey = (o) => [o.pf || '', String(o.uid == null ? '' : o.uid), o.date || '', norm(o.where), norm(o.club), flCanonLink(o.link)].join('|');
-      function flExportPersons() {
-        const fl = getFl(), G = flGroups(), done = new Set(), out = [];
-        for (const p0 of Object.values(fl)) {
-          if (done.has(p0.id)) continue;
-          const prim = fl[flPrimaryId(p0.id, G)] || p0;
-          const ids = flMembers(prim.id, G).filter((id) => fl[id]);
-          if (!ids.includes(prim.id)) ids.unshift(prim.id);
-          ids.forEach((id) => done.add(id));
-          const x = Object.assign({}, prim.xfer || {});
-          x.id = prim.xid || prim.id;
-          Object.defineProperty(x, '__lid', { value: prim.id, enumerable: false }); // lokale ID (nur intern)
-          // 0.11 (Format 2): dieselbe Person hat einen Status – der zuletzt gesetzte aller verknüpften Profile
-          const neuest = ids.map((id) => fl[id]).filter(Boolean).sort((a, b) => (flStatusAt(b) || 0) - (flStatusAt(a) || 0))[0] || prim;
-          x.status = FL_X_ST[neuest.status] || null;
-          x.statusAt = flStatusAt(neuest);
-          x.main = flMainOf(prim);
-          if (flIsExt(prim.id)) x.ext = true; else delete x.ext;
-          const g = flGroupOf(prim.id, G);
-          x.profiles = [];
-          for (const id of ids) {
-            if (id === prim.id) continue;
-            const q = fl[id], mo = flMainOf(q);
-            const pr = { pf: mo.pf, url: mo.url, name: q.nick };   // 0.11: kein Status je Konto mehr
-            if (mo.uid != null) pr.uid = mo.uid;
-            if (mo.dead) pr.dead = true;
-            x.profiles.push(pr);
-          }
-          for (const id of ids) for (const pr of fl[id].profiles || []) { const c = Object.assign({}, pr); delete c.status; delete c.statusAt; delete c.sync; x.profiles.push(c); }
-          x.profiles = flProfDedupe(x.profiles);
-          // 0.7.7: Hauptprofil ist das, wo die Person zuerst angelegt wurde. Hier intern übernommene Einträge (JOYclub-Profil
-          // dazugekommen) tragen ihr ursprüngliches Hauptprofil als „main: true“ in profiles – in der Ablage bleibt es vorn.
-          const urI = x.main && x.main.pf === 'joyclub' ? x.profiles.findIndex((pr) => pr && pr.main === true && pr.pf && pr.pf !== 'joyclub') : -1;
-          if (urI >= 0) {
-            const ur = x.profiles[urI], jm = x.main;
-            x.main = { pf: ur.pf, nick: ur.name || ur.nick || '', url: ur.url || '' };
-            if (ur.uid != null && ur.uid !== '') x.main.uid = ur.uid;
-            if (ur.dead) x.main.dead = true;
-            x.profiles.splice(urI, 1);
-            const jp = { pf: 'joyclub', uid: jm.uid, url: jm.url, name: jm.nick };
-            if (jm.dead) jp.dead = true;
-            x.profiles.unshift(jp);
-          }
-          // 0.8.32: das Hauptprofil nicht noch einmal unter profiles (z. B. derselbe Nick ohne Link, Rest der Vervielfachung)
-          x.profiles = flProfDedupe(x.main ? [Object.assign({}, x.main, { name: x.main.nick || x.main.name, __haupt: true }), ...x.profiles] : x.profiles)
-            .filter((pr) => !pr.__haupt);
-          x.meets = [];
-          for (const id of ids) for (const m of fl[id].meets || []) x.meets.push(flMeetOut(m, fl[id]));
-          // 0.11.1: Bezüge stehen maßgeblich in der gemeinsamen Ablage (SC.Person schreibt dort beide Einträge); die Kopie
-          // in xfer kann älter sein – sonst sähe Home Assistant einen Bezug nur auf einer Seite
-          try { const ab = SC.tabelle('fick')[flSid(prim.id)]; if (ab && !ab.deleted && Array.isArray(ab.bezug)) x.bezug = ab.bezug; } catch (e) { /* Kopie bleibt */ }
-          x.history = (prim.hist || []).map((h) => ({ at: h.ts, what: h.why }));
-          x.pics = flPicsOut([...ids.map((id) => fl[id].pics), ...ids.map((id) => fl[id].xfer && fl[id].xfer.pics)], new Set(ids.flatMap((id) => fl[id].picsDrop || [])));
-          if (!x.pics.length) delete x.pics;
-          // eigener Name (seit 2.18): der zuletzt gesetzte aller Mitglieder
-          const al = ids.map((id) => fl[id]).filter((q) => q.aliasAt || q.alias).sort((a, b) => (b.aliasAt || 0) - (a.aliasAt || 0))[0];
-          if (al) { x.alias = al.alias || ''; x.aliasAt = al.aliasAt || 0; } else { delete x.alias; delete x.aliasAt; }
-          // Anmerkungen: allgemeines Feld (seit 1.88), joy.notes bleibt vorerst für ältere Stände
-          x.notes = prim.notes || '';
-          if (prim.notesAt) x.notesAt = prim.notesAt; else delete x.notesAt;
-          if (prim.notesBy) x.notesBy = prim.notesBy; else delete x.notesBy;
-          x.joy = Object.assign({}, x.joy || {}, { type: prim.type || '', notes: prim.notes || '', pnote: prim.pnote || '' });
-          // 2.23: Vorschaubild – liegt das Hauptprofil hier, kommt es von hier, sonst bleibt das der anderen Seite (aus xfer)
-          if (flOwnThumbSide(prim)) { const t = prim.img ? GM_getValue(K_FLT + prim.img, '') : ''; if (t) x.thumb = t; else delete x.thumb; }
-          out.push(x);
-        }
-        return out;
-      }
-      async function flExportFile() {
-        const nick = ownNick();
-        if (!nick) throw new Error('Eigener Nick unbekannt – bitte einmal eine JOYclub-Seite mit Titelleiste öffnen.');
-        const inner = { format: 'fickliste', version: 1, platform: 'joyclub', exported: Date.now(), persons: flExportPersons() };
-        const enc = await flEncrypt(inner, nick);
-        return { format: 'fickliste-enc', platform: 'joyclub', account: nick, alg: 'AES-GCM/PBKDF2', salt: enc.salt, iv: enc.iv, data: enc.data };
-      }
-      function flDownload(name, text) {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-        a.download = name;
-        document.body.appendChild(a); a.click();
-        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-      }
-      async function flExportPopup() {
-        const { ov, box } = flOverlay('jaf-fl-export');
-        box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste exportieren'));
-        box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:12px', 'Für den Abgleich mit dem Skript auf poppen.de. Die Datei ist mit deinem Nick verschlüsselt (AES-GCM) und enthält alle Personen, Profile, Treffen und den Verlauf.'));
-        const msg = flEl('div', 'font-size:13px;min-height:1.4em;margin-bottom:10px', 'Wird vorbereitet …');
-        box.appendChild(msg);
-        let text = '';
-        try { const f = await flExportFile(); text = JSON.stringify(f); msg.textContent = `${flExportPersons().length} Personen bereit.`; } catch (e) { msg.textContent = e.message; msg.style.color = '#ffb020'; }
-        const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap');
-        if (text) {
-          row.appendChild(flBtn('Als Datei speichern', () => { flDownload(`fickliste-joyclub-${isoDay(new Date())}.json`, text); msg.textContent = 'Datei gespeichert.'; }, true));
-          row.appendChild(flBtn('In die Zwischenablage', async () => { msg.textContent = (await copyText(text)) ? 'In die Zwischenablage kopiert.' : 'Kopieren nicht möglich.'; }));
-        }
-        row.appendChild(flBtn('Schließen', () => ov.remove()));
-        box.appendChild(row);
-      }
-      async function flParseImport(text, askNick) {
-        let d;
-        try { d = JSON.parse(String(text || '').trim()); } catch (e) { throw new Error('Keine gültige Fickliste-Datei (JSON).'); }
-        if (d && d.format === 'fickliste-enc') {
-          let inner = await flDecrypt({ salt: d.salt, iv: d.iv, data: d.data }, d.account || '');
-          if (!inner) inner = await flDecrypt({ salt: d.salt, iv: d.iv, data: d.data }, ownNick());
-          while (!inner) {
-            const n = await askNick(d.account);
-            if (!n) throw new Error('Entschlüsseln abgebrochen.');
-            inner = await flDecrypt({ salt: d.salt, iv: d.iv, data: d.data }, n);
-          }
-          d = inner;
-        }
-        if (!d || d.format !== 'fickliste' || !Array.isArray(d.persons)) throw new Error('Keine Fickliste im Austauschformat.');
-        return d;
-      }
-      // Gruppen zweier lokaler Einträge verbinden (für „Zusammenführen“)
-      function flGroupJoin(a, b) {
-        const G = flGroups();
-        const ga = flGroupOf(a, G), gb = flGroupOf(b, G);
-        if (ga && gb && ga.gid === gb.gid) return;
-        let gid = ga ? ga.gid : flNewId();
-        if (!ga) G[gid] = { primary: a, members: { [a]: { sync: false } } };
-        if (gb) { Object.assign(G[gid].members, gb.g.members); delete G[gb.gid]; } else G[gid].members[b] = { sync: false };
-        flSetGroups(G);
-      }
-      // 2.12: Aufruf aus dem poppen-Skript (/edit/homepage/?fickliste&flx=<ID in der Ablage>&flnick=…&fluid=…):
-      // die Person in der eigenen Fickliste suchen und ihre Ansicht öffnen (gelöschtes Profil → Profil-Archiv)
-      function flResolveFlx() {
-        const sp = new URLSearchParams(location.search);
-        const x = sp.get('flx');
-        if (!x || window.__jafFlx) return false;
-        window.__jafFlx = true;
-        const nick = sp.get('flnick') || '', uid = sp.get('fluid') || '';
-        const idx = flLocalIndex();
-        const pid = idx.get('xid:' + x) || (/^\d+$/.test(uid) && (idx.get('joyclub:' + uid) || (flGet(uid) ? uid : ''))) ||
-          (nick && idx.get(flDeadKey('joyclub', nick))) || (flGet(x) ? x : '');
-        const p = pid && flGet(pid);
-        if (!p || !flOwnPath()) return false;
-        location.replace(flDead(p) ? flArchiveUrl(p) : flLiveUrl(p));
-        return true;
-      }
-      // lokaler Index: Schlüssel → Eintrags-ID
-      function flLocalIndex() {
-        const idx = new Map();
-        let shIds = {};
-        try { shIds = GM_getValue('jaf_sh_ids', {}) || {}; } catch (e) { /* egal */ }
-        const put = (k, id) => { if (k && !idx.has(k)) idx.set(k, id); };
-        for (const q of Object.values(getFl())) {
-          if (!flIsExt(q.id)) put('joyclub:' + q.id, q.id);
-          if (q.main) flProfKeys(q.main).forEach((k) => put(k, q.id));
-          if (q.xid) put('xid:' + q.xid, q.id);
-          // 2.11: auch die Kennung, unter der diese Person schon in der gemeinsamen Ablage steht, und gelöschte Profile
-          if (shIds[q.id]) put('xid:' + shIds[q.id], q.id);
-          put('xid:' + q.id, q.id);
-          put(flExtKey(q), q.id);
-          for (const pr of q.profiles || []) flProfKeys(pr).forEach((k) => put(k, q.id));
-        }
-        return idx;
-      }
-      const flXKeys = (X) => [X.main, ...(X.profiles || [])].flatMap(flProfKeys);
-      // neue Person aus dem Austausch anlegen → ID
-      function flCreateFromX(X) {
-        const mo = X.main || {};
-        const fl = getFl();
-        if (mo.pf === 'joyclub' && /^\d+$/.test(String(mo.uid || ''))) {
-          const id = String(mo.uid);
-          if (!fl[id]) {
-            const path = (String(mo.url || '').match(/\/(?:profile|my)\/\d+\.[^?#\s]*/) || [`/profile/${id}.html`])[0].replace(/^\/my\//, '/profile/');
-            flPut({ id, nick: mo.nick || mo.name || `Profil ${id}`, path, type: (X.joy && X.joy.type) || '', status: '', meets: [], hist: [], created: Date.now(), live: mo.dead ? 'dead' : undefined });
-          }
-          return id;
-        }
-        const pf = mo.pf || 'other';
-        const slug = String(mo.uid || norm(mo.nick || mo.name || '').replace(/[^a-z0-9äöüß_-]+/g, '_') || flNewId());
-        let id = `x-${pf}-${slug}`.slice(0, 80);
-        while (fl[id]) id += '_';
-        const q = { id, nick: mo.nick || mo.name || slug, type: (X.joy && X.joy.type) || '', ext: true, status: '', meets: [], hist: [], created: Date.now(), xid: X.id };
-        if (pf === 'joyclub') q.wasJoy = true; else q.main = Object.assign({}, mo);
-        flPut(q);
-        return id;
-      }
-      // Person X in die lokale Person (Gruppe von rootId) einarbeiten → true bei Änderung
-      const flSnap = (ids) => JSON.stringify(ids.map((id) => { const q = Object.assign({}, flGet(id)); delete q.updated; return q; }));
-      function flMergeIn(X, rootId, isNew = false) {
-        const before = flSnap(flMembers(rootId));
-        const prim = flPrimaryId(rootId);
-        const KNOWN = ['id', 'status', 'statusAt', 'main', 'profiles', 'meets', 'history', 'ext', 'joy', 'notes', 'notesAt', 'notesBy', 'alias', 'aliasAt'];
-        // JOYclub-Profile der Person (Hauptprofil und weitere) lokal sicherstellen und verknüpfen
-        const joyProfs = [X.main, ...(X.profiles || [])].filter((pr) => pr && pr.pf === 'joyclub' && flJoyIdOf(pr));
-        for (const pr of joyProfs) {
-          const id = flJoyIdOf(pr);
-          if (!flGet(id)) flCreateFromX({ main: Object.assign({}, pr, { uid: id, nick: pr.nick || pr.name }) });
-          if (!flMembers(prim).includes(id) && id !== prim) {
-            const G = flGroups();
-            if (!flGroupOf(id, G) || flPrimaryId(id, G) === id) flGroupJoin(prim, id);
-          }
-          const L = flGet(id);
-          if (pr !== X.main && pr.status !== undefined && (pr.statusAt || 0) > flStatusAt(L)) {
-            const ns = FL_X_ST_R[pr.status] || '';
-            if (ns !== (L.status || '')) flHist(L, `Fickstatus: ${L.status ? flLabel(L.status) : '–'} → ${ns ? flLabel(ns) : 'zurückgesetzt'} (Import)`);
-            L.status = ns; L.statusAt = pr.statusAt; L.__keepStatusAt = true; flPut(L);
-          }
-          if (pr !== X.main && pr.sync != null) {
-            const G = flGroups(); const g = flGroupOf(id, G);
-            if (g && g.g.members[id] && !!g.g.members[id].sync !== !!pr.sync) { g.g.members[id].sync = !!pr.sync; flSetGroups(G); }
-          }
-          if (pr.dead && L.live !== 'dead') flSetLive(L, 'dead', 'laut Import');
-        }
-        // Personenstatus: neuerer gewinnt (gilt für das primäre Profil und synchron gehaltene)
-        const members = flMembers(prim).map(flGet).filter(Boolean);
-        const P = members.find((q) => q.id === prim) || flGet(prim);
-        if (X.status !== undefined && (isNew || (X.statusAt || 0) > flStatusAt(P))) {
-          const ns = FL_X_ST_R[X.status] || '';
-          if (ns !== (P.status || '')) flHist(P, `Fickstatus: ${P.status ? flLabel(P.status) : '–'} → ${ns ? flLabel(ns) : 'zurückgesetzt'} (Import)`);
-          P.status = ns; P.statusAt = X.statusAt || Date.now(); P.__keepStatusAt = true;
-        }
-        // Profile anderer Plattformen
-        P.profiles = P.profiles || [];
-        const haveKeys = new Map();
-        for (const q of members) {
-          if (q.id === P.id) continue;
-          if (q.main) flProfKeys(q.main).forEach((k) => haveKeys.set(k, null));
-        }
-        if (P.main) flProfKeys(P.main).forEach((k) => haveKeys.set(k, null));
-        for (const q of members) for (const pr of (q.id === P.id ? P : q).profiles || []) flProfKeys(pr).forEach((k) => haveKeys.set(k, pr));
-        for (const pr of [X.main, ...(X.profiles || [])]) {
-          if (!pr || (pr.pf === 'joyclub' && flJoyIdOf(pr))) continue; // JOYclub-Profile mit ID sind eigene Einträge
-          const ks = flProfKeys(pr);
-          const hit = ks.map((k) => haveKeys.get(k)).find((v) => v !== undefined);
-          if (hit === undefined) {
-            const n = Object.assign({}, pr); if (pr === X.main) { n.name = pr.nick || pr.name; delete n.nick; n.main = true; }
-            P.profiles.push(n); ks.forEach((k) => haveKeys.set(k, n));
-          } else if (hit) { for (const [k, v] of Object.entries(pr)) if (hit[k] == null && v != null && k !== 'main' && k !== 'nick') hit[k] = v; if (pr.dead && !hit.dead) hit.dead = true; }
-        }
-        P.profiles = flProfDedupe(P.profiles);
-        // Treffen: gleiche id → nur Fehlendes ergänzen; sonst gleich bei pf/uid/date/where/club/link; sonst neu
-        const objs = new Map(members.map((q) => [q.id, q.id === P.id ? P : q]));
-        if (!objs.has(P.id)) objs.set(P.id, P);
-        const all = [];
-        for (const q of objs.values()) for (const m of q.meets || []) all.push({ m, q });
-        const byId = new Map(all.map((x) => [x.m.id, x]));
-        const byKey = new Map(all.map((x) => [flMeetKey(flMeetOut(x.m, x.q)), x]));
-        const touched = new Set();
-        for (const xm of X.meets || []) {
-          const hit = (xm.id && byId.get(xm.id)) || byKey.get(flMeetKey(xm));
-          if (hit) {
-            const inn = flMeetIn(xm);
-            if (typeof inn.note === 'string') inn.note = smToJoy(inn.note, flImpFrom).slice(0, 8000);
-            // Ficknotiz: gleich bis auf Smileys → bleibt; Ergänzungen einmischen; sonst gewinnt die neuere
-            if (inn.note && hit.m.note && smNorm(inn.note) !== smNorm(hit.m.note)) {
-              const mg = tplMerge(hit.m.note, xm.note || '', flImpFrom);
-              if (mg) hit.m.note = mg.text.slice(0, 8000);
-              else if ((xm.noteAt || 0) > (hit.m.noteAt || 0)) { hit.m.note = inn.note; hit.m.noteAt = xm.noteAt; if (xm.noteBy) hit.m.noteBy = xm.noteBy; }
-              touched.add(hit.q);
-            }
-            for (const [k, v] of Object.entries(inn)) if ((hit.m[k] == null || hit.m[k] === '') && v != null && v !== '') { hit.m[k] = v; touched.add(hit.q); }
-            continue;
-          }
-          let ownerId = prim;
-          if (xm.pf === 'joyclub' && xm.uid != null && objs.has(String(xm.uid))) ownerId = String(xm.uid);
-          else if (xm.uid != null) { const o = [...objs.values()].find((q) => flIsExt(q.id) && q.main && String(q.main.uid) === String(xm.uid)); if (o) ownerId = o.id; }
-          const owner = objs.get(ownerId);
-          const nm = flMeetIn(xm);
-          if (typeof nm.note === 'string') nm.note = smToJoy(nm.note, flImpFrom).slice(0, 8000);
-          (owner.meets = owner.meets || []).push(nm);
-          touched.add(owner);
-          const rec = { m: nm, q: owner };
-          byId.set(nm.id, rec); byKey.set(flMeetKey(xm), rec);
-        }
-        for (const q of touched) if (q !== P) flPut(q);
-        // Verlauf und unbekannte Felder
-        const P2 = P;
-        P2.__keepStatusAt = true;
-        const hk = new Set((P2.hist || []).map((h) => `${h.ts}|${h.why}`));
-        for (const h of X.history || []) { const k = `${h.at}|${h.what}`; if (!hk.has(k)) { (P2.hist = P2.hist || []).push({ ts: h.at, why: h.what }); hk.add(k); } }
-        (P2.hist || []).sort((a, b) => a.ts - b.ts);
-        const extra = {};
-        for (const [k, v] of Object.entries(X)) if (!KNOWN.includes(k)) extra[k] = v;
-        if (Object.keys(extra).length) P2.xfer = Object.assign({}, P2.xfer || {}, extra);
-        if (X.id && !P2.xid && flIsExt(P2.id)) P2.xid = X.id;
-        // Anmerkungen: persons[].notes (neu) vor joy.notes (alt); die neuere Fassung gewinnt, gleicher Text bleibt
-        const xNotes = typeof X.notes === 'string' ? X.notes.slice(0, 8000) : (X.joy && X.joy.notes) || '';
-        if (xNotes && smNorm(xNotes) !== smNorm(P2.notes || '')) {
-          // gleich bis auf Smileys → bleibt; Ergänzungen einmischen; sonst gewinnt die neuere Fassung
-          const mg = P2.notes ? tplMerge(P2.notes, xNotes, flImpFrom) : null;
-          if (mg) { if (mg.text !== P2.notes) { P2.notes = mg.text.slice(0, 8000); P2.notesAt = Date.now(); P2.notesBy = { platform: 'joyclub', account: ownNick() || '' }; } }
-          else if (!P2.notes || (X.notesAt && X.notesAt > (P2.notesAt || 0))) {
-            P2.notes = smToJoy(xNotes, flImpFrom).slice(0, 8000);
-            if (X.notesAt) P2.notesAt = X.notesAt;
-            if (X.notesBy) P2.notesBy = X.notesBy;
-          }
-        }
-        if (typeof X.alias === 'string' && (X.aliasAt || 0) > (P2.aliasAt || 0) && X.alias !== (P2.alias || '')) { P2.alias = X.alias.slice(0, 60); P2.aliasAt = X.aliasAt; }
-        if (X.joy) { if (!P2.notes && X.joy.notes) P2.notes = X.joy.notes; if (!P2.type && X.joy.type) P2.type = X.joy.type; if (!P2.pnote && X.joy.pnote) P2.pnote = X.joy.pnote; }
-        flPut(P2);
-        flSyncStatus(prim);
-        return flSnap(flMembers(prim)) !== before;
-      }
-      var flImpFrom = 'joyclub'; // eslint-disable-line no-var // Plattform der gerade importierten Fickliste (für die Smiley-Übersetzung)
-      // 0.8.29: beim Start – Profile, die der Abgleich vervielfacht hatte (ohne ID und Link), wieder nur einmal
-      try {
-        const m = getFl(); let weg = 0, neu = 0;
-        for (const q of Object.values(m)) {
-          if (!q || !Array.isArray(q.profiles) || !q.profiles.length) continue;
-          const vorher = JSON.stringify(q.profiles), n = q.profiles.length;
-          const d = flProfDedupe(q.profiles);
-          if (JSON.stringify(d) !== vorher) { weg += n - d.length; neu++; q.profiles = d; }
-        }
-        if (neu) { GM_setValue(K_FL, m); console.info(`[Swinger Companion] Fickliste: Profile bei ${neu} Personen bereinigt (${weg} doppelte entfernt)`); }
-        // 0.8.32: bereinigte Fassung einmal an Home Assistant (haSoon erst nach dem Aufbau des Moduls aufrufbar)
-        if (neu || (GM_getValue('jaf_fl_rep', 0) || 0) < 32) {
-          GM_setValue('jaf_fl_rep', 32);
-          setTimeout(() => { try { haSoon(); } catch (e) { /* ohne Home Assistant */ } }, 0);
-        }
-      } catch (e) { /* beim nächsten Start */ }
-      async function flImportRun(d, ask) {
-        flImpFrom = d && d.platform ? String(d.platform) : 'joyclub';
-        const st = { neu: 0, auto: 0, conflict: 0, merged: 0, separate: 0, same: 0, names: [] };
-        const conflicts = [];
-        for (const X0 of d.persons) {
-          if (!X0 || !X0.main) continue;
-          const X = flRebaseX(X0);
-          const idx = flLocalIndex();
-          const keys = flXKeys(X).concat(X.id ? ['xid:' + X.id] : []);
-          const roots = [...new Set(keys.map((k) => idx.get(k)).filter(Boolean).map((id) => flPrimaryId(id)))];
-          if (!roots.length) { const id = flCreateFromX(X); flMergeIn(X, id, true); st.neu++; continue; }
-          if (roots.length === 1) { if (flMergeIn(X, roots[0])) st.auto++; else st.same++; continue; }
-          conflicts.push({ X, roots, X0 });
-        }
-        for (const c of conflicts) {
-          st.conflict++;
-          const roots = c.roots.filter((r) => flGet(r));
-          const names = roots.map((r) => flGet(r).nick);
-          // 0.11.2: schon durch einen Bezug verbunden (z. B. Paarkonto) – andere Personen, nicht fragen
-          const yes = (await flRootsLinked(roots)) ? false : await ask(c.X, names);
-          if (yes === 'defer') { (st.deferred = st.deferred || []).push(c.X0); st.conflict--; continue; }
-          if (yes) {
-            const joy = roots.filter((r) => !flIsExt(r));
-            const into = joy[0] || roots[0];
-            for (const r of roots) { if (r === into) continue; if (flIsExt(r)) flMergePersons(r, into); else flGroupJoin(into, r); }
-            flMergeIn(c.X, into);
-            st.merged++;
-          } else {
-            const idx = flLocalIndex();
-            const mainHit = flProfKeys(c.X.main).map((k) => idx.get(k)).find(Boolean);
-            if (mainHit) flMergeIn(c.X, flPrimaryId(mainHit));
-            st.separate++;
-            st.names.push(names.join(' / '));
-          }
-        }
-        return st;
-      }
-      // 0.11.2: sind die Personen untereinander durch Bezüge verbunden (gemeinsame Ablage)?
-      async function flRootsLinked(roots) {
-        if (roots.length < 2) return false;
-        const sids = roots.map((r) => flSid(r));
-        const link = new Map(sids.map((x) => [x, new Set()]));
-        for (const sid of sids) {
-          let v = null;
-          try { v = await SC.SH.call('get', { s: 'fick', k: sid }); } catch (e) { return false; }
-          for (const b of (v && v.bezug) || []) if (!b.deleted && link.has(b.id)) { link.get(sid).add(b.id); link.get(b.id).add(sid); }
-        }
-        // zusammenhängend über Bezüge
-        const seen = new Set([sids[0]]), todo = [sids[0]];
-        while (todo.length) for (const n of link.get(todo.pop())) if (!seen.has(n)) { seen.add(n); todo.push(n); }
-        return seen.size === sids.length;
-      }
-      function flImportPopup() {
-        const { ov, box } = flOverlay('jaf-fl-import');
-        box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste importieren'));
-        box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Export aus dem Skript auf poppen.de (oder von hier). Gleiche Personen werden über Profil-Links und IDs erkannt und verknüpft; Treffen werden zusammengeführt, nie überschrieben; beim Status gewinnt die neuere Änderung.'));
-        const file = flEl('input', 'margin-bottom:10px'); file.type = 'file'; file.accept = '.json,application/json,text/plain';
-        box.appendChild(file);
-        box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:4px 0', 'oder Inhalt hier einfügen:'));
-        const ta = flEl('textarea', FL_INPUT_CSS + ';width:100%;height:90px;resize:vertical;font-family:monospace;font-size:12px');
-        box.appendChild(ta);
-        const msg = flEl('div', 'font-size:13px;min-height:1.4em;margin-top:8px;white-space:pre-line');
-        box.appendChild(msg);
-        file.addEventListener('change', () => { const f = file.files && file.files[0]; if (!f) return; const fr = new FileReader(); fr.onload = () => { ta.value = String(fr.result || ''); }; fr.readAsText(f); });
-        const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px');
-        const go = flBtn('Importieren', async () => {
-          go.disabled = true; msg.style.color = ''; msg.textContent = 'Wird gelesen …';
-          try {
-            const d = await flParseImport(ta.value, (acc) => flAskText('Nick zum Entschlüsseln', `Die Datei wurde mit dem Nick „${acc || '?'}“ verschlüsselt und ließ sich damit nicht öffnen. Mit welchem Nick wurde sie exportiert?`, acc || ''));
-            msg.textContent = `${d.persons.length} Personen aus ${escHtml(d.platform || '?')} – wird abgeglichen …`;
-            const st = await flImportRun(d, (X, names) => flAskMerge(X, names));
-            msg.textContent = `Fertig.\nNeu: ${st.neu} · automatisch verknüpft/ergänzt: ${st.auto} · Konflikte: ${st.conflict} (zusammengeführt ${st.merged}, getrennt gelassen ${st.separate}) · unverändert: ${st.same}` +
-              (st.names.length ? `\nGetrennt gelassen: ${st.names.join(', ')}` : '');
-            flRefreshAll();
-          } catch (e) { msg.style.color = '#ffb020'; msg.textContent = e.message || String(e); }
-          go.disabled = false;
-        }, true);
-        row.appendChild(go);
-        row.appendChild(flBtn('Schließen', () => { ov.remove(); if (flOverviewPage()) flRenderOverview(); }));
-        box.appendChild(row);
-      }
-      function flAskText(title, text, val) {
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-asktext');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 18px system-ui;margin-bottom:6px', escHtml(title)));
-          box.appendChild(flEl('div', 'font-size:13px;margin-bottom:8px', escHtml(text)));
-          const i = flEl('input', FL_INPUT_CSS + ';width:100%'); i.value = val || '';
-          box.appendChild(i);
-          const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px');
-          row.appendChild(flBtn('OK', () => { ov.remove(); resolve(i.value.trim()); }, true));
-          row.appendChild(flBtn('Abbrechen', () => { ov.remove(); resolve(''); }));
-          box.appendChild(row);
-          i.focus();
-        });
-      }
-      function flAskMerge(X, names) {
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-askmerge');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 18px system-ui;margin-bottom:6px', 'Gleiche Person?'));
-          const pr = [X.main, ...(X.profiles || [])].filter(Boolean).map((x) => `${flPfBadge(x.pf, { pfName: x.pfName })} ${escHtml(flProfName(x, X))}`).join(' · ');
-          box.appendChild(flEl('div', 'font-size:13.5px;line-height:1.6', `Der Import-Eintrag <b>${escHtml(X.main.nick || X.main.name || '?')}</b> (${pr}) passt zu mehreren Personen deiner Fickliste: <b>${names.map(escHtml).join('</b> und <b>')}</b>.`));
-          box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin-top:6px', '„Zusammenführen“ verknüpft sie zu einer Person. „Getrennt lassen“ ändert die Zuordnung nicht.'));
-          const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:14px');
-          row.appendChild(flBtn('Zusammenführen', () => { ov.remove(); resolve(true); }, true));
-          row.appendChild(flBtn('Getrennt lassen', () => { ov.remove(); resolve(false); }));
-          box.appendChild(row);
-        });
-      }
-
-      // ---- Popup „Ficklisteneintragung“ ----
-      // newState: neuer Zustand (null = nur bearbeiten); opt: { meetId, prefillMeet, note, title }
-      async function flEntryPopup(p0, newState, opt = {}) {
-        const onProfile = !flIsExt(p0.id) && isProfilePage() && idOf(location.pathname) === p0.id && !flArchivParam();
-        const dead = flDead(p0) || flIsExt(p0.id);
-        const nh = onProfile ? noteHost() : null;
-        const noteNow = nh ? (nh.getAttribute('value') || '').trim() : (opt.note != null ? opt.note : (p0.pnote || ''));
-        const noteEditable = onProfile || dead;
-        const p = JSON.parse(JSON.stringify(p0));
-        p.meets = p.meets || [];
-        const st = newState || p.status || '';
-        // Vorbelegung: Party, aus deren Gästeliste das Profil geöffnet wurde
-        const ctx = onProfile && newState ? flCtxEvent(p.id) : null;
-        const members = flMembers(p.id);
-        // neue Treffen: eigenes Profil bei Will ich/Gefickt/Nie wieder!, sonst (kein Status, Nein danke) das primäre
-        const defAs = () => {
-          if (members.length < 2) return p.id;
-          const prim = flPrimaryId(p.id);
-          if (prim === p.id || !members.includes(prim)) return p.id;
-          return ['will', 'gef', 'nie'].includes(st) ? p.id : prim;
-        };
-        let meets = flGroupMeets(p.id).map(({ m, owner }) => Object.assign({}, m, { as: owner.id }));
-        if (opt.prefillMeet) meets.unshift(Object.assign({ id: flNewId(), as: defAs() }, opt.prefillMeet));
-        else if (ctx && !meets.some((m) => m.url && ctx.url && m.url === ctx.url)) meets.unshift(Object.assign(flMeetFromEvent(ctx), { as: defAs() }));
-        if (opt.meetId) { const i = meets.findIndex((m) => m.id === opt.meetId); if (i > 0) meets.unshift(meets.splice(i, 1)[0]); }
-        const isIgn = !dead && blockedIdMap().has(p.id);
-        const canIgnore = !dead;
-        return new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-entry');
-          box.appendChild(flEl('div', 'display:flex;align-items:center;gap:10px;font:bold 20px system-ui;margin-bottom:12px',
-            `<span style="width:32px;height:32px;border-radius:50%;background:${st === 'gef' ? '#c71b1b' : '#33363c'};display:inline-flex;align-items:center;justify-content:center">${flIcon(st, { size: 20 })}</span>` +
-            `<span>${escHtml(opt.title || 'Ficklisteneintragung')}${st ? ' · ' + escHtml(flLabel(st)) : ''}</span>`));
-          if (p.nick) box.appendChild(flEl('div', 'color:#9a9a9a;margin:-6px 0 10px', escHtml(p.nick)));
-          const lab = (t) => flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:10px 0 4px', escHtml(t));
-          // Profilnotiz
-          box.appendChild(lab(onProfile ? 'Profilnotiz (JOYclub)' : dead ? 'Profilnotiz (gespeichert)' : 'Profilnotiz (nur auf der Profilseite änderbar)'));
-          const note = flEl('textarea', FL_INPUT_CSS + ';width:100%;resize:vertical');
-          note.rows = 3; note.value = noteNow; note.readOnly = !noteEditable;
-          if (!noteEditable) note.style.opacity = '.7';
-          box.appendChild(note);
-          // Vorschläge aus Datumsangaben der Notiz
-          const sugBox = flEl('div', '');
-          box.appendChild(sugBox);
-          const dismissed = new Set(p.dismissed || []);
-          const renderSug = () => {
-            sugBox.innerHTML = '';
-            for (const d of flNoteDates(note.value)) {
-              if (dismissed.has(d) || meets.some((m) => m.date === d)) continue;
-              const { strong, weak } = flPartyMatches(d, note.value);
-              if (!strong.length && !weak.length) continue;
-              const row = flEl('div', 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#20242c;border-left:4px solid #2f6fd6;border-radius:6px;padding:7px 10px;margin-top:8px;font-size:13.5px',
-                `<span style="flex:1">Party zum ${escHtml(fmtDate(d))} gefunden – übernehmen?</span>`);
-              row.appendChild(flBtn('Ansehen …', async () => {
-                const e = await flSuggestPopup(d, note.value);
-                if (e) { meets.unshift(Object.assign(flMeetFromEvent(e), { as: defAs() })); renderMeets(); }
-                if (e !== undefined) { if (!e) dismissed.add(d); renderSug(); }
-              }, true));
-              row.appendChild(flBtn('Ablehnen', () => { dismissed.add(d); renderSug(); }));
-              sugBox.appendChild(row);
-            }
-          };
-          note.addEventListener('input', () => { clearTimeout(note.__t); note.__t = setTimeout(renderSug, 400); });
-          // Treffen
-          box.appendChild(lab('Treffen'));
-          const mbox = flEl('div', 'display:flex;flex-direction:column;gap:8px');
-          box.appendChild(mbox);
-          const clubDl = flEl('datalist'); clubDl.id = 'jaf-fl-clublist';
-          for (const n of flKnownClubs()) clubDl.appendChild(new Option(n));
-          box.appendChild(clubDl);
-          const renderMeets = () => {
-            mbox.innerHTML = '';
-            for (const m of meets) {
-              const c = flEl('div', `border:1px solid ${opt.meetId === m.id ? '#2f6fd6' : '#3a3d43'};border-radius:8px;padding:8px 10px;background:#24262a`);
-              const r1 = flEl('div', 'display:flex;gap:6px;align-items:center');
-              r1.appendChild(flEl('span', 'width:30px', 'was'));
-              const wo = flEl('input', FL_INPUT_CSS + ';flex:1;min-width:0'); wo.value = m.wo || ''; wo.placeholder = 'Party, Anlass oder Party-Link';
-              wo.addEventListener('input', async () => {
-                m.wo = wo.value;
-                if (/joyclub\.de\/event\/\d+\./.test(wo.value)) {
-                  wo.disabled = true; const old = wo.value; wo.value = 'Party wird gelesen …';
-                  const e = await flEventFromUrl(old);
-                  wo.disabled = false;
-                  if (e && e.name) Object.assign(m, flMeetFromEvent(e), { id: m.id, note: m.note });
-                  else { m.url = (e && e.url) || old; m.wo = ''; }
-                  renderMeets();
-                }
-              });
-              r1.appendChild(wo);
-              r1.appendChild(flBtn('Party wählen …', async () => { const e = await flChooseParty(); if (e) { Object.assign(m, flMeetFromEvent(e), { id: m.id, note: m.note }); renderMeets(); } }));
-              const x = flEl('button', 'background:none;border:0;color:#9a9a9a;font:18px system-ui;cursor:pointer', '✕'); x.title = 'Treffen entfernen';
-              x.addEventListener('click', (e) => { e.preventDefault(); meets.splice(meets.indexOf(m), 1); renderMeets(); });
-              r1.appendChild(x);
-              c.appendChild(r1);
-              const rw = flEl('div', 'display:flex;gap:6px;align-items:center;margin-top:6px');
-              rw.appendChild(flEl('span', 'width:30px', 'wo'));
-              const cl = flEl('input', FL_INPUT_CSS + ';flex:1;min-width:0'); cl.value = m.club || ''; cl.placeholder = 'Club oder Ort';
-              cl.setAttribute('list', 'jaf-fl-clublist');
-              cl.addEventListener('input', () => { m.club = cl.value; });
-              rw.appendChild(cl);
-              c.appendChild(rw);
-              if (members.length > 1) {
-                const ra = flEl('div', 'display:flex;gap:6px;align-items:center;margin-top:6px');
-                ra.appendChild(flEl('span', 'width:30px', 'als'));
-                const sel = flEl('select', FL_INPUT_CSS);
-                if (!m.as) m.as = defAs();
-                for (const id of members) sel.appendChild(new Option((flGet(id) || { nick: id }).nick, id, id === m.as, id === m.as));
-                sel.addEventListener('change', () => { m.as = sel.value; });
-                ra.appendChild(sel);
-                c.appendChild(ra);
-              }
-              if (m.url) c.appendChild(flEl('div', 'font-size:12px;color:#9a9a9a;margin:3px 0 0 36px', `<a href="${escHtml(m.url)}" target="_blank" style="color:#e2b04a">Party-Link</a>`));
-              else c.appendChild(flEl('div', 'font-size:12px;color:#777;margin:3px 0 0 36px', 'Party-Link hier einfügen → Name, Datum und Beginn werden übernommen'));
-              const r2 = flEl('div', 'display:flex;gap:6px;align-items:center;margin-top:6px');
-              r2.appendChild(flEl('span', 'width:30px', 'am'));
-              const dt = flEl('input', FL_INPUT_CSS); dt.type = 'date'; dt.value = m.date || '';
-              dt.addEventListener('input', () => { m.date = dt.value; });
-              r2.appendChild(dt);
-              r2.appendChild(flEl('span', 'margin-left:8px', 'um'));
-              const tm = flEl('input', FL_INPUT_CSS); tm.type = 'time'; tm.value = m.time || '';
-              tm.addEventListener('input', () => { m.time = tm.value; });
-              r2.appendChild(tm);
-              c.appendChild(r2);
-              c.appendChild(flEl('div', 'font-size:12px;color:#9a9a9a;margin:6px 0 3px', 'Ficknotiz'));
-              const fn = flEl('textarea', FL_INPUT_CSS + ';width:100%;resize:vertical'); fn.rows = 2; fn.value = m.note || '';
-              fn.addEventListener('input', () => { m.note = fn.value.slice(0, 8000); m.noteAt = Date.now(); m.noteBy = { platform: 'joyclub', account: ownNick() || '' }; });
-              c.appendChild(fn);
-              mbox.appendChild(c);
-            }
-          };
-          renderMeets();
-          renderSug();
-          const add = flEl('a', 'display:inline-block;color:#e2b04a;font-weight:bold;margin-top:8px;cursor:pointer', '+ weiteres Treffen');
-          add.addEventListener('click', (e) => { e.preventDefault(); meets.unshift({ id: flNewId(), date: '', time: '', wo: '', url: '', club: '', note: '', as: defAs() }); renderMeets(); });
-          box.appendChild(add);
-          // 2.18: eigener Name (gilt in beiden Skripten und in Home Assistant: „Name (Nick)“)
-          box.appendChild(lab('Eigener Name'));
-          const alias = flEl('input', FL_INPUT_CSS + ';width:100%'); alias.value = p.alias || ''; alias.placeholder = 'z. B. Vorname – erscheint in Home Assistant als „Name (Nick)“'; alias.maxLength = 60;
-          box.appendChild(alias);
-          // Anmerkungen (allgemein)
-          box.appendChild(lab('Anmerkungen'));
-          const notes = flEl('textarea', FL_INPUT_CSS + ';width:100%;resize:vertical'); notes.rows = 2; notes.value = p.notes || '';
-          box.appendChild(notes);
-          // verknüpfte Profile und Profile anderswo
-          const lk = flEl('div', 'margin-top:12px');
-          const lkInfo = flEl('div', '');
-          const lkBtns = flEl('div', 'display:flex;gap:10px;flex-wrap:wrap;margin-top:6px');
-          const lkShow = () => {
-            const q = flGet(p.id) || p;
-            lkInfo.innerHTML = (flLinkedHtml(p.id) || '<div style="font-size:12.5px;opacity:.7">keine verknüpften Profile</div>') + flProfilesHtml(q);
-          };
-          lkShow();
-          lk.appendChild(lkInfo); lk.appendChild(lkBtns);
-          const ensure = () => { if (!flGet(p.id)) { const q0 = Object.assign({}, p, { meets: [] }); flPut(q0); } };
-          // 0.11: Bezug zu anderen Personen (Kern-Baustein, schreibt direkt in die gemeinsame Ablage)
-          SC.Person.bereich(flSid(flPrimaryId(p.id)), 'JOYclub').then((b) => lk.appendChild(b)).catch(() => {});
-          if (!flIsExt(p.id) || p.wasJoy) lkBtns.appendChild(flBtn('Auch als … (JOYclub)', async () => {
-            ensure();
-            await flLinkPopup(p.id);
-            // neu verknüpfte Profile: deren Treffen mit anzeigen
-            const now = flMembers(p.id);
-            for (const id of now) if (!members.includes(id)) for (const m of (flGet(id) || {}).meets || []) meets.push(Object.assign({}, m, { as: id }));
-            members.splice(0, members.length, ...now);
-            meets = meets.filter((m) => !m.as || members.includes(m.as));
-            meets.sort((a, b) => meetTs(b) - meetTs(a));
-            lkShow();
-            renderMeets();
-          }));
-          lkBtns.appendChild(flBtn('Auch als … (andere Plattformen)', async () => {
-            ensure();
-            await flProfilesPopup(p.id);
-            // zusammengeführte Einträge (z. B. importierter poppen-Eintrag): deren Treffen übernehmen
-            for (const m of (flGet(p.id) || {}).meets || []) if (!meets.some((x) => x.id === m.id)) meets.push(Object.assign({}, m, { as: p.id }));
-            meets.sort((a, b) => meetTs(b) - meetTs(a));
-            lkShow();
-            renderMeets();
-          }));
-          box.appendChild(lk);
-          // Ignorieren
-          let chk = null;
-          if (canIgnore) {
-            const row = flEl('label', 'display:flex;gap:8px;align-items:center;margin-top:14px;cursor:pointer');
-            chk = flEl('input'); chk.type = 'checkbox';
-            chk.checked = isIgn || ['nein', 'nie'].includes(newState);
-            row.appendChild(chk);
-            row.appendChild(flEl('span', '', 'Profil zukünftig ignorieren'));
-            box.appendChild(row);
-            if (isIgn) box.appendChild(flEl('div', 'color:#ffb020;font-size:12.5px;margin:2px 0 0 24px', 'Dieses Profil wird derzeit ignoriert!'));
-          }
-          const msg = flEl('div', 'color:#ffb020;font-size:13px;margin-top:8px;min-height:1px');
-          box.appendChild(msg);
-          const bs = flEl('div', 'display:flex;gap:10px;justify-content:flex-end;margin-top:14px');
-          const done = (v) => { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(v); };
-          let busy = false;
-          const save = async () => {
-            if (busy) return;
-            busy = true;
-            msg.textContent = 'Speichere …';
-            try {
-              const q = flGet(p.id) || p;
-              const old = q.status || '';
-              q.nick = q.nick || p.nick; q.type = q.type || p.type; q.path = q.path || p.path; q.created = q.created || Date.now();
-              const keep = meets.filter((m) => m.wo || m.date || m.note || m.url).map((m) => Object.assign({}, m, { id: m.id || flNewId() }));
-              const strip = (m) => { const o = Object.assign({}, m); delete o.as; return o; };
-              q.meets = keep.filter((m) => (m.as || defAs()) === p.id || !members.includes(m.as || defAs())).map(strip);
-              for (const id of members) {
-                if (id === p.id) continue;
-                const o = flGet(id);
-                if (!o) continue;
-                const mine = keep.filter((m) => (m.as || defAs()) === id).map(strip);
-                if (JSON.stringify(o.meets || []) !== JSON.stringify(mine)) { o.meets = mine; flPut(o); }
-              }
-              const na = alias.value.trim().slice(0, 60);
-              if (na !== (q.alias || '')) { q.alias = na; q.aliasAt = Date.now(); flHist(q, na ? `Eigener Name: ${na}` : 'Eigener Name entfernt'); }
-              const nn = notes.value.trim().slice(0, 8000);
-              if (nn !== (q.notes || '')) { q.notesAt = Date.now(); q.notesBy = { platform: 'joyclub', account: ownNick() || '' }; }
-              q.notes = nn;
-              q.dismissed = [...dismissed];
-              if (newState && newState !== old) { q.status = newState; flHist(q, `Fickstatus: ${old ? flLabel(old) : '–'} → ${flLabel(newState)}`); }
-              const nv = note.value.trim();
-              if (noteEditable && nv !== noteNow) {
-                q.pnote = nv;
-                if (onProfile) {
-                  const ed = await openNoteEditor();
-                  if (ed.error) msg.textContent = `Profilnotiz nicht gespeichert: ${ed.error}`;
-                  else { const r = await commitNote(ed, nv, nv.split('\n')[0] || '', [], true); if (!r.ok) msg.textContent = r.msg; }
-                } else flHist(q, 'Profilnotiz geändert');
-              }
-              flPut(q);
-              flSyncStatus(q.id);
-              if (chk && chk.checked !== isIgn) {
-                msg.textContent = chk.checked ? 'Ignoriere …' : 'Entsperre …';
-                const r = chk.checked ? await flDoIgnore(q) : await flDoUnignore(q);
-                if (!r.ok) { msg.textContent = r.msg; await sleep(2500); }
-              }
-              if (onProfile) await flSnapshot(q.id, newState && newState !== old ? `Fickstatus: ${old ? flLabel(old) : '–'} → ${flLabel(newState)}` : 'Ficklisteneintragung', !!newState);
-              done(flGet(q.id));
-              flRefreshAll();
-            } catch (e) { msg.textContent = `Fehler: ${e.message || e}`; busy = false; }
-          };
-          bs.appendChild(flBtn('Abbrechen', () => done(null)));
-          bs.appendChild(flBtn('Speichern', save, true));
-          box.appendChild(bs);
-          const onKey = (e) => {
-            if (e.key === 'Escape') { e.preventDefault(); done(null); }
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
-            if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); save(); }
-          };
-          document.addEventListener('keydown', onKey, true);
-        });
-      }
-
-      // ---- Fickliste-Block unter der Profilnotiz ----
-      const FL_PEN = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
-      const FL_EXT = '<svg viewBox="0 0 24 24" width="12" height="12" style="vertical-align:-1px;margin-left:3px" aria-hidden="true"><path fill="currentColor" d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>';
-      function flMeetHtml(m, asNick = '') {
-        const wo = escHtml(m.wo || (m.url ? 'Party' : 'Treffen')) + (asNick ? ` <span style="font-weight:normal;opacity:.75">(als ${escHtml(asNick)})</span>` : '');
-        const when = [m.date ? `am ${fmtDate(m.date)}` : '', m.time ? `um ${m.time}` : ''].filter(Boolean).join(' ');
-        const where = m.club ? `<span style="opacity:.7;font-weight:normal">${escHtml(m.club)}</span>` : '<span style="opacity:.5;font-weight:normal;font-style:italic">unbekannt</span>';
-        return `<div class="jaf-fl-meet" style="padding:9px 0;border-bottom:1px solid rgba(128,128,128,.25)">` +
-          `<div style="font-weight:600">${m.url ? `<a href="${escHtml(m.url)}" target="_blank" rel="noopener" style="color:#e2b04a;text-decoration:none">${wo}</a>${FL_EXT.replace('style="', 'style="color:#e2b04a;')} ${flPfBadge(m.pf || flDetectPf(m.url) || 'other', { size: 14 })}` : wo} <span style="opacity:.7;font-weight:normal">·</span> ${where}</div>` +
-          (when ? `<div style="font-size:12.5px;opacity:.7">${escHtml(when)}</div>` : '') +
-          (m.note ? `<div style="font-size:13px;margin-top:3px;white-space:pre-wrap">${escHtml(m.note)}</div>` : '') + '</div>';
-      }
-      function flBlockEl(p, opt = {}) {
-        const el = flEl('div', 'margin:12px 0;padding:14px 16px;border-top:3px solid rgba(128,128,128,.35);border-radius:8px;background:rgba(128,128,128,.08)');
-        el.className = 'jaf-fl-block';
-        const st = p.status || '';
-        const gm = flGroupMeets(p.id);
-        const meets = gm.map((x) => x.m);
-        const asOf = new Map(gm.map((x) => [x.m, x.owner]));
-        // ohne eigenen Status, aber verknüpft: Kopf zeigt das primäre (bzw. ein verknüpftes Profil mit Status)
-        let ref = null;
-        if (!st && flMembers(p.id).length > 1) {
-          const prim = flPrimaryId(p.id);
-          ref = (prim !== p.id && flGet(prim)) || flMembers(p.id).map(flGet).find((q) => q && q.id !== p.id && q.status) || null;
-        }
-        const ist = ref ? ref.status || '' : st;
-        const head = flEl('div', 'display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px',
-          `<span style="width:26px;height:26px;border-radius:50%;background:${ist === 'gef' ? '#c71b1b' : '#33363c'};display:inline-flex;align-items:center;justify-content:center;color:#fff;${ref ? 'opacity:.55' : ''}">${flIcon(ist, { size: 16 })}</span>` +
-          (ref ? `<span>Fickliste · <span style="font-weight:normal;opacity:.8">verknüpft mit</span> ${flNickHtml(ref)}${ref.status ? ` <span style="font-weight:normal;opacity:.8">(${escHtml(flLabel(ref.status))})</span>` : ''}</span>`
-            : `<span>Fickliste · ${escHtml(flLabel(st))}</span>`));
-        const pen = flEl('button', 'margin-left:auto;background:none;border:0;color:inherit;opacity:.7;cursor:pointer;padding:4px', FL_PEN);
-        pen.title = 'Ficklisteneintragung bearbeiten';
-        pen.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); flEntryPopup(flGet(p.id) || p, null); });
-        head.appendChild(pen);
-        el.appendChild(head);
-        if (p.notes) el.appendChild(flEl('div', 'font-size:13px;margin-top:8px;white-space:pre-wrap;opacity:.9', escHtml(p.notes)));
-        const lh = flLinkedHtml(p.id); if (lh) el.insertAdjacentHTML('beforeend', lh);
-        const ph = flProfilesHtml(p, { plus: opt.plus !== false && !/[?&]archiv=/.test(location.search) }); if (ph) el.insertAdjacentHTML('beforeend', ph);
-        const list = flEl('div', 'margin-top:4px');
-        el.appendChild(list);
-        let all = false;
-        const render = () => {
-          list.innerHTML = (all ? meets : meets.slice(0, 3)).map((m) => { const o = asOf.get(m); return flMeetHtml(m, o && o.id !== p.id ? o.nick : ''); }).join('') || '<div style="font-size:13px;opacity:.6;padding-top:6px">Kein Treffen eingetragen</div>';
-          if (meets.length > 3) {
-            const more = flEl('a', 'display:inline-block;margin-top:6px;color:#e2b04a;font-weight:600;font-size:13px;cursor:pointer', all ? 'Weniger anzeigen ▴' : `Mehr anzeigen (${meets.length - 3} weitere) ▾`);
-            more.addEventListener('click', (e) => { e.preventDefault(); all = !all; render(); });
-            list.appendChild(more);
-          }
-        };
-        render();
-        const to = flEl('a', 'display:inline-block;margin-top:10px;font-weight:600;text-decoration:underline;color:inherit;cursor:pointer', 'Zu meiner Fickliste');
-        to.className = 'jaf-fl-tolist';
-        to.href = flOverviewUrl(); to.target = '_blank';
-        el.appendChild(to);
-        return el;
-      }
-      function flProfileBlock() {
-        const pid = flPagePid();
-        const old = document.querySelector('.jaf-fl-block:not(.jaf-fl-own)');
-        const p = pid && flGet(pid);
-        if (!p || (!p.status && !(p.meets || []).length && !p.notes && !(p.profiles || []).length && flMembers(pid).length < 2)) { if (old && !old.closest('.jaf-fl-archive, .jaf-fl-extern')) old.remove(); return; }
-        if (old && old.closest('.jaf-fl-archive, .jaf-fl-extern')) return; // dort baut die Seite den Block selbst
-        const sig = JSON.stringify([p.status, flGroupMeets(p.id).map((x) => [x.m, x.owner.id]), p.notes, flLinkedHtml(p.id), p.profiles || []]);
-        // Platz: erstes Element der Badge-Liste der Seitenleiste (erscheint so direkt unter der Profilnotiz);
-        // ohne Badge-Liste hinter dem Notizkasten
-        const lists = [...document.querySelectorAll('j-list.profile-sidebar-container__badge-list')].filter((l) => !l.closest('.jaf-fl-archive'));
-        const list = lists.find((l) => visible(l)) || lists[0];
-        const nh = noteHost();
-        const anchor = nh && (nh.closest('j-expandable-content-box') || nh.closest('j-setting-container') || nh);
-        if (!list && !anchor) return;
-        if (old && old.__sig === sig && (list ? old.parentElement === list && list.firstElementChild === old : true)) return;
-        const el = old && old.__sig === sig ? old : flBlockEl(p);
-        el.__sig = sig;
-        if (old && old !== el) old.remove();
-        if (list) list.prepend(el); else anchor.insertAdjacentElement('afterend', el);
-      }
-
-      // ---- Symbole auf Karten (Suche, Gästelisten, Besucher …) ----
-      function flDecorateCards() {
-        const fl = getFl();
-        const ids = Object.keys(fl).filter((k) => fl[k].status);
-        const put = (host, st, css) => {
-          let b = host.querySelector(':scope > .jaf-fl-card');
-          if (!st) { if (b) b.remove(); return; }
-          if (b && b.getAttribute('data-k') === st) return;
-          if (!b) { b = document.createElement('div'); b.className = 'jaf-fl-card'; host.appendChild(b); if (getComputedStyle(host).position === 'static') host.style.position = 'relative'; }
-          b.setAttribute('data-k', st);
-          b.title = `Fickliste: ${flLabel(st)}`;
-          b.style.cssText = `position:absolute;${css};z-index:6;width:24px;height:24px;border-radius:50%;background:${st === 'gef' ? '#c71b1b' : 'rgba(20,20,20,.75)'};display:flex;align-items:center;justify-content:center;pointer-events:none;color:#fff`;
-          b.innerHTML = flIcon(st, { size: 15 });
-        };
-        if (!ids.length && !document.querySelector('.jaf-fl-card')) return;
-        document.querySelectorAll('j-member-card').forEach((card) => {
-          const a = card.closest('a[href]');
-          if (!a) return;
-          const id = idOf(new URL(a.href, location.origin).pathname);
-          put(a, id && fl[id] ? fl[id].status : '', 'top:6px;right:6px');
-        });
-        document.querySelectorAll('li.date_card').forEach((li) => {
-          const a = li.querySelector('a[href*="/profile/"], a[href*="/my/"]');
-          if (!a) return;
-          const id = idOf(a.getAttribute('href'));
-          put(li, id && fl[id] ? fl[id].status : '', 'top:6px;right:6px');
-        });
-      }
-
-      // ---- Eigenes Profil: Badge „Fickliste“ hinter „Freunde“, Kasten über „Account“ ----
-      const flOwnPage = () => !!sessionId() && new RegExp(`/${sessionId()}\\.`).test(location.pathname) && /^\/profile\//.test(location.pathname);
-      function flOwnPills() {
-        if (!flOwnPage() || flViewerPid()) return;
-        for (const nav of document.querySelectorAll('j-pill-navigation')) {
-          if (nav.querySelector('.jaf-fl-pill')) continue;
-          const fr = [...nav.querySelectorAll('j-pill')].find((x) => /^freunde$/i.test((x.textContent || '').trim()));
-          if (!fr) continue;
-          const pill = document.createElement('j-pill');
-          for (const a of fr.attributes) if (a.name.startsWith('data-v-')) pill.setAttribute(a.name, '');
-          pill.className = 'jaf-fl-pill';
-          pill.setAttribute('href', flOverviewUrl());
-          pill.textContent = 'Fickliste';
-          pill.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); location.href = flOverviewUrl(); }, true);
-          fr.insertAdjacentElement('afterend', pill);
-        }
-      }
-      function flLastFicks(n = 3) {
-        const out = [];
-        for (const p of Object.values(getFl())) {
-          if (!['gef', 'nie'].includes(p.status)) continue;
-          const m = flMeetsSorted(p)[0];
-          if (m) out.push({ p, m });
-        }
-        return out.sort((a, b) => meetTs(b.m) - meetTs(a.m)).slice(0, n);
-      }
-      function flCounts() {
-        const c = { will: 0, gef: 0, nein: 0, nie: 0 };
-        for (const p of Object.values(getFl())) if (c[p.status] != null) c[p.status]++;
-        return c;
-      }
-      function flAvatar(p, size = 40, radius = '50%') {
-        const src = flImg(p.img) || flXThumb(p);
-        const init = escHtml((p.nick || '?').slice(0, 1).toUpperCase());
-        return src ? `<img src="${src}" alt="" style="width:${size}px;height:${size}px;border-radius:${radius};object-fit:cover;flex:none${flDead(p) ? ';filter:grayscale(1);opacity:.7' : ''}">`
-          : `<span style="width:${size}px;height:${size}px;border-radius:${radius};background:#5c6470;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:none">${init}</span>`;
-      }
-      // Nick mit Lebenszustand: gelöscht = durchgestrichen/grau, deaktiviert = rot
-      function flNickHtml(p) {
-        const css = flDead(p) ? 'text-decoration:line-through;opacity:.6' : p.live === 'deact' ? 'color:#e0453a' : '';
-        const old = (p.nicks || []).length ? ` title="früher: ${escHtml(p.nicks.join(', '))}"` : '';
-        const ext = flIsExt(p.id) && !p.wasJoy ? ' <span style="font-size:11px;border:1px solid currentColor;border-radius:8px;padding:0 5px;opacity:.75">extern</span>' : '';
-        return `<b style="${css}"${old}>${escHtml(p.nick || '?')}</b>${ext}`;
-      }
-      function flOwnBox() {
-        if (!flOwnPage() || flViewerPid()) return;
-        const acc = document.querySelector('.profile-membership-and-coins-info');
-        if (!acc) return;
-        const sig = JSON.stringify([flCounts(), flLastFicks().map((x) => [x.p.id, x.m.id, x.p.live, x.p.img])]);
-        let box = document.querySelector('.jaf-fl-own');
-        if (box && box.__sig === sig) return;
-        const h2p = acc.querySelector('h2');
-        const dv = (el) => (el ? [...el.attributes].filter((a) => a.name.startsWith('data-v-')).map((a) => `${a.name}=""`).join(' ') : '');
-        const linkP = acc.querySelector('j-a');
-        const nb = document.createElement('div');
-        nb.className = acc.className.replace('profile-membership-and-coins-info', '') + ' jaf-fl-own jaf-fl-block';
-        nb.style.marginBottom = '24px';
-        const c = flCounts();
-        const cnt = FL_ORDER.map((k) => `<a class="jaf-fl-cnt" href="${flOverviewUrl(k)}" target="_blank" title="${escHtml(FL_ST[k].label)}" style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:16px;color:inherit;text-decoration:none">${flIcon(k, { size: 22, redGef: true })}${c[k]}</a>`).join('');
-        const rows = flLastFicks().map(({ p, m }) => {
-          const href = flIsExt(p.id) ? flLiveUrl(p, false) : flDead(p) ? flArchiveUrl(p) : flUrl(p);
-          return `<a href="${escHtml(href)}" target="_blank" style="display:flex;gap:10px;align-items:center;padding:6px 0;color:inherit;text-decoration:none">${flAvatar(p)}` +
-            `<span style="min-width:0"><span>${flNickHtml(p)}</span><br><span style="font-size:12.5px;opacity:.7">${escHtml(m.wo || '')}${m.wo ? '<br>' : ''}${m.date ? 'am ' + fmtDate(m.date) : ''}</span></span></a>`;
-        }).join('') || '<div style="opacity:.6;font-size:13px;padding:4px 0">noch keine Ficks eingetragen</div>';
-        nb.innerHTML = `<h2 ${dv(h2p)} class="profile-headline profile-headline--with-margin" style="display:flex;align-items:center;gap:8px"><span>Fickliste</span>` +
-          `<j-badge><j-icon slot="icon" type="j-ico-eye-slash"></j-icon>Nur für dich sichtbar</j-badge></h2>` +
-          `<div class="profile-content-card__wrapper"><j-content-card><div style="padding:4px 0">` +
-          `<div style="display:flex;justify-content:space-between;padding:2px 4px 12px;border-bottom:1px solid rgba(128,128,128,.3)">${cnt}</div>` +
-          `<div style="font-size:12px;opacity:.7;margin:10px 0 4px">Letzte Ficks</div>${rows}` +
-          `<div style="margin-top:8px"><j-a ${dv(linkP)} class="${linkP ? escHtml(linkP.className) : ''}" href="${flOverviewUrl()}">Zu meiner Fickliste</j-a></div></div></j-content-card></div>`;
-        const ja = nb.querySelector('j-a');
-        ja.addEventListener('click', (e) => { e.preventDefault(); location.href = flOverviewUrl(); });
-        nb.__sig = sig;
-        if (box) box.replaceWith(nb); else acc.parentElement.insertBefore(nb, acc);
-      }
-
-      // ---- Profil-Archiv: Ansicht eines Stands + Navigation ----
-      function flArchiveUrl(p, ts, nav = true) {
-        const stands = flStands(p.id);
-        const t = ts || (stands.some((s) => s.ts === p.lastStand) ? p.lastStand : (stands[stands.length - 1] || {}).ts) || 0;
-        return flCarrierUrl(p.id, t, nav);
-      }
-      // 0.7.8: Namenslink – JOYclub-Profil, wenn es eins gibt, sonst nach Vorrang (SC.namensLink)
-      const flLiveUrl = (p, nav = true) => {
-        if (flIsExt(p.id)) {
-          const jp = (p.profiles || []).find((x) => x && x.pf === 'joyclub' && !x.dead && flJoyIdOf(x));
-          if (jp) return jp.url || `https://www.joyclub.de/profile/${flJoyIdOf(jp)}.html`;
-          const u = SC.namensLink([...(p.main ? [Object.assign({}, p.main, { url: flMainUrl(p) })] : []), ...(p.profiles || [])], 'joyclub');
-          if (u) return u;
-          return flCarrierUrl(p.id, 0, nav);
-        }
-        const b = flPath(p); return location.origin + b + (nav ? (b.includes('?') ? '&' : '?') + 'flnav=1' : '');
-      };
-      const flNavOn = (pid) => ssGet('jaf_flnav') === pid;
-      // Navigation „Profil-Archiv“ (überblendet, wie die JOYclub-Infoleiste)
-      function flShowNav(p, curTs) {
-        document.getElementById('jaf-fl-nav')?.remove();
-        const stands = flStands(p.id).slice().sort((a, b) => a.ts - b.ts);
-        const dead = flDead(p);
-        const live = !curTs;
-        const idx = live ? stands.length : stands.findIndex((s) => s.ts === curTs);
-        const T = (s) => (s === 'live' ? 'aktuell' : s ? fmtDT(s.ts) : '–');
-        const prev = idx > 0 ? stands[idx - 1] : null;
-        const next = live ? null : (stands[idx + 1] || (dead ? null : 'live'));
-        // Doppelpfeile: letzter Stand vor und erster Stand nach jedem Treffen
-        const tg = new Set();
-        for (const m of p.meets || []) {
-          const t = meetTs(m);
-          if (!t) continue;
-          const b = stands.filter((s) => s.ts < t).pop(); if (b) tg.add(b.ts);
-          const a = stands.find((s) => s.ts > t); if (a) tg.add(a.ts);
-        }
-        const targets = [...tg].sort((a, b) => a - b);
-        const cur = live ? Infinity : curTs;
-        const pp = targets.filter((t) => t < cur).pop();
-        const nn = targets.find((t) => t > cur);
-        const byTs = (t) => stands.find((s) => s.ts === t);
-        const go = (t) => { if (t === 'live') location.href = flLiveUrl(p, false); else if (t) location.href = flArchiveUrl(p, t.ts || t, false); };
-        const bar = flEl('div', 'position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:2147483640;width:min(760px,calc(100% - 24px));box-sizing:border-box;' +
-          'display:flex;gap:12px;align-items:flex-start;background:#20242c;color:#fff;border-left:4px solid #2f6fd6;border-radius:8px;padding:10px 12px;box-shadow:0 6px 18px rgba(0,0,0,.5);font:14px system-ui,sans-serif');
-        bar.id = 'jaf-fl-nav';
-        bar.className = 'jaf-fl-nav';
-        bar.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="11" fill="#2f6fd6"/><path fill="#fff" d="M10.5 16.3c-.7 0-1.3.6-1.3 1.2s.6 1.3 1.3 1.3h4c.7 0 1.2-.6 1.2-1.3s-.5-1.2-1.2-1.2h-.8v-4.8c0-1.2-1-2.2-2.2-2.2h-1c-.7 0-1.3.6-1.3 1.2s.6 1.3 1.3 1.3h.7v4.5zm1.8-11.6a1.8 1.8 0 1 0 0 3.5 1.8 1.8 0 0 0 0-3.5z"/></svg>';
-        const body = flEl('div', 'flex:1;min-width:0');
-        body.appendChild(flEl('div', 'font-weight:700;font-size:13.5px;margin-bottom:6px', `Profil-Archiv · ${escHtml(p.nick || '')}`));
-        const row = flEl('div', 'display:flex;gap:6px;align-items:flex-start');
-        const b = (sym, lbl, target) => {
-          const w = flEl('div', 'width:96px;text-align:center;flex:none');
-          const k = flEl('button', `width:100%;height:26px;border-radius:16px;border:1px solid ${target ? '#4a505a' : '#333'};background:transparent;color:${target ? '#fff' : '#555'};font:bold 17px/1 system-ui;cursor:${target ? 'pointer' : 'default'}`, sym);
-          if (target) k.addEventListener('click', () => go(target)); else k.disabled = true;
-          w.appendChild(k);
-          w.appendChild(flEl('div', `font-size:11px;color:${target ? '#9aa3ad' : '#555'};margin-top:3px;white-space:nowrap`, escHtml(lbl)));
-          return w;
-        };
-        row.appendChild(b('«', pp ? fmtDT(pp) : '–', pp ? byTs(pp) : null));
-        row.appendChild(b('‹', T(prev), prev));
-        const mid = flEl('div', 'flex:1;min-width:0;padding:0 4px');
-        const sel = flEl('select', `width:100%;height:28px;border-radius:6px;background:#2c313b;color:${live ? '#7be08f' : '#fff'};border:1px solid ${live ? '#3fae5a' : '#4a505a'};font:bold 13.5px system-ui;text-align:center`);
-        if (!dead) sel.appendChild(new Option('aktuell (echtes Profil)', 'live', live, live));
-        for (const s of stands.slice().reverse()) sel.appendChild(new Option(`${fmtDT(s.ts)} · ${s.why || ''}`, String(s.ts), s.ts === curTs, s.ts === curTs));
-        sel.addEventListener('change', () => go(sel.value === 'live' ? 'live' : +sel.value));
-        mid.appendChild(sel);
-        row.appendChild(mid);
-        row.appendChild(b('›', T(next), next));
-        row.appendChild(b('»', nn ? fmtDT(nn) : '–', nn ? byTs(nn) : null));
-        body.appendChild(row);
-        bar.appendChild(body);
-        if (flIsExt(p.id) && curTs) {
-          const ed = flEl('a', 'display:inline-block;margin-top:6px;font-size:12.5px;font-weight:600;color:#7be08f;cursor:pointer;text-decoration:underline', 'Aktuellen Stand bearbeiten');
-          ed.addEventListener('click', (e) => { e.preventDefault(); location.href = flLiveUrl(p, false); });
-          body.appendChild(ed);
-        }
-        const x = flEl('button', 'background:none;border:0;color:#9aa3ad;font:18px system-ui;cursor:pointer;padding:0 2px', '✕');
-        x.title = 'Navigation beenden';
-        x.addEventListener('click', () => { ssSet('jaf_flnav', ''); bar.remove(); });
-        bar.appendChild(x);
-        document.body.appendChild(bar);
-      }
-      // einfache Profilansicht aus den Daten eines Stands (Stufe 1 bzw. externe Personen)
-      function flRenderL1(d, imgSrc, opt = {}) {
-        const sed = (d.sed || []).map((s) => {
-          const rows = Object.entries(s.props || {}).filter(([, v]) => v).map(([k, v]) => `<tr><td style="opacity:.65;padding:3px 14px 3px 0;vertical-align:top">${escHtml(k)}</td><td style="padding:3px 0">${escHtml(v)}</td></tr>`).join('');
-          const gname = s.g === '2' ? 'Sie' : s.g === '1' ? 'Er' : '';
-          return `<div style="flex:1;min-width:220px;background:rgba(128,128,128,.1);border-radius:8px;padding:12px 14px"><div style="font-weight:700;margin-bottom:6px">${escHtml(s.title || ((d.sed || []).length > 1 ? `Steckbrief (${gname})` : 'Steckbrief'))}${s.age ? ` · ${s.age} Jahre` : ''}</div><table style="border-collapse:collapse;font-size:13.5px">${rows || '<tr><td style="opacity:.6">keine Angaben</td></tr>'}</table></div>`;
-        }).join('');
-        const secs = (d.secs || []).map((x) => `<section style="margin-top:18px"><h2 class="profile-headline" style="font-size:18px;margin:0 0 6px">${escHtml(x.h)}</h2><div style="white-space:pre-wrap;font-size:14px;line-height:1.5">${escHtml(x.t)}</div></section>`).join('');
-        const img = imgSrc ? `<img src="${imgSrc}" alt="" style="width:220px;height:220px;object-fit:cover;border-radius:12px;flex:none">`
-          : `<div style="width:220px;height:220px;border-radius:12px;background:#5c6470;display:flex;align-items:center;justify-content:center;font:bold 72px system-ui;color:#fff;flex:none">${escHtml((d.nick || '?').slice(0, 1).toUpperCase())}</div>`;
-        return `<div class="jaf-fl-l1" style="max-width:960px;margin:24px auto 40px;padding:0 16px;color:inherit;font:14px/1.45 system-ui,sans-serif">` +
-          `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">${opt.imgHtml || img}<div style="flex:1;min-width:240px">` +
-          `<h1 style="margin:0 0 4px;font-size:28px">${escHtml(d.nick || '')}</h1>` +
-          `<div style="opacity:.8">${escHtml([d.type, (d.ages || []).length ? (d.ages || []).join(' + ') + ' Jahre' : '', d.place].filter(Boolean).join(' · '))}</div>` +
-          (d.tagline ? `<div style="margin-top:8px;font-style:italic;opacity:.85">${escHtml(d.tagline)}</div>` : '') +
-          `<div class="profile-interaction-buttons" style="display:flex;gap:14px;margin-top:16px"><div class="profile-label-interaction-button profile-label-interaction-button--is-big jaf-fl-proto" style="display:none"><span class="profile-clubmail-button"></span></div></div>` +
-          `${opt.headExtra || ''}</div></div>` +
-          `<div class="jaf-fl-l1-block"></div>` +
-          (sed ? `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:22px">${sed}</div>` : '') + secs + '</div>';
-      }
-
-      // ---- Navigation „Profil verwalten“: Eintrag „Fickliste“ als erster unter „Community & Dating“ (vor „Dates“), Kachel auf /edit/ ebenso ----
-      const FL_TILE_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect width="120" height="90" fill="#c71b1b"/><g transform="translate(28 16) scale(.25)" fill="#fff"><path d="${FL_D}"/></g></svg>`);
-      function flEditNav() {
-        if (!/^\/edit\//.test(location.pathname)) return;
-        // erster Eintrag unter „Community & Dating“ (vor „Dates“); gibt es nirgends „Dates“: wie früher hinter „Videos“
-        const hrefIn = (ul, re) => [...ul.querySelectorAll('a')].find((a) => re.test(a.getAttribute('href') || ''));
-        const uls = [...document.querySelectorAll('ul.catlinks')];
-        const withDates = uls.filter((ul) => hrefIn(ul, /\/edit\/dating\/?$/));
-        const targets = withDates.length ? withDates : uls.filter((ul) => hrefIn(ul, /\/edit\/video\/?$/));
-        for (const ul of targets) {
-          if (ul.querySelector('.jaf-fl-sn')) continue;
-          const dates = hrefIn(ul, /\/edit\/dating\/?$/), vid = hrefIn(ul, /\/edit\/video\/?$/);
-          const li = document.createElement('li');
-          li.className = 'jaf-fl-sn';
-          li.innerHTML = `<a href="${flOverviewUrl()}" class="${flOverviewPage() ? 'sn_on' : 'sn'}">Fickliste</a>`;
-          if (dates) dates.closest('li').insertAdjacentElement('beforebegin', li); else vid.closest('li').insertAdjacentElement('afterend', li);
-          if (flOverviewPage() || flExternPage()) ul.querySelectorAll('a.sn_on').forEach((a) => { if (!a.closest('.jaf-fl-sn')) a.className = 'sn'; });
-        }
-        // Eintrag am alten Platz entfernen, sobald „Dates“ da ist
-        if (withDates.length) document.querySelectorAll('ul.catlinks .jaf-fl-sn').forEach((li) => { if (!withDates.includes(li.parentElement)) li.remove(); });
-        // neue Seitenleiste (Vue): <aside class="subnavigation-aside"> … <ul class="subnavigation-item-list"> – Eintrag vor „Dates“
-        for (const ul of document.querySelectorAll('ul.subnavigation-item-list')) {
-          const dl = [...ul.querySelectorAll('a.subnavigation-link')].find((a) => /\/edit\/dating\/?$/.test(a.getAttribute('href') || ''));
-          if (!dl) continue;
-          const on = flOverviewPage() || flExternPage();
-          let li = ul.querySelector(':scope > li.jaf-fl-sn2');
-          if (!li) {
-            li = dl.closest('li').cloneNode(true);
-            li.classList.add('jaf-fl-sn2');
-            const a = li.querySelector('a');
-            a.href = flOverviewUrl();
-            a.removeAttribute('aria-current');
-            const lab = a.querySelector('.subnavigation-link-label'); if (lab) lab.textContent = 'Fickliste'; else a.textContent = 'Fickliste';
-            dl.closest('li').insertAdjacentElement('beforebegin', li);
-          }
-          // aktiver Eintrag: Klassen des gerade aktiven JOYclub-Eintrags übernehmen (zur Laufzeit abgelesen)
-          const a = li.querySelector('a');
-          if (on) {
-            const act = [...ul.querySelectorAll('a.subnavigation-link')].find((x) => x !== a && (x.getAttribute('aria-current') || [...x.classList].some((c) => /active|--on|current|selected/i.test(c))));
-            if (act) {
-              const cls = [...act.classList].filter((c) => /active|--on|current|selected/i.test(c));
-              cls.forEach((c) => { act.classList.remove(c); a.classList.add(c); });
-              if (act.getAttribute('aria-current')) { a.setAttribute('aria-current', act.getAttribute('aria-current')); act.removeAttribute('aria-current'); }
-            }
-          }
-        }
-        if (/^\/edit\/?$/.test(location.pathname)) {
-          const lists = [...document.querySelectorAll('ul.profile_edit_list')];
-          const cardIn = (ul, suf) => [...ul.querySelectorAll('li.profile_edit_card')].find((li) => li.querySelector(`a[href$="${suf}"]`));
-          const anyDates = lists.some((ul) => cardIn(ul, '/edit/dating/'));
-          for (const ul of lists) {
-            const dates = cardIn(ul, '/edit/dating/'), vid = cardIn(ul, '/edit/video/');
-            // Kachel nur unter „Community & Dating“ (vor „Dates“); nur wenn es nirgends „Dates“ gibt, hinter „Videos“
-            const tpl = dates || (anyDates ? null : vid);
-            if (!tpl) { ul.querySelectorAll('.jaf-fl-tile').forEach((x) => x.remove()); continue; }
-            if (ul.querySelector('.jaf-fl-tile')) continue;
-            const li = tpl.cloneNode(true);
-            li.className = 'profile_edit_card jaf-fl-tile';
-            const a = li.querySelector('a'); a.href = flOverviewUrl();
-            const img = li.querySelector('img'); if (img) img.style.backgroundImage = `url("${FL_TILE_IMG}")`;
-            const s = li.querySelector('strong'); if (s) s.textContent = 'Fickliste';
-            const n = li.querySelector('.normal'); if (n) n.textContent = 'Deine Ficks und Erinnerungen – nur für dich sichtbar.';
-            if (dates) dates.insertAdjacentElement('beforebegin', li); else vid.insertAdjacentElement('afterend', li);
-          }
-        }
-      }
-
-      // ---- Seite „Meine Fickliste“ (/edit/homepage/?fickliste) ----
-      const K_FL_VIEW = 'jaf_fl_view'; // Filter/Sortierung (bleiben erhalten)
-      function flViewState() {
-        const v = Object.assign({ sort: 'date', dir: 'desc', dateDir: 'desc', user: '', wo: '', clubs: null, from: '', to: '', st: FL_ST_DEFAULT.slice() }, GM_getValue(K_FL_VIEW, {}) || {});
-        if (!v.v181) { v.v181 = 1; v.st = (v.st || []).filter((k) => k !== 'nein'); if (!v.st.length) v.st = FL_ST_DEFAULT.slice(); GM_setValue(K_FL_VIEW, v); }
-        const q = (location.search.match(/[?&]status=(\w+)/) || [])[1];
-        if (q && FL_ST[q] && !window.__jafFlQ) { window.__jafFlQ = true; v.st = [q]; GM_setValue(K_FL_VIEW, v); }
-        return v;
-      }
-      // alle bekannten Clubs/Orte: Treffen + gemerkte Partys
-      function flKnownClubs() {
-        const s = new Set(flAllClubs());
-        try { for (const e of Object.values(getEvents())) if (e && e.club) s.add(e.club); } catch (x) { /* egal */ }
-        return [...s].sort((a, b) => a.localeCompare(b, 'de'));
-      }
-      function flAllClubs() {
-        const s = new Set();
-        for (const p of Object.values(getFl())) for (const m of p.meets || []) if (m.club) s.add(m.club);
-        return [...s].sort((a, b) => a.localeCompare(b, 'de'));
-      }
-      function flRows(v) {
-        const rows = [];
-        const fl = getFl(), G = flGroups();
-        const anyMeetFilter = !!(v.wo || v.from || v.to || v.clubs);
-        for (const p of Object.values(fl)) {
-          const prim = flPrimaryId(p.id, G);
-          if (prim !== p.id && fl[prim]) continue; // verknüpfte Profile stehen unter dem primären
-          const ids = flMembers(p.id, G);
-          const gst = p.status || (ids.map((id) => (fl[id] || {}).status).find(Boolean) || '');
-          if (!v.st.includes(gst)) continue;
-          if (v.user && !norm(ids.flatMap((id) => [(fl[id] || {}).nick, ...((fl[id] || {}).nicks || []), ...((fl[id] || {}).profiles || []).map(flProfName)]).join(' ')).includes(norm(v.user))) continue;
-          if (v.pfs && !flPersonPfs(ids).some((x) => v.pfs.includes(x))) continue;
-          let n = 0;
-          for (const id of ids) for (const m of (fl[id] && fl[id].meets) || []) {
-            if (v.wo && !norm(`${m.wo || ''} ${m.club || ''}`).includes(norm(v.wo))) continue;
-            if (v.clubs && !v.clubs.includes(m.club || '')) continue;
-            if (v.from && (m.date || '') < v.from) continue;
-            if (v.to && (m.date || '9999') > v.to) continue;
-            rows.push({ p, m, owner: fl[id] }); n++;
-          }
-          if (!n && !anyMeetFilter && !ids.some((id) => ((fl[id] && fl[id].meets) || []).length)) rows.push({ p, m: null, owner: p });
-        }
-        const dd = v.dateDir === 'asc' ? 1 : -1;
-        const byDate = (a, b) => (!a.m - !b.m) || dd * ((a.m ? meetTs(a.m) : 0) - (b.m ? meetTs(b.m) : 0));
-        if (v.sort === 'name') rows.sort((a, b) => (v.dir === 'asc' ? 1 : -1) * String(a.p.nick || '').localeCompare(String(b.p.nick || ''), 'de', { sensitivity: 'base' }) || byDate(a, b));
-        else rows.sort((a, b) => (!a.m - !b.m) || (a.m ? (v.dir === 'asc' ? 1 : -1) * (meetTs(a.m) - meetTs(b.m)) : String(a.p.nick || '').localeCompare(String(b.p.nick || ''), 'de', { sensitivity: 'base' })));
-        return rows;
-      }
-      // eine Zeile der Fickliste (Treffen bzw. Person ohne Treffen)
-      function flRowEl(p, m, asNick = '') {
-        const li = flEl('div', 'display:flex;gap:12px;align-items:center;padding:10px;border-radius:8px;background:rgba(128,128,128,.12);cursor:pointer');
-        li.className = 'jaf-fl-row';
-        const nickHref = flIsExt(p.id) ? flLiveUrl(p) : flDead(p) ? flArchiveUrl(p) : flLiveUrl(p);
-        const pfs = flPersonPfs(flMembers(p.id)).filter((x) => x !== 'joyclub' || flIsExt(p.id));
-        const pfHtml = pfs.length ? `<span style="display:inline-flex;gap:3px">${pfs.map((x) => flPfBadge(x, { size: 15 })).join('')}</span>` : '';
-        const hasArch = !flForeignMain(p) || flStands(p.id).length;
-        li.innerHTML = `${flAvatar(p, 56, '6px')}<div style="flex:1;min-width:0">` +
-          `<div class="jaf-fl-l1row" style="display:flex;align-items:center"><span class="jaf-fl-nk" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap">` +
-          `<a class="jaf-fl-nick" href="${escHtml(nickHref)}" target="_blank" style="color:inherit;text-decoration:none">${flNickHtml(p)}</a>${asNick ? `<span style="opacity:.75;font-size:12.5px">(als ${escHtml(asNick)})</span>` : ''}` +
-          `${p.type ? `<span style="opacity:.6;font-size:12px">${escHtml(p.type)}</span>` : ''}${flIcon(p.status, { size: 16, redGef: true })}${pfHtml}</span>` +
-          (hasArch ? `<a class="jaf-fl-arch" href="${escHtml(flArchiveUrl(p))}" target="_blank" style="margin-left:10px;font-size:12.5px;opacity:.75;color:inherit">Profil-Archiv</a>` : '') + '</div>' +
-          (m ? `<div style="font-size:13px">${m.url ? `<a href="${escHtml(m.url)}" target="_blank" rel="noopener" style="color:#e2b04a;text-decoration:none">${escHtml(m.wo || 'Party')}</a> ${flPfBadge(m.pf || flDetectPf(m.url) || 'other', { size: 13 })}` : escHtml(m.wo || '')}` +
-            ` · <span style="${m.club ? 'opacity:.85' : 'opacity:.55;font-style:italic'}">${escHtml(m.club || 'unbekannt')}</span></div>` +
-            (m.note ? `<div style="font-size:12.5px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(m.note)}</div>` : '')
-            : '<div style="font-size:13px;opacity:.6">Kein Treffen eingetragen</div>') +
-          `</div><div style="text-align:right;font-weight:600;font-size:13px;white-space:nowrap">${m && m.date ? fmtDate(m.date) : ''}<br><span style="opacity:.6;font-weight:normal">${m && m.time ? m.time : ''}</span></div>`;
-        li.addEventListener('click', (e) => {
-          if (e.composedPath().some((x) => x && x.tagName === 'A')) return;
-          flEntryPopup(flGet(p.id), null, { meetId: m && m.id });
-        });
-        return li;
-      }
-      // „Profil-Archiv“ exakt untereinander: Breite der Nick-Spalte über alle sichtbaren Zeilen messen
-      function flAlignNicks(ul) {
-        requestAnimationFrame(() => {
-          const nks = [...ul.querySelectorAll('.jaf-fl-nk')];
-          nks.forEach((e) => { e.style.width = ''; });
-          const w = Math.max(0, ...nks.map((e) => e.getBoundingClientRect().width));
-          nks.forEach((e) => { e.style.width = `${Math.ceil(w)}px`; });
-        });
-      }
-      // Treffen ohne Party-Link passt zu einer Party: gleicher Tag (oder Vortag ab 17 Uhr) und Name/Club im Text
-      function flMeetFitsEvent(m, ev, t) {
-        if (!m.date) return false;
-        const sd = isoDay(new Date(t));
-        const prev = isoDay(new Date(Date.parse(m.date + 'T12:00:00') - 864e5));
-        if (sd !== m.date && !(sd === prev && new Date(t).getHours() >= 17)) return false;
-        const txt = ' ' + flNormName([m.wo, m.club, m.note].join(' ')) + ' ';
-        const toks = txt.split(' ').filter((w) => w.length >= 3);
-        return [ev.club, ev.name, ev.location].map(flNormName).filter(Boolean).some((f) => f.split(' ').filter((w) => w.length >= 3)
-          .some((w) => txt.includes(' ' + w) || toks.some((n) => w.startsWith(n) || n.startsWith(w))));
-      }
-      // Reiter „Fickliste“ auf einer Party-Seite (hinter „Opa-Liste“): alle Ficks dieser Party, alphabetisch
-      function flEventTab() {
-        if (!isEventPage()) return;
-        const eid = eventIdOf(location.pathname);
-        const rows = [];
-        // Party dieser Seite (für Treffen ohne Link: Datum + Name/Club)
-        const ev = Object.assign(flEventFromDoc(document, location.origin + location.pathname), getEvents()[eid] || {});
-        ev.url = location.origin + location.pathname;
-        const evT = flEvStart(ev);
-        for (const p0 of Object.values(getFl())) {
-          let changed = false;
-          for (const m of p0.meets || []) {
-            const mid = (String(m.url || '').match(/\/event\/(\d+)\./) || [])[1];
-            if (!mid && evT && flMeetFitsEvent(m, ev, evT)) { m.url = ev.url; if (!m.club && ev.club) m.club = ev.club; if (!m.time) m.time = `${pad2f(new Date(evT).getHours())}:${pad2f(new Date(evT).getMinutes())}`; changed = true; }
-          }
-          if (changed) { flHist(p0, `Treffen mit Party verknüpft: ${ev.name || eid}`); flPut(p0); }
-          for (const m of p0.meets || []) if (eid && (String(m.url || '').match(/\/event\/(\d+)\./) || [])[1] === eid) rows.push({ p: p0, m });
-        }
-        // Anzeige unter dem primären Profil; „(als X)“, wenn nicht das primäre, aber ein verknüpftes Profil angemeldet ist
-        const G = flGroups(), fl = getFl();
-        const guests = new Set([...document.querySelectorAll('li.date_card a[href*="/profile/"], li.date_card a[href*="/my/"]')].map((a) => idOf(a.getAttribute('href'))).filter(Boolean));
-        try { if (Array.isArray(guestAll)) for (const g of guestAll) { const id = g && (g.id || idOf(g.url || g.path || '')); if (id) guests.add(String(id)); } } catch (e) { /* egal */ }
-        for (const r of rows) {
-          const prim = flPrimaryId(r.p.id, G);
-          const owner = r.p;
-          if (prim !== r.p.id && fl[prim]) r.p = fl[prim];
-          const ids = flMembers(r.p.id, G);
-          let as = '';
-          if (ids.length > 1 && !guests.has(r.p.id)) { const on = ids.find((id) => id !== r.p.id && guests.has(id)); if (on) as = (fl[on] || {}).nick || ''; }
-          if (!as && owner.id !== r.p.id) as = owner.nick;
-          r.as = as;
-        }
-        rows.sort((a, b) => String(a.p.nick || '').localeCompare(String(b.p.nick || ''), 'de', { sensitivity: 'base' }) || meetTs(a.m) - meetTs(b.m));
-        let li = document.querySelector('.jaf-fl-ev-tab');
-        let pn = document.getElementById('jaf_fl_list');
-        if (!rows.length) { if (li) li.remove(); if (pn) pn.remove(); return; }
-        if (!li) {
-          const opa = document.querySelector('.jaf-opa-list-tab');
-          const dates = document.querySelector('.event_detail_tab_content ul.nav-tabs > li > a[href="#date_pane"]');
-          const after = opa || (dates && dates.closest('li'));
-          const content = document.querySelector('.event_detail_tab_content > .tab-content') || (document.getElementById('information') || {}).parentElement;
-          if (!after || !content) return;
-          li = document.createElement('li');
-          li.setAttribute('role', 'presentation'); li.className = 'jaf-fl-ev-tab'; li.title = 'Fickliste';
-          li.innerHTML = '<a href="#jaf_fl_list" data-toggle="tab" aria-controls="jaf_fl_list">Fickliste</a>';
-          after.after(li);
-          pn = document.createElement('div');
-          pn.id = 'jaf_fl_list'; pn.className = 'tab-pane'; pn.setAttribute('role', 'tabpanel');
-          pn.innerHTML = '<div class="jaf-fl-list" style="display:flex;flex-direction:column;gap:8px;padding:12px 0"></div>';
-          content.appendChild(pn);
-          const tabPane = pn, tabLi = li;
-          li.querySelector('a').addEventListener('click', (e) => { e.preventDefault(); showOwnTab(tabLi, tabPane); flAlignNicks(tabPane); });
-        }
-        const sig = JSON.stringify(rows.map((r) => [r.p.id, r.p.status, r.p.live, r.p.nick, r.m, r.as]));
-        const ul = pn.querySelector('.jaf-fl-list');
-        if (ul.__sig === sig) return;
-        ul.__sig = sig;
-        ul.innerHTML = '';
-        for (const { p, m, as } of rows) ul.appendChild(flRowEl(p, m, as));
-        flAlignNicks(ul);
-      }
-      function flRenderOverview() {
-        const c = document.getElementById('c');
-        if (!c) return;
-        const v = flViewState();
-        const save = () => { GM_setValue(K_FL_VIEW, v); flRenderOverview(); };
-        document.title = 'Meine Fickliste – JOYclub';
-        c.innerHTML = '';
-        c.classList.add('jaf-fl-page');
-        c.appendChild(flEl('h1', '', 'Meine Fickliste')).className = 'hide_for_mobile sp_bs';
-        c.appendChild(flEl('p', '', 'Nur für dich sichtbar. Jede Zeile ist ein Treffen – ein Klick öffnet die Eintragung, der Nick das Profil, „Profil-Archiv“ die gespeicherten Stände.')).className = 'c_hint_lo';
-        const addB = flBtn('+ Externen Fick zufügen', () => flAddExternal(), true);
-        const tb = flEl('div', 'display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px');
-        tb.appendChild(addB);
-        tb.appendChild(flBtn('Exportieren', () => flExportPopup()));
-        tb.appendChild(flBtn('Importieren', () => flImportPopup()));
-        c.appendChild(tb);
-        // Filter
-        const f = flEl('div', 'display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 12px;background:rgba(128,128,128,.1);border-radius:8px;padding:12px;margin-bottom:10px');
-        const fld = (label, el) => { const w = flEl('div', ''); w.appendChild(flEl('div', 'font-size:11.5px;opacity:.7;margin-bottom:3px', escHtml(label))); w.appendChild(el); f.appendChild(w); return el; };
-        const inp = (val, ph, type = 'text') => { const e = flEl('input', FL_INPUT_CSS + ';width:100%'); e.type = type; e.value = val || ''; if (ph) e.placeholder = ph; return e; };
-        const uIn = fld('Mitglied', inp(v.user, 'Name …'));
-        const dl = flEl('datalist'); dl.id = 'jaf-fl-nicks';
-        for (const n of [...new Set(Object.values(getFl()).flatMap((p) => [p.nick, ...(p.nicks || [])]).filter(Boolean))].sort()) dl.appendChild(new Option(n));
-        f.appendChild(dl);
-        uIn.setAttribute('list', 'jaf-fl-nicks');
-        // Vorschläge auch mitten im Nick: eigene Liste unter dem Feld
-        const sugg = flEl('div', 'position:relative');
-        uIn.parentElement.appendChild(sugg);
-        uIn.removeAttribute('list');
-        uIn.addEventListener('input', () => {
-          sugg.innerHTML = '';
-          const q = norm(uIn.value);
-          if (!q) return;
-          const l = [...dl.options].map((o) => o.value).filter((n) => norm(n).includes(q)).slice(0, 8);
-          if (!l.length || (l.length === 1 && norm(l[0]) === q)) return;
-          const box = flEl('div', 'position:absolute;left:0;right:0;top:2px;z-index:5;background:#25272b;border:1px solid #3a3d43;border-radius:6px;padding:4px 0;color:#fff');
-          for (const n of l) { const r = flEl('div', 'padding:4px 10px;cursor:pointer', escHtml(n)); r.addEventListener('mousedown', (e) => { e.preventDefault(); uIn.value = n; v.user = n; save(); }); box.appendChild(r); }
-          sugg.appendChild(box);
-        });
-        uIn.addEventListener('change', () => { v.user = uIn.value.trim(); save(); });
-        const wIn = fld('Was/Wo (enthält)', inp(v.wo, 'z. B. Halloween'));
-        wIn.addEventListener('change', () => { v.wo = wIn.value.trim(); save(); });
-        // Clubs (Auswahl mit Checkboxen)
-        const clubs = flAllClubs();
-        const cBtn = flEl('button', FL_INPUT_CSS + ';width:100%;text-align:left;cursor:pointer', escHtml(v.clubs ? `${v.clubs.length} gewählt ▾` : 'alle ▾'));
-        fld('Wo', cBtn);
-        cBtn.addEventListener('click', (e) => {
-          e.preventDefault();
-          const old = document.getElementById('jaf-fl-clubs'); if (old) { old.remove(); return; }
-          const r = cBtn.getBoundingClientRect();
-          const dd = flEl('div', `position:fixed;left:${r.left}px;top:${r.bottom + 4}px;width:${Math.max(r.width, 220)}px;max-height:50vh;overflow:auto;z-index:2147483645;background:#25272b;border:1px solid #3a3d43;border-radius:6px;padding:6px 8px;color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.6)`);
-          dd.id = 'jaf-fl-clubs';
-          const sel = new Set(v.clubs || [...clubs, '']);
-          for (const cl of [...clubs, '']) {
-            const lb = flEl('label', 'display:flex;gap:6px;align-items:center;padding:3px 0;cursor:pointer');
-            const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = sel.has(cl);
-            cb.addEventListener('change', () => { if (cb.checked) sel.add(cl); else sel.delete(cl); v.clubs = sel.size === clubs.length + 1 ? null : [...sel]; GM_setValue(K_FL_VIEW, v); cBtn.textContent = v.clubs ? `${v.clubs.length} gewählt ▾` : 'alle ▾'; });
-            lb.appendChild(cb); lb.appendChild(flEl('span', cl ? '' : 'font-style:italic', escHtml(cl || 'unbekannt')));
-            dd.appendChild(lb);
-          }
-          document.body.appendChild(dd);
-          setTimeout(() => document.addEventListener('mousedown', function h(ev) { if (!dd.contains(ev.target) && ev.target !== cBtn) { dd.remove(); document.removeEventListener('mousedown', h); flRenderOverview(); } }), 0);
-        });
-        // Plattform (Auswahl mit Checkboxen)
-        const pfAll = [...new Set(Object.keys(getFl()).flatMap((id) => flPersonPfs([id])))].sort((a, b) => Object.keys(FL_PF).indexOf(a) - Object.keys(FL_PF).indexOf(b));
-        const pBtn = flEl('button', FL_INPUT_CSS + ';width:100%;text-align:left;cursor:pointer', escHtml(v.pfs ? `${v.pfs.length} gewählt ▾` : 'alle ▾'));
-        fld('Plattform', pBtn);
-        pBtn.addEventListener('click', (e) => {
-          e.preventDefault();
-          const old = document.getElementById('jaf-fl-pfs'); if (old) { old.remove(); return; }
-          const r = pBtn.getBoundingClientRect();
-          const dd = flEl('div', `position:fixed;left:${r.left}px;top:${r.bottom + 4}px;width:${Math.max(r.width, 200)}px;max-height:50vh;overflow:auto;z-index:2147483645;background:#25272b;border:1px solid #3a3d43;border-radius:6px;padding:6px 8px;color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.6)`);
-          dd.id = 'jaf-fl-pfs';
-          const sel = new Set(v.pfs || pfAll);
-          for (const k of pfAll) {
-            const lb = flEl('label', 'display:flex;gap:6px;align-items:center;padding:3px 0;cursor:pointer');
-            const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = sel.has(k);
-            cb.addEventListener('change', () => { if (cb.checked) sel.add(k); else sel.delete(k); v.pfs = sel.size === pfAll.length ? null : [...sel]; GM_setValue(K_FL_VIEW, v); pBtn.textContent = v.pfs ? `${v.pfs.length} gewählt ▾` : 'alle ▾'; });
-            lb.appendChild(cb); lb.insertAdjacentHTML('beforeend', `${flPfBadge(k)}<span>${escHtml(k === 'other' ? 'Andere / ohne' : flPfLabel(k))}</span>`);
-            dd.appendChild(lb);
-          }
-          document.body.appendChild(dd);
-          setTimeout(() => document.addEventListener('mousedown', function h(ev) { if (!dd.contains(ev.target) && ev.target !== pBtn) { dd.remove(); document.removeEventListener('mousedown', h); flRenderOverview(); } }), 0);
-        });
-        const fromIn = fld('Datum von', inp(v.from, '', 'date'));
-        fromIn.addEventListener('change', () => { v.from = fromIn.value; save(); });
-        const toIn = fld('Datum bis', inp(v.to, '', 'date'));
-        toIn.addEventListener('change', () => { v.to = toIn.value; save(); });
-        const rs = flEl('a', 'display:block;padding-top:20px;color:#e2b04a;font-weight:600;cursor:pointer', 'Filter zurücksetzen');
-        rs.addEventListener('click', (e) => { e.preventDefault(); Object.assign(v, { user: '', wo: '', clubs: null, pfs: null, from: '', to: '', st: FL_ST_DEFAULT.slice() }); save(); });
-        f.appendChild(rs);
-        c.appendChild(f);
-        // Liste
-        const rows = flRows(v);
-        const bar = flEl('div', 'display:flex;gap:8px;align-items:center;margin:8px 2px;font-size:13px;flex-wrap:wrap', `<span style="opacity:.7">${rows.length} ${rows.length === 1 ? 'Eintrag' : 'Einträge'} · Sortieren:</span>`);
-        const sb = (key, label) => {
-          const on = v.sort === key;
-          const dir = key === 'date' ? v.dateDir : v.dir;
-          const e = flEl('button', `border:1px solid ${on ? '#c71b1b' : '#6b6f76'};background:${on ? '#c71b1b' : 'transparent'};color:${on ? '#fff' : 'inherit'};border-radius:14px;padding:3px 12px;font:bold 13px system-ui;cursor:pointer`,
-            `${label}${on ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}`);
-          e.addEventListener('click', () => {
-            if (v.sort === key) { if (key === 'date') v.dateDir = v.dateDir === 'asc' ? 'desc' : 'asc'; else v.dir = v.dir === 'asc' ? 'desc' : 'asc'; }
-            v.sort = key;
-            if (key === 'date') v.dir = v.dateDir;
-            save();
-          });
-          bar.appendChild(e);
-        };
-        sb('name', 'Name'); sb('date', 'Datum');
-        c.appendChild(bar);
-        const ul = flEl('div', 'display:flex;flex-direction:column;gap:8px');
-        ul.className = 'jaf-fl-list';
-        c.appendChild(ul);
-        for (const { p, m, owner } of rows) ul.appendChild(flRowEl(p, m, owner && owner.id !== p.id ? owner.nick : ''));
-        if (!rows.length) ul.appendChild(flEl('div', 'opacity:.6;padding:12px', 'Keine Einträge für diese Auswahl.'));
-        flAlignNicks(ul);
-        flRenderSide(v);
-        flLiveWorker();
-      }
-      function flRenderSide(v) {
-        const ts = document.getElementById('ts');
-        if (!ts) return;
-        const c = flCounts();
-        ts.innerHTML = '';
-        const w = flEl('div', '');
-        w.className = 'well well-sm';
-        w.appendChild(flEl('strong', '', 'Status')).className = 'h_2';
-        for (const k of FL_ORDER) {
-          const on = v.st.includes(k);
-          const r = flEl('div', `display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;margin-top:4px;${on ? 'background:rgba(128,128,128,.18)' : 'opacity:.55'}`,
-            `${flIcon(k, { size: 20, redGef: true })}<span>${escHtml(FL_ST[k].label)}</span><b style="margin-left:auto">${c[k]}</b>`);
-          r.addEventListener('click', () => { v.st = on ? v.st.filter((x) => x !== k) : [...v.st, k]; GM_setValue(K_FL_VIEW, v); flRenderOverview(); });
-          w.appendChild(r);
-        }
-        w.appendChild(flEl('p', 'font-size:12px;opacity:.7;margin-top:10px', 'Klick = Status ein-/ausblenden'));
-        const vis = visibilityFromDoc(document);
-        if (vis === 1) w.appendChild(flEl('p', 'font-size:12px;color:#ffb020;margin-top:6px', 'Lebendprüfung pausiert: Du bist sichtbar eingeloggt (Profilaufrufe wären als Besuch sichtbar).'));
-        ts.appendChild(w);
-      }
-
-      // ---- Lebendprüfung (nur auf „Meine Fickliste“, nur unsichtbar, je Profil höchstens 1×/Tag) ----
-      function flClassifyDoc(r, pid) {
-        const html = r.html || '';
-        let finalPath = ''; try { finalPath = new URL(r.url).pathname; } catch (e) { /* egal */ }
-        if (r.status === 404 || r.status === 410) return 'dead';
-        if (r.doc && parseProfileDoc(r.doc)) return /deaktiviert|pausiert/i.test(((r.doc.querySelector('.profile-base-info, header') || {}).textContent || '')) ? 'deact' : 'ok';
-        if (/(vorübergehend\s+)?deaktiviert|pausiert/i.test(html)) return 'deact';
-        if (finalPath && !new RegExp(`/(profile|my)/${pid}\\.`).test(finalPath)) return 'dead';
-        if (/nicht gefunden|existiert nicht|gelöscht/i.test(html)) return 'dead';
-        return '';
-      }
-      function flSetLive(p, live, why) {
-        const q = flGet(p.id) || p;
-        if (q.live === live) { q.checkTs = Date.now(); flPut(q); return; }
-        const names = { ok: 'wieder aktiv', deact: 'deaktiviert', dead: 'gelöscht' };
-        if (q.live || live !== 'ok') flHist(q, `${names[live] || live}${why ? ' (' + why + ')' : ''}`);
-        q.live = live; q.liveTs = Date.now(); q.checkTs = Date.now();
-        flPut(q);
-      }
-      async function flLiveWorker() {
-        if (window.__jafFlLive) return;
-        window.__jafFlLive = true;
-        try {
-          while (flOverviewPage()) {
-            if (document.visibilityState !== 'visible' || visibilityFromDoc(document) === 1) { await sleep(5000); continue; }
-            const p = Object.values(getFl()).find((x) => !flIsExt(x.id) && Date.now() - (x.checkTs || 0) > 864e5);
-            if (!p) break;
-            let res = '';
-            try { const r = await jfetch(location.origin + (p.path || `/profile/${p.id}.html`)); res = flClassifyDoc(r, p.id); } catch (e) { res = ''; }
-            if (res) flSetLive(p, res, 'Prüfung');
-            else {
-              const q = flGet(p.id); q.checkTs = Date.now(); flPut(q);
-              const u = GM_getValue(K_FL_UNKNOWN, []) || []; u.push({ ts: Date.now(), id: p.id, nick: p.nick }); GM_setValue(K_FL_UNKNOWN, u.slice(-50));
-              console.warn('[Alter-Filter] Fickliste: unbekannter Profilzustand', p.nick, p.id);
-            }
-            await sleep(2500 + Math.random() * 2000);
-            if (flOverviewPage() && !document.querySelector('#jaf-fl-entry, #jaf-fl-clubs')) flRenderOverview();
-          }
-        } finally { window.__jafFlLive = false; }
-      }
-
-      // ---- Externe Ficks (eigene Profilseite, editierbar wie das eigene Profil) ----
-      const FL_TYPES = ['Frau', 'Mann', 'Paar', 'Transfrau', 'Transmann', 'Frauen-Paar', 'Männer-Paar', 'Divers'];
-      const FL_SED_KEYS = ['Größe', 'Gewicht', 'Haarfarbe', 'Augenfarbe', 'Aussehen', 'Neigung', 'Sternzeichen', 'Dominant / Devot', 'Sadomaso', 'Raucher', 'Kinder'];
-      const FL_TEXT_KEYS = ['Motto', 'Profiltext', 'Das mag ich', 'Das mag ich nicht'];
-      function flExtData(p) {
-        const d = Object.assign({ nick: p.nick, type: p.type || '', ages: [], place: '', tagline: '', sed: [], secs: [], bs: [], prefs: [], pnote: p.pnote || '' }, p.extData || {});
-        d.bs = d.bs || []; d.prefs = d.prefs || [];
-        d.secs = (d.secs || []).map((x) => (x.h === 'Über mich' ? { h: 'Profiltext', t: x.t } : x));
-        d.nick = p.nick; d.type = p.type || d.type;
-        const n = /paar/i.test(d.type) ? 2 : 1;
-        while (d.sed.length < n) d.sed.push({ g: n === 2 ? (d.sed.length ? '1' : '2') : '', age: 0, title: n === 2 ? (d.sed.length ? 'Steckbrief (Er)' : 'Steckbrief (Sie)') : 'Steckbrief', props: {} });
-        d.sed = d.sed.slice(0, n);
-        d.sed.forEach((x, i) => { if (d.ages[i]) x.age = d.ages[i]; if (x.props && x.props['Dominant/Devot'] && !x.props['Dominant / Devot']) { x.props['Dominant / Devot'] = x.props['Dominant/Devot']; delete x.props['Dominant/Devot']; } });
-        return d;
-      }
-      function flExtSave(p, d, why = 'bearbeitet', img) {
-        const q = flGet(p.id) || p;
-        q.extData = d;
-        q.type = d.type || q.type;
-        if (img !== undefined) q.img = img;
-        flPut(q);
-        const stands = flStands(q.id);
-        stands.push({ ts: Date.now(), why, lvl: 1, data: Object.assign({}, d), img: q.img || '' });
-        flSetStands(q.id, stands);
-        return q;
-      }
-      async function flAddExternal(pre = {}) {
-        const res = await new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-add');
-          box.appendChild(flEl('div', 'display:flex;align-items:center;gap:10px;font:bold 20px system-ui;margin-bottom:12px', `<span style="font-size:22px">+</span>${flIcon('gef', { size: 22 })}<span>Externen Fick zufügen</span>`));
-          box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin-bottom:4px', 'Name / Nick'));
-          const nm = flEl('input', FL_INPUT_CSS + ';width:100%'); nm.value = pre.name || '';
-          box.appendChild(nm);
-          box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:10px 0 4px', 'Profiltyp'));
-          const ty = flEl('select', FL_INPUT_CSS + ';width:100%');
-          for (const t of FL_TYPES) ty.appendChild(new Option(t, t, t === (pre.type || 'Frau'), t === (pre.type || 'Frau')));
-          box.appendChild(ty);
-          const lb = flEl('label', 'display:flex;gap:8px;align-items:center;margin-top:12px;cursor:pointer');
-          const wj = flEl('input'); wj.type = 'checkbox'; wj.checked = !!pre.wasJoy;
-          lb.appendChild(wj); lb.appendChild(flEl('span', '', 'war bei JOYclub (Profil gelöscht)'));
-          box.appendChild(lb);
-          if (pre.note) { box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:10px 0 4px', 'Profilnotiz')); box.appendChild(flEl('div', 'white-space:pre-wrap;background:#24262a;border-radius:6px;padding:6px 8px', escHtml(pre.note))); }
-          const err = flEl('div', 'color:#ffb020;margin-top:8px;min-height:1px');
-          box.appendChild(err);
-          const row = flEl('div', 'display:flex;gap:10px;justify-content:flex-end;margin-top:14px');
-          const done = (v) => { ov.remove(); resolve(v); };
-          const ok = () => {
-            const name = nm.value.trim();
-            if (!name) { err.textContent = 'Bitte einen Namen eingeben.'; return; }
-            let slug = joySlug(name) || 'fick', s = slug, i = 2;
-            while (flGet('x-' + s)) s = `${slug}_${i++}`;
-            done({ id: 'x-' + s, name, type: ty.value, wasJoy: wj.checked });
-          };
-          row.appendChild(flBtn('Abbrechen', () => done(null)));
-          row.appendChild(flBtn('Anlegen', ok, true));
-          box.appendChild(row);
-          nm.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); });
-          setTimeout(() => nm.focus(), 50);
-        });
-        if (!res) return null;
-        const p = { id: res.id, nick: res.name, type: res.type, ext: true, wasJoy: res.wasJoy, status: pre.status || 'gef', meets: [], hist: [], created: Date.now(), pnote: pre.note || '' };
-        if (res.wasJoy) p.live = 'dead';
-        flHist(p, res.wasJoy ? 'angelegt (war bei JOYclub)' : 'angelegt (extern)');
-        if (pre.cmDate) flHist(p, `gelöscht laut JOY-Team-Nachricht vom ${pre.cmDate}`);
-        flPut(p);
-        flExtSave(p, flExtData(p), 'angelegt');
-        // Party aus der Notiz vorschlagen
-        for (const d of flNoteDates(pre.note)) {
-          const e = await flSuggestPopup(d, pre.note);
-          const q = flGet(p.id);
-          if (e) { q.meets.push(Object.assign(flMeetFromEvent(e), { note: '' })); flPut(q); }
-          else if (e === undefined) { q.meets.push({ id: flNewId(), date: d, time: '', wo: '', url: '', club: '', note: '' }); flPut(q); }
-          else { q.dismissed = [...(q.dismissed || []), d]; flPut(q); }
-        }
-        return flGet(p.id);
-      }
-      // Bereich-Popup auf der externen Seite
-      function flExtEdit(p, area) {
-        const d = flExtData(p);
-        const { ov, box } = flOverlay('jaf-fl-extedit');
-        const titles = { head: 'Kopf bearbeiten', img: 'Profilbild', sed: 'Steckbrief bearbeiten', text: 'Texte bearbeiten', prefs: 'Vorlieben bearbeiten', bs: 'Suchkriterien bearbeiten' };
-        box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:10px', escHtml(titles[area] || 'Bearbeiten')));
-        const lab = (t) => box.appendChild(flEl('div', 'font-size:12.5px;color:#9a9a9a;margin:8px 0 3px', escHtml(t)));
-        const inp = (v, w = '100%') => { const e = flEl('input', FL_INPUT_CSS + `;width:${w}`); e.value = v || ''; return e; };
-        const get = [];
-        let newImg;
-        if (area === 'head') {
-          lab('Profiltyp'); const ty = flEl('select', FL_INPUT_CSS + ';width:100%'); for (const t of FL_TYPES) ty.appendChild(new Option(t, t, t === d.type, t === d.type)); box.appendChild(ty);
-          lab('Alter (bei Paaren z. B. 34 + 38)'); const ag = inp((d.ages || []).join(' + ')); box.appendChild(ag);
-          lab('Ort'); const pl = inp(d.place); box.appendChild(pl);
-          lab('Kurztext'); const tg = inp(d.tagline); box.appendChild(tg);
-          get.push(() => { d.type = ty.value; d.ages = (ag.value.match(/\d{2,3}/g) || []).map(Number).slice(0, 2); d.place = pl.value.trim(); d.tagline = tg.value.trim(); });
-        } else if (area === 'img') {
-          const prev = flEl('div', 'margin:6px 0', flAvatar(p, 160, '12px'));
-          box.appendChild(prev);
-          const f = flEl('input'); f.type = 'file'; f.accept = 'image/*';
-          f.addEventListener('change', () => {
-            const file = f.files && f.files[0]; if (!file) return;
-            const fr = new FileReader();
-            fr.onload = () => { newImg = String(fr.result || ''); prev.innerHTML = `<img src="${newImg}" style="width:160px;height:160px;object-fit:cover;border-radius:12px">`; };
-            fr.readAsDataURL(file);
-          });
-          box.appendChild(f);
-        } else if (area === 'sed') {
-          const grid = flEl('div', 'display:flex;gap:14px;flex-wrap:wrap');
-          for (const s of flExtData(Object.assign({}, p, { extData: d, type: d.type })).sed) {
-            const col = flEl('div', 'flex:1;min-width:220px');
-            col.appendChild(flEl('div', 'font-weight:700;margin:4px 0', escHtml(s.title)));
-            const fields = {};
-            for (const k of FL_SED_KEYS) {
-              col.appendChild(flEl('div', 'font-size:12px;color:#9a9a9a;margin-top:5px', escHtml(k)));
-              const e = inp(s.props[k]); fields[k] = e; col.appendChild(e);
-            }
-            grid.appendChild(col);
-            get.push(() => { const ix = d.sed.findIndex((x) => x.title === s.title); const t = ix >= 0 ? d.sed[ix] : (d.sed.push(s), s); for (const k of FL_SED_KEYS) t.props[k] = fields[k].value.trim(); });
-          }
-          box.appendChild(grid);
-        } else if (area === 'prefs') {
-          for (const k of ['Unbedingt', 'Steh ich drauf', 'Geht gar nicht']) {
-            lab(`${k} (durch Komma getrennt)`);
-            const cur = ((d.prefs.find((x) => x.h === k) || {}).items || []).join(', ');
-            const ta = flEl('textarea', FL_INPUT_CSS + ';width:100%;resize:vertical'); ta.rows = 2; ta.value = cur; box.appendChild(ta);
-            get.push(() => { d.prefs = d.prefs.filter((x) => x.h !== k); const items = ta.value.split(',').map((x) => x.trim()).filter(Boolean); if (items.length) d.prefs.push({ h: k, items }); });
-          }
-          get.push(() => { const o = ['Unbedingt', 'Steh ich drauf', 'Geht gar nicht']; d.prefs.sort((a, b) => o.indexOf(a.h) - o.indexOf(b.h)); });
-        } else if (area === 'bs') {
-          const keys = ['Ich suche', 'Neigung', 'Beziehungsstatus', 'Besuchbar', 'Swinger', 'BDSM', 'Fotoshooting'];
-          for (const k of keys) {
-            lab(k);
-            const e = inp((d.bs.find((x) => x.t === k) || {}).c);
-            box.appendChild(e);
-            get.push(() => { d.bs = d.bs.filter((x) => x.t !== k); if (e.value.trim()) d.bs.push({ t: k, c: e.value.trim() }); });
-          }
-          get.push(() => { d.bs.sort((a, b) => keys.indexOf(a.t) - keys.indexOf(b.t)); });
-        } else {
-          for (const k of FL_TEXT_KEYS) {
-            lab(k);
-            const cur = (d.secs.find((x) => x.h === k) || {}).t || '';
-            const ta = flEl('textarea', FL_INPUT_CSS + ';width:100%;resize:vertical'); ta.rows = 4; ta.value = cur; box.appendChild(ta);
-            get.push(() => { d.secs = d.secs.filter((x) => x.h !== k); if (ta.value.trim()) d.secs.push({ h: k, t: ta.value.trim() }); d.secs.sort((a, b) => FL_TEXT_KEYS.indexOf(a.h) - FL_TEXT_KEYS.indexOf(b.h)); });
-          }
-        }
-        const row = flEl('div', 'display:flex;gap:10px;justify-content:flex-end;margin-top:14px');
-        row.appendChild(flBtn('Abbrechen', () => ov.remove()));
-        row.appendChild(flBtn('Speichern', () => {
-          get.forEach((g) => g());
-          let img;
-          if (newImg) { img = flNewId(); GM_setValue(K_FLI + img, newImg); }
-          flExtSave(p, d, area === 'img' ? 'Profilbild geändert' : 'bearbeitet', img);
-          ov.remove();
-          if (flViewerPid()) flViewerRender(true); else if (flExternPage()) flExternRender(true);
-        }, true));
-        box.appendChild(row);
-      }
-      async function flLinkJoy(p) {
-        const u = await flPrompt('Mit JOYclub-Profil verknüpfen', ['Füge den Link zum JOYclub-Profil dieser Person ein. Treffen, Status, Notizen und Archiv werden übernommen.'], '', 'Verknüpfen');
-        if (!u) return;
-        const id = idOf(u);
-        if (!id) { alert('Das ist kein Link zu einem JOYclub-Profil.'); return; }
-        if (flGet(id) && !confirm('Für dieses Profil gibt es schon einen Eintrag in der Fickliste. Zusammenführen?')) return;
-        const old = flGet(id) || {};
-        const q = Object.assign({}, p, old, {
-          id, ext: false, wasJoy: false, live: '', path: (String(u).match(/\/profile\/\d+\.[^?#]*/) || [`/profile/${id}.html`])[0],
-          meets: [...(old.meets || []), ...(p.meets || [])], hist: [...(old.hist || []), ...(p.hist || [])], status: p.status || old.status,
-        });
-        flHist(q, `verknüpft mit JOYclub-Profil (vorher extern: ${p.nick})`);
-        flSetStands(id, [...flStands(id), ...flStands(p.id)].sort((a, b) => a.ts - b.ts));
-        GM_deleteValue(K_FLA + p.id);
-        const m = getFl(); delete m[p.id]; setFl(m);
-        flPut(q);
-        location.href = location.origin + q.path;
-      }
-      function flExternRender(force = false) {
-        const c = document.getElementById('c');
-        if (!c) return;
-        const pid = 'x-' + flExternSlug();
-        const p = flGet(pid);
-        const ts = flArchivParam();
-        const sig = JSON.stringify([p, ts]);
-        if (!force && c.__jafSig === sig) return;
-        c.__jafSig = sig;
-        const tsEl = document.getElementById('ts'); if (tsEl) tsEl.style.display = 'none';
-        c.style.width = 'auto'; c.style.flex = '1';
-        c.className = (c.className || '').replace(/col-lg-6/, 'col-lg-9');
-        if (!p) { c.innerHTML = '<h1>Fickliste</h1><p>Diesen externen Eintrag gibt es nicht (mehr).</p>'; return; }
-        if (/[?&]flnav=1/.test(location.search)) ssSet('jaf_flnav', pid);
-        const stands = flStands(pid);
-        const s = ts ? (stands.find((x) => x.ts === ts) || stands[stands.length - 1]) : null;
-        const d = s ? s.data : flExtData(p);
-        const imgSrc = s ? (flImg(s.img) || flImg(p.img)) : flImg(p.img);
-        const pen = (area) => `<button type="button" class="jaf-fl-pen" data-a="${area}" title="Bearbeiten" style="background:none;border:0;color:inherit;opacity:.7;cursor:pointer;padding:2px 4px">${FL_PEN}</button>`;
-        const editable = !s;
-        c.innerHTML = '';
-        const wrap = flEl('div', '');
-        wrap.className = 'jaf-fl-extern';
-        let html = flRenderL1(d, imgSrc, { headExtra: editable ? `<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${pen('head')}<span style="opacity:.6;font-size:12px;align-self:center">Kopf</span>${pen('img')}<span style="opacity:.6;font-size:12px;align-self:center">Profilbild</span>${pen('sed')}<span style="opacity:.6;font-size:12px;align-self:center">Steckbrief</span>${pen('text')}<span style="opacity:.6;font-size:12px;align-self:center">Texte</span></div>` : '' });
-        wrap.innerHTML = html;
-        c.appendChild(wrap);
-        if (d.pnote || p.pnote) wrap.querySelector('.jaf-fl-l1-block').insertAdjacentHTML('beforeend', `<div style="margin-top:18px;padding:12px 16px;border-radius:8px;background:rgba(128,128,128,.08)"><div style="font-weight:600;font-size:13.5px;margin-bottom:4px">Profilnotiz</div><div style="white-space:pre-wrap;font-size:13px">${escHtml(s ? d.pnote : p.pnote)}</div></div>`);
-        wrap.querySelector('.jaf-fl-l1-block').appendChild(flBlockEl(p, { plus: editable }));
-        if (editable) {
-          wrap.querySelectorAll('.jaf-fl-pen').forEach((b) => b.addEventListener('click', () => flExtEdit(flGet(pid), b.getAttribute('data-a'))));
-          const lk = flBtn('Mit JOYclub-Profil verknüpfen', () => flLinkJoy(flGet(pid)));
-          lk.style.marginTop = '18px';
-          wrap.querySelector('.jaf-fl-l1').appendChild(lk);
-        }
-        // Button im Kopf (wie auf echten Profilen)
-        flInsertButtons();
-        document.title = `${p.nick} · Fickliste – JOYclub`;
-        if (flDead(p) || (flIsExt(pid) && !p.wasJoy && s)) { if (!wrap.__shown) { wrap.__shown = true; if (s) flDeadPopup(p); } }
-        if (ssGet('jaf_flnav') === pid) flShowNav(p, s ? s.ts : 0);
-      }
-
-      // ---- ClubMail: gelöschte Kontakte erkennen, JOY-Team-Löschmeldungen auswerten ----
-      function flByNick(nick) {
-        const k = norm(nick);
-        if (!k) return null;
-        return Object.values(getFl()).find((p) => (!flIsExt(p.id) || p.wasJoy) && [p.nick, ...(p.nicks || [])].some((n) => norm(n) === k)) || null;
-      }
-      function flAddStandData(pid, why, patch) {
-        const stands = flStands(pid);
-        const last = stands[stands.length - 1];
-        const data = Object.assign({}, last ? last.data : {}, patch);
-        stands.push({ ts: Date.now(), why, lvl: 1, data, img: last ? last.img : '' });
-        flSetStands(pid, stands);
-      }
       function flParseDeletion(text) {
         const t = String(text || '').replace(/\r/g, '');
         const m = t.match(/Dein Kontakt\s+(.+?)\s+hat sich (?:leider )?gelöscht/i);
         if (!m) return null;
         const n = t.match(/Deine Anmerkungen:\s*\n?([\s\S]*?)\n?\s*Liebe Grüße/i);
         return { nick: m[1].trim(), note: n ? n[1].replace(/\n{3,}/g, '\n\n').trim() : '' };
-      }
-      // gelöschtes Konto: Nick durchgestrichen, Klick → Profil-Archiv, Platzhalterbild → letztes Archivbild
-      function flDeletedDecor(av, nameEl, p) {
-        const url = flArchiveUrl(p);
-        const src = flImg(p.img) || flImg((flStands(p.id).slice().reverse().find((s0) => s0.img) || {}).img);
-        if (nameEl && nameEl.getAttribute('data-jaf-del') !== p.id) {
-          nameEl.setAttribute('data-jaf-del', p.id);
-          if (!nameEl.getAttribute('data-jaf-nick')) nameEl.setAttribute('data-jaf-nick', nameEl.textContent.trim());
-          nameEl.innerHTML = `<a href="${escHtml(url)}" target="_blank" title="Gelöscht – Profil-Archiv öffnen" style="color:inherit;text-decoration:line-through;opacity:.75">${escHtml(nameEl.getAttribute('data-jaf-nick'))}</a>`;
-          nameEl.querySelector('a').addEventListener('click', (e) => e.stopPropagation(), true);
-        }
-        if (av && av.getAttribute('data-jaf-del') !== p.id) {
-          av.setAttribute('data-jaf-del', p.id);
-          av.style.cursor = 'pointer';
-          av.title = `${p.nick} (gelöscht) – Profil-Archiv`;
-          av.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); window.open(url, '_blank'); }, true);
-        }
-        if (av && src) {
-          for (const so of av.querySelectorAll('picture source')) if (so.getAttribute('srcset') !== src) so.setAttribute('srcset', src);
-          const img = av.querySelector('img');
-          if (img && img.getAttribute('src') !== src) { img.setAttribute('src', src); img.style.filter = 'grayscale(1)'; }
-        }
       }
       function piDeletedDecor(av, nameEl) {
         const nick = av && av.getAttribute('title');
@@ -16262,88 +12830,6 @@
           if (img && img.getAttribute('src') !== rec.img) { img.setAttribute('src', rec.img); img.style.filter = 'grayscale(1)'; }
         }
       }
-      function flClubMail() {
-        // Unterhaltungsliste: Nick vorhanden, Link leer = gelöschtes Konto
-        for (const av of document.querySelectorAll('j-avatar-image.cm-conversation-list-item__avatar[title]')) {
-          if (av.getAttribute('href') !== '') continue;
-          const p = flByNick(av.getAttribute('title'));
-          const item = av.closest('.cm-conversation-list-item') || av.parentElement;
-          if (!p) { piDeletedDecor(av, item && item.querySelector('.cm-conversation-list-item__name')); continue; }
-          if (p.live !== 'dead') {
-            const day = (((item && item.querySelector('.cm-conversation-list-item__meta')) || {}).textContent || '').match(/\d{2}\.\d{2}\.\d{4}/);
-            flSetLive(p, 'dead', `laut ClubMail, spätestens am ${day ? day[0] : fmtDay(Date.now())}`);
-          }
-          flDeletedDecor(av, item && item.querySelector('.cm-conversation-list-item__name'), p);
-        }
-        // Vorschau der JOY-Team-Meldungen in der Liste
-        for (const tx of document.querySelectorAll('.cm-conversation-list-item__text')) {
-          if (tx.__jafFl || !/hat sich (leider )?gelöscht/.test(tx.textContent || '')) continue;
-          tx.__jafFl = true;
-          const d = flParseDeletion((tx.textContent || '').replace(/\s+Hallo /, '\nHallo ').replace(/Deine Anmerkungen:/, '\nDeine Anmerkungen:\n').replace(/\s+Liebe Grüße/, '\nLiebe Grüße'));
-          const p = d && flByNick(d.nick);
-          if (p && p.live !== 'dead') flSetLive(p, 'dead', 'laut JOY-Team-Nachricht');
-        }
-        // geöffnete Unterhaltung: Kopf ohne Profil-Link / Fehlermeldung „existiert nicht oder wurde gelöscht“
-        const head = document.querySelector('.cm-conversation-header__name-readonly');
-        const gone = [...document.querySelectorAll('j-growl')].some((g) => /existiert nicht oder wurde gelöscht/.test(g.getAttribute('content') || g.textContent || ''));
-        if (head && gone) {
-          const p = flByNick((head.getAttribute('data-jaf-nick') || head.textContent).trim());
-          if (p && p.live !== 'dead') flSetLive(p, 'dead', 'laut ClubMail');
-          if (p) flDeletedDecor(document.querySelector('.cm-conversation-header j-avatar-image, .cm-conversation-header__avatar'), head, p);
-          // 0.8.0: auch ohne Fickliste – merken (nicht anschreibbar, gelöscht), von der Warteliste, Name durchstreichen
-          const nick = (head.getAttribute('data-jaf-nick') || head.textContent || '').trim();
-          if (nick && !head.__jafGone) {
-            head.__jafGone = true;
-            const g = GM_getValue('jaf_gone', {}) || {};
-            if (!g[norm(nick)]) { g[norm(nick)] = { nick, at: Date.now(), why: 'ClubMail: Empfänger existiert nicht oder wurde gelöscht' }; GM_setValue('jaf_gone', g); }
-            try { const q = Queue.all(), r = q.filter((x) => norm(x.name || '') !== norm(nick)); if (r.length !== q.length) Queue.set(r); } catch (e) { /* egal */ }
-            if (!p && !head.getAttribute('data-jaf-del')) { head.style.textDecoration = 'line-through'; head.style.opacity = '.75'; head.title = 'Gelöscht oder nicht mehr vorhanden – nicht anschreibbar'; }
-          }
-        }
-        // JOY-Team-Meldung „Dein Kontakt … hat sich gelöscht“: Zusatz in der Sprechblase
-        for (const bub of document.querySelectorAll('.cm-message-bubble__content')) {
-          if (!/hat sich (leider )?gelöscht/.test(bub.textContent || '')) continue;
-          const d = flParseDeletion(bub.innerText || bub.textContent);
-          if (!d) continue;
-          const li = bub.closest('li');
-          const tm = li && li.querySelector('time[datetime]');
-          const day = tm ? fmtDate(tm.getAttribute('datetime')) : '';
-          const p = flByNick(d.nick);
-          const sig = `${d.nick}|${p ? p.id + p.live : '-'}`;
-          let ft = bub.querySelector(':scope > .jaf-fl-cmft');
-          if (ft && ft.__sig === sig) continue;
-          if (!ft) { ft = flEl('div', 'margin-top:12px;padding-top:10px;border-top:1px solid rgba(128,128,128,.35);display:flex;align-items:center;gap:10px;flex-wrap:wrap'); ft.className = 'jaf-fl-cmft'; bub.appendChild(ft); }
-          ft.__sig = sig;
-          ft.innerHTML = '';
-          if (p) {
-            if (p.live !== 'dead') flSetLive(p, 'dead', `gelöscht laut JOY-Team-Nachricht${day ? ' vom ' + day : ''}`);
-            if (d.note && d.note !== (p.pnote || '')) {
-              const q = flGet(p.id); q.pnote = d.note; flPut(q);
-              flAddStandData(p.id, 'Profilnotiz laut JOY-Team-Meldung', { pnote: d.note });
-            }
-            ft.appendChild(flEl('span', 'display:inline-flex;align-items:center;gap:7px;font-weight:600', `${flIcon(p.status, { size: 16, redGef: true })} In deiner Fickliste · als gelöscht vermerkt`));
-            const a = flBtn('Profil-Archiv', () => window.open(flArchiveUrl(flGet(p.id)), '_blank'));
-            ft.appendChild(a);
-          } else {
-            const b = flBtn('', async () => {
-              const q = await flAddExternal({ name: d.nick, note: d.note, wasJoy: true, cmDate: day });
-              if (q) { ft.__sig = ''; window.open(flUrl(q) + '&flnav=1', '_blank'); }
-            }, true);
-            b.innerHTML = `+ ${flIcon('gef', { size: 16 })} Zur Fickliste hinzufügen`;
-            b.style.display = 'inline-flex'; b.style.alignItems = 'center'; b.style.gap = '7px';
-            ft.appendChild(b);
-            const dates = flNoteDates(d.note);
-            let hint = 'übernimmt Nick und Anmerkungen';
-            if (dates.length) {
-              const mm = flPartyMatches(dates[0], d.note);
-              const e = mm.strong[0];
-              hint += e ? ` und den Vorschlag „${fmtDate(dates[0])} · ${e.club || e.name}“` : ` und das Datum ${fmtDate(dates[0])}`;
-            }
-            ft.appendChild(flEl('span', 'font-size:12px;opacity:.7;flex-basis:100%', escHtml(hint)));
-          }
-        }
-      }
-
       // ---- Verschlüsselung der Fickliste in der Datensicherung (Schlüssel: eigener Nick) ----
       function ownNick() {
         return navUserNick(document) || GM_getValue('jaf_own_nick', '');
@@ -16367,45 +12853,6 @@
           return JSON.parse(new TextDecoder().decode(pt));
         } catch (e) { return null; }
       }
-      const FL_KEY_RE = /^jaf_fl/;
-      function flBackupPart() {
-        const o = {};
-        for (const k of GM_listValues()) if (FL_KEY_RE.test(k)) o[k] = GM_getValue(k);
-        return o;
-      }
-
-
-      // ---- Profil-Ansicht im echten JOYclub-Design: Träger ist das eigene Profil (/profile/<eigene ID>…?fl=<pid>[&archiv=<ts>]) ----
-      // Gerüst nach dem Aufbau eines fremden Profils (Kopf, Seitenleiste, Profiltexte, Steckbrief, Vorlieben). Die data-v-Attribute
-      // werden – wenn vorhanden – von der Trägerseite übernommen, damit JOYclubs CSS greift.
-      const flOwnPath = () => GM_getValue('jaf_own_path', '') || (sessionId() ? `/profile/${sessionId()}.html` : '');
-      const flViewerPid = () => (isProfilePage() && sessionId() && idOf(location.pathname) === sessionId()
-        ? decodeURIComponent((location.search.match(/[?&]fl=([^&]+)/) || [])[1] || '') : '');
-      const flCarrierUrl = (pid, ts, nav) => `${location.origin}${flOwnPath()}?fl=${encodeURIComponent(pid)}${ts ? `&archiv=${ts}` : ''}${nav ? '&flnav=1' : ''}`;
-      const FL_DV = { // Rückfall-Werte (Stand 10/2026)
-        'profile-container': 'data-v-f349d257', 'profile-header': 'data-v-58838249 data-v-f349d257', 'profile-coverart': 'data-v-944beade data-v-58838249',
-        'profile-header__main-infos': 'data-v-58838249', 'profile-header__pic': 'data-v-58838249', 'profile-avatar': 'data-v-9c2ac1f3 data-v-58838249',
-        'profile-avatar__image-container': 'data-v-9c2ac1f3', 'profile-avatar__gradient-overlay': 'data-v-9c2ac1f3',
-        'profile-header__base-information': 'data-v-58838249', 'profile-base-info': 'data-v-0a6a81ea data-v-58838249', 'profile-base-info__line-1': 'data-v-0a6a81ea',
-        'profile-header__header-slot': 'data-v-58838249', 'profile-container__interaction-buttons': 'data-v-f349d257', 'profile-interaction-buttons': 'data-v-02c22baa data-v-f349d257',
-        'profile-label-interaction-button': 'data-v-5a0c4a53 data-v-02c22baa', 'profile-container__body': 'data-v-f349d257',
-        'profile-sidebar-container': 'data-v-191742e8 data-v-f349d257', 'profile-sidebar-container__desktop-only-content': 'data-v-191742e8',
-        'profile-bs-container': 'data-v-bc5636d3 data-v-70cc99b8 data-v-191742e8', 'profile-bs-grid': 'data-v-e4e63473 data-v-70cc99b8',
-        'profile-bs-property': 'data-v-fff2cf02 data-v-70cc99b8', 'profile-bs-property__title': 'data-v-fff2cf02', 'profile-sidebar-container__badge-list': 'data-v-191742e8',
-        'profile-container__content': 'data-v-f349d257', 'profile-main-page': 'data-v-2be65c87 data-v-f349d257', 'profile-description': 'data-v-0cdd21da',
-        'profile-description-motto': 'data-v-64cfe7b9 data-v-0cdd21da', 'profile-description-maintext': 'data-v-b3af8de8 data-v-0cdd21da',
-        'profile-description-like': 'data-v-db1bc5af data-v-0cdd21da', 'profile-headline': 'data-v-795786fb', 'profile-sed-card-container': 'data-v-30811b87 data-v-2be65c87',
-        'profile-sed-card-container__sed-card': 'data-v-30811b87', 'profile-sed-card': 'data-v-15f3ebeb data-v-30811b87', 'profile-sed-card__upper-info': 'data-v-15f3ebeb',
-        'profile-erotic-prefs': 'data-v-be9e2df7 data-v-15f3ebeb', 'profile-erotic-prefs__header': 'data-v-be9e2df7',
-      };
-      const flDvCache = {};
-      function flDv(cls) {
-        if (flDvCache[cls]) return flDvCache[cls];
-        const e = document.querySelector(`main.profile-container:not(.jaf-fl-tpl) .${cls}, main.profile-container.${cls}:not(.jaf-fl-tpl)`);
-        const live = e ? [...e.attributes].filter((a) => a.name.startsWith('data-v-')).map((a) => a.name).join(' ') : '';
-        return (flDvCache[cls] = live || FL_DV[cls] || '');
-      }
-      const dvA = (cls) => flDv(cls).split(' ').filter(Boolean).map((a) => `${a}=""`).join(' ');
       // Inhalte eines Profils (zusätzlich zu flCollect): Beschreibung, Suchkriterien, Vorlieben
       function flDescSections(doc = document) {
         const out = [];
@@ -16439,224 +12886,6 @@
         }
         return out;
       }
-      const FL_SED_UPPER = ['Größe', 'Gewicht', 'Haarfarbe', 'Augenfarbe', 'Aussehen', 'Neigung', 'Sternzeichen'];
-      // Gerüst eines fremden Profils mit den Daten eines Stands bzw. eines externen Ficks
-      function flTplProfile(d, imgSrc, opt = {}) {
-        const E = escHtml;
-        const pen = (a) => (opt.editable ? (window.customElements && customElements.get('j-control-button')
-          ? `<j-control-button class="profile-inline-edit-button jaf-fl-pen" data-a="${a}" icon-only="true" variant="secondary" a11y-label="Bearbeiten" title="Bearbeiten" style="margin-left:8px;vertical-align:middle"><j-icon type="j-ico-pen"></j-icon></j-control-button>`
-          : `<button type="button" class="jaf-fl-pen" data-a="${a}" title="Bearbeiten" style="margin-left:8px;background:#33363c;border:0;border-radius:50%;width:30px;height:30px;color:#fff;cursor:pointer;vertical-align:middle">${FL_PEN}</button>`) : '');
-        const sed = d.sed || [];
-        const g0 = (sed[0] && sed[0].g) || (/frau/i.test(d.type || '') ? '2' : /mann/i.test(d.type || '') ? '1' : '');
-        const img = imgSrc ? `<img class="core-img cover" src="${imgSrc}" alt="" style="width:100%;height:100%;object-fit:cover">`
-          : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#5c6470;color:#fff;font:bold 72px system-ui">${E((d.nick || '?').slice(0, 1).toUpperCase())}</div>`;
-        const ages = (d.ages || []).length ? `${(d.ages || []).join(' + ')} Jahre` : '';
-        const bs = (d.bs || []).map((x) => `<div ${dvA('profile-bs-property')} class="profile-bs-property"><div ${dvA('profile-bs-property__title')} class="profile-bs-property__title">${E(x.t)}</div> <div ${dvA('profile-bs-property__title')} class="profile-bs-property__content">${E(x.c)}</div></div>`).join('');
-        const desc = (d.secs || []).map((x) => {
-          if (x.h === 'Motto') return `<section ${dvA('profile-description-motto')} class="profile-description-motto"><div class="profile-description-motto__text" ${dvA('profile-description-motto').split(' ')[0]}>${E(x.t)}</div></section>`;
-          if (x.h === 'Profiltext' || x.h === 'Über mich') return `<section ${dvA('profile-description-maintext')} class="profile-description-maintext"><p class="profile-description-maintext__text" style="white-space:pre-wrap">${E(x.t)}</p></section>`;
-          return `<section ${dvA('profile-description-like')} class="profile-description-like"><h2 ${dvA('profile-headline')} class="profile-headline profile-headline--with-margin">${E(x.h)}</h2> <p class="profile-description-like__text" style="white-space:pre-wrap">${E(x.t)}</p></section>`;
-        }).join(' ');
-        const prop = (k, v) => `<div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__property"><div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__headline">${E(k)}</div> <div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__content">${E(v)}</div></div>`;
-        const prefs = (d.prefs || []).length ? `<div ${dvA('profile-erotic-prefs')} class="profile-erotic-prefs"><div ${dvA('profile-erotic-prefs__header')} class="profile-erotic-prefs__header"><h3 class="profile-erotic-prefs__headline">Vorlieben${pen('prefs')}</h3></div>` +
-          d.prefs.map((c) => `<div class="profile-erotic-prefs__category"><h4 class="profile-erotic-prefs__category-title">${E(c.h)}</h4> <div class="profile-erotic-prefs__category-item-list" style="display:flex;flex-wrap:wrap;gap:6px">${c.items.map((t) => `<span class="jaf-fl-tag" style="display:inline-block;border:1px solid rgba(128,128,128,.5);border-radius:14px;padding:3px 10px;font-size:13px">${E(t)}</span>`).join('')}</div></div>`).join('') + '</div>'
-          : (opt.editable ? `<div class="profile-erotic-prefs"><h3 class="profile-erotic-prefs__headline">Vorlieben${pen('prefs')}</h3><div style="opacity:.6">keine Angaben</div></div>` : '');
-        const cards = (sed.length ? sed : [{ g: g0, age: (d.ages || [])[0] || 0, title: 'Steckbrief', props: {} }]).map((s, i) => {
-          const P = s.props || {};
-          const up = FL_SED_UPPER.filter((k) => P[k]).map((k) => prop(k, P[k])).join('');
-          const low = Object.keys(P).filter((k) => !FL_SED_UPPER.includes(k) && P[k]).map((k) => prop(k, P[k])).join('');
-          return `<div ${dvA('profile-sed-card-container__sed-card')} class="profile-sed-card-container__sed-card" style="flex:1;min-width:260px"><div ${dvA('profile-sed-card')} class="profile-sed-card"><h2 class="sr-only">${E(s.title || 'Steckbrief')}</h2>` +
-            `<j-card ${dvA('profile-sed-card').split(' ')[0]}="" hide-media=""><div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__expandable-content">` +
-            `<div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__upper-info"><div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__property profile-sed-card__property--filled">` +
-            `${s.g ? `<j-gender-icon class="profile-sed-card__gender-icon" universal-gender="${E(s.g)}" highlighted-gender="[]"></j-gender-icon>` : ''} <span>${s.age ? `${s.age} Jahre` : E(s.title || '')}</span>${i === 0 ? pen('sed') : ''}</div>${up}</div>` +
-            (low ? `<j-spacer class="profile-sed-card__spacer"></j-spacer><div ${dvA('profile-sed-card__upper-info')} class="profile-sed-card__lower-info">${low}</div>` : '') +
-            (i === sed.length - 1 || !sed.length ? `<j-spacer class="profile-sed-card__spacer profile-sed-card__spacer--bigger"></j-spacer>${prefs}` : '') +
-            `</div></j-card></div></div>`;
-        }).join('');
-        return `<main ${dvA('profile-container')} class="profile-container jaf-fl-tpl">` +
-          `<div ${dvA('profile-container')}><div ${dvA('profile-header')} class="profile-header"><div ${dvA('profile-coverart')} class="profile-coverart" aria-hidden="true"></div>` +
-          `<div ${dvA('profile-header__main-infos')} class="profile-header__main-infos"><div ${dvA('profile-header__pic')} class="profile-header__pic">` +
-          `<div ${dvA('profile-avatar')} class="profile-avatar"><div ${dvA('profile-avatar__image-container')} class="profile-avatar__image-container"><a ${dvA('profile-avatar__image-container')} class="profile-avatar__link jaf-fl-avatar" style="${opt.editable ? 'cursor:pointer' : ''}" title="${opt.editable ? 'Profilbild ändern' : ''}">` +
-          `<div class="image-ui vue-variant adaptive" style="width:100%;height:100%">${img}</div></a><div ${dvA('profile-avatar__gradient-overlay')} class="profile-avatar__gradient-overlay"></div></div></div>${pen('img')}</div>` +
-          `<div ${dvA('profile-header__base-information')} class="profile-header__base-information profile-header__base-information--desktop"><div ${dvA('profile-base-info')} class="profile-base-info">` +
-          `<div ${dvA('profile-base-info__line-1')} class="profile-base-info__line-1"><h1 ${dvA('profile-base-info__line-1')} class="profile-base-info__user-name">${E(d.nick || '')}</h1> ${g0 ? `<j-gender-icon universal-gender="${E(g0)}" highlighted-gender="[]"></j-gender-icon>` : ''}${pen('head')}</div>` +
-          `<div ${dvA('profile-base-info__line-1')} class="profile-base-info__line-2"><span>${E(d.type || '')}</span> <span>${E(ages)}</span> <div class="profile-base-info__location-info"><span>${E(d.place || '')}</span></div></div>` +
-          (opt.subline ? `<div class="profile-base-info__line-3">${opt.subline}</div>` : '') + `</div></div></div>` +
-          `<div ${dvA('profile-header__header-slot')} class="profile-header__header-slot"><div ${dvA('profile-container__interaction-buttons')} class="profile-container__interaction-buttons">` +
-          `<div ${dvA('profile-interaction-buttons')} class="profile-interaction-buttons"><div ${dvA('profile-label-interaction-button')} class="profile-label-interaction-button profile-label-interaction-button--is-big jaf-fl-proto" style="display:none"><span class="profile-clubmail-button"></span></div></div></div></div></div></div>` +
-          `<div ${dvA('profile-container__body')} class="profile-container__body"><aside ${dvA('profile-sidebar-container')} class="profile-sidebar-container profile-container__sidebar">` +
-          `<div ${dvA('profile-sidebar-container__desktop-only-content')} class="profile-sidebar-container__desktop-only-content">` +
-          (bs || opt.editable ? `<div ${dvA('profile-bs-container')} class="profile-content-card__wrapper profile-bs-container"><j-content-card><h2 class="sr-only">Suchkriterien</h2>${pen('bs')}<div ${dvA('profile-bs-grid')} class="profile-bs-grid">${bs || '<div style="opacity:.6">keine Suchkriterien</div>'}</div></j-content-card></div>` : '') +
-          (d.pnote ? `<j-content-card class="jaf-fl-pnote" style="display:block;margin-top:12px"><div style="font-weight:600;font-size:13.5px;margin-bottom:4px">${opt.archive ? 'Profilnotiz (damals)' : 'Profilnotiz'}</div><div style="white-space:pre-wrap;font-size:13px">${E(d.pnote)}</div></j-content-card>` : '') +
-          `</div><j-list ${dvA('profile-sidebar-container__badge-list')} class="profile-sidebar-container__badge-list jaf-fl-tpl-list" role="list"></j-list></aside>` +
-          `<div ${dvA('profile-container__content')} class="profile-container__content"><div ${dvA('profile-main-page')} class="profile-main-page profile-main-page--use-content-gap">` +
-          `<div class="profile-main-page--mobile-horizontal-margin"><div ${dvA('profile-description')} class="profile-description">${opt.editable ? `<div style="text-align:right">${pen('text')}</div>` : ''}${desc || (opt.editable ? '<div style="opacity:.6">noch keine Profiltexte</div>' : '')}</div></div>` +
-          `<div ${dvA('profile-sed-card-container')} class="profile-sed-card-container" style="display:flex;gap:16px;flex-wrap:wrap">${cards}</div>` +
-          `</div></div></div></main>`;
-      }
-      // Ansicht rendern (Archivstand bzw. externer Fick); force = neu aufbauen
-      function flViewerRender(force = false) {
-        const pid = flViewerPid();
-        const p = flGet(pid);
-        const ts = flArchivParam();
-        const host = document.querySelector('main.profile-container:not(.jaf-fl-tpl)');
-        let wrap = document.querySelector('.jaf-fl-viewer');
-        const sig = JSON.stringify([pid, ts, p && p.updated]);
-        if (wrap && wrap.__sig === sig && !force) return;
-        if (!wrap) {
-          wrap = flEl('div', 'min-height:60vh');
-          wrap.className = 'jaf-fl-viewer';
-          if (host) { host.style.display = 'none'; host.insertAdjacentElement('beforebegin', wrap); }
-          else (document.querySelector('#cfull, #page, #mfs_core') || document.body).prepend(wrap);
-        }
-        wrap.__sig = sig;
-        if (!p) { wrap.innerHTML = '<div style="padding:40px;text-align:center">Diesen Eintrag gibt es in deiner Fickliste nicht (mehr).</div>'; return; }
-        if (/[?&]flnav=1/.test(location.search)) ssSet('jaf_flnav', pid);
-        const ext = flIsExt(pid);
-        const stands = flStands(pid);
-        const s = ts ? (stands.find((x) => x.ts === ts) || stands[stands.length - 1]) : null;
-        if (!s && !ext) { location.replace(flLiveUrl(p, flNavOn(pid))); return; }
-        if (s && p.lastStand !== s.ts) { p.lastStand = s.ts; flPut(p); }
-        const editable = !s && ext;
-        const d = s ? s.data || {} : flExtData(p);
-        const imgSrc = s ? (flImg(s.img) || flImg(p.img)) : flImg(p.img);
-        if (s && s.html) {
-          if (typeof wrap.setHTMLUnsafe === 'function') wrap.setHTMLUnsafe(s.html); else wrap.innerHTML = s.html;
-          wrap.querySelectorAll('[class*="jaf-"]').forEach((e) => e.remove());
-          if (imgSrc) wrap.querySelectorAll('j-avatar [data-img_id] img, j-avatar [data-img_id] source, .profile-avatar img, .profile-avatar source').forEach((e) => { if (e.tagName === 'SOURCE') e.setAttribute('srcset', imgSrc); else { e.src = imgSrc; e.removeAttribute('data-src'); } });
-          wrap.querySelectorAll('main.profile-container').forEach((m) => m.classList.add('jaf-fl-tpl'));
-        } else {
-          const sub = ext && !p.wasJoy ? '<span style="font-size:11px;border:1px solid currentColor;border-radius:8px;padding:0 6px;opacity:.75">extern</span>' : '';
-          wrap.innerHTML = flTplProfile(d, imgSrc, { editable, archive: !!s, subline: sub });
-        }
-        // Fickliste-Block oben in der Badge-Liste
-        const list = wrap.querySelector('j-list.profile-sidebar-container__badge-list');
-        const blk = flBlockEl(p, { plus: !s });
-        blk.classList.add('jaf-fl-vblock');
-        if (list) list.prepend(blk); else (wrap.querySelector('aside') || wrap).prepend(blk);
-        if (editable) {
-          wrap.querySelectorAll('.jaf-fl-pen').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); flExtEdit(flGet(pid), b.getAttribute('data-a')); }));
-          const av = wrap.querySelector('.jaf-fl-avatar');
-          if (av) av.addEventListener('click', (e) => { e.preventDefault(); flExtEdit(flGet(pid), 'img'); });
-          if (!p.wasJoy) {
-            const lk = flBtn('Mit JOYclub-Profil verknüpfen', () => flLinkJoy(flGet(pid)));
-            lk.style.margin = '16px 0';
-            (wrap.querySelector('aside') || wrap).appendChild(lk);
-          }
-        }
-        // aktive Inhalte einer Kopie → echtes Profil bzw. Hinweis
-        if (!wrap.__jafBound) {
-          wrap.__jafBound = true;
-          wrap.addEventListener('click', (ev) => {
-            if (!flArchivParam() && flIsExt(flViewerPid())) return;
-            const path = ev.composedPath();
-            if (path.some((e) => e && e.classList && (e.classList.contains('jaf-fl-wrap') || e.classList.contains('jaf-fl-block') || e.classList.contains('jaf-fl-pen') || e.id === 'jaf-fl-dd'))) return;
-            const act = path.find((e) => e && e.nodeType === 1 && (e.tagName === 'A' || e.tagName === 'BUTTON' || /^J-(BUTTON|CONTROL-BUTTON|CONTEXT-MENU|A|PILL|LINK|TAG)/.test(e.tagName)));
-            if (!act) return;
-            ev.preventDefault(); ev.stopPropagation();
-            const q = flGet(flViewerPid());
-            if (!q) return;
-            if (flDead(q) || flIsExt(q.id)) { flDeadPopup(q); return; }
-            const href = act.getAttribute && act.getAttribute('href');
-            if (href && !/^#|javascript:/.test(href) && idOf(href) !== q.id) location.href = new URL(href, location.origin).href;
-            else location.href = flLiveUrl(q, false);
-          }, true);
-        }
-        if (s && (flDead(p) || (ext && !wrap.__deadShown))) { wrap.__deadShown = true; if (flDead(p)) flDeadPopup(p); }
-        if (!s && flDead(p) && !wrap.__deadShown) { wrap.__deadShown = true; flDeadPopup(p); }
-        if (ssGet('jaf_flnav') === pid) flShowNav(p, s ? s.ts : 0);
-        document.title = `${p.nick || ''}${s ? ` · Profil-Archiv ${fmtDT(s.ts)}` : ''} – JOYclub`;
-      }
-
-      // ---- Reparatur: Nicks aus Profil-Links ohne Nick („html“) ----
-      let flNickFixBusy = false;
-      async function flFixNicks() {
-        if (flNickFixBusy) return;
-        const bad = Object.values(getFl()).filter((q) => !flIsExt(q.id) && (/^html$/i.test(q.nick || '') || q.nickGuess || !q.nick || q.nick === q.id) && !(q.nickTry > Date.now() - 864e5));
-        if (!bad.length) return;
-        flNickFixBusy = true;
-        try {
-          for (const q0 of bad.slice(0, 3)) {
-            const r = await flResolveProfile(q0.id, /\.html$/.test(q0.path || '') && !/\/\d+\.html$/.test(q0.path) ? q0.path : '');
-            const q = flGet(q0.id); if (!q) continue;
-            q.nickTry = Date.now();
-            if (!r.guess) { if (q.nick !== r.nick) flHist(q, `Nick ergänzt: ${r.nick}`); q.nick = r.nick; if (r.path) q.path = r.path; if (!q.type && r.type) q.type = r.type; delete q.nickGuess; }
-            else if (/^html$/i.test(q.nick || '')) { q.nick = r.nick; q.nickGuess = true; }
-            flPut(q);
-          }
-        } finally { flNickFixBusy = false; }
-      }
-
-      // ---- Takt: alle Fickliste-Teile ----
-      let flVisitDone = '';
-      function flTick() {
-        const on = ownNick(); if (on && on !== GM_getValue('jaf_own_nick', '')) GM_setValue('jaf_own_nick', on);
-        flSaveEventPage();
-        flEditNav();
-        if (flResolveFlx()) return;
-        if (flOverviewPage() && !document.querySelector('.jaf-fl-page') && document.getElementById('c')) flRenderOverview();
-        // eigener Profilpfad (Träger der Fickliste-Ansichten)
-        const ub = navUserLink(document);
-        if (ub) { const op = new URL(ub.href, location.origin).pathname; if (op !== GM_getValue('jaf_own_path', '')) GM_setValue('jaf_own_path', op); }
-        // alte Adressen der externen Seiten → Ansicht auf dem eigenen Profil
-        if (flExternPage() && flOwnPath()) { location.replace(flCarrierUrl('x-' + flExternSlug(), flArchivParam(), /[?&]flnav=1/.test(location.search) || flNavOn('x-' + flExternSlug()))); return; }
-        if (flViewerPid()) { flViewerRender(); flInsertButtons(); }
-        // Bilder der Personen aus der Fickliste (Profil und Fotoalbum, auch nachgeladene) – höchstens alle 5 Sekunden
-        if (!flViewerPid() && /^\/profile\//.test(location.pathname)) { flPicsTick(); try { flAlbumButton(); } catch (e) { /* egal */ } }
-        flOwnPills();
-        flOwnBox();
-        if (isProfilePage() && !isOwnProfile()) {
-          const pid = idOf(location.pathname);
-          if (pid && !flGet(pid) && window.__jafAdopt !== pid && profileAges().length) {
-            window.__jafAdopt = pid;
-            try {
-              const nk = ((document.querySelector('.profile-base-info__user-name') || {}).textContent || '').trim() || ((parseProfileDoc(document) || {}).name || '');
-              flAdoptScan(pid, nk, cleanPath(location.pathname));
-              // 0.8.8: Eintrag nur von einer anderen Plattform (extern) mit genau diesem Nick → Zusammenführen anbieten
-              if (!flGet(pid) && nk) flAdoptOffer(pid, nk, cleanPath(location.pathname));
-            } catch (e) { /* egal */ }
-          }
-          if (flArchivParam()) {
-            // Archivstände werden auf dem eigenen Profil im JOYclub-Design gezeigt
-            if (flGet(pid) && flOwnPath()) { location.replace(flCarrierUrl(pid, flArchivParam(), /[?&]flnav=1/.test(location.search) || flNavOn(pid))); return; }
-          } else {
-            flInsertButtons();
-            flProfileBlock();
-            const p = flGet(pid);
-            // Profil nicht (mehr) erreichbar → als gelöscht vermerken und das Archiv zeigen
-            if (p && !document.querySelector('main.profile-container, .profile-base-info__line-2') && !/♥/.test(document.title)) {
-              window.__jafFlMiss = (window.__jafFlMiss || 0) + 1;
-              if (window.__jafFlMiss === 5) {
-                if (p.live !== 'dead') flSetLive(p, 'dead', 'Profil nicht erreichbar');
-                if (flStands(pid).length) { location.replace(flArchiveUrl(flGet(pid), 0, flNavOn(pid) || /[?&]flnav=1/.test(location.search))); return; }
-                flDeadPopup(p);
-              }
-            } else window.__jafFlMiss = 0;
-            if (p) {
-              if (/[?&]flnav=1/.test(location.search)) ssSet('jaf_flnav', pid);
-              if (flNavOn(pid) && !document.getElementById('jaf-fl-nav')) flShowNav(p, 0);
-              // Besuch: neuer Archiv-Stand bei Änderungen; Profil lebt
-              const key = location.pathname + location.search;
-              if (flVisitDone !== key && profileAges().length) {
-                flVisitDone = key;
-                setTimeout(async () => {
-                  try {
-                    const q = flGet(pid);
-                    if (q && q.live && q.live !== 'ok') flSetLive(q, 'ok', 'Profil aufgerufen');
-                    await flSnapshot(pid, '', false);
-                  } catch (e) { console.warn('[Alter-Filter] Fickliste-Archiv', e); }
-                }, 2500);
-              }
-            }
-          }
-        } else if (profileSubId() && flPagePid()) flInsertButtons(); // 2.22: Unterseiten des Profils
-        flDecorateCards();
-        flEventTab();
-        flFixNicks().catch(() => {});
-        if (!window.__jafAdoptAll) { window.__jafAdoptAll = true; try { flAdoptScan(); } catch (e) { /* egal */ } }
-        if (/^\/clubmail\//.test(location.pathname)) flClubMail();
-      }
-      if (!IN_FRAME) setInterval(() => { try { flTick(); } catch (e) { console.warn('[Alter-Filter] Fickliste', e); } }, 1500);
 
       // ---------- 0.8.0: Hauptschalter, Automatik und sichtbare Warteliste (wie poppen.de) ----------
       // Hauptschalter „Opa-Schutz aktiv“ und Automatik-Schalter sind global (SC.Regeln: on, auto.*). Beim Öffnen
@@ -17173,7 +13402,7 @@
         add('Speicher', 'Bekannte Mitglieder', 'ok', `${Object.keys(getAccounts()).length.toLocaleString('de-DE')}`);
         let t0 = Date.now();
         try { await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'ok', `${Date.now() - t0} ms`); } catch (e) { add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'err', String(e && e.message || e)); }
-        try { const l = await SH.call('all', { s: 'fick' }, 20000); add('Gemeinsame Ablage', 'Fickliste lesbar', 'ok', `${(l || []).length} Einträge`); } catch (e) { add('Gemeinsame Ablage', 'Fickliste lesbar', 'err', String(e && e.message || e)); }
+        try { const l = Object.keys(SC.F3.view().eintrag); add('Fickliste', 'Fickliste (Format 3)', 'ok', `${(l || []).length} Einträge`); } catch (e) { add('Gemeinsame Ablage', 'Fickliste lesbar', 'err', String(e && e.message || e)); }
         try { const l = await SH.call('all', { s: 'tpl' }, 20000); add('Gemeinsame Ablage', 'Textvorlagen lesbar', (l || []).length ? 'ok' : 'warn', `${(l || []).length} Vorlagen`); } catch (e) { add('Gemeinsame Ablage', 'Textvorlagen lesbar', 'err', String(e && e.message || e)); }
         add('Gemeinsame Ablage', 'Abgleich', /aktiv/.test(bkStatusText()) ? 'ok' : 'warn', bkStatusText());
         const G = CONFIG.GROUPS || {};
@@ -17216,16 +13445,9 @@
       // Tampermonkey-Menü: nur noch Rekorder (der Export enthält auch alle Diagnose-Daten)
       try {
         GM_registerMenuCommand('Swinger Companion: Rekorder exportieren', () => { apiRecDownload(); });
-        GM_registerMenuCommand('Fickliste: Verknüpfungen durchsehen', () => { flDurchsicht(); });
-        GM_registerMenuCommand('Fickliste: Status bei Bezügen prüfen', () => { flBezugStatusPruefen({ melden: true }); });
         GM_registerMenuCommand('Swinger Companion: Rekorder leeren', () => { if (confirm('Alle Rekorder-Daten löschen (auch Fehlschläge und Typen-Info)?')) apiRecClear(); });
         // 0.8.0: Prüflauf steht in den Einstellungen (Tampermonkey-Menü nur noch für Fehlersuche)
       } catch (e) { /* ältere Tampermonkey-Version */ }
-      // 0.11: Durchsicht einmal von selbst, wenn es verknüpfte Profile gibt (nicht im Testmodus und nicht in Rahmen)
-      if (window.top === window && !GM_getValue('jaf_durchsicht_011', 0) && !CONFIG.DRY_RUN) {
-        setTimeout(() => { try { if (Object.keys(flGroups()).length && !document.getElementById('jaf-fl-durchsicht')) flDurchsicht(); else if (!Object.keys(flGroups()).length) GM_setValue('jaf_durchsicht_011', Date.now()); } catch (e) { /* egal */ } }, 6000);
-      }
-      // 0.12.4: der Dialog „Status bei Bezügen“ öffnet sich nicht mehr von selbst (nur noch über das Tampermonkey-Menü)
 
       // Sperre erneuern, solange dieser Tab arbeitet; sonst freigeben
       setInterval(() => {
@@ -17953,30 +14175,9 @@
 
       // =====================================================================
       // ---------- Briefkasten: Postausgang füllen, Eingang verarbeiten (JOYclub-Seite, oberstes Fenster) ----------
-      // Fickliste: geänderte Personen werden einzeln gesendet (Vergleich mit dem zuletzt gesendeten Stand je Person).
-      // Textvorlagen: nach jedem Abgleich mit JOYclub (tplSync) geänderte Vorlagen. Erster Kontakt / Zurücksetzen: „full“.
-      // Eingang: wie ein Import, aber Rückfragen werden nicht gestellt, sondern vorgemerkt und beim nächsten Öffnen der
-      // Fickliste bzw. der Textvorlagen angezeigt.
-      // =====================================================================
-      const K_BK_PEND_FL = 'jaf_bk_pend_fl'; // vorgemerkte Fickliste-Rückfragen [Person]
       const K_BK_STAT = 'jaf_bk_stat';
       const bkHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ':' + s.length; };
       const bkStat = (patch) => { const s = Object.assign({}, GM_getValue(K_BK_STAT, {}) || {}, patch, patch && patch.err ? { errAt: Date.now() } : {}); GM_setValue(K_BK_STAT, s); return s; };
-      let bkTplLast = null; // letzte bekannte Vorlagenliste (aus tplSync)
-      // Eingang verarbeiten
-      let bkWorking = false;
-      // vorgemerkte Rückfragen beim Öffnen der Fickliste bzw. der Textvorlagen
-      let bkPendBusy = false;
-      async function bkPendingFl() {
-        const pend = GM_getValue(K_BK_PEND_FL, []) || [];
-        if (!pend.length || bkPendBusy) return;
-        bkPendBusy = true;
-        try {
-          GM_setValue(K_BK_PEND_FL, []);
-          const st = await flImportRun({ platform: BK_OTHER, persons: pend }, (X, names) => flAskMerge(X, names));
-          if (st.neu || st.merged || st.auto) flRefreshAll();
-        } finally { bkPendBusy = false; }
-      }
       function bkStatusText() {
         const st = GM_getValue(K_BK_STAT, {}) || {};
         if (!st.start) return 'Noch nicht geprüft.';
@@ -18067,128 +14268,6 @@
         shOwnerOk = await SC.ablageGehoertMir(remoteTpl || [], [shMyIch()]);
         if (!shOwnerOk) bkStat({ err: 'Die gemeinsame Ablage gehört einem anderen Konto – kein Abgleich' });
         return shOwnerOk;
-      }
-
-      // ---- Fickliste ----
-      const K_SH_FICK = 'jaf_sh_fick'; // { sid: { rev, h, deleted } } – zuletzt gesehener/geschriebener Stand je Eintrag
-      const K_SH_IDS = 'jaf_sh_ids';   // { lokale ID: ID in der Ablage }
-      function shClean(x) {
-        const v = JSON.parse(JSON.stringify(x));
-        delete v.rev; delete v.updatedAt; delete v.updatedBy; delete v.deleted;
-        if (v.notesBy && (v.notesBy.platform || v.notesBy.account)) v.notesBy = { pf: v.notesBy.pf || v.notesBy.platform || 'joyclub', acc: v.notesBy.acc || v.notesBy.account || '' };
-        return v;
-      }
-      let shFickBusy = false;
-      // 2.22: Eintrag der Ablage, den dieses Skript für die lokale Person lid selbst angelegt hat
-      const shOwnCopy = (sid, lid) => sid === 'x:' + lid || sid === 'j:' + lid;
-      async function shFickSync() {
-        if (shFickBusy || !shOwnerOk || CONFIG.DRY_RUN) return;
-        shFickBusy = true;
-        try {
-          const all = (await SH.call('all', { s: 'fick' }, 20000)) || [];
-          const byId = new Map(all.map((r) => [r.id, r]));
-          const st = GM_getValue(K_SH_FICK, {}) || {}, ids = GM_getValue(K_SH_IDS, {}) || {};
-          // 2.11: Doppel von Personen mit gelöschtem Profil zusammenführen (ihre alten Einträge in der Ablage bekommen unten Löschmarken)
-          for (const gid of flDedupeExt()) delete ids[gid];
-          GM_setValue(K_SH_IDS, ids);
-          // 1. Neues aus der Ablage übernehmen (wie ein Import; Rückfragen werden vorgemerkt)
-          const fresh = all.filter((r) => r && r.id && !(st[r.id] && st[r.id].rev === r.rev));
-          const live = fresh.filter((r) => !r.deleted);
-          if (live.length) {
-            const res = await flImportRun({ platform: 'poppen', persons: live.map(shClean) }, () => 'defer');
-            if (res.deferred && res.deferred.length) GM_setValue(K_BK_PEND_FL, (GM_getValue(K_BK_PEND_FL, []) || []).concat(res.deferred).slice(-200));
-            bkStat({ recv: Date.now() });
-          }
-          // Löschmarken: lokal nur löschen, wenn hier seit dem letzten Abgleich nichts geändert wurde
-          const exp0 = new Map(flExportPersons().map((x) => [x.__lid, x]));
-          for (const r of fresh.filter((x) => x.deleted)) {
-            const lid = Object.keys(ids).find((l) => ids[l] === r.id);
-            const k = st[r.id];
-            if (lid && k && k.h && exp0.has(lid)) {
-              const v = shClean(exp0.get(lid)); v.id = r.id;
-              if (bkHash(JSON.stringify(v)) === k.h) { flDeleteAll(lid); delete ids[lid]; }
-            }
-            st[r.id] = { rev: r.rev, h: null, deleted: true };
-          }
-          for (const r of live) st[r.id] = { rev: r.rev, h: (st[r.id] && st[r.id].h) || null };
-          // 2. Zuordnung lokale Person ↔ Eintrag der Ablage (über Profil-Links/IDs)
-          const idx = flLocalIndex();
-          for (const r of all) {
-            if (!r || r.deleted) continue;
-            let lid = null;
-            try { lid = flXKeys(flRebaseX(r)).map((k) => idx.get(k)).find(Boolean); } catch (e) { lid = null; }
-            if (!lid) lid = idx.get('xid:' + r.id) || null;
-            if (lid) {
-              const p = flPrimaryId(lid);
-              if (!ids[p]) ids[p] = r.id;
-              else if (ids[p] !== r.id && !(st[r.id] && st[r.id].deleted) && shOwnCopy(ids[p], p) !== shOwnCopy(r.id, p)) {
-                // 2.22: dieselbe Person zweimal in der Ablage – ein Eintrag von hier, einer von der anderen Seite (z. B. poppen-ID
-                // gegen poppen-Link): der Eintrag der anderen Seite bleibt, der von hier bekommt eine Löschmarke
-                const own = shOwnCopy(r.id, p) ? r.id : ids[p];
-                const cur = byId.get(own);
-                ids[p] = own === r.id ? ids[p] : r.id;
-                if (cur && !cur.deleted) {
-                  try { const res = await SH.call('del', { s: 'fick', k: own, expect: cur.rev || 0, by: shBy() }); if (res && res.ok) st[own] = { rev: res.rev, h: null, deleted: true }; } catch (e) { /* später */ }
-                }
-              } else if (ids[p] !== r.id && flIsExt(p) && !(st[r.id] && st[r.id].deleted)) {
-                // 2.11: weiterer Eintrag derselben Person mit gelöschtem Profil (Doppel aus früheren Abgleichen) → Löschmarke
-                let keys = [];
-                try { keys = flXKeys(flRebaseX(r)); } catch (e) { keys = []; }
-                if (keys.length && keys.every((k) => k.startsWith('dead:'))) {
-                  try { const res = await SH.call('del', { s: 'fick', k: r.id, expect: r.rev || 0, by: shBy() }); if (res && res.ok) st[r.id] = { rev: res.rev, h: null, deleted: true }; } catch (e) { /* später */ }
-                }
-              }
-            }
-          }
-          // 3. Eigene Änderungen schreiben (Versionsprüfung; bei Konflikt beim nächsten Durchlauf zusammenführen)
-          try { await flThumbsPrepare(); } catch (e) { /* später */ }
-          const seen = new Set();
-          const expo = flExportPersons();
-          // 0.12.3: zwei lokale Personen auf demselben Eintrag der Ablage (z. B. nach einem Zusammenführen, das lokal
-          // wieder getrennt wurde) schreiben sich gegenseitig über. Der Eintrag bleibt der Person, deren eigene id er
-          // trägt (j:<ID>); die andere bekommt ihre eigene.
-          {
-            const dflt = (lid) => (byId.has(String(lid)) ? String(lid) : (flIsExt(lid) ? 'x:' : 'j:') + lid);
-            const want = new Map();
-            for (const x of expo) { const lid = x.__lid; const sid = ids[lid] || dflt(lid); if (!want.has(sid)) want.set(sid, []); want.get(sid).push(lid); }
-            for (const [sid, lids] of want) {
-              if (lids.length < 2) continue;
-              const keep = lids.find((l) => dflt(l) === sid) || lids[0];
-              for (const l of lids) {
-                if (l === keep) continue;
-                let n = dflt(l);
-                if (n === sid || want.has(n)) n = 'x:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-                ids[l] = n; want.set(n, [l]);
-                console.info('[Swinger Companion] Fickliste: zwei Personen auf', sid, '– eine bekommt', n);
-              }
-            }
-          }
-          for (const x of expo) {
-            const lid = x.__lid;
-            let sid = ids[lid];
-            if (!sid) { sid = byId.has(String(lid)) ? String(lid) : (flIsExt(lid) ? 'x:' : 'j:') + lid; ids[lid] = sid; }
-            seen.add(sid);
-            const v = shClean(x); v.id = sid;
-            if (v.ext === true) v.ext = { name: (x.main && (x.main.nick || x.main.name)) || '' };
-            const h = bkHash(JSON.stringify(v));
-            const k = st[sid];
-            if (k && k.h === h && !k.deleted) continue;
-            const cur = byId.get(sid);
-            let res = null;
-            try { res = await SH.call('put', { s: 'fick', v, expect: cur ? (cur.rev || 0) : null, by: shBy() }); } catch (e) { bkStat({ err: e.message || String(e) }); break; }
-            if (res && res.ok) { st[sid] = { rev: res.rev, h }; bkStat({ sent: Date.now() }); } else if (res && res.conflict) st[sid] = { rev: -1, h: null };
-          }
-          // 4. Hier gelöschte Personen → Löschmarke (nur, wenn die Ablage seitdem unverändert ist)
-          for (const [sid, k] of Object.entries(st)) {
-            if (seen.has(sid) || !k || !k.h || k.deleted) continue;
-            const cur = byId.get(sid);
-            if (!cur || cur.deleted) { st[sid] = { rev: cur ? cur.rev : k.rev, h: null, deleted: true }; continue; }
-            if (cur.rev !== k.rev) continue;
-            try { const res = await SH.call('del', { s: 'fick', k: sid, expect: k.rev, by: shBy() }); if (res && res.ok) st[sid] = { rev: res.rev, h: null, deleted: true }; } catch (e) { break; }
-          }
-          GM_setValue(K_SH_FICK, st); GM_setValue(K_SH_IDS, ids);
-          if (live.length) { try { flRefreshAll(); } catch (e) { /* egal */ } }
-        } catch (e) { bkStat({ err: e.message || String(e) }); } finally { shFickBusy = false; }
       }
 
       // ---- Textvorlagen: JOYclub-Server maßgeblich (Regelwerk 3.2/3.3) ----
@@ -18300,127 +14379,12 @@
       // Adresse aus Home Assistant: https://<ha>/api/webhook/<id>#<Schlüssel>. Der Schlüssel (nach „#“) verlässt den Browser nie;
       // gesendet wird AES-256-GCM-verschlüsselt. Nach jeder Änderung der Fickliste (10 s gebündelt), sonst alle 6 Stunden.
       // Vorschaubilder nur, wenn Home Assistant sie anfordert (neu oder geändert), auf 160 px verkleinert.
-      const K_HA_URL = 'jaf_ha_url', K_HA_STAT = 'jaf_ha_stat', K_HA_DIRTY = 'jaf_ha_dirty', K_HA_LOCK = 'jaf_ha_lock', K_HA_VPROG = 'jaf_ha_vprog';
       const haParse = SC.haAdresse;
       function haStatusText() {
-        const a = haParse(SC.haUrl());
-        if (!a) return 'Nicht eingerichtet – die Adresse steht in Home Assistant unter Swinger Companion › Konfigurieren.';
-        const s = GM_getValue(K_HA_STAT, {}) || {};
-        if (s.errAt && (!s.at || s.errAt > s.at)) return `Fehler um ${fmtTs(s.errAt)}: ${s.err}`;
-        const v = GM_getValue(K_HA_VPROG, null);
-        const vt = v && v.k ? ` · Video von ${v.nick}: ${v.mb} MB ${v.stopped ? `(unterbrochen ${fmtTs(v.stopped)}, geht beim nächsten Senden weiter – JOYclub-Tab offen lassen)` : `(läuft, ${fmtTs(v.at)})`}` : '';
-        return s.at ? `Zuletzt gesendet ${fmtTs(s.at)} · ${s.count || 0} Personen in Home Assistant${s.pics ? ` · ${s.pics} Bilder/Videos übertragen` : ''}${s.left ? ` · ${s.left} noch offen` : ''}${vt}` : 'Noch nichts gesendet.';
-      }
-      let haTimer = 0;
-      // ---- 0.8.23: Ficklisten-Wächter ----
-      // Im Hintergrund (ein JOYclub-Tab übernimmt, die anderen warten): je Person der Fickliste mit JOYclub-Profil
-      // alle FW_EVERY prüfen – lebt das Profil noch (wie die Lebendprüfung), und gibt es in ihren Alben Bilder, die
-      // das Skript noch nicht hat (Schnittstelle: Alben mit Bild-IDs). Solche Alben lädt ein unsichtbarer Frame; das
-      // Skript übernimmt die Bilder dort wie beim Ansehen (abgewählte Alben bleiben außen vor).
-      // Profilaufrufe sind für andere als Besuch sichtbar: nur, wenn man unsichtbar eingeloggt ist (wie die Lebendprüfung).
-      const K_FW = 'jaf_fw';            // { [Profil-ID]: { ts, ids, alben, offen, err } }
-      const K_FW_LOCK = 'jaf_fw_lock';  // { tab, ts }
-      const FW_EVERY = 4 * 3600000, FW_GAP = 60000, FW_ALBEN = 4;
-      const FW_Q = `query scFickAlbums($id: ID!) { profileAlbum { listByUserId(id: $id) { __typename ... on ProfileAlbumListByUserIdSuccess {
-        mainAlbum { userImageIdList }
-        regularAlbumResultList { __typename ... on ProfilePublicRegularAlbum { id title userImageIdList } ... on ProfilePrivateRegularAlbum { id title userImageIdList } } } } } }`;
-      let fwLast = 0, fwBusy = false;
-      // im Frame: Album-Seite fertig laden (nachscrollen, bis die Anzahl steht), dann die Bilder übernehmen
-      async function albFrame() {
-        let last = -1, same = 0;
-        for (let i = 0; i < 45 && same < 3; i++) {
-          await sleep(1000);
-          try { window.scrollTo(0, document.body.scrollHeight); } catch (e) { /* egal */ }
-          const m = document.querySelector('main.profile-container:not(.jaf-fl-tpl)') || document.querySelector('main');
-          const n = m ? m.querySelectorAll('a[href*="media_id_"]').length : 0;
-          if (n && n === last) same++; else same = 0;
-          last = n;
-        }
-        let added = 0;
-        try { added = await flPicsCollect(); } catch (e) { bgPost({ error: String((e && e.message) || e) }); return; }
-        bgPost({ ok: true, found: Math.max(0, last), added });
-      }
-      // Bild-IDs der Alben einer Person: [{ id ('' = Hauptalbum), title, ids }]
-      async function fwAlben(uid) {
-        const r = await api2('POST', '/graph/', { operationName: 'scFickAlbums', query: FW_Q, variables: { id: String(uid) } });
-        const l = r && r.data && r.data.profileAlbum && r.data.profileAlbum.listByUserId;
-        if (!l || !/Success$/.test(l.__typename || '')) throw new Error('Alben nicht lesbar' + (l && l.__typename ? ' (' + l.__typename + ')' : ''));
-        const out = [{ id: '', title: '', ids: ((l.mainAlbum && l.mainAlbum.userImageIdList) || []).map(String) }];
-        for (const a of l.regularAlbumResultList || []) if (a && a.id) out.push({ id: String(a.id), title: String(a.title || ''), ids: (a.userImageIdList || []).map(String) });
-        return out;
-      }
-      async function fwPerson(p) {
-        const st = GM_getValue(K_FW, {}) || {};
-        const rec = { ts: Date.now() };
-        // 1. lebt das Profil noch?
-        try {
-          const r = await jfetch(location.origin + (p.path || `/profile/${p.id}.html`));
-          const live = flClassifyDoc(r, p.id);
-          if (live) flSetLive(p, live, 'Wächter');
-          if (live === 'dead') { rec.dead = 1; st[p.id] = rec; GM_setValue(K_FW, st); return; }
-        } catch (e) { if (e && e.gate) throw e; }
-        // 2. Bilder, die noch fehlen (je Album; abgewählte Alben nicht)
-        const alben = await fwAlben(p.id);
-        const q = flGet(p.id) || p;
-        const have = new Set([...(q.pics || []).map((x) => x.k), ...(q.picsDrop || [])]);
-        const offen = alben.filter((a) => !(a.id && flAlbumSkipped(q, a.title)) && a.ids.some((id) => !have.has(flPicKey('joyclub', id))));
-        rec.ids = alben.reduce((n, a) => n + a.ids.length, 0);
-        rec.alben = alben.length;
-        const slug = ((p.path || '').match(/\/profile\/\d+\.([^/?#]+)\.html/) || [])[1] || String(p.nick || '').toLowerCase();
-        let added = 0, done = 0;
-        for (const a of offen.slice(0, FW_ALBEN)) {
-          const url = `${location.origin}/profile/fotoalbum/${p.id}${a.id ? '-' + a.id : ''}.${slug}.html`;
-          try {
-            const res = await bgFrameG(url, 'jaf-bg-alb-' + Date.now().toString(36), null, 120000);
-            added += Number(res && res.added) || 0; done++;
-          } catch (e) { rec.err = String((e && e.message) || e).slice(0, 120); if (e && e.gate) break; }
-          await sleep(4000 + Math.random() * 4000);
-        }
-        rec.offen = Math.max(0, offen.length - done);
-        if (rec.offen) rec.ts = Date.now() - FW_EVERY + 10 * 60000; // weitere Alben in 10 Minuten
-        if (added) { rec.neu = added; haSoon(); }
-        const st2 = GM_getValue(K_FW, {}) || {};
-        st2[p.id] = rec; GM_setValue(K_FW, st2);
-      }
-      async function fwTick() {
-        if (window.top !== window || IN_FRAME || fwBusy || scanActive()) return;
-        if (visibilityFromDoc(document) === 1) return; // sichtbar eingeloggt: Profilaufrufe wären Besuche
-        const lock = GM_getValue(K_FW_LOCK, null);
-        if (lock && lock.tab !== SC.TAB_ID && Date.now() - (lock.ts || 0) < 3 * 60000) return;
-        GM_setValue(K_FW_LOCK, { tab: SC.TAB_ID, ts: Date.now() });
-        if (Date.now() - fwLast < FW_GAP) return;
-        const st = GM_getValue(K_FW, {}) || {};
-        const due = Object.values(getFl()).filter((x) => x && !flIsExt(x.id) && x.live !== 'dead' && Date.now() - ((st[x.id] || {}).ts || 0) > FW_EVERY)
-          .sort((a, b) => ((st[a.id] || {}).ts || 0) - ((st[b.id] || {}).ts || 0));
-        if (!due.length) return;
-        fwBusy = true; fwLast = Date.now();
-        try { await fwPerson(due[0]); } catch (e) {
-          const s2 = GM_getValue(K_FW, {}) || {}; s2[due[0].id] = { ts: Date.now() - FW_EVERY + 30 * 60000, err: String((e && e.message) || e).slice(0, 120) }; GM_setValue(K_FW, s2);
-          console.warn('[Alter-Filter] Ficklisten-Wächter', due[0].nick, e);
-        } finally { fwBusy = false; GM_setValue(K_FW_LOCK, { tab: SC.TAB_ID, ts: Date.now() }); }
-      }
-      function haSoon() {
-        if (window.top !== window || !haParse(SC.haUrl())) return;
-        GM_setValue(K_HA_DIRTY, Date.now());
-        clearTimeout(haTimer); haTimer = setTimeout(() => haSend(false), 10000);
+        if (!haParse(SC.haUrl())) return 'Nicht eingerichtet – die Adresse steht in Home Assistant unter Swinger Companion › Konfigurieren.';
+        return SC.F3.standText();
       }
       const haKey = SC.haKey;
-      function haShrink(dataUrl, max = 160) {
-        return new Promise((resolve) => {
-          if (!dataUrl || !/^data:image\//.test(dataUrl)) { resolve(''); return; }
-          const im = new Image();
-          im.onload = () => {
-            try {
-              const f = Math.min(1, max / Math.max(im.naturalWidth || 1, im.naturalHeight || 1));
-              const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * f)); c.height = Math.max(1, Math.round(im.naturalHeight * f));
-              c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-              resolve(c.toDataURL('image/jpeg', 0.8));
-            } catch (e) { resolve(dataUrl.length < 150000 ? dataUrl : ''); }
-          };
-          im.onerror = () => resolve('');
-          im.src = dataUrl;
-        });
-      }
       function haPost(url, body) {
         return new Promise((resolve, reject) => GM_xmlhttpRequest({
           method: 'POST', url, headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body), timeout: 60000,
@@ -18491,7 +14455,6 @@
           const ap = ans.apply || {};
           if (Object.keys(ap).length) cfgApply(ap);
           // 0.8.36: Änderungen der Fickliste aus Home Assistant/JOY+ warten → gleich abholen statt erst beim nächsten Abgleich
-          if (ans.fick_pending > 0) { try { haSend(true); } catch (e) { /* später */ } }
           GM_setValue(K_CFG_HA, { sig: JSON.stringify(cfgSnapshot()), at: Date.now(), rev: ans.rev || 0 });
         } catch (e) {
           console.warn('[Alter-Filter] Einstellungen an Home Assistant', e);
@@ -18713,7 +14676,6 @@
             }
             st.seq = Number(ans.seq) || st.seq || 0;
             more = !!ans.more;
-            if (ans.fick_pending > 0) { try { haSend(true); } catch (e) { /* später */ } }
             GM_setValue(K_SYNC, Object.assign({}, st, { lock: Date.now() }));
             if (!Object.keys(st.pend).length && !more) break;
           }
@@ -18724,234 +14686,6 @@
         } finally { syBusy = false; st.lock = 0; GM_setValue(K_SYNC, st); }
         if (applied) { try { flToast(`Aus Home Assistant übernommen: ${applied} Änderung${applied === 1 ? '' : 'en'} (Einstellungen, interne Ignorierliste, Ausnahmen).`, 7000); } catch (e) { /* egal */ } }
       }
-      // 2.14: Änderungen aus Home Assistant (Status, Anmerkung, neue Treffen) übernehmen; Quittung mit der nächsten Übertragung
-      const K_HA_ACK = 'jaf_ha_ack';
-      const K_FL_TRASH = 'jaf_fl_trash'; // 0.8.39: in JOY+ gelöschte Einträge { pid: { at, p } } – Bilder und Archiv bleiben
-      function haApplyChanges(changes, persons) {
-        const acks = GM_getValue(K_HA_ACK, []) || [];
-        let n = 0;
-        for (const c of changes || []) {
-          const x = persons.find((y) => y.id === c.id);
-          let q = x && flGet(x.__lid);
-          // 0.8.36: neue Person aus JOY+ (über Home Assistant) – JOYclub-Profil anlegen; Bilder sammelt das Skript beim Öffnen
-          // 0.8.37: ebenso poppen-Profile aus POP+ (p:<uid>); ins poppen-Modul kommen sie über den Briefkasten
-          const cr = c.create;
-          const crPf = cr && { joyclub: 'j', poppen: 'p' }[cr.source];
-          if (!q && crPf && /^\d+$/.test(String(cr.ext_id || '')) && c.id === crPf + ':' + cr.ext_id) {
-            const lid = flCreateFromX({ id: c.id, main: { pf: cr.source, uid: String(cr.ext_id), nick: String(cr.name || ''), url: String(cr.url || '') } });
-            q = flGet(lid);
-            if (q) {
-              q.xid = c.id; // dieselbe ID wie in Home Assistant, sonst entstünde dort ein zweiter Eintrag
-              flHist(q, cr.source === 'poppen' ? 'Angelegt in POP+ (über Home Assistant)' : 'Angelegt in JOY+ (über Home Assistant)');
-              flPut(q); n++;
-            }
-          }
-          // 0.8.39 (docs/SYNC.md): ein in JOY+ gelöschter Eintrag lebt wieder, wenn eine jüngere Änderung kommt
-          const off = Number((GM_getValue(K_SYNC, {}) || {}).off) || 0;
-          const at = (t) => (Number(t) ? Number(t) - off : 0);  // Zeit aus HA → Uhr dieses Geräts
-          if (!q) {
-            const tr = GM_getValue(K_FL_TRASH, {}) || {};
-            const tk = Object.keys(tr).find((k) => k === c.id || (tr[k] && tr[k].cid === c.id)), tq = tk && tr[tk];
-            const newest = Math.max(0, at(c.statusAt), at(c.notesAt), at(c.aliasAt), ...(c.meets || []).map((m) => at(m.at)));
-            if (tq && tq.p && newest > (tq.at || 0) && !c.deleteAt) {
-              q = tq.p; delete tr[tk]; GM_setValue(K_FL_TRASH, tr);
-              flHist(q, 'Wiederhergestellt: jüngere Änderung aus Home Assistant'); flPut(q); n++;
-            }
-          }
-          // 0.11: Bezüge aus JOY+ (über Home Assistant) gelten in der gemeinsamen Ablage, für beide Einträge
-          for (const b of c.bezug || []) { n++; SC.Person.uebernehmen(c.id, Object.assign({}, b, { at: at(b.at) || Date.now() }), 'Home Assistant').catch(() => {}); }
-          if (!q) { if ((c.bezug || []).length && !acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev }); continue; }
-          const what = [];
-          // 0.8.39: in JOY+ gelöscht → Papierkorb (Bilder und Archiv bleiben), außer der Eintrag wurde seither hier geändert
-          if (c.deleteAt && at(c.deleteAt) > Math.max(q.updated || 0, flStatusAt(q) || 0, q.notesAt || 0, q.aliasAt || 0)) {
-            const tr = GM_getValue(K_FL_TRASH, {}) || {};
-            flHist(q, 'In JOY+ gelöscht (über Home Assistant), in den Papierkorb gelegt');
-            tr[q.id] = { at: at(c.deleteAt), p: q, cid: c.id };
-            for (const k of Object.keys(tr).sort((a, b) => tr[a].at - tr[b].at).slice(0, -500)) delete tr[k];
-            GM_setValue(K_FL_TRASH, tr);
-            const m = getFl(); delete m[q.id]; setFl(m);
-            n++;
-            if (!acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev });
-            continue;
-          }
-          // 0.8.39 (docs/SYNC.md): je Feld gewinnt die jüngere Änderung – eine neuere hier bleibt, auch wenn HA etwas schickt
-          if ('status' in c && at(c.statusAt) > (flStatusAt(q) || 0)) {
-            const st = c.status ? FL_X_ST_R[c.status] || null : null;
-            if ((q.status || null) !== st) {
-              what.push(`Status: ${q.status ? flLabel(q.status) : '–'} → ${st ? flLabel(st) : '–'}`);
-              q.status = st; q.statusAt = at(c.statusAt) || Date.now(); q.__keepStatusAt = true;
-            }
-          }
-          if ('alias' in c && at(c.aliasAt) > (q.aliasAt || 0) && (q.alias || '') !== String(c.alias || '')) {
-            q.alias = String(c.alias || '').slice(0, 60); q.aliasAt = at(c.aliasAt) || Date.now();
-            what.push(q.alias ? `Eigener Name: ${q.alias}` : 'Eigener Name entfernt');
-          }
-          if ('notes' in c && at(c.notesAt) > (q.notesAt || 0) && (q.notes || '') !== String(c.notes || '')) {
-            q.notes = String(c.notes || '').slice(0, 8000); q.notesAt = at(c.notesAt) || Date.now(); q.notesBy = { pf: 'ha', acc: 'Home Assistant' };
-            what.push('Anmerkung geändert');
-          }
-          // 0.8.39: in JOY+ gelöschte Treffen entfernen, außer sie wurden hier seither geändert
-          for (const dm of c.meetsDel || []) {
-            const i = (q.meets || []).findIndex((y) => y.id === dm.id);
-            if (i < 0 || at(dm.at) <= (Number(q.meets[i].at) || 0)) continue;
-            const old = q.meets.splice(i, 1)[0];
-            what.push(`Treffen ${fmtDate(old.date)}${old.club ? ' · ' + old.club : ''} entfernt`);
-          }
-          for (const m of c.meets || []) {
-            const keyOf = (o) => [o.date || '', o.time || '', norm(o.wo || o.where || ''), norm(o.club || '')].join('|');
-            if ((c.meetsDel || []).some((dm) => dm.id === m.id)) continue;
-            if ((q.meets || []).some((y) => y.id === m.id || keyOf(y) === keyOf(m))) continue;
-            (q.meets = q.meets || []).push(flMeetIn(m));
-            what.push(`Treffen ${fmtDate(m.date)}${m.club ? ' · ' + m.club : ''}`);
-          }
-          if (what.length) { flHist(q, 'Aus Home Assistant: ' + what.join(', ')); flPut(q); n++; }
-          if (!acks.some((a) => a.id === c.id && a.rev >= c.rev)) acks.push({ id: c.id, rev: c.rev });
-        }
-        GM_setValue(K_HA_ACK, acks);
-        if (n || acks.length) haSoon();
-        return n;
-      }
-      // Bilder einzeln senden (je Anfrage ein Bild in voller Auflösung), höchstens 3 Minuten je Lauf
-      async function haSendPics(a, key, persons, need) {
-        const tried = new Set(), t0 = Date.now();
-        let sent = 0;
-        const enc = async (obj) => { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj))); return { v: 1, iv: b64(iv), data: b64(ct) }; };
-        while (need.length && Date.now() - t0 < 180000) {
-          const [pid, k] = need.shift();
-          if (tried.has(pid + '|' + k)) continue;
-          tried.add(pid + '|' + k);
-          const x = persons.find((y) => y.id === pid);
-          const pic = x && (x.pics || []).find((y) => y.k === k);
-          if (!pic) continue;
-          // 2.25: Bilder und Videos von xHamster schickt das xHamster-Skript selbst (Adressen nur kurz und nur für die eigene IP gültig)
-          if (pic.pf === 'xhamster' || pic.pf === 'eronity') continue;   // 0.8.15: eroNity schickt seine Medien ebenfalls selbst
-          if (pic.v) {
-            // Video in Teilen (je Anfrage ein Stück); ein angefangenes Video wird fertig gesendet
-            let ok = false;
-            const ask = async (obj) => {
-              const r = await haPost(a.url, await enc(Object.assign({ format: 'swinger-companion', v: 1, pid, k }, obj)));
-              if (r.status < 200 || r.status >= 300) throw new Error('Home Assistant antwortet mit ' + r.status);
-              const env = JSON.parse(r.responseText || '{}');
-              return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
-            };
-            if (pic.pf === 'poppen' && (!pic.src || (pic.exp && pic.exp < Date.now() + 600000))) continue; // Adresse abgelaufen: beim nächsten Profilbesuch auf poppen.de neu
-            const nick = (x.main && (x.main.nick || x.main.name)) || x.name || pid;
-            for (let attempt = 0; attempt < 2 && !ok; attempt++) try {
-              let part = 0, bytesSent = 0;
-              // 2.21: fortsetzen – Home Assistant nennt das Teilstück, ab dem es weitergeht (2 vor dem letzten vollständigen);
-              // das erste erneut gesendete vergleicht es per MD5, bei Abweichung beginnt das Video neu
-              const resume = attempt ? 0 : Number((await ask({ kind: 'vidresume' })).next) || 0;
-              const load = pic.pf === 'poppen' ? (cb) => flHlsParts(pic.src, cb) : (cb) => flVideoParts(pic.vid, pic.vuid, cb);
-              await load(async (seg, si, segLast, mime) => {
-               for (let off = 0; off < seg.length; off += 5 << 20) {
-                const bytes = seg.subarray(off, off + (5 << 20)), i = part++, last = segLast && off + (5 << 20) >= seg.length;
-                bytesSent += bytes.length;
-                if (i < resume) continue; // liegt schon in Home Assistant
-                GM_setValue(K_HA_LOCK, Date.now());
-                GM_setValue(K_HA_VPROG, { nick, k, mb: Math.round(bytesSent / 1048576), at: Date.now() });
-                const res = await ask({ kind: 'vidpart', i, last, mime: mime || 'video/mp2t', data: b64(bytes) });
-                if (!res.ok && res.error === 'mismatch' && !attempt) throw Object.assign(new Error('Teilstück weicht ab – Video beginnt neu'), { restart: true });
-                if (!res.ok) throw new Error(res.error || 'Video abgelehnt');
-                if (last) { ok = true; if (Array.isArray(res.needPics)) need = res.needPics.filter(([p2, k2]) => !tried.has(p2 + '|' + k2)); }
-               }
-              });
-            } catch (e) {
-              console.warn('[Alter-Filter] Video an Home Assistant', e);
-              if (!e.restart) break;
-            }
-            GM_setValue(K_HA_VPROG, ok ? null : Object.assign({}, GM_getValue(K_HA_VPROG, null) || {}, { stopped: Date.now() }));
-            if (ok) { sent++; await flPicStored(k); }
-            continue;
-          }
-          const loc = Object.values(getFl()).flatMap((q) => q.pics || []).find((y) => y.k === k);
-          let data = loc && loc.full ? GM_getValue(K_FLP + k, '') : '';
-          if (!data && pic.src) data = await flFetchImage(pic.src);
-          const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/.exec(data || '');
-          if (!m) continue;
-          const r = await haPost(a.url, await enc({ format: 'swinger-companion', v: 1, kind: 'pic', pid, k, mime: m[1], data: m[2] }));
-          if (r.status < 200 || r.status >= 300) break;
-          const env = JSON.parse(r.responseText || '{}');
-          const res = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
-          if (res.ok) { sent++; await flPicStored(k); }
-          if (Array.isArray(res.needPics)) need = res.needPics.filter(([p2, k2]) => !tried.has(p2 + '|' + k2));
-        }
-        haNeedLeft = need.length;
-        return sent;
-      }
-      let haBusy = false, haNeedLeft = 0;
-      async function haSend(force) {
-        const a = haParse(SC.haUrl());
-        if (!a || haBusy || window.top !== window) return;
-        const s0 = GM_getValue(K_HA_STAT, {}) || {}, dirty = GM_getValue(K_HA_DIRTY, 0) || 0;
-        // 2.21: wartet Home Assistant noch auf Bilder/Videos, alle 15 Minuten erneut
-        const again = (s0.left || 0) > 0 && Date.now() - (s0.at || 0) >= 14 * 60000;
-        if (!force && !again && dirty <= (s0.at || 0) && Date.now() - (s0.at || 0) < 6 * 3600000) return;
-        const lock = GM_getValue(K_HA_LOCK, 0) || 0;
-        if (!force && Date.now() - lock < 90000) return; // ein anderer Tab sendet gerade
-        GM_setValue(K_HA_LOCK, Date.now());
-        haBusy = true;
-        const started = Date.now();
-        try {
-          const key = await haKey(a.key);
-          try { await flThumbsPrepare(); } catch (e) { /* später */ }
-          const fl = getFl();
-          const persons = flExportPersons();
-          // 0.8.9: dieselbe ID wie in der gemeinsamen Ablage, die auch poppen/xHamster an Home Assistant melden
-          // (sonst wechselt eine Person in Home Assistant je nach meldender Seite die ID und verliert ihre Bilder)
-          let shIds = {};
-          try { shIds = GM_getValue(K_SH_IDS, {}) || {}; } catch (e) { /* egal */ }
-          for (const x of persons) { const sid = shIds[x.__lid]; if (sid) x.id = String(sid); }
-          const thumbKeys = {};
-          // 2.23: ohne eigenes Bild das Vorschaubild der anderen Seite (z. B. poppen)
-          for (const x of persons) { const q = fl[x.__lid]; if (q && q.img) thumbKeys[x.id] = String(q.img); else if (q && flXThumb(q)) thumbKeys[x.id] = 'x' + bkHash(flXThumb(q)); }
-          const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
-          let need = [], ans = null;
-          for (let round = 0; round < 12; round++) {
-            const thumbs = {};
-            for (const pid of need.slice(0, 40)) {
-              const x = persons.find((y) => y.id === pid), q = x && fl[x.__lid];
-              const d = q && q.img ? await haShrink(GM_getValue(K_FLI + q.img, '')) : (q ? flXThumb(q) : '');
-              if (d) thumbs[pid] = d;
-            }
-            const ack = GM_getValue(K_HA_ACK, []) || [];
-            const dropQ = GM_getValue(K_HA_DROP, []) || [];
-            const dropPics = dropQ.map(([lid, k]) => { const x = persons.find((y) => y.__lid === lid) || persons.find((y) => y.id === lid); return [x ? x.id : lid, k]; });
-            const payload = { format: 'swinger-companion', v: 1, platform: 'joyclub', script: ver, account: { uid: String(tplMe() || ''), nick: ownNick() || '' }, persons, thumbKeys, thumbs, ack, dropPics, now: Date.now() };
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
-            const r = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });
-            if (r.status === 403) throw new Error('Schlüssel passt nicht – Adresse in Home Assistant neu kopieren');
-            if (r.status === 404) throw new Error('Adresse unbekannt – Integration in Home Assistant eingerichtet?');
-            if (r.status < 200 || r.status >= 300) throw new Error(`Home Assistant antwortet mit ${r.status}`);
-            const env = JSON.parse(r.responseText || '{}');
-            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data));
-            ans = JSON.parse(new TextDecoder().decode(pt));
-            if (dropQ.length) { const sentD = new Set(dropQ.map((x) => x.join('|'))); GM_setValue(K_HA_DROP, (GM_getValue(K_HA_DROP, []) || []).filter((x) => !sentD.has(x.join('|')))); }
-            if (ack.length) { const sent = new Set(ack.map((a) => a.id + '|' + a.rev)); GM_setValue(K_HA_ACK, (GM_getValue(K_HA_ACK, []) || []).filter((a) => !sent.has(a.id + '|' + a.rev))); }
-            const sentNow = Object.keys(thumbs);
-            need = (ans.need || []).filter((pid) => !sentNow.includes(pid) || !thumbs[pid]);
-            need = need.filter((pid) => { const x = persons.find((y) => y.id === pid); return x && fl[x.__lid] && (GM_getValue(K_FLI + fl[x.__lid].img, '') || flXThumb(fl[x.__lid])); });
-            if (!need.length || sentNow.length === 0 && round > 0) break;
-          }
-          if (ans && Array.isArray(ans.changes) && ans.changes.length) haApplyChanges(ans.changes, persons);
-          // 0.8.10: Personen ohne eigenes Bild bekommen das erste Bild aus Home Assistant (z. B. dort von Hand eingebunden)
-          if (ans && ans.picsBack && typeof ans.picsBack === 'object') {
-            const fl2 = getFl(); let n = 0;
-            for (const [pid, url] of Object.entries(ans.picsBack)) {
-              const x = persons.find((y) => y.id === pid); const q = x && fl2[x.__lid];
-              if (!q || q.img || typeof url !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(url) || url.length > 400000) continue;
-              const id = flNewId(); GM_setValue(K_FLI + id, url); q.img = id; n++;
-            }
-            if (n) { setFl(fl2); try { await flThumbsPrepare(); } catch (e) { /* später */ } }
-          }
-          const pics = ans ? await haSendPics(a, key, persons, ans.needPics || []) : 0;
-          GM_setValue(K_HA_STAT, { at: started, count: ans ? ans.count : 0, left: ans ? haNeedLeft : 0, pics: pics + ((GM_getValue(K_HA_STAT, {}) || {}).pics || 0) });
-        } catch (e) {
-          GM_setValue(K_HA_STAT, Object.assign({}, GM_getValue(K_HA_STAT, {}) || {}, { err: e.message || String(e), errAt: Date.now() }));
-        } finally { haBusy = false; GM_setValue(K_HA_LOCK, 0); }
-      }
-      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => haSend(false), 15000); setInterval(() => haSend(false), 15 * 60000); }
-      if (window.top === window && /(^|\.)joyclub\.de$/.test(location.hostname)) { setTimeout(() => fwTick().catch(() => {}), 45000); setInterval(() => fwTick().catch(() => {}), 60000); }
       // 0.7.5: ungelesene ClubMails an Home Assistant (aus der Navigation, data-clubmail-state; nur bei Änderungen)
       function jcClubmail() {
         try {
@@ -19053,127 +14787,6 @@
         return { text, note: '' };
       }
 
-      // ---------- Import einer fremden Fickliste – Fallliste (FORMAT.md, Texte wörtlich) ----------
-      // persons: fremde Liste (Austauschformat), exp: { nick, uid, pf } des Exporteurs, tpls: fremde Textvorlagen (für „Termine“)
-      const FX_RANK = { no: 0, want: 1, done: 2, never: 3 };
-      async function fickImportForeign(persons, exp, tpls) {
-        const E = exp.nick || '?';
-        const { list: ich } = await shIchIds().catch(() => ({ list: [] }));
-        const me = ich.slice();
-        if (sessionId()) me.push({ pf: 'joyclub', uid: String(sessionId()), nick: ownNick() || '', url: 'https://www.joyclub.de' + (GM_getValue('jaf_own_path', '') || `/profile/${sessionId()}.html`) });
-        const isMe = (pr) => pr && me.some((i) => (i.pf && pr.pf === i.pf && pr.uid != null && String(pr.uid) === String(i.uid)) ||
-          (i.nick && (pr.nick || pr.name) && norm(pr.nick || pr.name) === norm(i.nick)) || (i.url && pr.url && flCanonLink(pr.url) === flCanonLink(i.url)));
-        const hits = (persons || []).filter((X) => X && [X.main, ...(X.profiles || [])].some(isMe));
-        if (!hits.length) return 'Fickliste: Du stehst nicht in der fremden Liste';
-        // zusammenfassen (Fall I): Treffen vereint, Status = der höchste
-        let fs = null; const fMeets = [];
-        for (const X of hits) {
-          if (X.status && (fs == null || FX_RANK[X.status] > FX_RANK[fs])) fs = X.status;
-          for (const m of X.meets || []) fMeets.push(m);
-        }
-        if (!fs && fMeets.length) fs = 'done'; // Fall H
-        if (!fs || fs === 'no') return 'Fickliste: nichts zu tun'; // Fall G bzw. ohne Status und Treffen
-        // eigener Eintrag {E}
-        const eid = exp.uid && /^\d+$/.test(String(exp.uid)) ? String(exp.uid) : '';
-        let P = eid ? flGet(eid) : Object.values(getFl()).find((q) => norm(q.nick) === norm(E));
-        const own = P ? (FL_X_ST[P.status] || null) : null;
-        // neue Treffen (gleiches Datum + gleicher Ort/Link gibt es bei {E} noch nicht)
-        const place = (m) => [norm(m.where || m.wo), norm(m.club), flCanonLink(m.link || m.url || '')];
-        const samePlace = (a, b) => { const x = place(a), y = place(b); return (x[2] && x[2] === y[2]) || (x[1] && x[1] === y[1]) || (x[0] && x[0] === y[0]); };
-        const ownMeetsE = (P && P.meets) || [];
-        const newMeets = [];
-        for (const m of fMeets) {
-          if (!m.date) continue;
-          if (ownMeetsE.some((o) => o.date === m.date && samePlace({ where: o.wo, club: o.club, link: o.url }, m))) continue;
-          if (newMeets.some((o) => o.date === m.date && samePlace(o, m))) continue;
-          newMeets.push(Object.assign({}, m));
-        }
-        // Treffen-Liste: an, wenn an dem Tag kein eigenes Treffen oder am selben Ort; sonst aus mit rotem Hinweis
-        for (const m of newMeets) {
-          m.__on = true; m.__warn = '';
-          for (const q of Object.values(getFl())) {
-            if (P && q.id === P.id) continue;
-            for (const o of q.meets || []) {
-              if (o.date !== m.date) continue;
-              const om = { where: o.wo, club: o.club, link: o.url };
-              if (samePlace(om, m)) { for (const [k, v] of [['where', o.wo], ['club', o.club], ['link', o.url], ['time', o.time]]) if (!m[k] && v) { m[k] = v; (m.__added = m.__added || []).push(k); } }
-              else { m.__on = false; m.__warn = `Laut Deiner Fickliste warst Du an dem Tag woanders (${[o.club, o.wo].filter(Boolean).join(', ') || 'anderer Ort'}, mit ${q.nick || '?'}).`; }
-            }
-          }
-        }
-        // Termine aus der fremden Vorlage „Termine“
-        const tt = (tpls || []).find((t) => t && !t.deletedAt && norm(t.name) === 'termine');
-        const termine = tt ? tplParseTermine(tt.text || '') : [];
-        // Fall bestimmen
-        const T = (t) => t.replace(/\{E\}/g, E);
-        const K4 = [['Ja, gerne wieder', 'done', true], ['Ja, einmal ist keinmal', 'never', true], ['Im Leben nicht', 'no', false], ['Stimmt nicht', null, false]];
-        let c = null;
-        const hTerm = 'Hier hättet Ihr die Gelegenheit dazu:', hTerm2 = 'Hier hättet Ihr erneut die Gelegenheit dazu:';
-        if (fs === 'want') {
-          if (!own) c = { title: T('{E} will Dich ficken! 😁'), sub: T('Du hast {E} noch nicht in Deiner Fickliste.'), th: hTerm, btns: [['Will ich auch!', 'want', false], ['Nein, danke!', 'no', false], ['Mal sehen', null, false]] };
-          else if (own === 'want') c = { title: T('{E} will Dich auch ficken! 😁'), bold: true, sub: '', th: hTerm, btns: [['OK', null, false]] };
-          else if (own === 'done') c = { title: T('{E} will Dich ficken! 😁'), sub: T('Ihr hattet laut Deiner Fickliste schon das Vergnügen – {E} hat es offenbar noch nicht eingetragen.'), th: hTerm2, btns: [['OK', null, false]] };
-          else if (own === 'never') c = { title: T('{E} will Dich ficken! 😳'), sub: '... aber eine Wiederholung ist eigentlich überflüssig.', th: hTerm2, btns: [['OK', null, false]] };
-          else if (own === 'no') c = { title: T('{E} will Dich ficken! 😳'), sub: '... das beruht nicht auf Gegenseitigkeit.', th: hTerm, btns: [['Doch, will ich!', 'want', false], ['Bleibt dabei', null, false]] };
-        } else { // done / never
-          const subB = T('{E} hat diese Treffen mit Dir eingetragen. Ausgewählte werden als eigene Treffen mit {E} übernommen.');
-          if (!own || (own === 'want' && fs === 'done')) c = { title: T('{E} hat wohl schon mit Dir gefickt!?'), sub: subB, meets: true, th: hTerm2, btns: K4 };
-          else if (own === 'want' && fs === 'never') c = { title: T('{E} hat wohl schon mit Dir gefickt!?'), sub: '... fand es aber nicht so toll.', meets: true, th: hTerm2, btns: K4 };
-          else if (own === 'no') c = { title: T('{E} hat wohl schon mit Dir gefickt!? 😳'), sub: T('Dabei steht {E} bei Dir auf ‚Nein, danke!‘.'), meets: true, th: hTerm2, btns: K4 };
-          else { // eigen done/never
-            const sub = own === 'never' && fs === 'never' ? T('{E} fand es auch nicht so toll.') : own === 'done' && fs === 'never' ? 'Beim nächsten Mal mehr Mühe geben!' : own === 'never' && fs === 'done' ? 'Hätte aber nicht sein müssen ...' : 'Immer wieder gerne 😁';
-            if (!newMeets.length && !termine.length) return 'Fickliste: nichts Neues';
-            c = { title: 'Erneut gelandet!', sub, meets: true, th: T('{E} wäre hier wieder fickbar:'),
-              btns: newMeets.length ? [['Ja, gerne wieder', 'done', true], ['Ja, wieder nicht aufgepasst', 'never', true], ['Im Leben nicht', 'no', false], ['Stimmt nicht', null, false]] : [['OK', null, false]] };
-          }
-        }
-        if (!c) return 'Fickliste: nichts zu tun';
-        const choice = await new Promise((resolve) => {
-          const { ov, box } = flOverlay('jaf-fl-foreign');
-          ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', `font:${c.bold ? 'bold ' : 'bold '}19px system-ui;margin-bottom:6px`, escHtml(c.title)));
-          if (c.sub) box.appendChild(flEl('div', 'font-size:13.5px;color:#bbb;margin-bottom:10px', escHtml(c.sub)));
-          const sw = [];
-          if (c.meets && newMeets.length) {
-            for (const m of newMeets) {
-              const lab = flEl('label', 'display:flex;gap:10px;align-items:flex-start;margin:6px 0;cursor:pointer;font-size:13.5px');
-              const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = m.__on; cb.style.cssText = 'width:17px;height:17px;margin-top:2px';
-              const txt = flEl('div', '', '');
-              const parts = [...new Set([m.date ? fmtDay(Date.parse(m.date)) : '', m.time || '', m.club || '', m.where || ''].filter(Boolean))];
-              txt.innerHTML = parts.map((p) => escHtml(p)).join(' · ') + (m.link ? ` · <a href="${escHtml(m.link)}" target="_blank" rel="noopener">Link</a>` : '') +
-                (m.__added ? ` <span style="color:#9ec5ff;font-size:12px">(ergänzt: ${m.__added.join(', ')})</span>` : '') +
-                (m.__warn ? `<div style="color:#ff6b6b;font-size:12.5px">${escHtml(m.__warn)}</div>` : '');
-              lab.append(cb, txt); box.appendChild(lab); sw.push([m, cb]);
-            }
-          }
-          if (termine.length) {
-            box.appendChild(flEl('div', 'font-weight:bold;margin:12px 0 4px', escHtml(c.th)));
-            for (const t of termine) box.appendChild(flEl('div', 'font-size:13.5px;margin:2px 0', t.link ? `<a href="${escHtml(t.link)}" target="_blank" rel="noopener">${escHtml(tplTerminLabel(t))}</a>` : escHtml(tplTerminLabel(t))));
-          }
-          const row = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px');
-          c.btns.forEach(([label, st, withMeets], i) => row.appendChild(flBtn(label, () => { ov.remove(); resolve({ st, meets: withMeets ? sw.filter(([, cb]) => cb.checked).map(([m]) => m) : [] }); }, i === 0)));
-          box.appendChild(row);
-        });
-        if (!choice || (!choice.st && !choice.meets.length)) return 'Fickliste: nichts übernommen';
-        if (!P) {
-          const id = eid || 'x-' + flNewId();
-          flPut({ id, nick: E, path: eid ? `/profile/${eid}.html` : '', type: '', status: '', meets: [], hist: [], created: Date.now() });
-          P = flGet(id);
-        }
-        for (const m of choice.meets) {
-          const nm = flMeetIn({ date: m.date, time: m.time || '', where: m.where || '', club: m.club || '', link: m.link || '', imported: `von ${E}` });
-          (P.meets = P.meets || []).push(nm);
-        }
-        if (choice.st) {
-          const ns = FL_X_ST_R[choice.st] || '';
-          if (ns !== (P.status || '')) flHist(P, `Fickstatus: ${P.status ? flLabel(P.status) : '–'} → ${flLabel(ns)} (Import von ${E})`);
-          P.status = ns; P.statusAt = Date.now();
-        }
-        if (choice.meets.length) flHist(P, `${choice.meets.length} Treffen aus der Fickliste von ${E} übernommen`);
-        flPut(P);
-        try { flRefreshAll(); } catch (e) { /* egal */ }
-        return `Fickliste: ${choice.st ? 'Status „' + flLabel(FL_X_ST_R[choice.st]) + '“' : ''}${choice.meets.length ? `${choice.st ? ', ' : ''}${choice.meets.length} Treffen übernommen` : ''}`;
-      }
       // ---- Start: nach der Kontobindung, nur im obersten Fenster ----
       function shStart() {
         if (IN_FRAME || window.top !== window || !sessionId()) return;
@@ -19183,24 +14796,16 @@
             if (shOwnerOk === null) { const remote = (await SH.call('all', { s: 'tpl' }, 20000)) || []; await shCheckOwner(remote); }
             if (!shOwnerOk) return;
             if (Date.now() - (GM_getValue('jaf_sh_ich_at', 0) || 0) > 864e5) { await shRegisterIch(); GM_setValue('jaf_sh_ich_at', Date.now()); }
-            await shFickSync();
           } catch (e) { bkStat({ err: e.message || String(e) }); }
         };
         setTimeout(run, 3000);
         let t = 0;
         const soon = (fn) => { clearTimeout(t); t = setTimeout(fn, 1200); };
         // 0.9.0: Änderungen aus anderen Tabs über den Versionszähler der gemeinsamen Ablage (die alten jaf_bkv_*-Schlüssel schrieb nur der Briefkasten)
-        SC.beiAenderung('fick', (remote) => { if (remote) soon(() => shFickSync()); });
         SC.beiAenderung('tpl', (remote) => { if (remote) soon(() => { if (!tplSyncing) shTplSync(); }); });
-        try { GM_addValueChangeListener(K_FL, (k, o, n, remote) => { if (!remote) soon(() => shFickSync()); }); } catch (e) { /* egal */ }
-        setInterval(() => shFickSync(), 60000);
         setInterval(() => { if (!tplSyncing) shTplSync(); }, 15 * 60000);
         setTimeout(() => { if (!tplSyncing) shTplSync(); }, 9000);
       }
-      setInterval(() => {
-        if (IN_FRAME) return;
-        try { if (flOverviewPage()) bkPendingFl().catch(() => {}); } catch (e) { /* weiter */ }
-      }, 2000);
 
       // Start erst nach der Kontobindung (braucht die angemeldete Nutzer-ID der Seite)
       (async () => {
@@ -19231,7 +14836,7 @@
           { name: 'Eigene Gruppen (GraphQL)', fn: async () => { const r = await api2('POST', '/graph/', { operationName: 'GroupsOfUser', query: GROUPS_OF_USER_Q, variables: { userId: Number(sessionId()), limit: 50 } }); const g = r && r.data && r.data.profile && r.data.profile.result && r.data.profile.result.group_members && r.data.profile.result.group_members.result; if (!g) throw new Error('nicht lesbar'); return g.totalCount; } },
           { name: 'Ignorierliste', fn: async () => { await syncIgnoreList(true); return Object.keys(getIgnored()).length; } },
           { name: 'Textvorlagen', fn: async () => (await tplApiList()).length },
-          { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
+          { name: 'Fickliste (Format 3)', fn: async () => Object.keys(SC.F3.view().eintrag).length },
         ],
         stand: async (p) => ({ ignoriert: await ignoriert(p.uid), notiz: await notizHash(p.uid) }),
         aktionen: [
@@ -19261,7 +14866,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests, flDurchsicht, flExportPersons, flGroups, getFl, flSid, shFickSync, shCheckOwner, flImportRun, flBezugStatusPruefen, flRootsLinked, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
@@ -23368,7 +18973,7 @@
           const inp = document.createElement('input'); inp.type = 'password'; inp.autocomplete = 'off'; inp.className = 'vaf-txt'; inp.placeholder = scHaParse(SC.haUrl()) ? 'eingetragen – neue Adresse einfügen zum Ändern' : 'https://…/api/webhook/…#…';
           inp.style.cssText = 'min-width:260px;flex:1';
           const hst = document.createElement('span'); hst.className = 'vaf-mini';
-          const info = () => { hst.textContent = SC.haStatus('poppen', ['msg', 'cal', 'fick']).map((x) => ({ msg: 'Zähler', cal: 'Events', fick: 'Fickliste' }[x.kind] + ': ' + x.text)).join(' · '); };
+          const info = () => { hst.textContent = SC.haStatus('poppen', ['msg', 'cal']).map((x) => ({ msg: 'Zähler', cal: 'Events' }[x.kind] + ': ' + x.text)).join(' · '); };
           info();
           inp.addEventListener('change', () => { const v = inp.value.trim(); if (!v) return; if (!scHaParse(v)) { toast('Das ist keine vollständige Adresse aus Home Assistant (…/api/webhook/…#Schlüssel).'); return; } SC.haUrlSet(v); inp.value = ''; toast('Home-Assistant-Adresse gespeichert (gilt für alle Plattformen).'); SC.haFickliste('poppen', scKonto(), { force: true }).then(info); });
           row(cs, 'Home Assistant', 'Adresse aus der Integration „Swinger Companion“', inp, hst);
@@ -29144,7 +24749,7 @@
         add('Blockieren', 'Blockierliste', G.get('blocked_count', null) == null ? 'warn' : 'ok', G.get('blocked_count', null) == null ? 'noch nicht gezählt' : `${fmtN(G.get('blocked_count', 0))} Einträge`);
         try { const i0 = SC.FL.ichAktiv('poppen'); add('Fickliste', 'Fickliste (Format 3)', i0 ? 'ok' : 'warn', i0 ? `${SC.F3.fickliste(i0).length} Einträge` : 'keine eigene Person zu diesem Konto'); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
         try { const r = await SC.SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Ablage', 'Gemeinsame Ablage', r ? 'ok' : 'warn', r ? 'Format ' + r.schema : 'leer'); } catch (e) { add('Ablage', 'Gemeinsame Ablage', 'err', e.message); }
-        for (const x of SC.haStatus('poppen', ['msg', 'cal', 'fick'])) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' }[x.kind] || x.kind, x.art, x.text);
+        for (const x of SC.haStatus('poppen', ['msg', 'cal'])) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events' }[x.kind] || x.kind, x.art, x.text);
         add('Rekorder', 'API-Rekorder', 'ok', s.expert.recorder ? 'läuft' : 'aus');
       } finally { tt.remove && tt.remove(); }
       const err = rows.filter((r) => r.art === 'err').length, wrn = rows.filter((r) => r.art === 'warn').length;
@@ -29211,8 +24816,6 @@
       initXxl();
       initEvents();
       scHaMenu();
-      // 0.8.0: Fickliste an Home Assistant auch von poppen.de (einmal für alle Plattformen)
-      if (window.top === window) { setTimeout(() => SC.haFickliste('poppen', scKonto()).catch(() => {}), 25000); setInterval(() => SC.haFickliste('poppen', scKonto()).catch(() => {}), 15 * 60000); }
       onApi(/^global\/counter$/, (d) => scCounter(d));
       setTimeout(() => scKalenderFaellig(), 90000);
       setInterval(() => scKalenderFaellig(), 30 * 60000);
@@ -30903,7 +26506,7 @@
         <div class="xs-btns"><button type="button" class="xh-button black" data-a="bsync">Blockierliste abgleichen</button><button type="button" class="xh-button black" data-a="idry">Interaktionen: Probelauf</button><button type="button" class="xh-button red" data-a="iblock">Interaktionen: blockieren</button></div></section>
         <section><h3>Home Assistant</h3><div class="xs-grid">
         ${setRow('Adresse', `${ha ? '<span>eingetragen</span> ' : '<span class="xs-warn">nicht eingetragen</span> '}<input class="xs-in" data-k="ha" type="password" autocomplete="off" placeholder="neue Adresse einfügen" style="max-width:360px;margin-top:6px">`, 'aus Home Assistant: Swinger Companion › Konfigurieren (gleiche Adresse wie beim JOYclub-Skript)')}
-        ${setRow('Stand der Meldungen', SC.haStatus('xhamster', ['msg', 'fick']).map((x) => `${x.kind === 'fick' ? 'Fickliste' : 'Zähler'}: <span class="${x.art === 'err' ? 'xs-warn' : ''}">${esc(x.text)}</span>`).join('<br>'), 'zuletzt von Home Assistant angenommen (0.8.10)')}
+        ${setRow('Stand der Meldungen', SC.haStatus('xhamster', ['msg']).map((x) => `${'Zähler'}: <span class="${x.art === 'err' ? 'xs-warn' : ''}">${esc(x.text)}</span>`).join('<br>'), 'zuletzt von Home Assistant angenommen (0.8.10)')}
         </div></section>
         <section><h3>Sicherung und Prüflauf</h3><div class="xs-grid">
         ${setRow('Konto', (() => { const ow = gm(OWNER_K, null); return ow ? `gebunden an ${esc(ow.nick)} seit ${esc(new Date(ow.seit).toLocaleDateString('de-DE'))}${(ow.also || []).length ? ` · auch: ${esc(ow.also.map((y) => y.nick).join(', '))}` : ''}` : 'noch nicht gebunden'; })(), 'bei einem anderen angemeldeten Konto bleibt das Skript aus')}
@@ -31732,7 +27335,7 @@
       try { const r = await SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'ok', `${now() - t0} ms${r ? ' · Format ' + r.schema : ''}`); } catch (e) { add('Gemeinsame Ablage', 'Gemeinsame Ablage erreichbar', 'err', e.message); }
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
-      for (const x of SC.haStatus('xhamster', ['msg', 'fick'])) add('Home Assistant', x.kind === 'fick' ? 'Fickliste' : 'Nachrichten und Benachrichtigungen', x.art, x.text);
+      for (const x of SC.haStatus('xhamster', ['msg'])) add('Home Assistant', 'Nachrichten und Benachrichtigungen', x.art, x.text);
       try { const i0 = SC.FL.ichAktiv('xhamster'); add('Fickliste', 'Fickliste (Format 3)', i0 ? 'ok' : 'warn', i0 ? `${SC.F3.fickliste(i0).length} Einträge · ${SC.FL.uidsMitStatus('xhamster').size} mit xHamster-Konto` : 'keine eigene Person zu diesem Konto'); } catch (e) { add('Fickliste', 'Fickliste (Format 3)', 'err', String(e.message || e)); }
       try { const l = await tplAll(); add('Messenger', 'Textvorlagen lesbar', l.length ? 'ok' : 'warn', `${l.length} Vorlagen`); } catch (e) { add('Messenger', 'Textvorlagen lesbar', 'err', e.message); }
       try { const t = await termUpcoming(); add('Messenger', 'Termin-Datei', t.length ? 'ok' : 'warn', t.length ? `${t.length} kommende Termine` : 'keine kommenden Termine oder keine Datei'); } catch (e) { add('Messenger', 'Termin-Datei', 'err', e.message); }
@@ -32128,9 +27731,7 @@
       uiToast(`<b>Warteliste: ${q.length}</b>${q.length ? '<br>' + q.slice(0, 40).map((x) => `${esc(x.nick)} (${x.age ?? '?'}) · ${x.source === 'suche' ? 'Suche' : 'Interaktionen'}`).join('<br>') + (q.length > 40 ? '<br>…' : '') : ''}`);
     }
     if (window.top === window) { setInterval(xhAutoTick, 5000); setInterval(() => xhQueueRun(false), 60000); }
-    // 0.8.0: Fickliste an Home Assistant auch von xHamster (einmal für alle Plattformen)
     const xhKonto = () => { const m = me(); return m && m.id ? { uid: String(m.id), nick: m.nick || '' } : null; };
-    if (window.top === window) { setTimeout(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 30000); setInterval(() => SC.haFickliste('xhamster', xhKonto()).catch(() => {}), 15 * 60000); }
     // 0.9.1: Prüfläufe der Debug-Version. Ob ein Konto ein anderes blockiert hat, lässt sich bei xHamster nicht lesen:
     // Gegenprobe und Gleichstand stützen sich auf die Antworten der Sperr-Aufrufe (Beziehung laut Server).
     SC.pruefung('xhamster', {
@@ -34060,7 +29661,7 @@
         if (!v) return;
         if (!SC.haAdresse(v)) { toastErn('Das ist keine vollständige Adresse aus Home Assistant'); return; }
         SC.haUrlSet(v); ha.value = '(eingetragen)'; toastErn('Home-Assistant-Adresse gespeichert');
-      } }), grau(SC.haStatus('eronity', ['fick']).map((x) => 'Fickliste: ' + x.text).join(''))]);
+      } }), grau(SC.F3.standText())]);
       s.append(a);
       s.append(el('div', { class: 'ern-s-fuss' }, stand, speichernKn));
       window.onbeforeunload = () => (geaendert ? 'Nicht gespeichert' : undefined);
@@ -35016,10 +30617,7 @@
   })();
 
   SC.aufraeumen();
+  SC.F3.startAbgleich();   // 0.13: Fickliste Format 3 mit Home Assistant (nur im obersten Fenster)
   SC.starten();
-  // 0.11: einseitige Bezüge (z. B. aus Home Assistant oder einem Import) einmal am Tag ergänzen
-  if (window.top === window && SC.now() - (SC.gm('sc_bezug_rep_at', 0) || 0) > 864e5) {
-    setTimeout(() => SC.Person.reparieren(location.hostname.replace(/^www\./, '').split('.')[0]).then(() => SC.gs('sc_bezug_rep_at', SC.now())).catch(() => {}), 20000);
-  }
   if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC);   // nur für die Tests
 })();
