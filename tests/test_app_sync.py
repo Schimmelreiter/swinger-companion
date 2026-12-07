@@ -141,7 +141,7 @@ async def test_settings_sync_script_app(hass: HomeAssistant, hass_client_no_auth
     r = await client.post(f"{API}/sync", headers=auth, json={"account": "Fremd", "changes": []})
     assert r.status == 422
     info = await (await client.get(f"{API}/info", headers=auth)).json()
-    assert {"sync_v1", "media_upload_v1"} <= set(info["capabilities"]) and info["sync"]["namespaces"] == ["cfg", "fick", "ign", "white"]
+    assert {"sync_v1", "media_upload_v1"} <= set(info["capabilities"]) and info["sync"]["namespaces"] == ["cfg", "fick", "ign", "white", "f3"]
     assert not {"config_v1", "config_src_v1", "config_raw_v1", "fickliste_write_v2", "fickliste_write_v3"} & set(info["capabilities"])
     for old in ("/config", f"/config/persons/{pid}", "/config/raw", f"/config/raw/{pid}"):
         assert (await client.get(API + old, headers=auth)).status == 404

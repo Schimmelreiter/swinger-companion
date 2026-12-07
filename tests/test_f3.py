@@ -1,0 +1,93 @@
+"""0.20: Fickliste Format 3 (docs/FORMAT3.md) im Abgleich."""
+
+import time
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.swinger_companion import f3
+from custom_components.swinger_companion.app_sync import SyncHub, f3_view
+
+from .test_app_sync import API, _setup
+
+NOW = int(time.time() * 1000)
+
+
+def _put(hub: SyncHub, pid: str, *changes):
+    return hub.put(pid, [{"unit": u, "ts": ts, **({"deleted": True} if v is DEL else {"value": v})} for u, v, ts in changes], "test")
+
+
+DEL = object()
+
+
+def test_parse_and_check() -> None:
+    assert f3.parse("f3/eintrag/i:w/p:a/status") == ("eintrag", "i:w/p:a", "status")
+    assert f3.parse("f3/konto/joyclub:123/medium/joyclub-9/personen") == ("konto", "joyclub:123", "medium/joyclub-9/personen")
+    assert f3.parse("f3/bezug/p:a|p:b/art") == ("bezug", "p:a|p:b", "art")
+    assert f3.parse("f3/person/x:1") is None and f3.parse("f3/konto/joyclub:1/quatsch") is None
+    assert f3.check("f3/eintrag/i:w/p:a/status", "done") == "done"
+    for unit, bad in (("f3/eintrag/i:w/p:a/status", "gef"), ("f3/bezug/p:a|p:b/art", "paar"),
+                      ("f3/eintrag/i:w/p:a/medien/joyclub:1", "manche"), ("f3/konto/joyclub:1/url", "http://x"),
+                      ("f3/konto/joyclub:1/medium/k1/personen", ["joyclub:1"])):
+        try:
+            f3.check(unit, bad)
+            raise AssertionError(unit)
+        except f3.F3Error:
+            pass
+    assert f3.check("f3/konto/joyclub:1/medium/k1/personen", ["p:a", "i:w", "p:a"]) == ["p:a", "i:w"]
+
+
+def test_hub_view_shared_and_timestamps() -> None:
+    hub = SyncHub(None)
+    r = _put(hub, "entryW",
+             ("f3/person/p:a", True, NOW - 5000), ("f3/person/p:b", True, NOW - 5000),
+             ("f3/konto/joyclub:11", True, NOW - 5000), ("f3/konto/joyclub:11/nick", "AnnaUndBernd", NOW - 5000),
+             ("f3/konto/joyclub:11/typ", "Paar", NOW - 5000),
+             ("f3/konto/joyclub:11/person/p:a", True, NOW - 5000), ("f3/konto/joyclub:11/person/p:b", True, NOW - 4000),
+             ("f3/konto/joyclub:11/medium/joyclub-1", {"art": "bild", "src": "https://x/1.jpg", "at": 1}, NOW - 4000),
+             ("f3/konto/joyclub:11/medium/joyclub-1/personen", ["p:b"], NOW - 3000),
+             ("f3/eintrag/i:w/p:a", True, NOW - 5000), ("f3/eintrag/i:w/p:a/status", "done", NOW - 2000),
+             ("f3/eintrag/i:w/p:a/medien/joyclub:11", "person", NOW - 2000),
+             ("f3/eintrag/i:w/p:a/verlauf/1000", "angelegt", NOW - 2000),
+             ("f3/treffen/t:1", True, NOW - 1000), ("f3/treffen/t:1/ich", "i:w", NOW - 1000),
+             ("f3/treffen/t:1/person/p:a", True, NOW - 1000), ("f3/treffen/t:1/konto", "joyclub:11", NOW - 1000),
+             ("f3/bezug/p:a|p:b", True, NOW - 1000), ("f3/bezug/p:a|p:b/art", "stamm", NOW - 1000))
+    assert all(x["accepted"] for x in r), [x for x in r if not x["accepted"]]
+    assert "_f3" in hub.persons and "entryW" not in hub.persons, "gemeinsamer Bereich, nicht je Person"
+    v = f3_view(hub)
+    k = v["konto"]["joyclub:11"]
+    assert sorted(k["personen"]) == ["p:a", "p:b"] and k["typ"] == "Paar"
+    assert k["medien"] == [{"k": "joyclub-1", "art": "bild", "src": "https://x/1.jpg", "at": 1, "personen": ["p:b"]}]
+    assert k["_ts"]["person/p:b"] == NOW - 4000 and k["_ts"]["medium/joyclub-1/personen"] == NOW - 3000
+    e = v["eintrag"]["i:w/p:a"]
+    assert e["status"] == "done" and e["medien"] == {"joyclub:11": "person"} and e["_ts"]["status"] == NOW - 2000
+    assert e["verlauf"] == [{"at": 1000, "was": "angelegt"}]
+    assert v["treffen"]["t:1"]["personen"] == ["p:a"] and v["bezug"]["p:a|p:b"]["art"] == "stamm"
+    # jüngerer Stand gewinnt je Element, älterer wird abgelehnt
+    r = _put(hub, "entryS", ("f3/eintrag/i:w/p:a/status", "want", NOW - 2500), ("f3/eintrag/i:w/p:a/status", "never", NOW - 100))
+    assert [x["accepted"] for x in r] == [False, True]
+    # Löschen eines Datensatzes: weg aus der Sicht, ältere Feldänderungen werden abgelehnt
+    _put(hub, "entryS", ("f3/bezug/p:a|p:b", DEL, NOW - 50))
+    assert "p:a|p:b" not in f3_view(hub)["bezug"]
+    r = _put(hub, "entryW", ("f3/bezug/p:a|p:b/text", "x", NOW - 60))
+    assert r[0]["accepted"] is False and r[0]["error"] == "Eintrag gelöscht"
+    # unbekannte Einheit
+    r = _put(hub, "entryW", ("f3/person/p:a/alias", "x", NOW), ("f3/irgendwas/1", True, NOW))
+    assert [x["accepted"] for x in r] == [False, False]
+    # since: Format 3 kommt für jede eigene Person mit
+    items, _seq, _more = hub.since(0, {"entryS"}, ("f3/",))
+    assert any(i["unit"] == "f3/konto/joyclub:11" for i in items)
+
+
+async def test_api(hass: HomeAssistant, hass_client_no_auth) -> None:
+    entry, auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    r = await client.post(f"{API}/sync", headers=auth, json={"person_id": entry.entry_id, "now": NOW, "changes": [
+        {"unit": "f3/person/p:a", "ts": NOW - 10, "value": True},
+        {"unit": "f3/eintrag/i:w/p:a", "ts": NOW - 10, "value": True},
+        {"unit": "f3/eintrag/i:w/p:a/status", "ts": NOW - 10, "value": "want"}]})
+    assert all(x["accepted"] for x in (await r.json())["results"])
+    d = await (await client.get(f"{API}/f3", headers=auth)).json()
+    assert d["format"] == 3 and d["eintrag"]["i:w/p:a"]["status"] == "want" and "p:a" in d["person"]
+    assert (await client.get(f"{API}/f3")).status == 401
+    info = await (await client.get(f"{API}/info", headers=auth)).json()
+    assert "f3_v1" in info["capabilities"]

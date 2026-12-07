@@ -17,6 +17,10 @@ Stand: 07.12.2026 · festgelegt, Umsetzung: Home-Assistant-Integration 0.20, Use
   (`<pf>:<Plattform-ID>`), weil die Plattform sie vergibt. Eine Person bekommt nie die ID eines Kontos.
 - **Ablageort ist austauschbar.** Jedes Exemplar (Browser, Home Assistant, Datei) hält denselben Datenbestand; abgeglichen
   wird über Änderungseinheiten mit Zeitstempel (Abschnitt 4). Ohne Abgleichsziel ist der Browser das einzige Exemplar.
+- **Jedes änderbare Element trägt seinen eigenen Zeitstempel** (Zeit der letzten Änderung, ms) und wer es geändert
+  hat. Element = Einheit des Abgleichs (Abschnitt 4): ein Feld, ein Listenelement (Konto ↔ Person, Medium, Markierung
+  eines Mediums, Treffen ↔ Person, Medienauswahl je Konto, Verlaufszeile), ein Datensatz selbst. Eigene Felder wie
+  `statusAt` gibt es deshalb nicht mehr; beim Lesen liefert jeder Datensatz `_ts` und `_by` je Element.
 - **Löschen** = Löschmarke (`deleted: true` mit Zeit), nie physisch, damit andere Exemplare es mitbekommen.
 
 ## 2. Sammlungen
@@ -34,7 +38,7 @@ Stand: 07.12.2026 · festgelegt, Umsetzung: Home-Assistant-Integration 0.20, Use
 | `id` | `p:<zufall>` |
 | `typ` | `frau` · `mann` · `divers` · leer |
 | `ext` | Angaben ohne Konto: `{ ort, kurz, texte, bild }` (früher externe Person `x:`) |
-| `deleted`, `at` | Löschmarke, letzte Änderung |
+| (Löschen) | Löschmarke auf dem Datensatz |
 
 Anzeigename: `eintrag.name` der eigenen Person, sonst Nick des ersten eigenen Kontos der Person (nicht eines
 Paarkontos), sonst `ext`.
@@ -54,9 +58,9 @@ Paarkontos), sonst `ext`.
 | Feld | Bedeutung |
 |---|---|
 | `id` | `<ich-id>/<person-id>` |
-| `status`, `statusAt` | `want` · `done` · `no` · `never` · leer |
-| `name`, `nameAt` | eigener Name dieser eigenen Person für diese Person (früher `alias`) |
-| `notiz`, `notizAt` | Anmerkungen dieser eigenen Person zu dieser Person |
+| `status` | `want` · `done` · `no` · `never` · leer |
+| `name` | eigener Name dieser eigenen Person für diese Person (früher `alias`) |
+| `notiz` | Anmerkungen dieser eigenen Person zu dieser Person |
 | `medien` | je Konto der Person, welche Bilder/Videos im Eintrag erscheinen: `{ "<konto-id>": "alle" · "person" · "keine" }` |
 | `fremdMedien` | Medien aus Konten anderer Personen, auf denen diese Person markiert ist: `true` (Standard) · `false` |
 | `verlauf[]` | `{ at, was }` |

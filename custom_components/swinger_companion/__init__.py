@@ -490,7 +490,7 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
                                             "changes": rt.data.pending(), "picsBack": back}))
 
 
-SYNC_SCRIPT_PREFIXES = ("cfg/", "ign/", "white/")  # die Fickliste bekommt das Skript wie bisher als „changes“
+SYNC_SCRIPT_PREFIXES = ("cfg/", "ign/", "white/", "f3/")  # Format 2 der Fickliste wie bisher als „changes“; Format 3 (0.20) hier
 
 
 def _handle_sync(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any]) -> dict[str, Any]:

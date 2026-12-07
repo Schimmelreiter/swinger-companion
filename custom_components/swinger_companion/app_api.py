@@ -37,7 +37,7 @@ from homeassistant.util import dt as dt_util
 
 from .app_config import AWO_MAX_GUESTS, AWO_MAX_LATEST, AWO_SOURCES, app_config_of, awo_checks_of
 from .app_fick import THUMB_DIR, THUMB_SIZES, make_thumb
-from .app_sync import CLOCK_TOLERANCE_MS, MAX_CHANGES, MAX_UNIT_BYTES, NAMESPACES, clock_offset, sync_of
+from .app_sync import CLOCK_TOLERANCE_MS, MAX_CHANGES, MAX_UNIT_BYTES, NAMESPACES, clock_offset, f3_view, sync_of
 from .const import CONF_NICK, CONF_PLATFORM, CONF_UID, DOMAIN, MAX_PIC, MAX_VIDEO, PIC_DIR, SUBENTRY_ACCOUNT
 from .data import pic_rel
 
@@ -46,7 +46,7 @@ _LOGGER = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 # 0.18: config_v1, config_src_v1, config_raw_v1 und fickliste_write_v2/v3 entfallen (JOY+ ab 0.9.26 nur sync_v1)
 CAPABILITIES = ["pair_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "awo_write_v1",
-                "sync_v1", "media_upload_v1", "media_delete_v1", "bezug_v1", "nur_bezug_v1"]
+                "sync_v1", "media_upload_v1", "media_delete_v1", "bezug_v1", "nur_bezug_v1", "f3_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -444,6 +444,22 @@ def _who(hass: HomeAssistant, client_id: str, body: dict[str, Any]) -> str:
     return " ".join(by.split())[:80]
 
 
+class F3View(HomeAssistantView):
+    """0.20: GET /api/swinger_companion/v1/f3 – Fickliste Format 3 als Datensätze (docs/FORMAT3.md), mit ``_ts``/``_by``
+    je Element und der laufenden Nummer ``seq`` des Abgleichs (danach weiter über /v1/sync?prefix=f3/)."""
+
+    url = f"{API}/v1/f3"
+    name = "api:swinger_companion:v1_f3"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+        hub = sync_of(hass)
+        return web.json_response({"seq": hub.seq, "format": 3, **f3_view(hub)})
+
+
 class SyncView(HomeAssistantView):
     """Abgleich je Einheit nach docs/SYNC.md (sync_v1).
 
@@ -712,5 +728,5 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
-    for view in (PairView(), PairQrView(), InfoView(), AwoChecksView(), FicklisteView(), MediaView(), SyncView(), SyncAnnounceView(), AppLatestView(), AppDownloadView()):
+    for view in (PairView(), PairQrView(), InfoView(), AwoChecksView(), FicklisteView(), MediaView(), F3View(), SyncView(), SyncAnnounceView(), AppLatestView(), AppDownloadView()):
         hass.http.register_view(view)

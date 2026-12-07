@@ -13,6 +13,7 @@ Bereiche (erster Teil der Einheit):
   Felder der Fickliste. Angenommene Änderungen gehen wie bisher als „Änderungen aus HA“ an das Skript.
 - ``ign/<plattform>/<profil>``: interne Ignorierliste (wen ein Partner aus welchem Grund ignoriert).
 - ``white/<plattform>/<schlüssel>``: Ausnahmen der internen Ignorierliste.
+- ``f3/…`` (0.20): Fickliste Format 3 (docs/FORMAT3.md), gemeinsam für alle eigenen Personen im Bereich ``f3.F3_PID``.
 
 ``seq`` ist eine laufende Nummer über alle Personen: ``since`` liefert alles mit größerer Nummer.
 """
@@ -29,17 +30,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import f3
 from .const import DOMAIN
 
 SYNC_STORE = f"{DOMAIN}.sync"
-NAMESPACES = ("cfg", "fick", "ign", "white")
+NAMESPACES = ("cfg", "fick", "ign", "white", "f3")
 CFG_SECTIONS = ("general", "joyclub", "joyclub_special")
 CLOCK_TOLERANCE_MS = 5000
 MAX_UNIT_BYTES = 16 * 1024    # docs/SYNC.md: darüber ankündigen
 MAX_CHANGES = 2000            # je Anfrage
 MAX_ITEMS = 1000              # je Antwort, Rest mit ``more``
 TOMBSTONE_DAYS = 90
-_UNIT_RE = re.compile(r"^(cfg|fick|ign|white)/[^\s]{1,400}$")
+_UNIT_RE = re.compile(r"^(cfg|fick|ign|white|f3)/[^\s]{1,400}$")
 _FICK_RE = re.compile(r"^fick/([^/]{1,80})(?:/(status|note|alias|create|meet/[A-Za-z0-9_.:-]{1,40}|media/[0-9a-f]{64}|bezug/[^/]{1,80}))?$")
 
 
@@ -189,6 +191,8 @@ class SyncHub:
               exclude: tuple[str, ...] = (), limit: int = MAX_ITEMS) -> tuple[list[dict[str, Any]], int, bool]:
         """Alles mit ``seq`` größer als ``seq`` (aufsteigend); Rückgabe: Einträge, neuer Stand, ``more``."""
         hits = []
+        if pids is not None and (not prefixes or any(p.startswith(f3.F3_PREFIX) for p in prefixes)):
+            pids = set(pids) | {f3.F3_PID}   # Format 3 gehört allen eigenen Personen
         for pid, units in self.persons.items():
             if pids is not None and pid not in pids:
                 continue
@@ -222,56 +226,72 @@ class SyncHub:
         server_ms = now_ms() if server_ms is None else server_ms
         results: list[dict[str, Any]] = []
         changed: list[str] = []
+        changed_f3: list[str] = []
         for c in changes[:MAX_CHANGES] if isinstance(changes, list) else []:
             unit = str(c.get("unit") or "") if isinstance(c, dict) else ""
             res: dict[str, Any] = {"unit": unit}
             results.append(res)
             ts = c.get("ts") if isinstance(c, dict) else None
             if not _UNIT_RE.match(unit) or not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts < 0:
-                res.update(accepted=False, error="unit (cfg|fick|ign|white/…) und ts (ms) nötig")
+                res.update(accepted=False, error="unit (cfg|fick|ign|white|f3/…) und ts (ms) nötig")
                 continue
+            p = f3.F3_PID if unit.startswith(f3.F3_PREFIX) else pid   # Format 3: ein Bereich für alle
             deleted = bool(c.get("deleted"))
             if not deleted and "value" not in c:
                 res.update(accepted=False, error="value oder deleted: true nötig")
                 continue
             ts = min(int(ts) + offset if ts > 0 else int(ts), server_ms)  # nichts aus der Zukunft
-            if not deleted and (gone := self.deleted_since(pid, unit, ts)) is not None:
+            if not deleted and (gone := self.deleted_since(p, unit, ts)) is not None:
                 # 0.18.4: älter als das Löschen des ganzen Eintrags (docs/SYNC.md 2.3)
                 res.update(accepted=False, error="Eintrag gelöscht",
-                           **{k: v for k, v in self.item(pid, unit, gone).items() if k not in ("person_id", "unit")})
+                           **{k: v for k, v in self.item(p, unit, gone).items() if k not in ("person_id", "unit")})
                 continue
-            cur = self.get(pid, unit)
+            cur = self.get(p, unit)
             if cur is not None and cur.get("ts", 0) >= ts:
-                res.update(accepted=False, **{k: v for k, v in self.item(pid, unit, cur).items() if k not in ("person_id", "unit")})
+                res.update(accepted=False, **{k: v for k, v in self.item(p, unit, cur).items() if k not in ("person_id", "unit")})
                 continue
             value = None
             if not deleted:
                 try:
-                    if len(json.dumps(c["value"], separators=(",", ":"))) > MAX_UNIT_BYTES:
-                        raise SyncError(f"größer als {MAX_UNIT_BYTES // 1024} KB: ankündigen")
-                    check = self.checks.get(unit.split("/", 1)[0])
-                    has = cur is not None and not cur.get("del")
-                    value = check(pid, unit, c["value"], cur.get("v") if has else None, has) if check else c["value"]
+                    limit = f3.max_bytes(unit, MAX_UNIT_BYTES)
+                    if len(json.dumps(c["value"], separators=(",", ":"))) > limit:
+                        raise SyncError(f"größer als {limit // 1024} KB: ankündigen")
+                    if unit.startswith(f3.F3_PREFIX):
+                        value = f3.check(unit, c["value"])
+                    else:
+                        check = self.checks.get(unit.split("/", 1)[0])
+                        has = cur is not None and not cur.get("del")
+                        value = check(pid, unit, c["value"], cur.get("v") if has else None, has) if check else c["value"]
                 except (SyncError, TypeError, ValueError) as err:
                     res.update(accepted=False, error=str(err))
                     continue
+            elif unit.startswith(f3.F3_PREFIX) and f3.parse(unit) is None:
+                res.update(accepted=False, error="unbekannte Einheit (docs/FORMAT3.md)")
+                continue
             elif (chk := self.checks.get(unit.split("/", 1)[0] + ":del")) is not None:
                 try:
                     chk(pid, unit, None, None, False)
                 except SyncError as err:
                     res.update(accepted=False, error=str(err))
                     continue
-            x = self._set(pid, unit, ts, by, value, deleted)
+            x = self._set(p, unit, ts, by, value, deleted)
             res.update(accepted=True, ts=x["ts"], seq=x["seq"])
-            changed.append(unit)
-        if changed:
+            (changed_f3 if p == f3.F3_PID else changed).append(unit)
+        if changed or changed_f3:
             self._save()
             for fn in self.listeners:
-                fn(pid, changed, by)
+                if changed:
+                    fn(pid, changed, by)
+                if changed_f3:
+                    fn(f3.F3_PID, changed_f3, by)
         return results
 
     def deleted_since(self, pid: str, unit: str, ts: int) -> dict[str, Any] | None:
         """Löschmarke von ``fick/<id>``, wenn ``unit`` ein Feld dieses Eintrags ist und nicht jünger als das Löschen."""
+        if unit.startswith(f3.F3_PREFIX):
+            rec = f3.record_unit(unit)
+            x = self.get(pid, rec) if rec else None
+            return x if x is not None and x.get("del") and x.get("ts", 0) >= ts else None
         fu = fick_unit(unit)
         if fu is None or fu[1] == "":
             return None
@@ -321,6 +341,11 @@ def fick_unit(unit: str) -> tuple[str, str] | None:
     """``fick/<id>[/feld]`` → (id, feld); feld leer = die Person selbst."""
     m = _FICK_RE.match(unit)
     return (m.group(1), m.group(2) or "") if m else None
+
+
+def f3_view(hub: SyncHub) -> dict[str, dict[str, Any]]:
+    """Format 3: alle Sammlungen als Datensätze (docs/FORMAT3.md)."""
+    return f3.view(hub.persons.get(f3.F3_PID) or {})
 
 
 def sync_of(hass: HomeAssistant) -> SyncHub:

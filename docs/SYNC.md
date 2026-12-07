@@ -152,6 +152,14 @@ Skript weiter. `/v1/fickliste` liefert je Eintrag `bezug: [{id, art, text, name}
 JOY+ zeigt ihn nur unter dem Bezug, nicht als eigenen Eintrag. Home Assistant legt für ihn kein eigenes Gerät an. Einen Status je Konto gibt es nicht
 mehr: Dieselbe Person hat genau einen Status (`fick/<id>/status`).
 
+**Format 3** (seit 0.20, Fähigkeit `f3_v1`, [FORMAT3.md](FORMAT3.md)): Einheiten `f3/<sammlung>/<id>[/<element>]`
+für `ich`, `person`, `konto`, `eintrag`, `treffen`, `bezug`. Sie liegen in einem gemeinsamen Bereich für alle eigenen
+Personen (gleich, welche `person_id` die Anfrage nennt) und kommen bei `GET /v1/sync` mit `prefix=f3/` für jede eigene
+Person mit. Ein Datensatz entsteht mit `f3/<sammlung>/<id>` = `true` und wird mit einer Löschmarke darauf gelöscht;
+ältere Änderungen seiner Elemente lehnt HA danach ab. Jedes Element hat seinen eigenen `ts`. `GET /v1/f3` liefert den
+ganzen Bestand als Datensätze mit `_ts`/`_by` je Element und `seq` (danach weiter über `/v1/sync`). Das Userscript
+bekommt `f3/` bei seinem Abgleich ebenfalls.
+
 **Medien aus JOY+.** `POST /v1/sync/announce` mit `{person_id|account, items: [{unit: "fick/<id>/media/<sha256>", ts,
 bytes, sha256, mime}]}` → je Eintrag `have: "same"` oder `have: "older", send: true, upload: "<adresse>"`. Hochladen mit
 `PUT <adresse>` (Rohdaten im Body, Bild bis 8 MB, Video bis 4 GB); HA prüft den SHA-256. Die Bilder erscheinen in HA und

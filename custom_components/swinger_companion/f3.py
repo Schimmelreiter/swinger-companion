@@ -1,0 +1,217 @@
+"""0.20: Fickliste Format 3 (docs/FORMAT3.md) im gemeinsamen Abgleich (sync_v1).
+
+Alle Sammlungen liegen als Einheiten ``f3/…`` in einem eigenen Bereich des Abgleichs (``F3_PID``), gemeinsam für
+alle eigenen Personen: Personen und Konten gehören allen, Einträge und Treffen tragen die eigene Person in der ID
+bzw. im Feld ``ich``. Jede Einheit ist ein Feld; ein Datensatz entsteht mit ``f3/<sammlung>/<id>`` = ``true`` und
+wird mit einer Löschmarke auf derselben Einheit gelöscht (danach werden ältere Feldänderungen abgelehnt).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+F3_PID = "_f3"
+F3_PREFIX = "f3/"
+COLLECTIONS = ("ich", "person", "konto", "eintrag", "treffen", "bezug")
+
+_I = r"i:[A-Za-z0-9_-]{1,40}"
+_P = r"p:[A-Za-z0-9_-]{1,40}"
+_T = r"t:[A-Za-z0-9_-]{1,40}"
+_K = r"[a-z][a-z0-9]{1,15}:[^/\s|]{1,120}"
+_MK = r"[^/\s]{1,120}"
+
+STATUS = ("want", "done", "no", "never")
+MEDIEN_MODI = ("alle", "person", "keine")
+BEZUG_ARTEN = ("partner", "stamm", "sonst")
+THUMB_MAX = 64 * 1024
+
+_UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) for rx, kind in (
+    (f"ich/({_I})", "rec"),
+    (f"ich/({_I})/name", "str60"),
+    (f"ich/({_I})/konten", "konten"),
+    (f"person/({_P})", "rec"),
+    (f"person/({_P})/typ", "str40"),
+    (f"person/({_P})/ext", "ext"),
+    (f"konto/({_K})", "rec"),
+    (f"konto/({_K})/(?:pf|uid|nick|typ)", "str120"),
+    (f"konto/({_K})/url", "url"),
+    (f"konto/({_K})/tot", "tot"),
+    (f"konto/({_K})/thumb", "thumb"),
+    (f"konto/({_K})/person/{_P}", "true"),
+    (f"konto/({_K})/medium/{_MK}", "medium"),
+    (f"konto/({_K})/medium/{_MK}/personen", "personen"),
+    (f"eintrag/({_I}/{_P})", "rec"),
+    (f"eintrag/({_I}/{_P})/status", "status"),
+    (f"eintrag/({_I}/{_P})/name", "str60"),
+    (f"eintrag/({_I}/{_P})/notiz", "notiz"),
+    (f"eintrag/({_I}/{_P})/fremdMedien", "bool"),
+    (f"eintrag/({_I}/{_P})/medien/{_K}", "modus"),
+    (f"eintrag/({_I}/{_P})/verlauf/[0-9]{{1,16}}", "str200"),
+    (f"treffen/({_T})", "rec"),
+    (f"treffen/({_T})/ich", "ich"),
+    (f"treffen/({_T})/konto", "kontoid"),
+    (f"treffen/({_T})/(?:datum|zeit|wo|club|link)", "str400"),
+    (f"treffen/({_T})/notiz", "notiz"),
+    (f"treffen/({_T})/person/{_P}", "true"),
+    (f"bezug/({_P}\\|{_P})", "rec"),
+    (f"bezug/({_P}\\|{_P})/art", "art"),
+    (f"bezug/({_P}\\|{_P})/text", "str60"),
+)]
+
+
+class F3Error(ValueError):
+    """Ungültige Einheit oder ungültiger Wert."""
+
+
+def parse(unit: str) -> tuple[str, str, str] | None:
+    """``f3/<sammlung>/<id>[/…]`` → (sammlung, id, rest) oder None, wenn die Einheit nicht vorgesehen ist."""
+    for rx, _kind in _UNITS:
+        if m := rx.match(unit):
+            col = unit.split("/", 2)[1]
+            rid = m.group(1)
+            rest = unit[len(f"f3/{col}/{rid}"):].lstrip("/")
+            return col, rid, rest
+    return None
+
+
+def _kind(unit: str) -> str | None:
+    return next((kind for rx, kind in _UNITS if rx.match(unit)), None)
+
+
+def _str(v: Any, n: int) -> str:
+    if not isinstance(v, str) or len(v) > n:
+        raise F3Error(f"Text bis {n} Zeichen")
+    return v
+
+
+def check(unit: str, value: Any) -> Any:
+    """Wert einer Einheit prüfen und bereinigt zurückgeben; wirft F3Error."""
+    kind = _kind(unit)
+    if kind is None:
+        raise F3Error("unbekannte Einheit (docs/FORMAT3.md)")
+    if kind == "rec" or kind == "true":
+        if value is not True:
+            raise F3Error("true")
+        return True
+    if value is None and kind not in ("rec", "true"):
+        return None  # Feld leeren
+    if kind.startswith("str"):
+        return _str(value, int(kind[3:]))
+    if kind == "notiz":
+        return _str(value, 8000)
+    if kind == "url":
+        v = _str(value, 2000)
+        if v and not v.startswith("https://"):
+            raise F3Error("Link mit https://")
+        return v
+    if kind == "status":
+        if value not in STATUS:
+            raise F3Error(f"status: {', '.join(STATUS)} oder null")
+        return value
+    if kind == "modus":
+        if value not in MEDIEN_MODI:
+            raise F3Error(f"medien: {', '.join(MEDIEN_MODI)}")
+        return value
+    if kind == "art":
+        if value not in BEZUG_ARTEN:
+            raise F3Error(f"art: {', '.join(BEZUG_ARTEN)}")
+        return value
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise F3Error("true oder false")
+        return value
+    if kind == "tot":
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise F3Error("Zeitpunkt (ms) oder null")
+        return int(value)
+    if kind == "thumb":
+        v = _str(value, THUMB_MAX)
+        if not re.match(r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$", v):
+            raise F3Error("Vorschaubild als data-URL (JPEG/PNG/WebP)")
+        return v
+    if kind == "ext":
+        if not isinstance(value, dict):
+            raise F3Error("Objekt {ort, kurz, texte, bild}")
+        return {k: value[k] for k in ("ort", "kurz", "texte", "bild") if k in value}
+    if kind in ("konten", "personen"):
+        rx = re.compile(f"^{_K}$" if kind == "konten" else f"^(?:{_P}|{_I})$")
+        if not isinstance(value, list) or len(value) > 50 or not all(isinstance(x, str) and rx.match(x) for x in value):
+            raise F3Error("Liste von IDs")
+        return list(dict.fromkeys(value))
+    if kind == "medium":
+        if not isinstance(value, dict) or value.get("art") not in ("bild", "video"):
+            raise F3Error("{art: bild|video, src, vid?, at}")
+        out = {"art": value["art"], "src": _str(value.get("src") or "", 2000)}
+        if value.get("vid") is not None:
+            out["vid"] = _str(str(value["vid"]), 120)
+        if isinstance(value.get("at"), (int, float)) and not isinstance(value.get("at"), bool):
+            out["at"] = int(value["at"])
+        return out
+    if kind == "ich":
+        if not isinstance(value, str) or not re.match(f"^{_I}$", value):
+            raise F3Error("ID einer eigenen Person (i:…)")
+        return value
+    if kind == "kontoid":
+        if not isinstance(value, str) or not re.match(f"^{_K}$", value):
+            raise F3Error("Konto-ID (<pf>:…)")
+        return value
+    raise F3Error("unbekannte Einheit")
+
+
+def record_unit(unit: str) -> str | None:
+    """Einheit des Datensatzes, zu dem ``unit`` gehört (für das Löschen); None für den Datensatz selbst."""
+    p = parse(unit)
+    if p is None or not p[2]:
+        return None
+    return f"f3/{p[0]}/{p[1]}"
+
+
+def max_bytes(unit: str, default: int) -> int:
+    return THUMB_MAX + 100 if unit.endswith("/thumb") and unit.startswith("f3/konto/") else default
+
+
+# ---------- Lesen: Datensätze aus den Einheiten ----------
+
+def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Alle Sammlungen aus den gültigen Einheiten (ohne gelöschte Datensätze und ohne Löschmarken)."""
+    out: dict[str, dict[str, Any]] = {c: {} for c in COLLECTIONS}
+    alive: set[tuple[str, str]] = set()
+    for u, x in units.items():
+        p = parse(u)
+        if p and not p[2] and not x.get("del") and x.get("v") is True:
+            alive.add((p[0], p[1]))
+    for u, x in sorted(units.items()):
+        p = parse(u)
+        if p is None or x.get("del") or (p[0], p[1]) not in alive:
+            continue
+        col, rid, rest = p
+        rec = out[col].setdefault(rid, {"id": rid})
+        # jedes änderbare Element trägt die Zeit seiner letzten Änderung und wer sie gemacht hat
+        rec.setdefault("_ts", {})[rest or "."] = x.get("ts", 0)
+        rec.setdefault("_by", {})[rest or "."] = x.get("by") or ""
+        if not rest:
+            continue
+        v = x.get("v")
+        parts = rest.split("/")
+        if col == "konto" and parts[0] == "person":
+            rec.setdefault("personen", []).append(parts[1])
+        elif col == "konto" and parts[0] == "medium":
+            m = rec.setdefault("medien", {}).setdefault(parts[1], {"k": parts[1]})
+            if len(parts) == 3:
+                m["personen"] = v
+            elif isinstance(v, dict):
+                m.update(v)
+        elif col == "treffen" and parts[0] == "person":
+            rec.setdefault("personen", []).append(parts[1])
+        elif col == "eintrag" and parts[0] == "medien":
+            rec.setdefault("medien", {})[parts[1]] = v
+        elif col == "eintrag" and parts[0] == "verlauf":
+            rec.setdefault("verlauf", []).append({"at": int(parts[1]), "was": v})
+        elif v is not None:
+            rec[parts[0]] = v
+    for k in out["konto"].values():
+        k["medien"] = list(k.get("medien", {}).values())
+    for e in out["eintrag"].values():
+        e["verlauf"] = sorted(e.get("verlauf", []), key=lambda x: x["at"])
+    return out
