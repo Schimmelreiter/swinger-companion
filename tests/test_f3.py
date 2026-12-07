@@ -114,3 +114,26 @@ def test_medium_fingerprints() -> None:
     v = f3.check("f3/konto/joyclub:1/medium/joyclub-5", {"art": "bild", "src": "", "sha": "a" * 64, "dhash": "0f" * 8, "px": 1200, "x": 1})
     assert v == {"art": "bild", "src": "", "sha": "a" * 64, "dhash": "0f" * 8, "px": 1200}
     assert "dhash" not in f3.check("f3/konto/joyclub:1/medium/joyclub-5", {"art": "bild", "dhash": "zz"})
+
+
+async def test_import_service(hass: HomeAssistant, hass_client_no_auth, tmp_path) -> None:
+    import json as _json
+
+    from custom_components.swinger_companion.app_sync import sync_of
+    from custom_components.swinger_companion.const import DOMAIN
+
+    entry, _auth = await _setup(hass)
+    f = __import__("pathlib").Path(hass.config.path("f3-test.json"))
+    f.write_text(_json.dumps({"changes": [
+        {"unit": "f3/person/p:a", "ts": NOW - 10, "value": True},
+        {"unit": "f3/person/p:a/ich", "ts": NOW - 10, "value": "i:w"},
+        {"unit": "f3/eintrag/i:w/p:a", "ts": NOW - 10, "value": True},
+        {"unit": "f3/eintrag/i:w/p:a/status", "ts": NOW - 10, "value": "gef"},
+        {"unit": "cfg/general/x", "ts": NOW, "value": 1}]}), "utf-8")
+    dry = await hass.services.async_call(DOMAIN, "f3_import", {"file": "f3-test.json", "dry_run": True}, blocking=True, return_response=True)
+    assert dry["changes"] == 4 and dry["accepted"] == 3 and dry["rejected"] == 1 and dry["dry_run"]
+    assert "f3/person/p:a" not in (sync_of(hass).persons.get("_f3") or {})
+    res = await hass.services.async_call(DOMAIN, "f3_import", {"file": "f3-test.json"}, blocking=True, return_response=True)
+    assert res["accepted"] == 3 and res["errors"][0]["unit"] == "f3/eintrag/i:w/p:a/status"
+    assert f3_view(sync_of(hass))["person"]["p:a"]["ich"] == "i:w"
+    f.unlink()

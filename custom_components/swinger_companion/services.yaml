@@ -82,3 +82,15 @@ pair_app:
     label:
       selector:
         text:
+f3_import:
+  fields:
+    file:
+      required: true
+      selector:
+        text:
+    dry_run:
+      selector:
+        boolean:
+    by:
+      selector:
+        text:

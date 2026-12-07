@@ -321,6 +321,24 @@
           "description": "Optional name for the paired device."
         }
       }
+    },
+    "f3_import": {
+      "name": "Import Fickliste format 3",
+      "description": "Takes over format 3 units from a file in /config (move from format 2). Administrators only.",
+      "fields": {
+        "file": {
+          "name": "File",
+          "description": "JSON file under /config with {\"changes\": [...]}."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and count, store nothing."
+        },
+        "by": {
+          "name": "Origin",
+          "description": "Shown as the author of the changes."
+        }
+      }
     }
   },
   "issues": {

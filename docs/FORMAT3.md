@@ -37,6 +37,7 @@ Stand: 07.12.2026 · festgelegt, Umsetzung: Home-Assistant-Integration 0.20, Use
 |---|---|
 | `id` | `p:<zufall>` |
 | `typ` | `frau` · `mann` · `divers` · leer |
+| `ich` | ist zugleich eine eigene Person (`i:`), z. B. der Partner in der Fickliste der Partnerin |
 | `ext` | Angaben ohne Konto: `{ ort, kurz, texte, bild }` (früher externe Person `x:`) |
 | `medien[]` | **manuell zugefügte** Bilder/Videos (ohne Konto, früher `local-…`): wie `konto.medien[]`; ohne `personen[]` gilt diese Person |
 | (Löschen) | Löschmarke auf dem Datensatz |

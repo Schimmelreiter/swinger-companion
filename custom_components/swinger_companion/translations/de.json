@@ -321,6 +321,24 @@
           "description": "Optionaler Name für das gekoppelte Gerät."
         }
       }
+    },
+    "f3_import": {
+      "name": "Fickliste Format 3 übernehmen",
+      "description": "Übernimmt Format-3-Einheiten aus einer Datei in /config (Umzug aus Format 2). Nur für Administratoren.",
+      "fields": {
+        "file": {
+          "name": "Datei",
+          "description": "JSON-Datei unter /config mit {\"changes\": [...]}."
+        },
+        "dry_run": {
+          "name": "Probelauf",
+          "description": "Nur prüfen und zählen, nichts speichern."
+        },
+        "by": {
+          "name": "Herkunft",
+          "description": "Wird als Urheber der Änderungen gezeigt."
+        }
+      }
     }
   },
   "issues": {

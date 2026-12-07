@@ -33,6 +33,7 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"person/({_P})", "rec"),
     (f"person/({_P})/typ", "str40"),
     (f"person/({_P})/ext", "ext"),
+    (f"person/({_P})/ich", "ich"),                        # diese Person ist eine eigene Person (z. B. Partner/in)
     (f"person/({_P})/medium/{_MK}", "medium"),            # manuell zugefügt (ohne Konto)
     (f"person/({_P})/medium/{_MK}/personen", "personen"),
     (f"konto/({_K})", "rec"),

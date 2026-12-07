@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import logging
 import re
@@ -22,7 +23,7 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.debounce import Debouncer
@@ -316,6 +317,38 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(DOMAIN, "add_meet", add_meet, schema=vol.Schema({
         **dev, vol.Required("date"): cv.date, vol.Optional("time"): cv.time, vol.Optional("where"): cv.string,
         vol.Optional("club"): cv.string, vol.Optional("link"): cv.url, vol.Optional("note"): cv.string}))
+
+    async def f3_import(call: ServiceCall) -> dict[str, Any]:
+        """0.20: Einheiten der Fickliste Format 3 aus einer Datei in /config übernehmen (Umzug, nur Administratoren).
+
+        Datei: ``{"changes": [{unit, ts, value} | {unit, ts, deleted: true}]}``; je Einheit gewinnt wie immer die jüngere.
+        ``dry_run``: nur prüfen und zählen, nichts speichern."""
+        from .app_sync import SyncHub, sync_of  # noqa: PLC0415
+
+        path = Path(hass.config.path(call.data["file"])).resolve()
+        if not str(path).startswith(str(Path(hass.config.config_dir).resolve()) + "/") or not path.is_file():
+            raise HomeAssistantError(f"Datei nicht unter /config gefunden: {call.data['file']}")
+        data = await hass.async_add_executor_job(lambda: json.loads(path.read_text("utf-8")))
+        changes = [c for c in (data.get("changes") or []) if isinstance(c, dict) and str(c.get("unit") or "").startswith("f3/")]
+        hub = sync_of(hass)
+        target = hub
+        if call.data.get("dry_run"):
+            target = SyncHub(None)
+            target.persons = copy.deepcopy(hub.persons)
+            target.seq = hub.seq
+        res: list[dict[str, Any]] = []
+        for i in range(0, len(changes), 2000):
+            res += target.put("umzug", changes[i:i + 2000], str(call.data.get("by") or "umzug"))
+        bad = [r for r in res if not r.get("accepted")]
+        return {"changes": len(changes), "accepted": len(res) - len(bad), "rejected": len(bad),
+                "errors": [{"unit": r["unit"], "error": r.get("error") or "älter als der Stand in HA"} for r in bad[:50]],
+                "dry_run": bool(call.data.get("dry_run"))}
+
+    from homeassistant.helpers.service import async_register_admin_service  # noqa: PLC0415
+
+    async_register_admin_service(hass, DOMAIN, "f3_import", f3_import, schema=vol.Schema({
+        vol.Required("file"): cv.string, vol.Optional("dry_run", default=False): cv.boolean, vol.Optional("by"): cv.string}),
+        supports_response=SupportsResponse.ONLY)
     return True
 
 
