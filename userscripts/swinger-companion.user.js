@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.12.3
+// @version      0.12.4
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -13014,7 +13014,7 @@
           const b0 = bz[0], partner = fl[bySid.get(b0.id)] || { nick: '?' };
           if (q.status && !treffen) {
             // 0.11.3: jeder Bezug-Eintrag mit Status ohne Treffen (0.11.2 nahm nur die mit dem Status des Partners)
-            out.push({ lid, q, art: b0.art, partner, was: 'weg', an: true });
+            out.push({ lid, q, art: b0.art, partner, was: 'weg', an: false });   // 0.12.4: nichts vorbelegt – welche Seite der echte Fick ist, weiß nur der Nutzer
           } else if (!q.status && treffen) {
             // 0.11.2 hat den Status auch bei Einträgen mit Treffen (in der gemeinsamen Ablage) entfernt: zurückholen
             const h = (q.hist || []).filter((x) => RESET.test(x.why || '')).pop();
@@ -13032,7 +13032,7 @@
           const { ov, box } = flOverlay('jaf-fl-bezugstatus');
           ov.style.zIndex = '2147483647';
           box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste: Status bei Bezügen'));
-          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Einträge, die nur als Bezug (Paarkonto, Partner …) in der Fickliste stehen, brauchen keinen eigenen Status. Ohne Status stehen sie nicht mehr als eigene Zeile in der Liste, nur noch als Bezug beim anderen Eintrag. Angehakt = so ändern.'));
+          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Einträge mit Bezug, aber ohne eigenes Treffen. Ist einer davon nur Paarkonto oder Partner (kein eigener Fick), hake ihn an: Ohne Status steht er nicht mehr als eigene Zeile in der Liste, nur noch als Bezug beim anderen Eintrag. Echte Ficks nicht anhaken. Angehakt = so ändern.'));
           const wahl = [];
           const gruppe = (titel, liste) => {
             if (!liste.length) return;
@@ -16318,10 +16318,7 @@
       if (window.top === window && !GM_getValue('jaf_durchsicht_011', 0) && !CONFIG.DRY_RUN) {
         setTimeout(() => { try { if (Object.keys(flGroups()).length && !document.getElementById('jaf-fl-durchsicht')) flDurchsicht(); else if (!Object.keys(flGroups()).length) GM_setValue('jaf_durchsicht_011', Date.now()); } catch (e) { /* egal */ } }, 6000);
       }
-      // 0.11.2: nach der Durchsicht einmal die Bezug-Einträge mit übernommenem Status zeigen
-      if (window.top === window && GM_getValue('jaf_durchsicht_011', 0) && !GM_getValue('jaf_bezugstatus_0113', 0) && !CONFIG.DRY_RUN) {
-        setTimeout(() => { try { if (!document.getElementById('jaf-fl-durchsicht') && !document.getElementById('jaf-fl-bezugstatus')) flBezugStatusPruefen(); } catch (e) { /* egal */ } }, 9000);
-      }
+      // 0.12.4: der Dialog „Status bei Bezügen“ öffnet sich nicht mehr von selbst (nur noch über das Tampermonkey-Menü)
 
       // Sperre erneuern, solange dieser Tab arbeitet; sonst freigeben
       setInterval(() => {

@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.12.4 (07.12.2026)
+- Dialog „Fickliste: Status bei Bezügen“: nichts mehr vorbelegt. Ob bei einem Paar der eine oder der andere Eintrag
+  der echte Fick ist, lässt sich ohne eingetragene Treffen nicht erkennen – angehakt waren oft genau die falschen.
+  Er öffnet sich nicht mehr von selbst, nur noch über das Tampermonkey-Menü
+
 0.12.3 (07.12.2026)
 - JOYclub: zeigten zwei Personen der lokalen Fickliste auf denselben Eintrag der gemeinsamen Ablage (nach einem
   Zusammenführen, das lokal wieder gelöst wurde), überschrieben sie sich bei jedem Abgleich gegenseitig – in Home

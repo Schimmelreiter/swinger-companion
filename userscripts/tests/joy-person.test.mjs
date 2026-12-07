@@ -102,8 +102,9 @@ test('Reparatur 0.11.2: Dialog zeigt Bezug-Einträge mit gleichem Status ohne Tr
   // 201 und 202 haben beide „gef“ ohne Treffen und sind verbunden; 203 hat ein Treffen, 204 keinen Bezug
   assert.equal(rows.length, 2, rows.join(' | '));
   assert.ok(rows.some((r) => r.includes('Paarkonto')) && !rows.some((r) => r.includes('MitTreffen') || r.includes('Fremd')));
-  // nur das Paarkonto abhaken lassen: Haken beim echten Eintrag (Zeile beginnt mit „Echt“) entfernen
-  await page.evaluate(() => { for (const l of document.querySelectorAll('#jaf-fl-bezugstatus label')) if (l.textContent.trim().startsWith('Echt')) l.querySelector('input').checked = false; });
+  // 0.12.4: nichts vorbelegt – nur das Paarkonto anhaken
+  assert.equal(await page.$$eval('#jaf-fl-bezugstatus input:checked', (l) => l.length), 0);
+  await page.evaluate(() => { for (const l of document.querySelectorAll('#jaf-fl-bezugstatus label')) if (l.textContent.trim().startsWith('Paarkonto')) l.querySelector('input').checked = true; });
   await page.evaluate(() => [...document.querySelectorAll('#jaf-fl-bezugstatus button')].find((b) => b.textContent === 'Übernehmen').click());
   assert.equal(await p, true);
   assert.equal(store.jaf_fl['202'].status, '');
@@ -152,7 +153,7 @@ test('Reparatur 0.11.3: auch anderer Status als der Partner; 0.11.2-Fehlgriff be
   await page.waitForSelector('#jaf-fl-bezugstatus input[type=checkbox]');
   const rows = await page.$$eval('#jaf-fl-bezugstatus label', (l) => l.map((x) => x.textContent.trim()));
   assert.equal(rows.length, 3, rows.join(' | '));   // 401 und 402 entfernen, 403 zurückholen
-  await page.evaluate(() => { for (const l of document.querySelectorAll('#jaf-fl-bezugstatus label')) if (l.textContent.trim().startsWith('Echt')) l.querySelector('input').checked = false; });
+  await page.evaluate(() => { for (const l of document.querySelectorAll('#jaf-fl-bezugstatus label')) if (l.textContent.trim().startsWith('Paarkonto')) l.querySelector('input').checked = true; });
   await page.evaluate(() => [...document.querySelectorAll('#jaf-fl-bezugstatus button')].find((b) => b.textContent === 'Übernehmen').click());
   assert.equal(await p, true);
   assert.equal(store.jaf_fl['401'].status, 'will');
