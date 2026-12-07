@@ -160,3 +160,29 @@ test('Reparatur 0.11.3: auch anderer Status als der Partner; 0.11.2-Fehlgriff be
   assert.equal(store.jaf_fl['403'].status, 'gef', 'zurückgeholt');
   await ctx.close();
 });
+
+test('0.12.1: Profil zum Bezug machen, das in der gemeinsamen Ablage unter „Auch als“ steht (zusammengeführt)', async () => {
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0113: 1,
+    jaf_fl: { 601: { ...P('601', 'Sie', 'gef', 1000), xid: 'j:601' }, 602: { ...P('602', 'PaarProfil', 'gef', 1000) } },
+    jaf_fl_groups: { g9: { primary: '601', members: { 601: { sync: false }, 602: { sync: true } } } },
+    jaf_sh_ids: { 601: 'j:601' },
+    sc_db_fick: { 'j:601': { id: 'j:601', rev: 3, status: 'done', statusAt: 1000, main: { pf: 'joyclub', uid: '601', nick: 'Sie' },
+      profiles: [{ pf: 'joyclub', uid: '602', name: 'PaarProfil', url: 'https://www.joyclub.de/profile/602.PaarProfil.html' }], meets: [], bezug: [] } } };
+  const { page, ctx, store } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  const p = page.evaluate(() => window.__joy.flDurchsicht());
+  await page.waitForSelector('#jaf-fl-durchsicht select');
+  await (await page.$('#jaf-fl-durchsicht select')).selectOption('bz:paar');
+  await page.evaluate(() => [...document.querySelectorAll('#jaf-fl-durchsicht button')].find((b) => b.textContent === 'Übernehmen').click());
+  assert.equal(await p, true);
+  // ein weiterer Abgleich darf das Konto nicht als „dieselbe Person“ zurückholen
+  await page.evaluate(() => window.__joy.shFickSync());
+  const db = store.sc_db_fick;
+  assert.ok(!(db['j:601'].profiles || []).some((x) => x.uid === '602'), JSON.stringify(db['j:601'].profiles));
+  assert.ok(db['j:602'] && !db['j:602'].deleted);
+  assert.equal(db['j:601'].bezug.find((x) => x.id === 'j:602').art, 'paar');
+  assert.ok(!Object.keys(store.jaf_fl_groups).length || !Object.values(store.jaf_fl_groups).some((g) => g.members && g.members['602']), 'keine Gruppe mehr');
+  assert.equal(store.jaf_fl['601'].status, 'gef');
+  assert.equal(store.jaf_fl['602'].status, '', 'übernommener Status weg');
+  await ctx.close();
+});

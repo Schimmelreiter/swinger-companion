@@ -120,3 +120,20 @@ test('Profil-Links anderer Seiten werden erkannt', async () => {
   assert.deepEqual([r[2].pf, r[2].pfName], ['other', 'example.org']);
   assert.equal(r[3], null);
 });
+
+test('0.12.1: Konto unter „Auch als …“ des Eintrags selbst wird abgetrennt und als Bezug verknüpft', async () => {
+  await page.evaluate(() => window.__SC.SH.call('put', { s: 'fick', expect: null, v: { id: 'j:500', status: 'done', statusAt: 1, main: { pf: 'joyclub', uid: '500', nick: 'Sie' },
+    profiles: [{ pf: 'joyclub', uid: '501', name: 'IhrPaar', url: 'https://www.joyclub.de/profile/501.IhrPaar.html' }], meets: [], bezug: [] } }));
+  const p = page.evaluate(() => window.__SC.Person.dialog('j:500', 'Test'));
+  await page.waitForSelector('input[list="sc-bezug-dl"]');
+  await page.fill('input[list="sc-bezug-dl"]', 'https://www.joyclub.de/profile/501.IhrPaar.html');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Verknüpfen').click());
+  assert.equal(await p, true);
+  const a = await get('j:500'), b = await get('j:501');
+  assert.equal((a.profiles || []).length, 0, 'nicht mehr „Auch als“');
+  assert.equal(a.status, 'done', 'Status des Eintrags bleibt');
+  assert.ok(b && !b.status && b.main.uid === '501' && b.main.nick === 'IhrPaar');
+  assert.equal(a.bezug.find((x) => x.id === 'j:501').art, 'paar');
+  assert.equal(b.bezug.find((x) => x.id === 'j:500').art, 'paar');
+  assert.ok(a.history.some((h) => /Konto abgetrennt: IhrPaar/.test(h.what)));
+});

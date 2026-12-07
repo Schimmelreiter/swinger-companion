@@ -1,6 +1,14 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.12.1 (07.12.2026)
+- Konto, das als „dieselbe Person“ unter „Auch als …“ eines Eintrags steht, zum Bezug machen: Es wird jetzt in der
+  gemeinsamen Ablage abgetrennt (eigener Eintrag ohne Status), dann verknüpft. Vorher schlug das mit einer
+  Fehlermeldung fehl, und der Abgleich holte das Konto als „dieselbe Person“ zurück. Gilt für „+ Bezug …“ mit dem
+  Profil-Link (statt „Das ist dieser Eintrag selbst.“) und für das Umstellen auf „Bezug“ in JOYclub
+- JOYclub, Durchsicht: alle gewählten Profile werden zuerst aus der Gruppe gelöst, damit der Status eines anderen
+  Profils nicht an der Person hängen bleibt
+
 0.12.0 (07.12.2026)
 - Bezug auf Personen, die nicht in der Fickliste stehen: „+ Bezug …“ nimmt außer einem Eintrag aus der Liste auch einen
   Profil-Link (JOYclub, poppen, xHamster, eroNity, andere Seiten) oder einfach einen Namen. Wer noch nicht da ist, wird

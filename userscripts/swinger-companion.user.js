@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.12.0
+// @version      0.12.1
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -657,14 +657,41 @@
       if (/eronity\./.test(host)) { const n = u.searchParams.get('u') || u.searchParams.get('user') || pfad.split('/').filter(Boolean).pop() || host; return { pf: 'eronity', nick: n.replace(/\.php$/, ''), url: u.href }; }
       return { pf: 'other', nick: pfad.split('/').filter(Boolean).pop() || host, url: u.href, pfName: host };
     }
-    const gleichesProfil = (a, b) => !!a && !!b && a.pf === b.pf && ((a.uid && b.uid && String(a.uid) === String(b.uid)) || (a.url && b.url && a.url.replace(/\/$/, '') === b.url.replace(/\/$/, '')) || (!a.uid && !b.uid && a.nick && b.nick && a.nick.toLowerCase() === b.nick.toLowerCase() && a.pf !== 'other'));
+    const joyUid = (x) => (x && x.pf === 'joyclub' && (x.uid || ((/\/profile\/(\d+)\./.exec(x.url || '') || [])[1]))) || '';
+    const gleichesProfil = (a, b) => !!a && !!b && a.pf === b.pf && ((joyUid(a) && joyUid(a) === joyUid(b)) || (a.uid && b.uid && String(a.uid) === String(b.uid)) || (a.url && b.url && a.url.replace(/\/$/, '') === b.url.replace(/\/$/, '')) || (!a.uid && !b.uid && a.nick && b.nick && a.nick.toLowerCase() === b.nick.toLowerCase() && a.pf !== 'other'));
     // 0.12: Eintrag „nur Bezug“ anlegen (oder einen vorhandenen mit diesem Profil finden): Link oder Name
-    async function zielAnlegen(eingabe, seite) {
+    // 0.12.1: ein Konto, das unter „Auch als …“ eines Eintrags steht, als eigene Person abtrennen (ohne Status).
+    // Rückgabe: id des neuen (oder schon vorhandenen) Eintrags. Erst danach kann ein Bezug darauf zeigen.
+    async function abspalten(id, pr, seite) {
+      const cur = await SC.SH.call('get', { s: 'fick', k: id });
+      if (!cur || cur.deleted) throw new Error('Eintrag nicht in der Fickliste');
+      const hit = (cur.profiles || []).find((x) => gleichesProfil(x, pr));
+      if (!hit) throw new Error('Das ist dieser Eintrag selbst.');
+      const at = SC.now();
+      const uid = joyUid(hit) || hit.uid;
+      const nid = hit.pf === 'joyclub' && uid ? 'j:' + uid : 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6);
+      const nick = hit.name || hit.nick || pr.nick || '';
+      await aendern(id, (v) => { const n = (v.profiles || []).length; v.profiles = (v.profiles || []).filter((x) => !gleichesProfil(x, hit)); return v.profiles.length !== n; }, `Konto abgetrennt: ${nick}`, seite);
+      const alt = await SC.SH.call('get', { s: 'fick', k: nid });
+      if (alt && !alt.deleted) return nid;
+      const v = { id: nid, status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at,
+        main: Object.fromEntries(Object.entries({ pf: hit.pf, uid: uid || undefined, nick, url: hit.url }).filter(([, x]) => x != null && x !== '')),
+        history: [{ at, what: `abgetrennt von ${name(cur)} (${seite})` }] };
+      const r = await SC.SH.call('put', { s: 'fick', v, expect: alt ? (alt.rev || 0) : null, by: { pf: String(seite || '').toLowerCase(), ver: SC.VER } });
+      if (!r || !r.ok) throw new Error('Konto konnte nicht abgetrennt werden');
+      return nid;
+    }
+    async function zielAnlegen(eingabe, seite, selbst) {
       const t = String(eingabe || '').trim();
       if (!t) throw new Error('Bitte einen Namen oder Profil-Link eingeben.');
       const pr = /[./]/.test(t) && !/\s/.test(t) ? linkProfil(t) : null;
       const alle = ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted);
-      if (pr) { const da = alle.find((x) => [x.main, ...(x.profiles || [])].some((y) => gleichesProfil(y, pr))); if (da) return da.id; }
+      if (pr) {
+        const da = alle.find((x) => [x.main, ...(x.profiles || [])].some((y) => gleichesProfil(y, pr)));
+        // 0.12.1: steht das Konto unter „Auch als …“ dieses Eintrags, wird es abgetrennt (dieselbe Person → andere Person)
+        if (da && da.id === selbst && !gleichesProfil(da.main, pr)) return abspalten(selbst, pr, seite);
+        if (da) return da.id;
+      }
       const at = SC.now();
       const v = { id: pr && pr.pf === 'joyclub' ? 'j:' + pr.uid : 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6),
         status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at, history: [{ at, what: `angelegt als Bezug (${seite})` }] };
@@ -822,7 +849,7 @@
         hg.addEventListener('click', (e) => { if (e.target === hg) zu(false); });
         ok.addEventListener('click', async () => {
           try {
-            const ziel = nach.get(inp.value) || await zielAnlegen(inp.value, seite);
+            const ziel = nach.get(inp.value) || await zielAnlegen(inp.value, seite, id);
             if (ziel === id) throw new Error('Das ist dieser Eintrag selbst.');
             await setzen(id, ziel, sel.value, txt.value, seite); zu(true);
           } catch (e) { msg.textContent = e.message; }
@@ -832,7 +859,7 @@
         hg.append(box); document.body.append(hg); inp.focus();
       });
     }
-    return Object.freeze({ ARTEN, ARTEN_LANG, name, sichtbar, nurBezug, linkProfil, zielAnlegen, eintragen, mischen, setzen, loesen, uebernehmen, reparieren, adresse, bereich, dialog });
+    return Object.freeze({ ARTEN, ARTEN_LANG, name, sichtbar, nurBezug, linkProfil, zielAnlegen, abspalten, eintragen, mischen, setzen, loesen, uebernehmen, reparieren, adresse, bereich, dialog });
   })();
 
   // =====================================================================
@@ -12890,7 +12917,9 @@
         return ids[lid] || q.xid || (flIsExt(lid) ? 'x:' : 'j:') + lid;
       }
       // 0.11: Profil aus der Gruppe (dieselbe Person) lösen und als eigene Person mit Bezug verknüpfen
-      async function flZuBezug(prim, mem, art) {
+      // 0.12.1: lokal vorbereiten (übernommenen Status weg, aus der Gruppe lösen) – die Durchsicht macht das für alle
+      // gewählten Profile zuerst, damit kein Zwischenabgleich den Status eines anderen Profils an die Person hängt
+      function flBezugVorbereiten(prim, mem) {
         // 0.11.2: Ein Status, der nur der Person folgte („folgt der Person“ oder gleich dem des primären Profils),
         // ist kein eigener – ohne eigene Treffen bekommt der neue Bezug-Eintrag ihn nicht mit
         {
@@ -12902,9 +12931,24 @@
           }
         }
         flLinkRemove(mem);
+      }
+      async function flZuBezug(prim, mem, art) {
+        if (flGroupOf(mem)) flBezugVorbereiten(prim, mem);
+        // 0.12.1: Steht das Konto in der gemeinsamen Ablage unter „Auch als …“ des Eintrags, zuerst dort abtrennen –
+        // sonst holt der Abgleich es als „dieselbe Person“ zurück und der Bezug findet keinen eigenen Eintrag
         for (let i = 0; i < 20 && shFickBusy; i++) await sleep(500);
+        const a = flSid(prim);
+        let b = flSid(mem);
+        {
+          const A = await SC.SH.call('get', { s: 'fick', k: a });
+          const mq = flGet(mem) || {};
+          const pr = { pf: 'joyclub', uid: String(mem), nick: mq.nick || '' };
+          if (A && !A.deleted && (A.profiles || []).some((x) => x && x.pf === 'joyclub' && (String(x.uid || '') === String(mem) || new RegExp('/profile/' + mem + '\\.').test(x.url || '')))) {
+            b = await SC.Person.abspalten(a, pr, 'JOYclub');
+            const ids = GM_getValue('jaf_sh_ids', {}) || {}; ids[mem] = b; GM_setValue('jaf_sh_ids', ids);
+          }
+        }
         await shFickSync();   // beide stehen danach als eigene Einträge in der gemeinsamen Ablage
-        const a = flSid(prim), b = flSid(mem);
         if (!(await SC.SH.call('get', { s: 'fick', k: b }))) throw new Error('Der Abgleich mit der gemeinsamen Ablage läuft nicht (Testmodus oder Ablage eines anderen Kontos?) – Bezug nicht gesetzt.');
         await SC.Person.setzen(a, b, art, '', 'JOYclub');
         for (const x of [prim, mem]) { const q = flGet(x); if (q) { flHist(q, `Bezug (${SC.Person.ARTEN[art] || art}) statt dieselbe Person`); flPut(q); } }
@@ -13106,6 +13150,7 @@
           row.appendChild(flBtn('Später', () => { ov.remove(); resolve(false); }));
           row.appendChild(flBtn('Übernehmen', async () => {
             let fehler = 0, bz = 0;
+            for (const w of wahl) if (w.sel.value !== 'same') flBezugVorbereiten(w.prim, w.id);
             for (const w of wahl) {
               if (w.sel.value === 'same') continue;
               msg.textContent = `Bezug wird angelegt … (${++bz})`;
