@@ -30,6 +30,7 @@ NEED_PICS_MAX = 50  # missing pictures asked for per answer
 
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"
 THUMB_URL = "/api/swinger_companion/thumb/{entry_id}/{pid}"
+F3M_URL = "/api/swinger_companion/f3m/{entry_id}/{sha}"  # 0.23: Dateien von Format 3, signiert
 PIC_URL = "/api/swinger_companion/pic/{entry_id}/{pid}/{key}"
 PIC_DIR = "swinger_companion"  # below the configuration directory
 

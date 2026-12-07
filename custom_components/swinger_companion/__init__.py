@@ -26,6 +26,7 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceRespons
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
@@ -51,6 +52,7 @@ from .const import (
     SUBENTRY_ACCOUNT,
     SUBENTRY_FICKLISTE,
     THUMB_URL,
+    F3M_URL,
 )
 from .data import PersonData, decrypt, encrypt, parse_part, parse_pic, pic_rel, sign
 from .entity import async_move_to_fickliste, async_person_device, async_remove_stale_devices
@@ -75,6 +77,8 @@ class Runtime:
     konten: dict[str, Konto] | None = None
     # Gerät der Person (Eintrag); Fickliste-Personen und Konten hängen darunter (via_device_id, HA 2026.11)
     person_device_id: str | None = None
+    # 0.23: Fickliste der Geräte und Sensoren aus Format 3 (f3fick.F3Liste)
+    fick: Any = None
 
     def save_konten(self) -> None:
         if self.kstore is not None and self.konten is not None:
@@ -141,12 +145,16 @@ def _unlink(base: Path, files: list[str]) -> None:
             path.unlink(missing_ok=True)
 
 
-def thumb_url(entry: ConfigEntry, data: PersonData, pid: str) -> str | None:
-    t = data.thumbs.get(pid)
-    if not t:
-        return None
-    path = THUMB_URL.format(entry_id=entry.entry_id, pid=pid)
-    return f"{path}?k={t['key']}&s={sign(entry.data[CONF_SIGN], entry.entry_id, pid, t['key'])}"
+def thumb_url(entry: ConfigEntry, data: Any, pid: str) -> str | None:
+    # 0.23: aus Format 3 – das erste Bild der Person als Vorschaubild
+    bild = next((m for m in data.medien(pid) if m["art"] != "video"), None)
+    return f3m_url(entry, bild["sha"], 160) if bild else None
+
+
+def f3m_url(entry: ConfigEntry, sha: str, w: int | None = None) -> str:
+    """0.23: signierte Adresse einer Format-3-Datei (die Oberfläche kann für <img> kein Token schicken)."""
+    path = F3M_URL.format(entry_id=entry.entry_id, sha=sha)
+    return f"{path}?s={sign(entry.data[CONF_SIGN], entry.entry_id, 'f3m', sha)}" + (f"&w={w}" if w else "")
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -237,6 +245,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hub.async_load()
     hass.data[DOMAIN]["app_sync"] = hub
     setup_bridges(hass, hub)
+
+    # 0.23: Änderungen an der Fickliste (Format 3) → Geräte und Sensoren aller Einträge aktualisieren
+    @callback
+    def _f3_geaendert(pid: str, units: list[str], _by: str) -> None:
+        from . import f3 as f3mod  # noqa: PLC0415
+
+        if pid != f3mod.F3_PID or not any(u.startswith(("f3/eintrag/", "f3/treffen/", "f3/bezug/", "f3/konto/", "f3/person/", "f3/ich/")) for u in units):
+            return
+        for e in hass.config_entries.async_loaded_entries(DOMAIN):
+            if getattr(getattr(e, "runtime_data", None), "fick", None) is not None:
+                async_dispatcher_send(hass, SIGNAL_UPDATE.format(e.entry_id))
+                async_remove_stale_devices(hass, e)
+
+    hub.listeners.append(_f3_geaendert)
     # 0.22: Event-Historie (f3/party/…): alle 10 Minuten aus den Terminen der Konten, Gästelisten am Partytag
     from homeassistant.helpers.event import async_track_time_interval
 
@@ -305,7 +327,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             if "_p_" in ident:
                 eid, pid = ident.split("_p_", 1)
                 entry = hass.config_entries.async_get_entry(eid)
-                if entry and entry.state is ConfigEntryState.LOADED and entry.runtime_data.data.person(pid):
+                if entry and entry.state is ConfigEntryState.LOADED and entry.runtime_data.fick.person(pid):
                     return entry, pid
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_a_person")
 
@@ -343,6 +365,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             old = (rt.data.pics.get(pid) or {}).get(a["key"]) or {}
             rt.data.add_pic(pid, a["key"], a["type"], a["size"], now, sha=a["sha"], source=old.get("source") or "script", upgraded=True)
         rt.store.async_delay_save(rt.data.as_dict, 1)
+        # 0.23: dieselben Dateien als selbst zugefügte Medien der Person in Format 3 (gemeinsame Ablage _f3/)
+        f3m = hass.data[DOMAIN].get("f3media")
+        if f3m is not None and (res["added"] or res["upgraded"]):
+            from .f3fick import medium_ablegen  # noqa: PLC0415
+
+            ch = []
+            for a in res["added"] + res["upgraded"]:
+                info = await hass.async_add_executor_job(medium_ablegen, f3m, pic_dir(hass, entry) / pic_rel(pid, a["key"], a["type"]), a["type"])
+                if info is None:
+                    continue
+                f3m.add(info["sha"], info["datei"])
+                wert = {"art": "video" if a["type"].startswith("video/") else "bild", "src": "", "sha": info["sha"], "at": int(time.time() * 1000)}
+                wert.update({k: info["datei"][k] for k in ("dhash", "px") if k in info["datei"]})
+                ch.append((f"f3/person/{pid}/medium/{a['key']}", wert))
+            rt.fick._schreiben(ch)
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id))
         return {"added": len(res["added"]), "upgraded": len(res["upgraded"]), "videos": sum(a["type"].startswith("video/") for a in res["added"]),
                 "duplicates": res["duplicates"], "skipped": res["skipped"]}
@@ -392,10 +429,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_changed(hass: HomeAssistant, entry: SCConfigEntry, pid: str, **kw: Any) -> None:
-    """A change made in Home Assistant: kept until the script confirms it (answer of its next transfer)."""
-    rt = entry.runtime_data
-    rt.data.change(pid, int(time.time() * 1000), **kw)
-    rt.store.async_delay_save(rt.data.as_dict, 1)
+    """A change made in Home Assistant (0.23: als Format-3-Einheiten in den Abgleich, die Skripte übernehmen sie)."""
+    try:
+        entry.runtime_data.fick.aendern(pid, **kw)
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
     async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id))
     if "alias" in kw:
         async_remove_stale_devices(hass, entry)
@@ -404,7 +442,7 @@ async def async_changed(hass: HomeAssistant, entry: SCConfigEntry, pid: str, **k
 async def async_remove_config_entry_device(hass: HomeAssistant, entry: SCConfigEntry, device: dr.DeviceEntry) -> bool:
     """Devices of persons that are no longer in the list may be removed by hand."""
     ids = {i for d, i in device.identifiers if d == DOMAIN}
-    return not any(i == f"{entry.entry_id}_p_{p['id']}" for i in ids for p in entry.runtime_data.data.persons) and entry.entry_id not in ids
+    return not any(i == f"{entry.entry_id}_p_{p['id']}" for i in ids for p in entry.runtime_data.fick.persons) and entry.entry_id not in ids
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
@@ -417,6 +455,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
             data={}, subentry_type=SUBENTRY_FICKLISTE, title="Fickliste", unique_id=SUBENTRY_FICKLISTE))
     entry.runtime_data = rt = Runtime(store, PersonData.from_dict(await store.async_load()), kstore, {})
     rt.person_device_id = async_person_device(hass, entry)
+    # 0.23: Fickliste aus Format 3; Geräte und Entitäten der Format-2-Personen ziehen um, wo das eindeutig ist
+    from .f3fick import F3Liste
+
+    rt.fick = F3Liste(hass.data[DOMAIN]["app_sync"], entry, hass.data[DOMAIN].get("f3media"))
+    async_umzug_f3(hass, entry)
     sync: CalendarSync = hass.data[DOMAIN]["sync"]
     for sub in entry.subentries.values():
         if sub.subentry_type == SUBENTRY_ACCOUNT:
@@ -426,6 +469,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
     if not hass.data.get(f"{DOMAIN}_view"):
         hass.http.register_view(ThumbView())
         hass.http.register_view(PicView())
+        hass.http.register_view(F3MView())
         hass.data[f"{DOMAIN}_view"] = True
     webhook.async_register(hass, DOMAIN, f"Swinger Companion {entry.title}", entry.data[CONF_WEBHOOK_ID],
                            _handle_webhook, allowed_methods=["POST"], local_only=False)
@@ -880,12 +924,69 @@ class PicView(HomeAssistantView):
 
 @callback
 def person_view(entry: SCConfigEntry, p: dict[str, Any]) -> dict[str, Any]:
-    """A person summary with its signed picture addresses (small picture and all full pictures)."""
-    out = {k: v for k, v in entry.runtime_data.data.view(p).items() if k not in ("pic_keys", "notes_full", "app")}
-    out["thumb"] = thumb_url(entry, entry.runtime_data.data, p["id"])
-    d = entry.runtime_data.data
-    keys = d.pic_list(p["id"])
-    info = d.pics.get(p["id"]) or {}
-    out["pics"] = [pic_url(entry, p["id"], k) for k in keys if not info[k]["type"].startswith("video/")]
-    out["videos"] = [pic_url(entry, p["id"], k) for k in keys if info[k]["type"].startswith("video/")]
+    """A person summary with its signed picture addresses (small picture and all full pictures); 0.23: Format 3."""
+    out = {k: v for k, v in p.items() if k not in ("pic_keys", "notes_full", "app", "_medien")}
+    fick = entry.runtime_data.fick
+    out["thumb"] = thumb_url(entry, fick, p["id"])
+    medien = fick.medien(p["id"])
+    out["pics"] = [f3m_url(entry, m["sha"]) for m in medien if m["art"] != "video"]
+    out["videos"] = [f3m_url(entry, m["sha"]) for m in medien if m["art"] == "video"]
     return out
+
+
+class F3MView(HomeAssistantView):
+    """0.23: Dateien von Format 3 (Bilder, Videos, Vorschaubild ``w``) für die Oberfläche, nur mit signierter Adresse."""
+
+    url = "/api/swinger_companion/f3m/{entry_id}/{sha}"
+    name = "api:swinger_companion:f3m"
+    requires_auth = False
+
+    async def get(self, request: web.Request, entry_id: str, sha: str) -> web.StreamResponse:
+        from .app_fick import THUMB_DIR, THUMB_SIZES, make_thumb  # noqa: PLC0415
+
+        hass: HomeAssistant = request.app["hass"]
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain != DOMAIN or request.query.get("s") != sign(entry.data[CONF_SIGN], entry_id, "f3m", sha):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+        f3m = hass.data.get(DOMAIN, {}).get("f3media")
+        info = f3m.info(sha) if f3m is not None else None
+        if not info:
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+        path = f3m.base / info["file"]
+        cache = {"Cache-Control": "private, max-age=31536000, immutable"}
+        if (w := request.query.get("w")) and not str(info.get("type", "")).startswith("video/"):
+            size = next((s for s in THUMB_SIZES if w.isdigit() and s >= int(w)), THUMB_SIZES[-1])
+            thumb = f3m.base / THUMB_DIR / f"{sha}_{size}.jpg"
+            if (not await hass.async_add_executor_job(thumb.is_file)
+                    and not await hass.async_add_executor_job(make_thumb, path, thumb, size)):
+                return web.Response(status=HTTPStatus.NOT_FOUND)
+            return web.FileResponse(thumb, headers={**cache, "Content-Type": "image/jpeg"})
+        if not await hass.async_add_executor_job(path.is_file):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+        return web.FileResponse(path, headers={**cache, "Content-Type": info.get("type") or "application/octet-stream"})
+
+
+@callback
+def async_umzug_f3(hass: HomeAssistant, entry: SCConfigEntry) -> None:
+    """0.23: Geräte und Entitäten der Format-2-Personen auf die Format-3-Person umziehen (Verlauf bleibt), wo das über die
+    Konten eindeutig ist; bereits umgezogene oder schon vorhandene Ziele bleiben unberührt."""
+    from .app_sync import f3_view  # noqa: PLC0415
+    from .f3fick import f3_kennungen  # noqa: PLC0415
+
+    rt = entry.runtime_data
+    ich = rt.fick.ich
+    if not ich or not rt.data.persons:
+        return
+    karte = f3_kennungen(f3_view(hass.data[DOMAIN]["app_sync"]), rt.data.persons, ich)
+    dreg, ereg = dr.async_get(hass), er.async_get(hass)
+    for alt, neu in karte.items():
+        alt_ident, neu_ident = f"{entry.entry_id}_p_{alt}", f"{entry.entry_id}_p_{neu}"
+        dev = dreg.async_get_device(identifiers={(DOMAIN, alt_ident)})
+        if dev is None or dreg.async_get_device(identifiers={(DOMAIN, neu_ident)}) is not None:
+            continue
+        dreg.async_update_device(dev.id, new_identifiers={(DOMAIN, neu_ident)})
+        for ent in er.async_entries_for_device(ereg, dev.id, include_disabled_entities=True):
+            if ent.unique_id.startswith(alt_ident + "_"):
+                neu_uid = neu_ident + ent.unique_id[len(alt_ident):]
+                if ereg.async_get_entity_id(ent.domain, DOMAIN, neu_uid) is None:
+                    ereg.async_update_entity(ent.entity_id, new_unique_id=neu_uid)

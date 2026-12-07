@@ -72,8 +72,9 @@ def fick_device(entry, p: dict[str, Any]) -> DeviceInfo:
 def async_remove_stale_devices(hass: HomeAssistant, entry) -> None:
     """Persons no longer in the list: remove their devices (with their entities)."""
     reg = dr.async_get(hass)
-    keep = {fick_ident(entry, p["id"])[1] for p in entry.runtime_data.data.persons}
-    names = {fick_ident(entry, p["id"])[1]: entry.runtime_data.data.view(p)["name"] for p in entry.runtime_data.data.persons}
+    fick = entry.runtime_data.fick   # 0.23: Format 3
+    keep = {fick_ident(entry, p["id"])[1] for p in fick.persons}
+    names = {fick_ident(entry, p["id"])[1]: p["name"] for p in fick.persons}
     for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
         idents = {i for d, i in dev.identifiers if d == DOMAIN}
         if any(i.startswith(f"{entry.entry_id}_p_") for i in idents) and not idents & keep:
@@ -93,7 +94,7 @@ def async_track_persons(hass: HomeAssistant, entry, make: Callable[[str], list[E
     @callback
     def _new() -> None:
         ents: list[Entity] = []
-        data = entry.runtime_data.data
+        data = entry.runtime_data.fick   # 0.23: Format 3
         for p in data.persons:
             # 0.19.1: persons that are only the target of a bezug get no device of their own (they get one once they
             # have a status or a meeting)
@@ -118,14 +119,12 @@ class FickEntity(Entity):
         self.pid = pid
         self._attr_translation_key = key
         self._attr_unique_id = f"{entry.entry_id}_p_{pid}_{key}"
-        p = entry.runtime_data.data.person(pid) or {"id": pid, "name": pid}
+        p = entry.runtime_data.fick.person(pid) or {"id": pid, "name": pid}
         self._attr_device_info = fick_device(entry, p)
 
     @property
     def p(self) -> dict[str, Any] | None:
-        d = self.entry.runtime_data.data
-        p = d.person(self.pid)
-        return d.view(p) if p else None
+        return self.entry.runtime_data.fick.person(self.pid)
 
     @property
     def available(self) -> bool:

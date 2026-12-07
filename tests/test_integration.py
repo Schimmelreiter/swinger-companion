@@ -24,6 +24,26 @@ async def _entry(hass: HomeAssistant, name="Alex"):
     return hass.config_entries.async_entries(DOMAIN)[-1]
 
 
+NOW = 1_800_000_000_000
+
+
+def _f3(hass: HomeAssistant, extra=()):
+    """0.23: Fickliste in Format 3 – eigene Person mit dem Konto joyclub:123 (TestNick), Lisa (will), Mia (gefickt,
+    Treffen im Club X), Nein (nein)."""
+    from custom_components.swinger_companion.app_sync import sync_of
+
+    u = [("f3/ich/i:a", True), ("f3/ich/i:a/konten", ["joyclub:123"]), ("f3/ich/i:a/name", "Alex")]
+    for pid, kid, nick, st in (("p:lisa", "joyclub:1", "Lisa", "want"), ("p:mia", "poppen:7", "Mia", "done"), ("p:nein", "joyclub:3", "Nein", "no")):
+        u += [(f"f3/person/{pid}", True), (f"f3/konto/{kid}", True), (f"f3/konto/{kid}/nick", nick), (f"f3/konto/{kid}/pf", kid.split(":")[0]),
+              (f"f3/konto/{kid}/uid", kid.split(":")[1]), (f"f3/konto/{kid}/person/{pid}", True),
+              (f"f3/eintrag/i:a/{pid}", True), (f"f3/eintrag/i:a/{pid}/status", st)]
+    u += [("f3/treffen/t:1", True), ("f3/treffen/t:1/ich", "i:a"), ("f3/treffen/t:1/person/p:mia", True),
+          ("f3/treffen/t:1/datum", "2026-10-03"), ("f3/treffen/t:1/zeit", "22:00"), ("f3/treffen/t:1/club", "Club X")]
+    u += list(extra)
+    res = sync_of(hass).put("", [{"unit": x, "ts": NOW + i, "value": v} for i, (x, v) in enumerate(u)], "test", server_ms=NOW + 10_000)
+    assert all(r["accepted"] for r in res), [r for r in res if not r["accepted"]]
+
+
 def _payload(**kw):
     p = {"format": "swinger-companion", "v": 1, "platform": "joyclub", "script": "2.10",
          "account": {"uid": "123", "nick": "TestNick"},
@@ -56,6 +76,9 @@ async def test_flow_webhook_sensors(hass: HomeAssistant, hass_client_no_auth) ->
     subs = [s for s in entry.subentries.values() if s.subentry_type == SUBENTRY_ACCOUNT]
     assert [s.title for s in subs] == ["TestNick@JOYclub"]
 
+    # 0.23: Geräte und Sensoren aus Format 3
+    _f3(hass)
+    await hass.async_block_till_done()
     want = hass.states.get("sensor.swinger_companion_alex_zu_ficken") or hass.states.get("sensor.swinger_companion_alex_want_to_fuck")
     done = hass.states.get("sensor.swinger_companion_alex_gefickt") or hass.states.get("sensor.swinger_companion_alex_fucked")
     assert want and want.state == "1" and want.attributes["persons"][0]["name"] == "Lisa"
@@ -68,17 +91,6 @@ async def test_flow_webhook_sensors(hass: HomeAssistant, hass_client_no_auth) ->
     names = {d.name: d for d in devs}
     assert set(names) == {"Swinger Companion Alex", "TestNick@JOYclub", "Lisa", "Mia", "Nein"}
     assert names["TestNick@JOYclub"].via_device_id == names["Swinger Companion Alex"].id
-
-    # picture sent → served only with the signed address
-    r = await client.post(url, json=encrypt(key, _payload(thumbs={"j:1": JPG})))
-    assert decrypt(key, await r.json())["need"] == []
-    await hass.async_block_till_done()
-    want = [s for s in hass.states.async_all("sensor") if s.attributes.get("persons") and s.attributes["persons"][0]["name"] == "Lisa"][0]
-    thumb = want.attributes["persons"][0]["thumb"]
-    r = await client.get(thumb)
-    assert r.status == 200 and (await r.read()).startswith(b"\xff\xd8")
-    r = await client.get(thumb.replace("&s=", "&s=0"))
-    assert r.status == 404
 
     # second account of the same person (poppen) → second device; no new subentry for the first one
     r = await client.post(url, json=encrypt(key, _payload(platform="poppen", account={"uid": "55", "nick": "PNick"})))
@@ -145,9 +157,9 @@ async def test_full_pictures(hass: HomeAssistant, hass_client_no_auth, tmp_path)
     assert ans["ok"] and ans["needPics"] == [["j:1", "a1"]]
     assert (tmp_path / "swinger_companion" / entry.entry_id / "j_1" / "a2.jpg").read_bytes().startswith(b"\xff\xd8")
     await hass.async_block_till_done()
-    want = [s for s in hass.states.async_all("sensor") if s.attributes.get("persons") and s.attributes["persons"][0]["name"] == "Lisa"][0]
-    pics = want.attributes["persons"][0]["pics"]
-    assert len(pics) == 1 and "pic_keys" not in want.attributes["persons"][0]
+    from custom_components.swinger_companion import pic_url
+
+    pics = [pic_url(entry, "j:1", "a2")]   # 0.23: Format-2-Bilder nur noch über ihre signierte Adresse
     r = await client.get(pics[0])
     assert r.status == 200 and (await r.read()).startswith(b"\xff\xd8")
     assert (await client.get(pics[0].replace("?s=", "?s=0"))).status == 404
@@ -161,30 +173,27 @@ async def test_full_pictures(hass: HomeAssistant, hass_client_no_auth, tmp_path)
     # list without pictures later: stored pictures stay
     r = await client.post(url, json=encrypt(key, _payload()))
     assert decrypt(key, await r.json())["needPics"] == []
-    await hass.async_block_till_done()
-    want = [s for s in hass.states.async_all("sensor") if s.attributes.get("persons") and s.attributes["persons"][0]["name"] == "Lisa"][0]
-    assert len(want.attributes["persons"][0]["pics"]) == 1
+    assert (await client.get(pics[0])).status == 200
 
 
 async def test_person_devices_and_return_path(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.23: Änderungen in Home Assistant gehen als Format-3-Einheiten in den Abgleich (die Skripte übernehmen sie)."""
+    from custom_components.swinger_companion.app_sync import f3_view, sync_of
+
     entry = await _entry(hass)
     client = await hass_client_no_auth()
-    url = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}"
-    key = entry.data[CONF_KEY]
-    persons = _payload()["persons"]
-    persons[0]["notes"] = "kurz"
-    await client.post(url, json=encrypt(key, _payload(persons=persons)))
+    await client.post(f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", json=encrypt(entry.data[CONF_KEY], _payload()))
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
+    _f3(hass, [("f3/eintrag/i:a/p:lisa/notiz", "kurz")])
+    await hass.async_block_till_done()
     reg = dr.async_get(hass)
     devs = {d.name: d for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
     assert {"Lisa", "Mia", "Nein"} <= set(devs)
     assert devs["Lisa"].via_device_id == devs["Swinger Companion Alex"].id
-    sel = [s for s in hass.states.async_all("select")]
-    lisa_sel = next(s for s in sel if s.state == "want")
+    lisa_sel = next(s for s in hass.states.async_all("select") if s.state == "want")
     lisa_text = next(s for s in hass.states.async_all("text") if s.state == "kurz")
 
-    # change status and note in Home Assistant → shown at once, sent to the script
     await hass.services.async_call("select", "select_option", {"entity_id": lisa_sel.entity_id, "option": "done"}, blocking=True)
     await hass.services.async_call("text", "set_value", {"entity_id": lisa_text.entity_id, "value": "neu"}, blocking=True)
     await hass.services.async_call(DOMAIN, "add_meet", {"device_id": devs["Lisa"].id, "date": "2026-11-20", "time": "21:30", "club": "Club Y"}, blocking=True)
@@ -192,25 +201,44 @@ async def test_person_devices_and_return_path(hass: HomeAssistant, hass_client_n
     assert hass.states.get(lisa_sel.entity_id).state == "done"
     done = [s for s in hass.states.async_all("sensor") if s.entity_id.endswith(("_gefickt", "_fucked"))][0]
     lisa = next(p for p in done.attributes["persons"] if p["name"] == "Lisa")
-    assert lisa["pending"] and lisa["notes"] == "neu" and lisa["meets"] == 1 and lisa["last_meet"]["club"] == "Club Y"
-    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _payload(persons=persons)))).json())
-    ch = ans["changes"]
-    assert len(ch) == 1 and ch[0]["id"] == "j:1" and ch[0]["status"] == "done" and ch[0]["notes"] == "neu"
-    assert ch[0]["meets"][0]["date"] == "2026-11-20" and ch[0]["meets"][0]["time"] == "21:30"
-    # an older acknowledgement does not remove a newer change
-    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _payload(persons=persons, ack=[{"id": "j:1", "rev": ch[0]["rev"] - 1}])))).json())
-    assert ans["changes"]
-    persons[0].update(status="done", notes="neu", meets=[{"date": "2026-11-20", "time": "21:30", "club": "Club Y"}])
-    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _payload(persons=persons, ack=[{"id": "j:1", "rev": ch[0]["rev"]}])))).json())
-    assert ans["changes"] == []
-    await hass.async_block_till_done()
-    assert hass.states.get(lisa_sel.entity_id).state == "done"
+    assert lisa["notes"] == "neu" and lisa["meets"] == 1 and lisa["last_meet"]["club"] == "Club Y"
+    V = f3_view(sync_of(hass))
+    assert V["eintrag"]["i:a/p:lisa"]["status"] == "done" and V["eintrag"]["i:a/p:lisa"]["notiz"] == "neu"
+    t = next(t for t in V["treffen"].values() if t.get("club") == "Club Y")
+    assert t["ich"] == "i:a" and t["personen"] == ["p:lisa"] and t["datum"] == "2026-11-20" and t["zeit"] == "21:30"
+    assert V["eintrag"]["i:a/p:lisa"]["_by"]["status"] == "HA"
 
-    # person gone → its device is removed
-    await client.post(url, json=encrypt(key, _payload(persons=persons[:2])))
+    # Status entfernt (z. B. im Skript) → das Gerät verschwindet
+    sync_of(hass).put("", [{"unit": "f3/eintrag/i:a/p:nein/status", "ts": NOW + 99_999, "deleted": True}], "test", server_ms=NOW + 100_000)
     await hass.async_block_till_done()
     names = {d.name for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
     assert "Nein" not in names and "Lisa" in names
+
+
+async def test_umzug_von_format2(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.23: Geräte und Entitäten der Format-2-Personen ziehen mit ihrem Verlauf auf die Format-3-Person um."""
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _entry(hass)
+    client = await hass_client_no_auth()
+    await client.post(f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", json=encrypt(entry.data[CONF_KEY], _payload()))
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    # alte Geräte wie bis 0.22 (Format-2-ID j:1)
+    rt = entry.runtime_data
+    rt.data.persons[0]["profiles"] = [{"pf": "joyclub", "uid": "1", "name": "Lisa", "url": ""}]
+    await rt.store.async_save(rt.data.as_dict())
+    dreg, ereg = dr.async_get(hass), er.async_get(hass)
+    dev = dreg.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"{entry.entry_id}_p_j:1")}, name="Lisa")
+    ent = ereg.async_get_or_create("select", DOMAIN, f"{entry.entry_id}_p_j:1_status", device_id=dev.id, suggested_object_id="lisa_status")
+    # wie beim ersten Start mit 0.23: Format 3 ist schon da, die Geräte stammen noch aus Format 2
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    _f3(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert ereg.async_get(ent.entity_id).unique_id == f"{entry.entry_id}_p_p:lisa_status", "gleiche Entität, neue Kennung"
+    assert dreg.async_get(dev.id).identifiers == {(DOMAIN, f"{entry.entry_id}_p_p:lisa")}
+    assert hass.states.get(ent.entity_id).state == "want"
 
 
 async def test_import_files(hass: HomeAssistant, hass_client_no_auth, tmp_path) -> None:
@@ -220,6 +248,8 @@ async def test_import_files(hass: HomeAssistant, hass_client_no_auth, tmp_path) 
     entry = await _entry(hass)
     client = await hass_client_no_auth()
     await client.post(f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", json=encrypt(entry.data[CONF_KEY], _payload()))
+    await hass.async_block_till_done()
+    _f3(hass)
     await hass.async_block_till_done()
     src = tmp_path / "import" / "lisa"
     (src / "a").mkdir(parents=True)
@@ -280,27 +310,25 @@ async def test_import_files(hass: HomeAssistant, hass_client_no_auth, tmp_path) 
 
 
 async def test_own_name(hass: HomeAssistant, hass_client_no_auth) -> None:
+    from custom_components.swinger_companion.app_sync import f3_view, sync_of
+
     entry = await _entry(hass)
     client = await hass_client_no_auth()
-    url = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}"
-    key = entry.data[CONF_KEY]
-    persons = _payload()["persons"]
-    persons[1]["alias"] = "Kim"
-    await client.post(url, json=encrypt(key, _payload(persons=persons)))
+    await client.post(f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", json=encrypt(entry.data[CONF_KEY], _payload()))
+    await hass.async_block_till_done()
+    _f3(hass, [("f3/eintrag/i:a/p:mia/name", "Kim")])
     await hass.async_block_till_done()
     reg = dr.async_get(hass)
     names = {d.name for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
     assert "Kim (Mia)" in names
     done = [s for s in hass.states.async_all("sensor") if s.entity_id.endswith(("_gefickt", "_fucked"))][0]
     assert done.attributes["persons"][0]["name"] == "Kim (Mia)" and done.attributes["persons"][0]["nick"] == "Mia"
-    # set in Home Assistant → device and lists follow at once, the script gets the change
     lisa_alias = next(s for s in hass.states.async_all("text") if s.entity_id.endswith(("lisa_eigener_name", "lisa_own_name")))
     await hass.services.async_call("text", "set_value", {"entity_id": lisa_alias.entity_id, "value": "Alexa"}, blocking=True)
     await hass.async_block_till_done()
     names = {d.name for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
     assert "Alexa (Lisa)" in names
-    ans = decrypt(key, await (await client.post(url, json=encrypt(key, _payload(persons=persons)))).json())
-    assert ans["changes"][0]["alias"] == "Alexa"
+    assert f3_view(sync_of(hass))["eintrag"]["i:a/p:lisa"]["name"] == "Alexa"
 
 
 async def test_video_parts(hass: HomeAssistant, hass_client_no_auth, tmp_path) -> None:
@@ -348,11 +376,9 @@ async def test_video_parts(hass: HomeAssistant, hass_client_no_auth, tmp_path) -
         assert data[4:8] == b"ftyp"  # remuxed to MP4
     else:
         assert data == raw
-    await hass.async_block_till_done()
-    want = [s for s in hass.states.async_all("sensor") if s.attributes.get("persons") and s.attributes["persons"][0]["name"] == "Lisa"][0]
-    p = want.attributes["persons"][0]
-    assert p["pics"] == [] and len(p["videos"]) == 1
-    r = await client.get(p["videos"][0])
+    from custom_components.swinger_companion import pic_url
+
+    r = await client.get(pic_url(entry, "j:1", "joyclub-v5"))
     assert r.status == 200 and r.headers["Content-Type"] == "video/mp4"
 
 

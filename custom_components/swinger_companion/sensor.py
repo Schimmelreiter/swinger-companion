@@ -40,6 +40,10 @@ class _Base(SensorEntity):
     def data(self):
         return self.entry.runtime_data.data
 
+    @property
+    def fick(self):   # 0.23: Fickliste aus Format 3
+        return self.entry.runtime_data.fick
+
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE.format(self.entry.entry_id), self._update))
 
@@ -64,9 +68,9 @@ class ListSensor(_Base):
 
     def _persons(self) -> list[dict[str, Any]]:
         # "Nie wieder!" also means "gefickt": those persons belong to the done list (the card can hide them)
-        out = self.data.by_status(self.status)
+        out = self.fick.by_status(self.status)
         if self.status == STATUS_DONE:
-            out = out + self.data.by_status(STATUS_NEVER)
+            out = out + self.fick.by_status(STATUS_NEVER)
         return out
 
     @property
@@ -92,7 +96,7 @@ class LastMeetSensor(_Base):
 
     def _last(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
         best = None
-        for p in self.data.persons:
+        for p in self.fick.persons:
             m = p.get("last_meet")
             if m and m.get("at") and (best is None or m["at"] > best[1]["at"]):
                 best = (p, m)
@@ -156,11 +160,11 @@ class FickLastMeet(FickEntity, SensorEntity):
 
     @property
     def entity_picture(self) -> str | None:
-        return thumb_url(self.entry, self.entry.runtime_data.data, self.pid)
+        return thumb_url(self.entry, self.entry.runtime_data.fick, self.pid)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        p = self.entry.runtime_data.data.person(self.pid)
+        p = self.entry.runtime_data.fick.person(self.pid)
         if not p:
             return {}
         v = person_view(self.entry, p)
@@ -169,4 +173,4 @@ class FickLastMeet(FickEntity, SensorEntity):
                 "profiles": v.get("profiles") or [], "pics": v.get("pics") or [], "videos": v.get("videos") or [], "pending": bool(v.get("pending")),
                 # 0.19: Bezug zu anderen Einträgen (nicht dieselbe Person)
                 "bezug": [{"id": b["id"], "art": b["art"], "text": b.get("text") or "",
-                           "name": (self.entry.runtime_data.data.person(b["id"]) or {}).get("name") or b["id"]} for b in v.get("bezug") or []]}
+                           "name": (self.entry.runtime_data.fick.person(b["id"]) or {}).get("name") or b["id"]} for b in v.get("bezug") or []]}

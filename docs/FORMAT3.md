@@ -213,6 +213,14 @@ Ab 0.22.5 hat jeder Gast mit Profilbild `b`: den SHA-256 eines Vorschaubilds (JP
 Bildserver lädt und in `_f3/` ablegt (`/v1/media/<sha>`) – es bleibt, wenn das Profil gelöscht wird. Dieselbe
 Bildadresse wird nur einmal geladen (Speicher `swinger_companion.gastbilder`).
 
+### Home Assistant: Geräte und Sensoren (ab 0.23)
+Die Fickliste-Geräte, ihre Entitäten (Status, Notiz, eigener Name, letztes Treffen) und die Listen-Sensoren lesen Format 3:
+der Eintrag gehört zu der eigenen Person `i:…`, deren `konten[]` ein Konto des Eintrags enthalten; ein Gerät je Person mit
+Status. Änderungen in Home Assistant werden Format-3-Einheiten (`eintrag/…/status|notiz|name`, neues `treffen`), `by` „HA“.
+Bilder kommen aus `_f3/` über signierte Adressen (`/api/swinger_companion/f3m/<entry>/<sha>`). Beim ersten Start ziehen
+Geräte und Entitäten der Format-2-Personen auf die Format-3-Person um, wo das über die Konten eindeutig ist (Verlauf bleibt).
+„Dateien einlesen“ legt die Dateien zusätzlich als selbst zugefügte Medien der Person ab (`person/<p>/medium/…`).
+
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
 
