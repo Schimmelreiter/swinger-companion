@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.10 (07.12.2026)
+- Geschlechterverteilung: die Symbole der JOYCE-App (genormte Geschlechtszeichen, in ihren Maßen) statt Schriftzeichen;
+  ein Klick auf einen Kreis öffnet die Party-Seite mit dem Reiter „Frauen“, „Paare“ bzw. „Männer“ der Gästeliste
+
 0.13.9 (07.12.2026)
 - Geschlechterverteilung („Meine Event-Anmeldungen“, Detailkarte): Kreise exakt wie in der JOYCE-App – Durchmesser
   65 + 1,35 je Prozentpunkt, 20 px Überlappung, kleinster Wert oben, Farben #A11A17/#C51A1B/#FF8533 (Deckkraft 0,64),

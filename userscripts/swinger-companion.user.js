@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.9
+// @version      0.13.10
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -7267,7 +7267,15 @@
       // Überlappung, der kleinste Wert liegt oben; Farben #A11A17/#C51A1B/#FF8533 mit Deckkraft 0,64; „NN%“ weiß 16 px fett,
       // Symbol darüber. W = verfügbare Breite: passt die Gruppe nicht hinein, wird alles gleichmäßig verkleinert.
       const GV_KREIS = { f: 'rgba(161,26,23,.64)', p: 'rgba(197,26,27,.64)', m: 'rgba(255,133,51,.64)' };
-      function gvKreiseHtml(gv, W = 0) {
+      // Symbole der App (ic_gender_woman 9,1 × 14, ic_gender_straight_couple 16 × 16, ic_gender_man 14 × 14 dp; genormte Zeichen)
+      const GV_ICON = {
+        f: [9.1, 14, 'M4.55,0a4.55,4.55 0,0 0,-0.488 9.074L4.062,11.12h-1.787a0.487,0.487 0,0 0,0 0.975h1.787v1.418a0.488,0.488 0,1 0,0.975 0L5.037,12.095h1.787a0.487,0.487 0,0 0,0 -0.975h-1.787L5.037,9.074A4.55,4.55 0,0 0,4.55 0ZM4.55,8.125a3.575,3.575 0,1 1,3.575 -3.575A3.575,3.575 0,0 1,4.55 8.125Z'],
+        p: [16.008, 15.989, 'M15.999,0.428a0.074,0.074 0,0 0,0 -0.021L15.999,0.381a0.036,0.036 0,0 0,-0.006 -0.024c-0.006,-0.008 0,-0.015 -0.006,-0.022l-0.008,-0.023a0.026,0.026 0,0 0,-0.008 -0.022l-0.01,-0.021 -0.011,-0.022 -0.012,-0.02c0,-0.007 -0.008,-0.014 -0.013,-0.021L15.907,0.185l-0.013,-0.017a0.437,0.437 0,0 0,-0.068 -0.068L15.807,0.087l-0.02,-0.015 -0.022,-0.013 -0.019,-0.011L15.726,0.037l-0.02,-0.009 -0.023,-0.008 -0.022,-0.008 -0.023,-0.006 -0.023,-0.006L12.269,-0a0.488,0.488 0,0 0,0 0.975h2.073L11.782,3.537a4.546,4.546 0,0 0,-5.033 -0.414,4.542 4.542,0 1,0 -2.687,8.489v1.534L2.275,13.146a0.488,0.488 0,0 0,-0.044 0.975h1.831v1.383a0.488,0.488 0,0 0,0.975 0L5.037,14.119h1.787a0.487,0.487 0,1 0,0 -0.975L5.037,13.144L5.037,11.61a4.537,4.537 0,0 0,1.712 -0.541,4.55 4.55,0 0,0 1.718,0.552 6.9,6.9 0,0 0,0.975 0,4.547 4.547,0 0,0 3.035,-7.4l2.556,-2.556L15.033,3.737a0.488,0.488 0,0 0,0.975 0L16.008,0.488A0.28,0.28 0,0 1,15.999 0.428ZM8.123,7.086a3.552,3.552 0,0 1,-1.375 2.8,3.535 3.535,0 0,1 0,-5.6A3.552,3.552 0,0 1,8.123 7.086ZM4.548,10.661a3.575,3.575 0,1 1,1.328 -6.889,4.4 4.4,0 0,0 -0.485,0.5 4.534,4.534 0,0 0,0.471 6.134A3.568,3.568 0,0 1,4.548 10.661ZM12.523,7.085h0a3.559,3.559 0,0 1,-4.884 3.319,4.522 4.522,0 0,0 0.433,-6.2c-0.14,-0.155 -0.294,-0.3 -0.445,-0.44a3.538,3.538 0,0 1,1.321 -0.259A3.574,3.574 0,0 1,12.523 7.085Z'],
+        m: [13.998, 14, 'M13.856,0.143a0.487,0.487 0,0 0,-0.384 -0.141h-3.21a0.487,0.487 0,1 0,0 0.975h2.071L7.4,5.909a4.538,4.538 0,1 0,0.691 0.689l4.932,-4.932v2.073a0.487,0.487 0,1 0,0.975 0L13.998,0.49a0.485,0.485 0,0 0,-0.143 -0.346ZM4.549,13.026A3.575,3.575 0,1 1,8.124 9.45a3.575,3.575 0,0 1,-3.575 3.575Z'],
+      };
+      const GV_ANKER = { f: 'w', p: 'p', m: 'm' };   // Reiter der Gästeliste auf der Party-Seite (#guest_w/_p/_m)
+      // url: Party-Seite – ein Klick auf einen Kreis öffnet die Gästeliste, gefiltert auf diese Gruppe (wie in der App)
+      function gvKreiseHtml(gv, W = 0, url = '') {
         const q = gvPct(gv), keys = ['f', 'p', 'm'].filter((k) => q[k] > 0);
         if (!keys.length) return '';
         const dm = (k) => 65 + 1.35 * q[k];
@@ -7275,10 +7283,15 @@
         const f = W > 0 ? Math.min(1, W / breite) : 1;
         const rang = keys.slice().sort((x, y) => q[y] - q[x]);   // absteigend: größter unten
         const px = (v) => `${(v * f).toFixed(1)}px`;
-        const kreise = keys.map((k, i) => `<div style="flex:none;width:${px(dm(k))};height:${px(dm(k))};border-radius:50%;background:${GV_KREIS[k]};` +
-          `display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;z-index:${10 + rang.indexOf(k) * 10 + i};` +
-          `${i ? `margin-left:${px(-20)};` : ''}color:#fff;font:700 ${px(16)}/${px(21)} 'Proxima Nova Soft',system-ui,sans-serif">` +
-          `<span style="margin-bottom:${px(4)}">${GV_SYM[k]}</span><span>${q[k]}%</span></div>`).join('');
+        const tag = url ? 'a' : 'div';
+        const kreise = keys.map((k, i) => {
+          const [iw, ih, d] = GV_ICON[k];
+          const href = url ? ` href="${escHtml(url.split('#')[0] + '#jaf-gaeste=' + GV_ANKER[k])}" title="Gästeliste: ${{ f: 'Frauen', p: 'Paare', m: 'Männer' }[k]}"` : '';
+          return `<${tag}${href} style="flex:none;width:${px(dm(k))};height:${px(dm(k))};border-radius:50%;background:${GV_KREIS[k]};text-decoration:none;cursor:${url ? 'pointer' : 'default'};` +
+            `display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;z-index:${10 + rang.indexOf(k) * 10 + i};` +
+            `${i ? `margin-left:${px(-20)};` : ''}color:#fff;font:700 ${px(16)}/${px(21)} 'Proxima Nova Soft',system-ui,sans-serif">` +
+            `<svg viewBox="0 0 ${iw} ${ih}" width="${px(iw)}" height="${px(ih)}" style="margin-bottom:${px(4)}" aria-hidden="true"><path fill="#fff" d="${d}"/></svg><span>${q[k]}%</span></${tag}>`;
+        }).join('');
         return `<div class="jaf-gv-kreise" role="img" aria-label="Frauen ${q.f} %, Paare ${q.p} %, Männer ${q.m} %" style="display:flex;align-items:center;justify-content:center">${kreise}</div>`;
       }
       const gvTitle = (gv) => `Anmeldungen: ${gv.f} Frauen, ${gv.p} Paare, ${gv.m} Männer (Stand ${fmtTs(gv.ts || 0)})`;
@@ -7320,7 +7333,8 @@
                 av.insertAdjacentElement('afterend', d);
                 left.style.display = 'flex'; left.style.flexDirection = 'column'; left.style.alignSelf = 'stretch';
               }
-              const h = gvKreiseHtml(gv, Math.max(120, left.clientWidth - 8));
+              const pa = it.querySelector('a[href*="/event/"]');
+              const h = gvKreiseHtml(gv, Math.max(120, left.clientWidth - 8), pa ? pa.href : '');
               if (d.__jafGv !== h) { d.__jafGv = h; d.innerHTML = h; d.title = gvTitle(gv); }
             } else if (d) d.remove();
           } else {
@@ -7338,6 +7352,17 @@
       }
       // ---- 0.13.8: Veranstaltungen eines Clubs (auch „Archiv“): AWO-Faktor und Geschlechterverteilung nur für Partys, die das
       // Skript schon kennt (aus „Meine Event-Anmeldungen“) – kein Scan, kein Vorab-Sammeln, keine Knöpfe ----
+      // Party-Seite mit #jaf-gaeste=w|p|m (Klick auf einen Kreis): den Reiter der Gästeliste öffnen und hinscrollen
+      if (!IN_FRAME && /^\/event\//.test(location.pathname) && /#jaf-gaeste=[wpm]$/.test(location.hash)) {
+        const gruppe = location.hash.slice(-1);
+        (async () => {
+          const a = await waitFor(() => document.querySelector(`#guest_list a[href="#guest_${gruppe}"]`), 20000);
+          if (!a) return;
+          a.click();
+          (document.getElementById('guest_list') || a).scrollIntoView({ block: 'start' });
+          history.replaceState(null, '', location.pathname + location.search);
+        })().catch(() => {});
+      }
       const isClubEventsPage = () => /^\/club\/veranstaltungen\/\d+(-archive)?\.[^/]+\.html$/.test(location.pathname);
       let clubAwoHa = '';
       function clubEventBadges() {

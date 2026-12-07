@@ -209,21 +209,34 @@ test('JOYclub: Geschlechterverteilung als Kreise wie in der JOYCE-App (Größe, 
     const box = document.createElement('div'); document.body.append(box);
     box.innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 });
     const k = [...box.querySelectorAll('.jaf-gv-kreise > div')].map((d) => { const b = d.getBoundingClientRect(); const cs = getComputedStyle(d); return { w: +b.width.toFixed(1), x: +b.left.toFixed(1), z: +cs.zIndex, bg: cs.backgroundColor, t: d.textContent }; });
+    const svg = [...box.querySelectorAll('.jaf-gv-kreise svg')].map((x) => [+x.getAttribute('width').replace('px', ''), +x.getAttribute('height').replace('px', '')]);
+    box.innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 }, 0, 'https://www.joyclub.de/event/5.x.html');
+    const links = [...box.querySelectorAll('.jaf-gv-kreise > a')].map((x) => x.href);
     box.innerHTML = window.__joy.gvKreiseHtml({ f: 0, p: 0, m: 100, n: 1 });
     const eins = box.querySelectorAll('.jaf-gv-kreise > div').length;
     box.innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 }, 150);
     const ks = [...box.querySelectorAll('.jaf-gv-kreise > div')].map((d) => d.getBoundingClientRect());
     const klein = ks[ks.length - 1].right - ks[0].left;
-    return { k, eins, leer: window.__joy.gvKreiseHtml({ f: 0, p: 0, m: 0, n: 0 }), klein };
+    return { k, svg, links, eins, leer: window.__joy.gvKreiseHtml({ f: 0, p: 0, m: 0, n: 0 }), klein };
   });
   assert.deepEqual(r.k.map((x) => x.w), [78.5, 119, 132.5], '65 + 1,35 je Prozentpunkt');
   assert.equal(+(r.k[1].x - (r.k[0].x + r.k[0].w)).toFixed(1), -20, '20 px Überlappung');
   assert.ok(r.k[0].z > r.k[1].z && r.k[1].z > r.k[2].z, 'kleinster Wert oben');
   assert.deepEqual(r.k.map((x) => x.bg), ['rgba(161, 26, 23, 0.64)', 'rgba(197, 26, 27, 0.64)', 'rgba(255, 133, 51, 0.64)']);
-  assert.deepEqual(r.k.map((x) => x.t), ['♀10%', '⚤40%', '♂50%']);
+  assert.deepEqual(r.k.map((x) => x.t), ['10%', '40%', '50%']);
+  assert.deepEqual(r.svg, [[9.1, 14], [16, 16], [14, 14]], 'Symbole der App in ihren Maßen (auf 0,1 px)');
+  assert.deepEqual(r.links, ['https://www.joyclub.de/event/5.x.html#jaf-gaeste=w', 'https://www.joyclub.de/event/5.x.html#jaf-gaeste=p', 'https://www.joyclub.de/event/5.x.html#jaf-gaeste=m']);
   assert.equal(r.eins, 1, '0 % = kein Kreis'); assert.equal(r.leer, '');
   assert.ok(Math.abs(r.klein - 150) < 1, 'auf verfügbare Breite verkleinert');
   await page.evaluate(() => { document.body.style.background = '#1b1c1f'; document.body.innerHTML = '<div id="b" style="padding:20px;display:inline-block"></div>'; document.getElementById('b').innerHTML = window.__joy.gvKreiseHtml({ f: 10, p: 40, m: 50, n: 100 }); });
   await page.locator('#b').screenshot({ path: process.env.GV_SHOT || '/tmp/gv.png' });
+  await ctx.close();
+});
+
+test('JOYclub: Party-Seite mit #jaf-gaeste=p öffnet den Reiter „Paare“ der Gästeliste', async () => {
+  const html = '<html><head></head><body data-session-user-id="9000"><main><div id="guest_list"><ul class="nav-pills"><li><a href="#guest_alle">Alle (3)</a></li><li><a href="#guest_p" onclick="window.__geklickt=this.getAttribute(\'href\');return false">Paare (1)</a></li></ul></div></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/event/5.x.html#jaf-gaeste=p', html, api: joyApi(() => ({ data: null })), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => window.__geklickt === '#guest_p'), 'Reiter angeklickt');
+  assert.equal(await page.evaluate(() => location.hash), '');
   await ctx.close();
 });
