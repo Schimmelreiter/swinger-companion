@@ -337,6 +337,26 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
                             fehler_g.append(f"{wer}: {err}"[:120])
                     if "name" in werte and gaeste is not None:
                         break
+                # 0.22.3: GraphQL sperrt manche Partys für alle Konten (EventAccessRestrictedByAge,
+                # OrganiserContentRestricted); die Webseite zeigt sie weiter → Event-Seite/iCal und guests_scroll_data
+                web = reihe[0]
+                wer = "Web " + str(web.options.get(CONF_NICK) or konto_f3_id(web) or "")
+                if "name" not in werte:
+                    try:
+                        d = await web.client.event_details(parser.Card(event_id=x["eid"], url=x["link"]))
+                        if d.start:
+                            ende = parser.end_from_description(d.description or d.ics_description, d.start) or d.start + STANDARD_DAUER
+                            werte.update(name=d.title, club=d.location_name, wo=_ort_aus_anschrift(d.address),
+                                         start=d.start.isoformat(), ende=ende.isoformat())
+                            abgerufen_von = abgerufen_von or wer
+                    except JoyclubError as err:
+                        fehler_a.append(f"{wer}: {err}"[:120])
+                if gaeste is None:
+                    try:
+                        gaeste = await web.client.guests_page(x["eid"], x["link"])
+                        abgerufen_von = abgerufen_von or wer
+                    except JoyclubError as err:
+                        fehler_g.append(f"{wer}: {err}"[:120])
                 if "name" not in werte:
                     hinweis.extend(f"Angaben: {f}" for f in fehler_a)
                 if gaeste is None:

@@ -146,6 +146,15 @@ class FakeAbruf(FakeClient):
             raise JoyclubError("weg")
         return d
 
+    async def event_details(self, card):   # Webseite (Rückfall)
+        return await FakeAbruf.event_details_graph(self, card)
+
+    async def guests_page(self, event_id, url=None):
+        if event_id in ("404", "405"):
+            from custom_components.swinger_companion.joy.api import JoyclubError
+            raise JoyclubError("weg")
+        return [g("Web")]
+
 
 async def test_partys_nachtragen() -> None:
     from custom_components.swinger_companion.partys import async_nachtragen, zeile_lesen
@@ -237,3 +246,37 @@ async def test_partys_nachtragen_anderes_konto() -> None:
     # beide nur gemerkt: KontoA zuerst (Reihenfolge der Konten), scheitert → KontoB
     r = await async_nachtragen(h, [kopf, "https://www.joyclub.de/event/2.y.html 2024-01-02 | gemerkt | gemerkt"], pause=0)
     assert r[0]["abgerufen_von"] == "KontoB" and r[0]["name"] == "KAI Party" and not r[0]["hinweise"]
+
+
+
+async def test_partys_nachtragen_web_rueckfall() -> None:
+    """0.22.3: sperrt GraphQL die Party für alle Konten, kommen Angaben und Gästeliste von der Webseite."""
+    from custom_components.swinger_companion.joy.api import JoyclubError
+    from custom_components.swinger_companion.partys import async_nachtragen
+
+    class AlterGesperrt(FakeAbruf):
+        async def event_details_graph(self, card):
+            raise JoyclubError("GetEventConsumerView: EventAccessRestrictedByAge")
+
+        async def guests_graph(self, event_id):
+            raise JoyclubError("GetEventGuestListQuery: EventAccessRestrictedByAge")
+
+    a = konto("1", [], client=AlterGesperrt())
+    a.options["nick"], a.title = "KontoA", "KontoA@JOYclub"
+    h = PartyHistorie(SyncHub(None), lambda: [a])
+    r = await async_nachtragen(h, ["https://www.joyclub.de/event/1.x.html"], pause=0)
+    assert r[0]["abgerufen_von"] == "Web KontoA" and r[0]["name"] == "KAI Party" and r[0]["gaeste"] == 1 and not r[0]["hinweise"]
+
+
+def test_gaeste_karten() -> None:
+    """Karten der Gästeliste von der Webseite (guests_scroll_data) → Gäste wie aus GraphQL."""
+    karte = lambda innen: f'<li class="date_card col-lg-3" data-card-id=""><div class="ha_2">{innen}</div></li>'
+    html = (karte('<a class="card normal" href="https://www.joyclub.de/my/123.anna_b.html"><strong>Anna_B</strong>'
+                  '<div class="user_card_footer_line_one"><span>57 Jahre&nbsp;<j-gender-icon universal-gender="2"></j-gender-icon></span></div></a>')
+            + karte('<div class="user_card_footer_line_one">Paar (Anonym) 45 + 48 Jahre <j-gender-icon universal-gender="3"></j-gender-icon></div>')
+            + karte('<div class="user_card_footer_line_one">3 Männer (Extern)</div>')
+            + karte('<a class="card" href="https://www.joyclub.de/club/9.shop.html"><strong>Shop</strong></a>'))
+    gs = [x for _k, x in parser.guest_cards(html)]
+    assert gs == [{"t": "Frau", "a": [57], "n": "Anna_B", "l": "https://www.joyclub.de/profile/123.anna_b.html"},
+                  {"t": "Paar", "a": [45, 48], "anon": True},
+                  {"t": "Mann (extern)", "a": [], "anon": True}]

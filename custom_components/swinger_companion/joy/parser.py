@@ -585,3 +585,46 @@ def guest_from_graph(node: dict) -> dict:
         if node.get("__typename") == "ExternalEventGuestView":
             g["t"] = (typ + " (extern)").strip()
     return g
+
+
+# 0.22.3: Gästeliste über die Webseite (POST /event/guests_scroll_data, fertige Karten li.date_card) – Rückfall, wenn
+# GraphQL eine Party sperrt (EventAccessRestrictedByAge, OrganiserContentRestricted); die Webseite zeigt sie weiter
+CARD_GENDER = {"1": "Mann", "2": "Frau", "3": "Paar", "7": "Transfrau"}
+_CARD_LINK = re.compile(r'href="[^"]*/(?:my|profile)/(\d+)\.([^"./]+)\.html')
+_CARD_AGES = re.compile(r"(\d{2,3})(?:\s*\+\s*(\d{2,3}))?\s*Jahre")
+_CARD_ANON = re.compile(r"(Paare?|Frauen?|Männer|Mann)\s*\((Anonym|Extern)\)", re.I)
+
+
+def guest_cards(html: str) -> list[tuple[str, dict]]:
+    """Karten der Gästeliste (HTML) → [(Schlüssel, {n?, t, a, l?, anon?})] – nur, was die Karte zeigt."""
+    out: list[tuple[str, dict]] = []
+    for teil in re.split(r'<li\b[^>]*class="[^"]*\bdate_card\b', html)[1:]:
+        text = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", teil))).strip()
+        link = _CARD_LINK.search(teil)
+        andere = re.search(r'<a\b[^>]*href="([^"]+)"', teil)
+        if not link and andere:
+            continue   # Shop, Club, Veranstalter: kein Gast
+        m = _CARD_AGES.search(text)
+        ages = [int(x) for x in (m.groups() if m else ()) if x and 18 <= int(x) <= 120]
+        gm = re.search(r'universal-gender="(\d+)"', teil)
+        typ = CARD_GENDER.get(gm.group(1), f"Typ {gm.group(1)}") if gm else ""
+        art = _CARD_ANON.search(text)
+        if art:
+            w = art.group(1).lower()
+            typ = "Paar" if w.startswith("paar") else "Frau" if w.startswith("frau") else "Mann"
+        if not typ:
+            typ = "Paar" if re.search(r"\bPaar\b", text) else "Frau" if re.search(r"\bFrau", text) else "Mann"
+        g: dict = {"t": typ, "a": ages}
+        if link and not (art and art.group(2).lower() == "anonym"):
+            name_m = re.search(r"<strong[^>]*>(.*?)</strong>", teil, re.S)
+            name = html_lib.unescape(re.sub(r"<[^>]+>", "", name_m.group(1))).strip() if name_m else link.group(2)
+            g["n"] = name
+            g["l"] = f"https://www.joyclub.de/profile/{int(link.group(1))}.{link.group(2)}.html"
+            key = "p" + link.group(1)
+        else:
+            g["anon"] = True
+            if art and art.group(2).lower() == "extern":
+                g["t"] = typ + " (extern)"
+            key = "x" + str(len(out)) + text[:60]
+        out.append((key, g))
+    return out

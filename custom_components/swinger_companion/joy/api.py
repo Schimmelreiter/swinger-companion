@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -307,6 +308,45 @@ class JoyclubClient:
             if not pi.get("hasNextPage") or not pi.get("endCursor") or pi.get("endCursor") == after:
                 break
             after = pi["endCursor"]
+        return out
+
+    async def guests_page(self, event_id: str, url: str | None = None) -> list[dict[str, Any]]:
+        """0.22.3: Gästeliste über die Webseite (Event-Seite, dann POST /event/guests_scroll_data seitenweise) – wenn
+        GraphQL die Party sperrt; die Webseite zeigt sie weiter. [{n?, t, a, l?, anon?}] wie guests_graph."""
+        seite = url or f"{BASE}/event/{int(event_id)}.html"
+        page = await self._get_page(seite)
+        ck = re.search(r'data-cache-killer="([^"]+)"', page)
+        if not ck:
+            raise JoyclubError("Gästeliste (Web): cache_killer fehlt")
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for number in range(1, 101):
+            if number > 1:
+                await asyncio.sleep(0.4)
+            status, _, body = await self._request(
+                "POST", f"{BASE}/event/guests_scroll_data",
+                data={"cache_killer": ck.group(1), "data": json.dumps({"event_id": int(event_id), "gender": "alle", "page": number},
+                                                                       separators=(",", ":"))},
+                headers={"X-Requested-With": "XMLHttpRequest", "Referer": seite})
+            try:
+                elements = json.loads(body)["content"].get("elements") or []
+            except (ValueError, KeyError, TypeError, AttributeError) as err:
+                raise JoyclubError(f"Gästeliste (Web) Seite {number}: HTTP {status}") from err
+            sig = str(hash("".join(elements)))
+            if sig in seen:   # dieselbe Seite noch einmal: Ende
+                break
+            seen.add(sig)
+            neu = 0
+            for key, g in parser.guest_cards("".join(elements)):
+                if key.startswith("p") and key in seen:
+                    continue
+                if key.startswith("x"):
+                    key = f"x{number}:{key}"
+                seen.add(key)
+                out.append(g)
+                neu += 1
+            if not elements or not neu:
+                break
         return out
 
     async def event_details_graph(self, card: parser.Card) -> parser.EventDetails:

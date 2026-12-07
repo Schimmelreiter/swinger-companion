@@ -206,6 +206,9 @@ Stand steht als Hinweis im Ergebnis. `probelauf: true` schreibt nichts. Zwischen
 Ab 0.22.3 fragt HA eine Party der Reihe nach über die eigenen JOYclub-Konten ab, zuerst über die laut Liste
 angemeldeten; scheitert ein Konto (Veranstalter ignoriert es, Altersgrenze, gesperrte Inhalte), versucht es das nächste
 (`abgerufen_von` im Ergebnis).
+Ab 0.22.4: sperrt GraphQL eine Party für alle Konten (`EventAccessRestrictedByAge`, `OrganiserContentRestricted` –
+ein Merkmal der Party, nicht des Kontos oder des FSK-Werts), holt HA Angaben (Event-Seite, iCal) und Gästeliste
+(`POST /event/guests_scroll_data`, Karten wie auf der Seite) über die Webseite (`abgerufen_von`: „Web <Konto>“).
 
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
