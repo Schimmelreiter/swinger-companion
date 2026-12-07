@@ -1146,6 +1146,557 @@
     return Object.freeze({ parse, view, aendern, empfangen, ausstehend, quittiert, neueId, kontenVon, eintrag, anzeigename, fickliste, bezuegeVon, treffenVon, medienFuer, markieren, abgleichen, stand, beiAenderung, bald, startAbgleich });
   })();
 
+  // =====================================================================
+  // Kern: Fickliste – Aktionen und Oberfläche für alle Plattformen (0.13, Format 3)
+  // =====================================================================
+  // Die Plattformen melden sich mit SC.FL.plattform(pf, adapter) an:
+  //   adapter = { name, ich() → { uid, nick } | null, profil() → { uid, nick, url, typ, thumb } | null,
+  //               profilnotiz?() → Text | null, partys?(suche) → Promise<[{ wo, club, datum, zeit, link }]> }
+  // Statusmenü, Eintragsdialog, „Bezug zu …“ und die Liste sind für alle gleich; geschrieben wird nur über SC.F3.
+  SC.FL = (() => {
+    const F = SC.F3, esc = SC.esc;
+    const ST = {
+      want: { menu: 'Will ich ficken', label: 'Will ich', ico: 'will' },
+      done: { menu: 'Gefickt', label: 'Gefickt', ico: 'gef' },
+      never: { menu: 'Nie wieder!', label: 'Nie wieder!', ico: 'nie' },
+      no: { menu: 'Nein, danke!', label: 'Nein, danke!', ico: 'nein' },
+    };
+    const ORDER = ['want', 'done', 'never', 'no'];
+    const ARTEN = { paar: 'Paarkonto', stamm: 'Stammstecher/-ficke', partner: 'Partner/in', sonst: 'Sonstiger Bezug' };
+    const BEZUG_KURZ = { partner: 'Partner/in', stamm: 'Stamm', sonst: 'Bezug' };
+    const PF_NAME = { joyclub: 'JOYclub', poppen: 'poppen.de', xhamster: 'xHamster', eronity: 'eroNity', tel: 'Telefon' };
+    const RED = '#e01b1b';
+    const D = SC.Gfx.FL_D;
+
+    // ---------- Symbole ----------
+    // kind: '' (Umriss = kein Status) | will | gef | nein | nie | trash | bezug
+    function icon(kind, opt = {}) {
+      const size = opt.size || 20;
+      const st = `width:${size}px;height:${size}px;flex:none;vertical-align:middle;${opt.shadow === false ? '' : 'filter:drop-shadow(1px 2px 1.5px rgba(0,0,0,.7));'}`;
+      if (kind === 'trash') return `<svg viewBox="0 0 24 24" style="${st}" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm4 2v9h1.6v-9H10zm3.4 0v9H15v-9h-1.6z"/></svg>`;
+      if (kind === 'bezug') return `<svg viewBox="0 0 24 24" style="${st}" aria-hidden="true"><path fill="currentColor" d="M10.6 13.4a1 1 0 0 1 0-1.4l3.5-3.5a3 3 0 0 1 4.2 4.2l-2 2-1.4-1.4 2-2a1 1 0 0 0-1.4-1.4l-3.5 3.5a1 1 0 0 1-1.4 0zm2.8-2.8a1 1 0 0 1 0 1.4l-3.5 3.5a3 3 0 0 1-4.2-4.2l2-2 1.4 1.4-2 2a1 1 0 0 0 1.4 1.4l3.5-3.5a1 1 0 0 1 1.4 0z"/></svg>`;
+      const fill = `<path fill="currentColor" d="${D}"/>`;
+      const line = `<path fill="none" stroke="currentColor" stroke-width="${kind === 'nein' ? 12 : 9}" stroke-linejoin="round" d="${D}"/>`;
+      const col = opt.color || (kind === 'gef' && opt.redGef ? RED : 'currentColor');
+      if (kind === 'nein' || kind === 'nie') {
+        return `<svg viewBox="-48 -71.5 352 352" style="${st}color:${col}" aria-hidden="true"><g transform="translate(128 104.5) scale(.78) translate(-128 -104.5)">${kind === 'nein' ? line : fill}</g>` +
+          `<circle cx="128" cy="104.5" r="158" fill="none" stroke="${RED}" stroke-width="22"/><line x1="16.3" y1="216.2" x2="239.7" y2="-7.2" stroke="${RED}" stroke-width="22" stroke-linecap="round"/></svg>`;
+      }
+      return `<svg viewBox="${kind ? '-4 -4 264 217' : '-8 -8 272 225'}" style="${st}color:${col}" aria-hidden="true">${kind ? fill : line}</svg>`;
+    }
+    const statusIcon = (st, opt) => icon(st ? ST[st].ico : '', opt);
+
+    // ---------- Plattformen ----------
+    const PF = {};
+    function plattform(pf, adapter) { PF[pf] = adapter; }
+    const pfHier = () => Object.keys(PF).find((pf) => PF[pf].aktiv === undefined || PF[pf].aktiv()) || '';
+    const kontoId = (pf, uid) => `${pf}:${String(uid).trim()}`.slice(0, 140);
+
+    // eigene Person, mit der man auf dieser Plattform angemeldet ist
+    function ichFuer(pf, V = F.view()) {
+      const me = PF[pf] && PF[pf].ich && PF[pf].ich();
+      if (!me) return null;
+      const ids = [me.uid && kontoId(pf, me.uid), me.nick && kontoId(pf, String(me.nick).toLowerCase())].filter(Boolean);
+      const hit = Object.values(V.ich).find((i) => (i.konten || []).some((k) => ids.includes(k) || ids.includes(String(k).toLowerCase())));
+      return hit ? hit.id : null;
+    }
+    // ohne Anmeldung (oder unbekanntes eigenes Konto): zuletzt gewählte eigene Person
+    function ichAktiv(pf = pfHier()) {
+      const V = F.view();
+      const i = ichFuer(pf, V);
+      if (i) return i;
+      const w = SC.gm('sc_fl_ich', '');
+      if (w && V.ich[w]) return w;
+      const alle = Object.keys(V.ich);
+      return alle.length === 1 ? alle[0] : null;
+    }
+
+    // ---------- Schreiben (Änderungslisten für SC.F3.aendern) ----------
+    const U = (...t) => 'f3/' + t.join('/');
+    function kontoAenderungen(kid, prof, V = F.view()) {
+      const out = [], k = V.konto[kid];
+      if (!k) out.push({ unit: U('konto', kid), value: true });
+      const pf = kid.split(':')[0];
+      const soll = { pf, uid: prof.uid != null ? String(prof.uid) : undefined, nick: prof.nick, url: prof.url, typ: prof.typ };
+      for (const [f, v] of Object.entries(soll)) {
+        if (v === undefined || v === null || v === '') continue;
+        const w = f === 'url' ? (String(v).startsWith('https://') ? String(v).slice(0, 2000) : '') : String(v).slice(0, 120);
+        if (w && (!k || k[f] !== w)) out.push({ unit: U('konto', kid, f), value: w });
+      }
+      if (prof.thumb && /^data:image\/(jpeg|png|webp);base64,/.test(prof.thumb) && prof.thumb.length < 60000 && (!k || k.thumb !== prof.thumb)) out.push({ unit: U('konto', kid, 'thumb'), value: prof.thumb });
+      if (prof.tot && (!k || !k.tot)) out.push({ unit: U('konto', kid, 'tot'), value: SC.now() });
+      return out;
+    }
+    function eintragAenderungen(ich, p, V = F.view()) {
+      return F.eintrag(ich, p, V) ? [] : [{ unit: U('eintrag', ich, p), value: true }];
+    }
+    function verlauf(ich, p, was) { return { unit: U('eintrag', ich, p, 'verlauf', String(SC.now())), value: String(was).slice(0, 200) }; }
+    const bezugId = (a, b) => [a, b].sort().join('|');
+    const quelle = (pf = pfHier()) => `script ${SC.VER} ${PF_NAME[pf] || pf || ''}`.trim();
+
+    // Konto der Profilseite → Personen (neue Person, wenn das Konto noch niemandem gehört)
+    function kontoMitPerson(pf, prof, changes) {
+      const V = F.view();
+      const kid = kontoId(pf, prof.uid || prof.nick);
+      changes.push(...kontoAenderungen(kid, prof, V));
+      let ps = (V.konto[kid] && V.konto[kid].personen) || [];
+      if (!ps.length) {
+        const p = F.neueId('p');
+        changes.push({ unit: U('person', p), value: true }, { unit: U('konto', kid, 'person', p), value: true });
+        if (prof.typ) changes.push({ unit: U('person', p, 'typ'), value: String(prof.typ).slice(0, 40) });
+        ps = [p];
+      }
+      return { kid, ps };
+    }
+    function statusSetzen(ich, p, st, pf) {
+      const V = F.view();
+      const ch = eintragAenderungen(ich, p, V);
+      const alt = (F.eintrag(ich, p, V) || {}).status || null;
+      if (alt === (st || null) && !ch.length) return 0;
+      ch.push({ unit: U('eintrag', ich, p, 'status'), value: st || null });
+      ch.push(verlauf(ich, p, st ? `Status: ${ST[st].label} (${PF_NAME[pf] || pf || 'Skript'})` : `Status zurückgesetzt (${PF_NAME[pf] || pf || 'Skript'})`));
+      return F.aendern(ch, quelle(pf));
+    }
+
+    // ---------- Oberfläche: eigener Schatten-Baum (Seiten-CSS greift nicht) ----------
+    let root = null;
+    const CSS = `
+      :host { all: initial; }
+      .ov { position: fixed; inset: 0; z-index: 2147483646; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; font: 15px/1.4 system-ui, sans-serif; color: #fff; }
+      .box { background: #1f2124; border: 1px solid #3a3d43; border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.6); width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; padding: 18px 20px; box-sizing: border-box; }
+      .box.breit { width: min(980px, calc(100vw - 24px)); }
+      h2 { display: flex; align-items: center; gap: 12px; margin: 0 0 4px; font-size: 22px; }
+      h2 .rund { width: 46px; height: 46px; border-radius: 50%; background: #c71b1b; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+      .sub { color: #a9adb3; margin: 0 0 12px; }
+      label.t { display: block; color: #a9adb3; font-size: 13px; margin: 12px 0 4px; }
+      input, textarea, select { background: #2a2c31; border: 1px solid #4a4f53; border-radius: 8px; color: #fff; padding: 8px 10px; font: 14px system-ui, sans-serif; box-sizing: border-box; width: 100%; }
+      textarea { min-height: 64px; resize: vertical; }
+      input[type=checkbox], input[type=radio] { width: auto; accent-color: #c71b1b; }
+      .ro { background: #26282c; color: #cfd2d6; white-space: pre-wrap; border: 1px solid #3a3d43; border-radius: 8px; padding: 8px 10px; min-height: 20px; }
+      .tr { border: 1px solid #3a6fd8; border-radius: 10px; padding: 10px; margin: 6px 0; display: grid; grid-template-columns: 48px 1fr auto; gap: 8px; align-items: center; }
+      .tr .voll { grid-column: 1 / -1; }
+      .tr .zeit { display: flex; gap: 8px; align-items: center; }
+      .tr .zeit input { width: auto; }
+      .link { color: #f0a92e; font-weight: bold; cursor: pointer; background: none; border: 0; padding: 4px 0; font-size: 14px; }
+      .btn { border: 1px solid #6b6f76; border-radius: 22px; background: transparent; color: #fff; font: bold 14px system-ui, sans-serif; padding: 9px 18px; cursor: pointer; }
+      .btn.rot { background: #c71b1b; border-color: #c71b1b; }
+      .btn.klein { padding: 4px 10px; font-size: 13px; border-radius: 8px; }
+      .x { background: none; border: 1px solid #6b6f76; color: #fff; border-radius: 6px; cursor: pointer; padding: 0 6px; font-size: 14px; line-height: 22px; }
+      .reihe { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+      .knoepfe { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+      .chip { display: inline-flex; align-items: center; gap: 6px; background: #2a2c31; border: 1px solid #3a3d43; border-radius: 14px; padding: 3px 4px 3px 10px; font-size: 13px; }
+      .chip a { color: #ff6b6b; font-weight: bold; text-decoration: none; }
+      .menu { position: fixed; z-index: 2147483647; background: #25272b; border: 1px solid #3a3d43; border-radius: 12px; padding: 6px 0; min-width: 250px; box-shadow: 0 8px 24px rgba(0,0,0,.6); font: bold 15px system-ui, sans-serif; color: #fff; }
+      .menu div { display: flex; align-items: center; gap: 12px; padding: 10px 18px; cursor: pointer; }
+      .menu div:hover { background: #33363c; }
+      .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2a2c31; border: 1px solid #4a4f53; border-radius: 10px; padding: 10px 16px; z-index: 2147483647; font: 14px system-ui, sans-serif; color: #fff; }
+      .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+      .tabs button { background: #2a2c31; border: 1px solid #3a3d43; color: #fff; border-radius: 16px; padding: 5px 12px; cursor: pointer; font: 13px system-ui, sans-serif; }
+      .tabs button.an { background: #c71b1b; border-color: #c71b1b; }
+      .zeile { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; padding: 8px 6px; border-bottom: 1px solid #2e3034; cursor: pointer; }
+      .zeile:hover { background: #26282c; }
+      .av { width: 44px; height: 44px; border-radius: 50%; background: #33363c center/cover no-repeat; }
+      .klein { color: #a9adb3; font-size: 12px; }
+      .treffer div { padding: 6px 8px; cursor: pointer; border-radius: 6px; }
+      .treffer div:hover, .treffer div.an { background: #33363c; }
+      @media (max-width: 600px) { .box { padding: 14px 12px; border-radius: 10px; } h2 { font-size: 18px; } .tr { grid-template-columns: 40px 1fr auto; } }
+    `;
+    function schale() {
+      if (root && root.host.isConnected) return root;
+      const host = document.createElement('div');
+      host.id = 'sc-fl-host';
+      (document.body || document.documentElement).appendChild(host);
+      root = host.attachShadow({ mode: 'open' });
+      const st = document.createElement('style'); st.textContent = CSS; root.appendChild(st);
+      return root;
+    }
+    function el(tag, attrs = {}, ...kids) {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === 'html') e.innerHTML = v; else if (k === 'text') e.textContent = v;
+        else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+      }
+      for (const c of kids.flat()) if (c != null && c !== false) e.append(c);
+      return e;
+    }
+    function toast(text, ms = 2600) {
+      const r = schale();
+      const t = el('div', { class: 'toast', text });
+      r.appendChild(t); setTimeout(() => t.remove(), ms);
+    }
+    function overlay(breit = false) {
+      const r = schale();
+      const box = el('div', { class: 'box' + (breit ? ' breit' : ''), role: 'dialog', 'aria-modal': 'true' });
+      const ov = el('div', { class: 'ov' }, box);
+      ov.addEventListener('mousedown', (e) => { if (e.target === ov) ov.__zu = true; });
+      ov.addEventListener('click', (e) => { if (e.target === ov && ov.__zu) ov.remove(); ov.__zu = false; });
+      const esc2 = (e) => { if (e.key === 'Escape') { ov.remove(); document.removeEventListener('keydown', esc2, true); } };
+      document.addEventListener('keydown', esc2, true);
+      r.appendChild(ov);
+      return { ov, box, zu: () => { ov.remove(); document.removeEventListener('keydown', esc2, true); } };
+    }
+
+    // ---------- Statusmenü ----------
+    // Einträge für ein Profil: der aktuelle Status ausgeblendet, „Bezug zu …“ vor „zurücksetzen“
+    function menuEintraege(st) {
+      const l = ORDER.filter((k) => k !== st).map((k) => ({ k, html: icon(ST[k].ico, { size: 20, redGef: true }), text: ST[k].menu }));
+      l.push({ k: 'bezug', html: icon('bezug', { size: 20 }), text: 'Bezug zu …' });
+      if (st) l.push({ k: 'reset', html: icon('trash', { size: 20 }), text: 'Fickstatus zurücksetzen' });
+      return l;
+    }
+    // Stand des Profils der Seite: { pf, ich, prof, kid, ps, st, p }
+    function lage(pf = pfHier()) {
+      const a = PF[pf];
+      const prof = a && a.profil && a.profil();
+      if (!prof || !(prof.uid || prof.nick)) return null;
+      const V = F.view();
+      const ich = ichAktiv(pf);
+      const kid = kontoId(pf, prof.uid || prof.nick);
+      const ps = (V.konto[kid] && V.konto[kid].personen) || [];
+      const mit = ich ? ps.find((p) => (F.eintrag(ich, p, V) || {}).status) : null;
+      return { pf, ich, prof, kid, ps, p: mit || ps[0] || null, st: mit ? F.eintrag(ich, mit, V).status : '' };
+    }
+    function menu(anker, pf = pfHier()) {
+      const r = schale();
+      r.querySelectorAll('.menu').forEach((m) => m.remove());
+      const l = lage(pf);
+      if (!l) return;
+      const rc = anker.getBoundingClientRect();
+      const m = el('div', { class: 'menu' });
+      for (const e of menuEintraege(l.st)) m.appendChild(el('div', { html: `${e.html}<span>${esc(e.text)}</span>`, onclick: (ev) => { ev.stopPropagation(); m.remove(); waehle(e.k, pf); } }));
+      r.appendChild(m);
+      const w = m.offsetWidth, h = m.offsetHeight;
+      m.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, rc.left + rc.width / 2 - w / 2)) + 'px';
+      m.style.top = (rc.bottom + h + 8 < window.innerHeight ? rc.bottom + 6 : Math.max(8, rc.top - h - 6)) + 'px';
+      const weg = (ev) => { if (!ev.composedPath().includes(m)) { m.remove(); document.removeEventListener('click', weg, true); } };
+      setTimeout(() => document.addEventListener('click', weg, true), 0);
+    }
+    async function waehle(k, pf = pfHier()) {
+      const l = lage(pf);
+      if (!l) return;
+      if (!l.ich) { const i = await ichWaehlen(); if (!i) return; l.ich = i; }
+      if (k === 'bezug') return bezugDialog(l);
+      if (k === 'reset') return zuruecksetzen(l);
+      return eintragDialog(Object.assign(l, { neuerStatus: k }));
+    }
+    function ichWaehlen() {
+      return new Promise((res) => {
+        const V = F.view(), ichs = Object.values(V.ich);
+        if (!ichs.length) { toast('Noch keine eigene Person – Fickliste in Home Assistant einrichten oder importieren'); return res(null); }
+        const { box, zu } = overlay();
+        box.append(el('h2', { text: 'Für wen?' }), el('p', { class: 'sub', text: 'Mit welcher eigenen Person bist Du hier unterwegs? (wird gemerkt)' }));
+        for (const i of ichs) box.append(el('button', { class: 'btn', style: 'margin:4px', text: i.name || i.id, onclick: () => { SC.gs('sc_fl_ich', i.id); zu(); res(i.id); } }));
+      });
+    }
+    function zuruecksetzen(l) {
+      const { box, zu } = overlay();
+      box.append(el('h2', { html: `${icon('trash', { size: 26 })} Fickstatus zurücksetzen` }),
+        el('p', { class: 'sub', text: `${F.anzeigename(l.ich, l.p)} verschwindet aus Deiner Fickliste. Name, Anmerkungen, Treffen und Bezüge bleiben erhalten.` }),
+        el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu }),
+          el('button', { class: 'btn rot', text: 'Zurücksetzen', onclick: () => { statusSetzen(l.ich, l.p, null, l.pf); zu(); toast('Fickstatus zurückgesetzt'); } })));
+    }
+
+    // ---------- Personen suchen ----------
+    function personenListe(ich) {
+      const V = F.view();
+      return Object.values(V.person).filter((p) => !p.ich).map((p) => {
+        const e = ich ? F.eintrag(ich, p.id, V) : null;
+        const konten = F.kontenVon(p.id, V);
+        return { id: p.id, name: F.anzeigename(ich || '', p.id, V), st: e && e.status, konten, such: [F.anzeigename(ich || '', p.id, V), e && e.name, ...konten.map((k) => k.nick)].filter(Boolean).join(' ').toLowerCase() };
+      }).sort((a, b) => (b.st ? 1 : 0) - (a.st ? 1 : 0) || a.name.localeCompare(b.name, 'de'));
+    }
+    function personSuche(ich, ausser, onWahl) {
+      const inp = el('input', { placeholder: 'Name oder Nick suchen …', autocomplete: 'off' });
+      const liste = el('div', { class: 'treffer', style: 'max-height:240px;overflow:auto;margin-top:6px' });
+      const alle = personenListe(ich).filter((x) => !ausser.includes(x.id));
+      let gewaehlt = null;
+      const malen = () => {
+        const q = inp.value.trim().toLowerCase();
+        liste.replaceChildren(...alle.filter((x) => !q || x.such.includes(q)).slice(0, 60).map((x) => el('div', {
+          class: gewaehlt === x.id ? 'an' : '', html: `${x.st ? statusIcon(x.st, { size: 16, redGef: true }) + ' ' : ''}${esc(x.name)} <span class="klein">${esc(x.konten.map((k) => PF_NAME[k.pf] || k.pf).join(', '))}</span>`,
+          onclick: () => { gewaehlt = x.id; onWahl(x); malen(); },
+        })));
+      };
+      inp.addEventListener('input', malen); malen();
+      return el('div', {}, inp, liste);
+    }
+
+    // ---------- „Bezug zu …“ (von der Profilseite) ----------
+    function bezugDialog(l) {
+      const { box, zu } = overlay();
+      let ziel = null, art = 'paar';
+      const zweite = el('input', { type: 'checkbox', checked: !l.ps.length });
+      const text = el('input', { placeholder: 'z. B. Kumpel, Freundin …', maxlength: 60 });
+      const artWahl = el('div', {}, ...Object.entries(ARTEN).map(([k, t]) => el('label', { style: 'display:flex;gap:8px;align-items:center;margin:4px 0' },
+        el('input', { type: 'radio', name: 'art', value: k, checked: k === art, onchange: () => { art = k; zeigen(); } }), t)));
+      const zweiteZeile = el('label', { style: 'display:flex;gap:8px;align-items:center;margin:4px 0' }, zweite, 'zweite Person des Paars anlegen (Partner/in der gewählten Person)');
+      const zeigen = () => { zweiteZeile.style.display = art === 'paar' && !l.ps.length ? '' : 'none'; text.style.display = art === 'sonst' ? '' : 'none'; };
+      box.append(el('h2', { html: `<span class="rund">${icon('bezug', { size: 28 })}</span> Bezug zu …` }),
+        el('p', { class: 'sub', text: `${l.prof.nick || l.kid} (${PF_NAME[l.pf] || l.pf}) einem Eintrag Deiner Fickliste zuordnen` }),
+        el('label', { class: 't', text: 'Eintrag' }), personSuche(l.ich, l.ps, (x) => { ziel = x.id; }),
+        el('label', { class: 't', text: 'Art' }), artWahl, zweiteZeile, text,
+        el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu }), el('button', { class: 'btn rot', text: 'Zuordnen', onclick: () => {
+          if (!ziel) { toast('Bitte einen Eintrag wählen'); return; }
+          try { bezugSetzen(l, ziel, art, text.value.trim(), zweite.checked); zu(); toast('Zugeordnet'); } catch (e) { toast(String(e.message || e), 5000); }
+        } })));
+      zeigen();
+    }
+    function bezugSetzen(l, ziel, art, txt, zweite) {
+      const V = F.view(), ch = [];
+      ch.push(...kontoAenderungen(l.kid, l.prof, V));
+      const name = (x) => F.anzeigename(l.ich, x, V);
+      if (art === 'paar') {
+        ch.push({ unit: U('konto', l.kid, 'person', ziel), value: true });
+        if (!l.ps.length && zweite) {
+          const q = F.neueId('p');
+          ch.push({ unit: U('person', q), value: true }, { unit: U('konto', l.kid, 'person', q), value: true });
+          ch.push({ unit: U('bezug', bezugId(ziel, q)), value: true }, { unit: U('bezug', bezugId(ziel, q), 'art'), value: 'partner' });
+        }
+        ch.push(...eintragAenderungen(l.ich, ziel, V), verlauf(l.ich, ziel, `Paarkonto ${l.prof.nick || l.kid} (${PF_NAME[l.pf] || l.pf})`));
+      } else {
+        let q = l.ps.length === 1 ? l.ps[0] : null;
+        if (l.ps.length > 1) throw new Error('Dieses Konto gehört schon zwei Personen – Bezug im Eintrag setzen');
+        if (!q) {
+          q = F.neueId('p');
+          ch.push({ unit: U('person', q), value: true }, { unit: U('konto', l.kid, 'person', q), value: true });
+          if (l.prof.typ) ch.push({ unit: U('person', q, 'typ'), value: String(l.prof.typ).slice(0, 40) });
+        }
+        if (q === ziel) throw new Error('Das ist dieselbe Person');
+        const bid = bezugId(ziel, q);
+        if (!V.bezug[bid]) ch.push({ unit: U('bezug', bid), value: true });
+        ch.push({ unit: U('bezug', bid, 'art'), value: art }, { unit: U('bezug', bid, 'text'), value: art === 'sonst' ? txt.slice(0, 60) : null });
+        ch.push(...eintragAenderungen(l.ich, ziel, V), verlauf(l.ich, ziel, `Bezug ${BEZUG_KURZ[art]}: ${l.prof.nick || name(q)}`));
+      }
+      return F.aendern(ch, quelle(l.pf));
+    }
+
+    // ---------- Konto aus einem Link oder einer Telefonnummer (für „Auch als …“) ----------
+    async function kontoAusEingabe(t) {
+      t = String(t || '').trim();
+      const tel = t.replace(/[\s()./-]/g, '');
+      if (/^\+?\d{6,20}$/.test(tel)) return { pf: 'tel', uid: tel.replace(/^00/, '+'), nick: t };
+      let u;
+      try { u = new URL(/^https?:\/\//.test(t) ? t : 'https://' + t); } catch (e) { return null; }
+      const h = u.hostname.replace(/^www\./, ''), p = u.pathname;
+      let m;
+      if (/joyclub\.de$/.test(h) && (m = p.match(/\/profile\/(\d+)\.([^./]+)\.html/))) return { pf: 'joyclub', uid: m[1], nick: decodeURIComponent(m[2]), url: u.href };
+      if (/xhamster\.com$/.test(h) && (m = p.match(/^\/users\/(?:profiles\/)?([^/]+)/))) return { pf: 'xhamster', uid: 'u:' + await SC.sha16(u.origin + '/users/' + m[1].toLowerCase()), nick: decodeURIComponent(m[1]), url: u.href };
+      if (/eronity\.com$/.test(h) && u.searchParams.get('n')) return { pf: 'eronity', uid: u.searchParams.get('n').toLowerCase(), nick: u.searchParams.get('n'), url: u.href };
+      const pf = (h.split('.').slice(-2, -1)[0] || 'web').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'web';
+      return { pf: /^[a-z]/.test(pf) && pf.length > 1 ? pf : 'web', uid: 'u:' + await SC.sha16(u.href), nick: decodeURIComponent(p.split('/').filter(Boolean).pop() || h), url: u.href };
+    }
+
+    // ---------- Eintragsdialog ----------
+    // l = { ich, pf?, kid?, prof?, ps?, p?, neuerStatus? }
+    function eintragDialog(l) {
+      const V = F.view();
+      // Paarkonto: für welche Person?
+      let p = l.p;
+      const wahlPs = l.ps && l.ps.length > 1 ? l.ps : null;
+      const neu = !p;
+      const e0 = (p && F.eintrag(l.ich, p, V)) || {};
+      const st = l.neuerStatus || e0.status || '';
+      const { box, zu } = overlay();
+      const kopf = el('h2', { html: `<span class="rund">${statusIcon(st, { size: 28, color: '#fff' })}</span> Ficklisteneintragung${st ? ' · ' + esc(ST[st].label) : ''}` });
+      const wer = el('p', { class: 'sub', text: p ? F.anzeigename(l.ich, p, V) : (l.prof && l.prof.nick) || '' });
+      box.append(kopf, wer);
+      let wahl = null;
+      if (wahlPs) {
+        wahl = el('select', {}, ...wahlPs.map((q) => el('option', { value: q, selected: q === p, text: F.anzeigename(l.ich, q, V) })));
+        box.append(el('label', { class: 't', text: 'Für wen (Paarkonto)?' }), wahl);
+      }
+      // Profilnotiz der Plattform (nur anzeigen, auf ihrer Seite)
+      const a = l.pf && PF[l.pf];
+      const pn = a && a.profilnotiz && l.prof ? a.profilnotiz() : null;
+      if (pn != null) box.append(el('label', { class: 't', text: 'Profilnotiz (nur auf der Profilseite änderbar)' }), el('div', { class: 'ro', text: pn || '–' }));
+      // Treffen
+      const trBox = el('div');
+      const trAlt = p ? F.treffenVon(l.ich, p, V).sort((x, y) => String(x.datum || '').localeCompare(String(y.datum || ''))) : [];
+      const trZeilen = [];
+      const trZeile = (t = {}) => {
+        const f = { wo: el('input', { value: t.wo || '', placeholder: 'Party / Anlass' }), club: el('input', { value: t.club || '', placeholder: 'Club / Ort' }),
+          datum: el('input', { type: 'date', value: t.datum || '' }), zeit: el('input', { type: 'time', value: t.zeit || '' }),
+          notiz: el('textarea', { placeholder: 'Ficknotiz' }), link: t.link || '' };
+        f.notiz.value = t.notiz || '';
+        const linkEl = el('a', { class: 'link', target: '_blank', rel: 'noopener', text: 'Party-Link', style: f.link ? '' : 'display:none' });
+        if (f.link) linkEl.href = f.link;
+        const z = { id: t.id || null, f, alt: t, weg: false, dom: null };
+        const partyBtn = a && a.partys ? el('button', { class: 'btn klein', text: 'Party wählen …', onclick: async () => {
+          const l2 = await a.partys(f.wo.value);
+          if (!l2 || !l2.length) { toast('Keine passende Party gefunden'); return; }
+          const { box: b2, zu: zu2 } = overlay();
+          b2.append(el('h2', { text: 'Party wählen' }), ...l2.slice(0, 30).map((x) => el('div', { class: 'zeile', style: 'grid-template-columns:1fr', html: `<div><b>${esc(x.wo || '')}</b><div class="klein">${esc([x.club, x.datum, x.zeit].filter(Boolean).join(' · '))}</div></div>`,
+            onclick: () => { f.wo.value = x.wo || f.wo.value; f.club.value = x.club || f.club.value; if (x.datum) f.datum.value = x.datum; if (x.zeit) f.zeit.value = x.zeit; if (x.link) { f.link = x.link; linkEl.href = x.link; linkEl.style.display = ''; } zu2(); } })),
+          el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu2 })));
+        } }) : '';
+        z.dom = el('div', { class: 'tr' }, el('span', { text: 'was' }), f.wo, el('span', {}, partyBtn, el('button', { class: 'x', title: 'Treffen entfernen', text: '✕', onclick: () => { z.weg = true; z.dom.remove(); } })),
+          el('span', { text: 'wo' }), el('div', { style: 'grid-column:2 / -1' }, f.club, linkEl),
+          el('span', { text: 'am' }), el('div', { class: 'zeit', style: 'grid-column:2 / -1' }, f.datum, el('span', { text: 'um' }), f.zeit),
+          el('div', { class: 'voll' }, el('label', { class: 't', style: 'margin-top:0', text: 'Ficknotiz' }), f.notiz));
+        trZeilen.push(z); trBox.appendChild(z.dom);
+      };
+      trAlt.forEach(trZeile);
+      if (st === 'done' && !trAlt.length) trZeile({});
+      box.append(el('label', { class: 't', text: 'Treffen' }), trBox, el('button', { class: 'link', text: '+ weiteres Treffen', onclick: () => trZeile({}) }));
+      // Name, Anmerkungen
+      const name = el('input', { value: e0.name || '', maxlength: 60, placeholder: 'z. B. Vorname – erscheint in Home Assistant als „Name (Nick)“' });
+      const notiz = el('textarea'); notiz.value = e0.notiz || '';
+      box.append(el('label', { class: 't', text: 'Eigener Name' }), name, el('label', { class: 't', text: 'Anmerkungen' }), notiz);
+      // Konten der Person
+      const kontenBox = el('div', { class: 'reihe' });
+      const neueKonten = [], wegKonten = new Set();
+      const kontenMalen = () => {
+        const ks = p ? F.kontenVon(p, F.view()).filter((k) => !wegKonten.has(k.id)) : [];
+        kontenBox.replaceChildren(...ks.map((k) => el('span', { class: 'chip' }, k.url ? el('a', { href: k.url, target: '_blank', rel: 'noopener', text: k.nick || k.id }) : el('b', { text: k.nick || k.id }),
+          el('span', { class: 'klein', text: (PF_NAME[k.pf] || k.pf || '') + ((k.personen || []).length > 1 ? ' · Paar' : '') + (k.tot ? ' · gelöscht' : '') }),
+          k.id === l.kid ? '' : el('button', { class: 'x', title: 'Konto von dieser Person lösen', text: '✕', onclick: () => { wegKonten.add(k.id); kontenMalen(); } }))),
+        ...neueKonten.map((k) => el('span', { class: 'chip' }, el('b', { text: k.nick || k.uid }), el('span', { class: 'klein', text: (PF_NAME[k.pf] || k.pf) + ' · neu' }))));
+        if (!kontenBox.childNodes.length) kontenBox.append(el('span', { class: 'klein', text: 'keine weiteren Konten' }));
+      };
+      const auchAls = el('input', { placeholder: 'Link zu einem anderen Profil oder Telefonnummer' });
+      box.append(el('label', { class: 't', text: 'Konten dieser Person' }), kontenBox,
+        el('div', { class: 'reihe' }, auchAls, el('button', { class: 'btn klein', text: 'Auch als …', onclick: async () => {
+          const k = await kontoAusEingabe(auchAls.value);
+          if (!k) { toast('Weder Link noch Telefonnummer erkannt'); return; }
+          neueKonten.push(k); auchAls.value = ''; kontenMalen();
+        } })));
+      kontenMalen();
+      // Bezüge
+      const bezBox = el('div', { class: 'reihe' });
+      const neueBez = [], wegBez = new Set();
+      const bezMalen = () => {
+        const bs = p ? F.bezuegeVon(p, F.view()).filter((b) => !wegBez.has(b.id)) : [];
+        bezBox.replaceChildren(el('span', { class: 'klein', text: 'Bezug zu:' }), ...bs.map((b) => el('span', { class: 'chip' }, el('a', { href: '#', text: F.anzeigename(l.ich, b.mit), onclick: (ev) => { ev.preventDefault(); zu(); eintragDialog({ ich: l.ich, p: b.mit }); } }),
+          el('span', { class: 'klein', text: `(${b.art === 'sonst' && b.text ? b.text : BEZUG_KURZ[b.art] || b.art})` }), el('button', { class: 'x', title: 'Bezug lösen', text: '✕', onclick: () => { wegBez.add(b.id); bezMalen(); } }))),
+        ...neueBez.map((b) => el('span', { class: 'chip' }, el('b', { text: b.name }), el('span', { class: 'klein', text: `(${BEZUG_KURZ[b.art]}) · neu` }))),
+        el('button', { class: 'btn klein', text: '+ Bezug …', onclick: () => {
+          const { box: b2, zu: zu2 } = overlay();
+          let ziel = null, art = 'partner';
+          const txt = el('input', { placeholder: 'Text (bei „Sonstiger Bezug“)', maxlength: 60 });
+          b2.append(el('h2', { text: '+ Bezug' }), personSuche(l.ich, p ? [p] : [], (x) => { ziel = x; }),
+            el('div', { class: 'reihe' }, ...['partner', 'stamm', 'sonst'].map((k) => el('label', { style: 'display:flex;gap:6px;align-items:center' }, el('input', { type: 'radio', name: 'a2', checked: k === art, onchange: () => { art = k; } }), ARTEN[k]))), txt,
+            el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu2 }), el('button', { class: 'btn rot', text: 'Übernehmen', onclick: () => {
+              if (!ziel) { toast('Bitte eine Person wählen'); return; }
+              neueBez.push({ mit: ziel.id, name: ziel.name, art, text: txt.value.trim() }); zu2(); bezMalen();
+            } })));
+        } }));
+      };
+      box.append(bezBox); bezMalen();
+      // Kontakt (Person, für alle eigenen Personen gemeinsam)
+      const pr = (p && V.person[p]) || {};
+      const tels = el('div');
+      const telZeile = (t = {}) => tels.appendChild(el('div', { class: 'reihe tel' }, el('input', { value: t.nr || '', placeholder: 'Nummer', style: 'flex:2' }), el('input', { value: t.art || '', placeholder: 'z. B. privat, WhatsApp', style: 'flex:1' }),
+        el('button', { class: 'x', text: '✕', onclick: (ev) => ev.target.closest('.tel').remove() })));
+      (pr.tel || []).forEach(telZeile);
+      const an = pr.anschrift || {};
+      const adr = { strasse: el('input', { value: an.strasse || '', placeholder: 'Straße' }), plz: el('input', { value: an.plz || '', placeholder: 'PLZ', style: 'max-width:110px' }),
+        ort: el('input', { value: an.ort || '', placeholder: 'Ort' }), land: el('input', { value: an.land || '', placeholder: 'Land' }) };
+      const komm = el('textarea', { placeholder: 'gilt für alle eigenen Personen' }); komm.value = pr.kommentar || '';
+      const kontakt = el('details', {}, el('summary', { class: 'link', text: `Kontakt${(pr.tel || []).length || pr.anschrift || pr.kommentar ? ' ✓' : ''}` }),
+        el('label', { class: 't', text: 'Telefon' }), tels, el('button', { class: 'link', text: '+ Nummer', onclick: () => telZeile({}) }),
+        el('label', { class: 't', text: 'Anschrift' }), adr.strasse, el('div', { class: 'reihe' }, adr.plz, adr.ort), adr.land,
+        el('label', { class: 't', text: 'Kommentar zur Person' }), komm);
+      box.append(kontakt);
+      // Verlauf
+      if ((e0.verlauf || []).length) box.append(el('details', {}, el('summary', { class: 'link', text: 'Verlauf' }),
+        ...e0.verlauf.slice(-30).reverse().map((v) => el('div', { class: 'klein', text: `${new Date(v.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} – ${v.was}` }))));
+      const speichern = () => {
+        try {
+          if (wahl) p = wahl.value;
+          const V2 = F.view(), ch = [];
+          if (!p) {   // Profil ohne Person: Konto und Person anlegen
+            if (!l.prof) throw new Error('Kein Profil');
+            const r = kontoMitPerson(l.pf, l.prof, ch); p = r.ps[0];
+          } else if (l.prof && l.kid) ch.push(...kontoAenderungen(l.kid, l.prof, V2));
+          const e = F.eintrag(l.ich, p, V2) || {};
+          if (!e.id) ch.push({ unit: U('eintrag', l.ich, p), value: true });
+          if (st && e.status !== st) { ch.push({ unit: U('eintrag', l.ich, p, 'status'), value: st }); ch.push(verlauf(l.ich, p, `Status: ${ST[st].label} (${PF_NAME[l.pf] || l.pf || 'Skript'})`)); }
+          const nm = name.value.trim().slice(0, 60);
+          if (nm !== (e.name || '')) ch.push({ unit: U('eintrag', l.ich, p, 'name'), value: nm || null });
+          if (notiz.value !== (e.notiz || '')) ch.push({ unit: U('eintrag', l.ich, p, 'notiz'), value: notiz.value.slice(0, 8000) || null });
+          for (const z of trZeilen) {
+            const v = { wo: z.f.wo.value.trim(), club: z.f.club.value.trim(), datum: z.f.datum.value, zeit: z.f.zeit.value, notiz: z.f.notiz.value, link: z.f.link };
+            if (z.weg) { if (z.id) ch.push({ unit: U('treffen', z.id), deleted: true }); continue; }
+            if (!z.id && !Object.values(v).some(Boolean)) continue;
+            const id = z.id || F.neueId('t');
+            if (!z.id) ch.push({ unit: U('treffen', id), value: true }, { unit: U('treffen', id, 'ich'), value: l.ich }, { unit: U('treffen', id, 'person', p), value: true });
+            if (!z.id && l.kid) ch.push({ unit: U('treffen', id, 'konto'), value: l.kid });
+            for (const [f, w] of Object.entries(v)) {
+              if (f === 'link' && w && !String(w).startsWith('https://')) continue;
+              if ((z.alt[f] || '') !== w) ch.push({ unit: U('treffen', id, f), value: w ? String(w).slice(0, f === 'notiz' ? 8000 : 400) : null });
+            }
+          }
+          for (const kid of wegKonten) ch.push({ unit: U('konto', kid, 'person', p), deleted: true });
+          for (const k of neueKonten) {
+            const kid = kontoId(k.pf, k.uid);
+            ch.push(...kontoAenderungen(kid, k, V2), { unit: U('konto', kid, 'person', p), value: true });
+          }
+          for (const bid of wegBez) ch.push({ unit: U('bezug', bid), deleted: true });
+          for (const b of neueBez) {
+            const bid = bezugId(p, b.mit);
+            if (!V2.bezug[bid]) ch.push({ unit: U('bezug', bid), value: true });
+            ch.push({ unit: U('bezug', bid, 'art'), value: b.art }, { unit: U('bezug', bid, 'text'), value: b.art === 'sonst' && b.text ? b.text.slice(0, 60) : null });
+          }
+          const telNeu = [...tels.querySelectorAll('.tel')].map((r) => { const [a1, a2] = r.querySelectorAll('input'); return { nr: a1.value.trim(), art: a2.value.trim() }; }).filter((t) => t.nr);
+          const P2 = V2.person[p] || {};
+          if (JSON.stringify(telNeu) !== JSON.stringify(P2.tel || [])) ch.push({ unit: U('person', p, 'tel'), value: telNeu.length ? telNeu : null });
+          const adrNeu = Object.fromEntries(Object.entries(adr).map(([k, i]) => [k, i.value.trim()]).filter(([, v]) => v));
+          if (JSON.stringify(adrNeu) !== JSON.stringify(P2.anschrift || {})) ch.push({ unit: U('person', p, 'anschrift'), value: Object.keys(adrNeu).length ? adrNeu : null });
+          if (komm.value !== (P2.kommentar || '')) ch.push({ unit: U('person', p, 'kommentar'), value: komm.value.slice(0, 8000) || null });
+          if (ch.length) F.aendern(ch, quelle(l.pf));
+          zu(); toast('Gespeichert');
+        } catch (err) { toast('Nicht gespeichert: ' + (err.message || err), 6000); }
+      };
+      box.append(el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu }), el('button', { class: 'btn rot', text: 'Speichern', onclick: speichern })));
+      if (neu && !wahlPs) wer.textContent = (l.prof && l.prof.nick) || '';
+      return { box, speichern, zu };
+    }
+
+    // ---------- Liste („Meine Fickliste“) ----------
+    function liste(pf = pfHier()) {
+      let ich = ichAktiv(pf);
+      const { box } = overlay(true);
+      let filter = 'want', q = '';
+      const ichWahl = el('select', { style: 'width:auto' });
+      const tabs = el('div', { class: 'tabs' });
+      const such = el('input', { placeholder: 'Suchen …', style: 'max-width:260px' });
+      const rows = el('div');
+      const malen = () => {
+        const V = F.view();
+        ichWahl.replaceChildren(...Object.values(V.ich).map((i) => el('option', { value: i.id, selected: i.id === ich, text: i.name || i.id })));
+        if (!ich) { rows.replaceChildren(el('p', { class: 'sub', text: 'Keine eigene Person gewählt.' })); return; }
+        const alle = F.fickliste(ich, V);
+        const n = Object.fromEntries(ORDER.map((k) => [k, alle.filter((e) => e.status === k).length]));
+        tabs.replaceChildren(...ORDER.map((k) => el('button', { class: filter === k ? 'an' : '', html: `${statusIcon(k, { size: 14, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { filter = k; malen(); } })),
+          el('button', { class: filter === '' ? 'an' : '', text: `Alle (${alle.length})`, onclick: () => { filter = ''; malen(); } }));
+        const ql = q.toLowerCase();
+        const l2 = alle.filter((e) => !filter || e.status === filter).map((e) => {
+          const ks = F.kontenVon(e.person, V);
+          const tr = F.treffenVon(ich, e.person, V).map((t) => t.datum || '').sort().pop() || '';
+          return { e, ks, tr, name: F.anzeigename(ich, e.person, V) };
+        }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
+          .sort((a, b) => (b.tr || '').localeCompare(a.tr || '') || a.name.localeCompare(b.name, 'de'));
+        rows.replaceChildren(...l2.map((x) => {
+          const th = (x.ks.find((k) => k.thumb) || {}).thumb;
+          const av = el('div', { class: 'av' }); if (th) av.style.backgroundImage = `url("${th}")`;
+          return el('div', { class: 'zeile', onclick: () => eintragDialog({ ich, p: x.e.person, pf }) }, av,
+            el('div', {}, el('div', { html: `${statusIcon(x.e.status, { size: 16, redGef: true, shadow: false })} <b>${esc(x.name)}</b>` }),
+              el('div', { class: 'klein', text: x.ks.map((k) => `${k.nick || k.id} (${PF_NAME[k.pf] || k.pf}${(k.personen || []).length > 1 ? ', Paar' : ''})`).join(' · ') })),
+            el('div', { class: 'klein', text: x.tr ? new Date(x.tr).toLocaleDateString('de-DE') : '' }));
+        }));
+        if (!l2.length) rows.append(el('p', { class: 'sub', text: 'Keine Einträge.' }));
+      };
+      ichWahl.addEventListener('change', () => { ich = ichWahl.value; SC.gs('sc_fl_ich', ich); malen(); });
+      such.addEventListener('input', () => { q = such.value.trim(); malen(); });
+      box.append(el('h2', { html: `<span class="rund">${icon('gef', { size: 28, color: '#fff' })}</span> Meine Fickliste` }), el('div', { class: 'reihe' }, ichWahl, such), tabs, rows);
+      malen();
+      const ab = F.beiAenderung(() => { if (box.isConnected) malen(); else ab(); });
+    }
+
+    return Object.freeze({ ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale });
+  })();
+
   SC.Warteliste = (schluessel, feld, eintrag) => {
     const L = {
       all: () => SC.gm(schluessel, []) || [],

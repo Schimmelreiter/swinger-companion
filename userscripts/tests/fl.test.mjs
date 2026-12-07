@@ -1,0 +1,116 @@
+// node --test userscripts/tests: gemeinsame Fickliste (SC.FL, 0.13) – Statusmenü, „Bezug zu …“, Eintragsdialog
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { launch, openPage, wait } from './harness.mjs';
+
+const FIX = JSON.parse(readFileSync(new URL('./fixtures/f3.json', import.meta.url), 'utf8'));
+let browser, page, ctx;
+before(async () => {
+  browser = await launch();
+  ({ page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', gm: { sc_f3_units: FIX.units, sc_f3_v: 1 }, init: 'window.__scTest = (SC) => { window.__SC = SC; };' }));
+  for (let i = 0; i < 50 && !(await page.evaluate(() => !!window.__SC)); i++) await wait(100);
+  await page.evaluate(() => {
+    window.__prof = { uid: '77', nick: 'NeuesPaar', url: 'https://www.joyclub.de/profile/77.neuespaar.html', typ: 'Paar' };
+    window.__SC.FL.plattform('testpf', { name: 'Test', aktiv: () => false, ich: () => ({ uid: '1' }), profil: () => window.__prof, profilnotiz: () => 'Notiz der Plattform' });
+  });
+});
+after(async () => { await ctx.close(); await browser.close(); });
+
+test('Menü: aktueller Status fehlt, „Bezug zu …“ vor „zurücksetzen“', async () => {
+  const r = await page.evaluate(() => [window.__SC.FL.menuEintraege('').map((e) => e.k), window.__SC.FL.menuEintraege('done').map((e) => e.k)]);
+  assert.deepEqual(r[0], ['want', 'done', 'never', 'no', 'bezug']);
+  assert.deepEqual(r[1], ['want', 'never', 'no', 'bezug', 'reset']);
+});
+
+test('eigene Person über das angemeldete Konto', async () => {
+  const r = await page.evaluate(() => window.__SC.FL.ichFuer('testpf'));
+  assert.equal(r, null, 'testpf:1 gehört keiner eigenen Person');
+  const r2 = await page.evaluate(() => { window.__SC.FL.plattform('joyclub', { aktiv: () => false, ich: () => ({ uid: '1' }), profil: () => null }); return window.__SC.FL.ichFuer('joyclub'); });
+  assert.equal(r2, 'i:anna');
+});
+
+test('Bezug zu …: neues Paarkonto zum Eintrag p:x, zweite Person als Partner/in', async () => {
+  const r = await page.evaluate(() => {
+    const FL = window.__SC.FL, F = window.__SC.F3;
+    const l = { pf: 'testpf', ich: 'i:anna', prof: window.__prof, kid: 'testpf:77', ps: [] };
+    FL.bezugSetzen(l, 'p:x', 'paar', '', true);
+    const V = F.view(), k = V.konto['testpf:77'];
+    const q = k.personen.find((x) => x !== 'p:x');
+    return { ps: k.personen.length, hatX: k.personen.includes('p:x'), nick: k.nick, bez: F.bezuegeVon(q).map((b) => [b.mit, b.art]), verl: F.eintrag('i:anna', 'p:x').verlauf.at(-1).was };
+  });
+  assert.equal(r.ps, 2); assert.ok(r.hatX); assert.equal(r.nick, 'NeuesPaar');
+  assert.deepEqual(r.bez, [['p:x', 'partner']]);
+  assert.match(r.verl, /Paarkonto NeuesPaar/);
+});
+
+test('Bezug zu …: Stammstecher-Konto bekommt eine neue Person mit Bezug „stamm“', async () => {
+  const r = await page.evaluate(() => {
+    const FL = window.__SC.FL, F = window.__SC.F3;
+    const prof = { uid: '88', nick: 'Stammi', typ: 'Mann' };
+    FL.bezugSetzen({ pf: 'testpf', ich: 'i:anna', prof, kid: 'testpf:88', ps: [] }, 'p:y', 'stamm', '', false);
+    const V = F.view(), q = V.konto['testpf:88'].personen[0];
+    let fehler = '';
+    try { FL.bezugSetzen({ pf: 'testpf', ich: 'i:anna', prof, kid: 'testpf:88', ps: [q] }, q, 'stamm', '', false); } catch (e) { fehler = e.message; }
+    return { typ: V.person[q].typ, bez: F.bezuegeVon('p:y').map((b) => [b.mit === q, b.art]), fehler };
+  });
+  assert.equal(r.typ, 'Mann');
+  assert.ok(r.bez.some(([m, a]) => m && a === 'stamm'));
+  assert.match(r.fehler, /dieselbe Person/);
+});
+
+test('Eintragsdialog: neues Profil „Gefickt“ mit Treffen, Kontakt, eigener Name', async () => {
+  const r = await page.evaluate(() => {
+    const FL = window.__SC.FL, F = window.__SC.F3;
+    window.__prof = { uid: '99', nick: 'Neu', typ: 'Frau' };
+    const l = FL.lage('testpf');
+    l.ich = 'i:bernd';
+    const d = FL.eintragDialog(Object.assign(l, { neuerStatus: 'done' }));
+    const inputs = d.box.querySelectorAll('input, textarea');
+    const by = (ph) => [...inputs].find((i) => (i.placeholder || '').startsWith(ph));
+    by('Party').value = 'Party X'; by('Club').value = 'Club Y';
+    d.box.querySelector('input[type=date]').value = '2026-12-01';
+    by('Ficknotiz').value = 'schön';
+    by('z. B. Vorname').value = 'Nina';
+    const pn = d.box.querySelector('.ro').textContent;
+    d.speichern();
+    const V = F.view(), p = V.konto['testpf:99'].personen[0];
+    const t = F.treffenVon('i:bernd', p)[0];
+    return { pn, st: F.eintrag('i:bernd', p).status, name: F.anzeigename('i:bernd', p), t: [t.wo, t.club, t.datum, t.notiz, t.konto], typ: V.person[p].typ, offen: F.ausstehend().length > 0 };
+  });
+  assert.equal(r.pn, 'Notiz der Plattform');
+  assert.equal(r.st, 'done'); assert.equal(r.name, 'Nina'); assert.equal(r.typ, 'Frau');
+  assert.deepEqual(r.t, ['Party X', 'Club Y', '2026-12-01', 'schön', 'testpf:99']);
+  assert.ok(r.offen, 'wartet auf den Abgleich mit HA');
+});
+
+test('Eintragsdialog: Treffen entfernen, Telefon und Bezug ergänzen, „Auch als …“', async () => {
+  const r = await page.evaluate(async () => {
+    const FL = window.__SC.FL, F = window.__SC.F3;
+    const d = FL.eintragDialog({ ich: 'i:anna', p: 'p:x' });
+    d.box.querySelector('.tr .x').click();          // Treffen vom 01.11. entfernen
+    [...d.box.querySelectorAll('button')].find((b) => b.textContent === '+ Nummer').click();
+    const tel = d.box.querySelector('.tel input'); tel.value = '0171 555';
+    const auch = [...d.box.querySelectorAll('input')].find((i) => i.placeholder.startsWith('Link zu'));
+    auch.value = 'https://www.joyclub.de/profile/4242.zweit.html';
+    [...d.box.querySelectorAll('button')].find((b) => b.textContent === 'Auch als …').click();
+    await new Promise((res) => setTimeout(res, 50));
+    d.speichern();
+    const V = F.view();
+    return { tr: F.treffenVon('i:anna', 'p:x').length, tel: V.person['p:x'].tel, konto: V.konto['joyclub:4242'] && V.konto['joyclub:4242'].personen };
+  });
+  assert.equal(r.tr, 0);
+  assert.deepEqual(r.tel, [{ nr: '0171 555', art: '' }]);
+  assert.deepEqual(r.konto, ['p:x']);
+});
+
+test('Konto aus Eingabe: Telefon, JOYclub, eroNity, unbekannte Seite', async () => {
+  const r = await page.evaluate(async () => {
+    const k = window.__SC.FL.kontoAusEingabe;
+    return [await k('0171 / 123 45 67'), await k('https://www.joyclub.de/profile/123.abc.html'), await k('https://www.eronity.com/profil.php?n=Hase'), (await k('https://example.org/u/x')).pf];
+  });
+  assert.equal(r[0].pf, 'tel'); assert.equal(r[0].uid, '01711234567');
+  assert.deepEqual([r[1].pf, r[1].uid, r[1].nick], ['joyclub', '123', 'abc']);
+  assert.deepEqual([r[2].pf, r[2].uid], ['eronity', 'hase']);
+  assert.equal(r[3], 'example');
+});
