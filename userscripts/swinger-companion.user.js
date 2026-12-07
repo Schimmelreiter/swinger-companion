@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.3
+// @version      0.13.4
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1159,6 +1159,7 @@
       for (const [f, v] of Object.entries(soll)) {
         if (v === undefined || v === null || v === '') continue;
         const w = f === 'url' ? (String(v).startsWith('https://') ? String(v).slice(0, 2000) : '') : String(v).slice(0, 120);
+        if (f === 'nick' && k && k.nick && k.nick !== w && k.nick.toLowerCase() === w.toLowerCase() && w === w.toLowerCase()) continue;   // Schreibweise behalten
         if (w && (!k || k[f] !== w)) out.push({ unit: U('konto', kid, f), value: w });
       }
       if (prof.thumb && /^data:image\/(jpeg|png|webp);base64,/.test(prof.thumb) && prof.thumb.length < 60000 && (!k || k.thumb !== prof.thumb)) out.push({ unit: U('konto', kid, 'thumb'), value: prof.thumb });
@@ -1789,6 +1790,16 @@
     }
     // { haupt, eigene: [...], verknuepft: [...] } – haupt bevorzugt das Konto der aktuellen Plattform
     const mitPf = (k) => (k.pf ? k : Object.assign({}, k, { pf: pfVonKonto(k.id) }));
+    // Nick in richtiger Schreibweise: ältere Daten kennen manche Konten nur klein geschrieben (aus Adresse/Kennung)
+    function nickSchoen(k, V = F.view()) {
+      const n = k.nick || '';
+      if (!n || n !== n.toLowerCase()) return n;
+      const l = n.toLowerCase();
+      const andere = Object.values(V.konto).map((x) => x.nick || '').filter((x) => x.toLowerCase() === l && x !== l);
+      if (andere.length) return andere[0];
+      for (const st of (k.staende || []).slice().reverse()) if (st.nick && st.nick.toLowerCase() === l && st.nick !== l) return st.nick;
+      return n;
+    }
     // „Selbe Person“ = Konten nur dieser Person; Paarkonten und Konten verknüpfter Personen gelten als verknüpft
     function profilLinks(p, pf = pfHier(), V = F.view()) {
       const alle = F.kontenVon(p, V).map(mitPf);
@@ -1914,7 +1925,7 @@
       const rows = el('div');
       const linkEl = (k, mitName = true) => {
         const u = kontoUrl(k);
-        const nm = k.nick || PF_NAME[k.pf] || favHost(k) || k.pf;
+        const nm = nickSchoen(k) || PF_NAME[k.pf] || favHost(k) || k.pf;
         const t = `${nm} (${PF_NAME[k.pf] || k.pf}${k.tot ? ', gelöscht' : ''}${k.bezug ? ', ' + (BEZUG_KURZ[k.bezug] || ARTEN[k.bezug] || 'Bezug') : ''})`;
         const a = el(u && !k.tot ? 'a' : 'span', { title: t, href: u && !k.tot ? u : null, target: u && !k.tot && k.pf !== 'tel' ? '_blank' : null, rel: 'noopener', class: k.tot ? 'tot' : '' }, seitenSymbol(k));
         if (mitName) a.append(el('span', { text: nm }));
@@ -1945,7 +1956,7 @@
           const links = profilLinks(e.person, pf, V);
           const ks = F.kontenVon(e.person, V);
           const tr = F.treffenVon(ich, e.person, V).map((t) => t.datum || '').sort().pop() || '';
-          return { e, ks, links, tr, name: F.anzeigename(ich, e.person, V) };
+          return { e, ks, links, tr, name: nickSchoen({ nick: F.anzeigename(ich, e.person, V) }, V) };
         }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick), ...x.links.verknuepft.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
           .sort((a, b) => (b.tr || '').localeCompare(a.tr || '') || a.name.localeCompare(b.name, 'de'));
         rows.replaceChildren(...l2.map((x) => {
@@ -30502,8 +30513,12 @@
       ich: () => { const n = ichNick(); return n ? { uid: nk(n), nick: n } : null; },
       profil: () => {
         if (!ernProfilSeite()) return null;
-        const n = new URLSearchParams(location.search).get('n'), ich = ichNick();
+        let n = new URLSearchParams(location.search).get('n');
+        const ich = ichNick();
         if (!n || (ich && nk(ich) === nk(n))) return null;
+        // Schreibweise aus der Überschrift (die Adresse ist oft klein geschrieben)
+        const h = [...document.querySelectorAll('.content_box h1 a[href^="profil.php?n="]')].map((a) => a.textContent.trim()).find((t) => nk(t) === nk(n));
+        if (h) n = h;
         const info = profilLesen() || {};
         return { uid: nk(n), nick: n, url: flUrl(n), typ: info.typ || '' };
       },
