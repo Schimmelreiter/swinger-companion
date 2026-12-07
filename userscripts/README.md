@@ -1,6 +1,6 @@
 # Swinger Companion – ein Skript für alle Seiten
 
-Stand: Version 0.11.2 – Änderungen siehe [changelog.txt](changelog.txt)
+Stand: Version 0.11.3 – Änderungen siehe [changelog.txt](changelog.txt)
 
 Ein Tampermonkey-Userscript für JOYclub, poppen.de, xHamster und eroNity:
 [`swinger-companion.user.js`](swinger-companion.user.js)

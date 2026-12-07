@@ -87,7 +87,7 @@ test('Durchsicht 0.11.2: ein Profil mit „folgt der Person“ wird Bezug ohne d
 
 test('Reparatur 0.11.2: Dialog zeigt Bezug-Einträge mit gleichem Status ohne Treffen, Haken entfernt ihn', async () => {
   const withMeet = { ...P('203', 'MitTreffen', 'gef', 900), meets: [{ id: 'm1', at: 800 }] };
-  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0112: 1, jaf_fl_groups: {},
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0113: 1, jaf_fl_groups: {},
     jaf_fl: { 201: { ...P('201', 'Echt', 'gef', 1000), xid: 'j:201' }, 202: { ...P('202', 'Paarkonto', 'gef', 1000), xid: 'j:202' }, 203: { ...withMeet, xid: 'j:203' }, 204: { ...P('204', 'Fremd', 'want', 1000), xid: 'j:204' } },
     sc_db_fick: {
       'j:201': { id: 'j:201', main: { pf: 'joyclub', uid: '201' }, rev: 1, bezug: [{ id: 'j:202', art: 'paar', at: 1 }, { id: 'j:203', art: 'partner', at: 1 }] },
@@ -109,12 +109,12 @@ test('Reparatur 0.11.2: Dialog zeigt Bezug-Einträge mit gleichem Status ohne Tr
   assert.equal(store.jaf_fl['202'].status, '');
   assert.equal(store.jaf_fl['201'].status, 'gef', 'abgewählt: bleibt');
   assert.equal(store.jaf_fl['203'].status, 'gef');
-  assert.ok(store.jaf_bezugstatus_0112);
+  assert.ok(store.jaf_bezugstatus_0113);
   await ctx.close();
 });
 
 test('Import 0.11.2: keine Rückfrage für Personen, die durch einen Bezug verbunden sind', async () => {
-  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0112: 1, jaf_fl_groups: {},
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0113: 1, jaf_fl_groups: {},
     jaf_fl: { 301: { ...P('301', 'Sie', 'gef', 1000), xid: 'j:301' }, 302: { ...P('302', 'Paar', '', 1000), xid: 'j:302' } },
     sc_db_fick: {
       'j:301': { id: 'j:301', main: { pf: 'joyclub', uid: '301' }, rev: 1, bezug: [{ id: 'j:302', art: 'paar', at: 1 }] },
@@ -131,5 +131,32 @@ test('Import 0.11.2: keine Rückfrage für Personen, die durch einen Bezug verbu
   });
   assert.equal(r.linked, true);
   assert.equal(r.asked, 0, JSON.stringify(r.st));
+  await ctx.close();
+});
+
+test('Reparatur 0.11.3: auch anderer Status als der Partner; 0.11.2-Fehlgriff bei Treffen wird zurückgeholt', async () => {
+  const P2 = (id, nick, st, extra = {}) => ({ ...P(id, nick, st, 1000), xid: 'j:' + id, ...extra });
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0113: 1, jaf_fl_groups: {},
+    jaf_fl: {
+      401: P2('401', 'Echt', 'will'),
+      402: P2('402', 'Paarkonto', 'gef'),   // anderer Status als 401, kein Treffen → entfernen
+      403: P2('403', 'Partner', '', { hist: [{ ts: 5, why: 'Fickstatus: Gefickt → zurückgesetzt (von der Person übernommen, kein eigenes Treffen)' }] }),
+    },
+    sc_db_fick: {
+      'j:401': { id: 'j:401', main: { pf: 'joyclub', uid: '401' }, rev: 1, bezug: [{ id: 'j:402', art: 'paar', at: 1 }, { id: 'j:403', art: 'partner', at: 1 }] },
+      'j:402': { id: 'j:402', main: { pf: 'joyclub', uid: '402' }, rev: 1, bezug: [{ id: 'j:401', art: 'paar', at: 1 }] },
+      'j:403': { id: 'j:403', main: { pf: 'joyclub', uid: '403' }, rev: 1, meets: [{ id: 'm9', date: '2026-11-01' }], bezug: [{ id: 'j:401', art: 'partner', at: 1 }] } } };
+  const { page, ctx, store } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  const p = page.evaluate(() => window.__joy.flBezugStatusPruefen());
+  await page.waitForSelector('#jaf-fl-bezugstatus input[type=checkbox]');
+  const rows = await page.$$eval('#jaf-fl-bezugstatus label', (l) => l.map((x) => x.textContent.trim()));
+  assert.equal(rows.length, 3, rows.join(' | '));   // 401 und 402 entfernen, 403 zurückholen
+  await page.evaluate(() => { for (const l of document.querySelectorAll('#jaf-fl-bezugstatus label')) if (l.textContent.trim().startsWith('Echt')) l.querySelector('input').checked = false; });
+  await page.evaluate(() => [...document.querySelectorAll('#jaf-fl-bezugstatus button')].find((b) => b.textContent === 'Übernehmen').click());
+  assert.equal(await p, true);
+  assert.equal(store.jaf_fl['401'].status, 'will');
+  assert.equal(store.jaf_fl['402'].status, '');
+  assert.equal(store.jaf_fl['403'].status, 'gef', 'zurückgeholt');
   await ctx.close();
 });

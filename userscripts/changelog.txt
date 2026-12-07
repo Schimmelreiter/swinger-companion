@@ -1,6 +1,13 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.11.3 (07.12.2026)
+- JOYclub: der Dialog „Fickliste: Status bei Bezügen“ zeigt jetzt jeden Bezug-Eintrag mit Status ohne eigenes Treffen
+  (0.11.2 nur die mit demselben Status wie der Partner; die übrigen standen weiter als eigene Zeile in der Liste). Ohne
+  Status stehen sie nur noch als Bezug beim anderen Eintrag
+- Treffen aus der gemeinsamen Ablage zählen mit: 0.11.2 hat bei einem Eintrag mit Treffen den Status entfernt; der
+  Dialog bietet an, ihn zurückzuholen. Tampermonkey-Menü: „Fickliste: Status bei Bezügen prüfen“
+
 0.11.2 (07.12.2026)
 - JOYclub: Profile, die bei der Durchsicht zum Bezug wurden, standen mit dem Status der Person in der Fickliste (er war
   bis 0.11 nur übernommen). Neue Bezüge nehmen einen übernommenen Status ohne eigene Treffen nicht mehr mit; für die

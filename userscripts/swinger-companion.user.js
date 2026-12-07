@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.11.2
+// @version      0.11.3
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -12880,13 +12880,25 @@
       async function flBezugStatusKandidaten() {
         const fl = getFl(), out = [];
         const bySid = new Map(Object.keys(fl).map((lid) => [flSid(lid), lid]));
+        const RESET = /^Fickstatus: (.+?) → zurückgesetzt \((?:von der Person übernommen|Bezug statt dieselbe Person)/;
+        const keyOf = (label) => Object.keys(FL_ST).find((k) => FL_ST[k].label === label) || '';
         for (const [lid, q] of Object.entries(fl)) {
-          if (!q || !q.status || (q.meets || []).length) continue;
+          if (!q) continue;
           let v = null;
           try { v = await SC.SH.call('get', { s: 'fick', k: flSid(lid) }); } catch (e) { return null; }
           const bz = ((v && v.bezug) || []).filter((b) => !b.deleted);
-          const gleich = bz.map((b) => ({ b, p: fl[bySid.get(b.id)] })).find((x) => x.p && x.p.status === q.status);
-          if (gleich) out.push({ lid, q, art: gleich.b.art, partner: gleich.p });
+          if (!bz.length) continue;
+          const treffen = (q.meets || []).length + ((v && v.meets) || []).length;
+          const b0 = bz[0], partner = fl[bySid.get(b0.id)] || { nick: '?' };
+          if (q.status && !treffen) {
+            // 0.11.3: jeder Bezug-Eintrag mit Status ohne Treffen (0.11.2 nahm nur die mit dem Status des Partners)
+            out.push({ lid, q, art: b0.art, partner, was: 'weg', an: true });
+          } else if (!q.status && treffen) {
+            // 0.11.2 hat den Status auch bei Einträgen mit Treffen (in der gemeinsamen Ablage) entfernt: zurückholen
+            const h = (q.hist || []).filter((x) => RESET.test(x.why || '')).pop();
+            const alt = h ? keyOf(RESET.exec(h.why)[1]) : '';
+            if (alt) out.push({ lid, q, art: b0.art, partner, was: 'zurueck', alt, an: true });
+          }
         }
         return out;
       }
@@ -12894,20 +12906,26 @@
         return new Promise(async (resolve) => {
           const kand = await flBezugStatusKandidaten();
           if (kand === null) { resolve(false); return; }   // gemeinsame Ablage nicht erreichbar – später noch einmal
-          if (!kand.length) { GM_setValue('jaf_bezugstatus_0112', Date.now()); if (opt.melden) flToast('Keine Bezug-Einträge mit übernommenem Status.', 4000); resolve(true); return; }
+          if (!kand.length) { GM_setValue('jaf_bezugstatus_0113', Date.now()); if (opt.melden) flToast('Keine Bezug-Einträge mit Status ohne Treffen.', 4000); resolve(true); return; }
           const { ov, box } = flOverlay('jaf-fl-bezugstatus');
           ov.style.zIndex = '2147483647';
-          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste: übernommener Status bei Bezügen'));
-          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Diese Einträge waren bis 0.11 verknüpfte Profile und haben ihren Status von der Person übernommen. Seit der Durchsicht sind sie eigene Einträge mit Bezug und stehen deshalb mit diesem Status in der Fickliste, obwohl es kein eigenes Treffen gibt. Angehakt = Status entfernen.'));
+          box.appendChild(flEl('div', 'font:bold 19px system-ui;margin-bottom:6px', 'Fickliste: Status bei Bezügen'));
+          box.appendChild(flEl('div', 'color:#9a9a9a;font-size:13px;margin-bottom:10px', 'Einträge, die nur als Bezug (Paarkonto, Partner …) in der Fickliste stehen, brauchen keinen eigenen Status. Ohne Status stehen sie nicht mehr als eigene Zeile in der Liste, nur noch als Bezug beim anderen Eintrag. Angehakt = so ändern.'));
           const wahl = [];
-          for (const k of kand) {
-            const row = flEl('label', 'display:flex;gap:10px;align-items:center;border:1px solid #3a3d43;border-radius:8px;padding:6px 10px;margin-bottom:6px;background:#24262a;cursor:pointer');
-            const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = true;
-            row.appendChild(cb);
-            row.appendChild(flEl('span', 'flex:1', `${flNickHtml(k.q)} ${flIcon(k.q.status, { size: 15, redGef: true })} <span style="opacity:.7;font-size:12px">${escHtml(SC.Person.ARTEN[k.art] || k.art)} von ${flNickHtml(k.partner)}</span>`));
-            box.appendChild(row);
-            wahl.push({ k, cb });
-          }
+          const gruppe = (titel, liste) => {
+            if (!liste.length) return;
+            box.appendChild(flEl('div', 'font-weight:bold;margin:8px 0 4px', titel));
+            for (const k of liste) {
+              const row = flEl('label', 'display:flex;gap:10px;align-items:center;border:1px solid #3a3d43;border-radius:8px;padding:6px 10px;margin-bottom:6px;background:#24262a;cursor:pointer');
+              const cb = flEl('input'); cb.type = 'checkbox'; cb.checked = !!k.an;
+              row.appendChild(cb);
+              row.appendChild(flEl('span', 'flex:1', `${flNickHtml(k.q)} ${flIcon(k.was === 'weg' ? k.q.status : k.alt, { size: 15, redGef: true })} <span style="opacity:.7;font-size:12px">${escHtml(SC.Person.ARTEN[k.art] || k.art)} von ${flNickHtml(k.partner)}</span>`));
+              box.appendChild(row);
+              wahl.push({ k, cb });
+            }
+          };
+          gruppe('Status entfernen (kein eigenes Treffen)', kand.filter((k) => k.was === 'weg'));
+          gruppe('Status zurückholen (hat ein Treffen, 0.11.2 hat ihn entfernt)', kand.filter((k) => k.was === 'zurueck'));
           const bar = flEl('div', 'display:flex;gap:8px;justify-content:flex-end;margin-top:10px');
           bar.appendChild(flBtn('Später', () => { ov.remove(); resolve(false); }));
           bar.appendChild(flBtn('Übernehmen', () => {
@@ -12915,12 +12933,12 @@
             for (const { k, cb } of wahl) {
               if (!cb.checked) continue;
               const q = flGet(k.lid);
-              if (!q || !q.status) continue;
-              flHist(q, `Fickstatus: ${flLabel(q.status)} → zurückgesetzt (von der Person übernommen, kein eigenes Treffen)`);
-              q.status = ''; flPut(q); n++;
+              if (!q) continue;
+              if (k.was === 'weg' && q.status) { flHist(q, `Fickstatus: ${flLabel(q.status)} → zurückgesetzt (nur Bezug, kein eigenes Treffen)`); q.status = ''; flPut(q); n++; }
+              if (k.was === 'zurueck' && !q.status) { flHist(q, `Fickstatus: – → ${flLabel(k.alt)} (zurückgeholt, hat ein Treffen)`); q.status = k.alt; flPut(q); n++; }
             }
-            GM_setValue('jaf_bezugstatus_0112', Date.now());
-            ov.remove(); flToast(n ? `Status bei ${n} Einträgen entfernt.` : 'Nichts geändert.', 5000);
+            GM_setValue('jaf_bezugstatus_0113', Date.now());
+            ov.remove(); flToast(n ? `${n} Einträge geändert.` : 'Nichts geändert.', 5000);
             try { flRefreshAll(); } catch (e) { /* egal */ }
             try { shFickSync(); } catch (e) { /* egal */ }
             resolve(true);
@@ -16169,7 +16187,7 @@
       try {
         GM_registerMenuCommand('Swinger Companion: Rekorder exportieren', () => { apiRecDownload(); });
         GM_registerMenuCommand('Fickliste: Verknüpfungen durchsehen', () => { flDurchsicht(); });
-        GM_registerMenuCommand('Fickliste: übernommenen Status bei Bezügen prüfen', () => { flBezugStatusPruefen({ melden: true }); });
+        GM_registerMenuCommand('Fickliste: Status bei Bezügen prüfen', () => { flBezugStatusPruefen({ melden: true }); });
         GM_registerMenuCommand('Swinger Companion: Rekorder leeren', () => { if (confirm('Alle Rekorder-Daten löschen (auch Fehlschläge und Typen-Info)?')) apiRecClear(); });
         // 0.8.0: Prüflauf steht in den Einstellungen (Tampermonkey-Menü nur noch für Fehlersuche)
       } catch (e) { /* ältere Tampermonkey-Version */ }
@@ -16178,7 +16196,7 @@
         setTimeout(() => { try { if (Object.keys(flGroups()).length && !document.getElementById('jaf-fl-durchsicht')) flDurchsicht(); else if (!Object.keys(flGroups()).length) GM_setValue('jaf_durchsicht_011', Date.now()); } catch (e) { /* egal */ } }, 6000);
       }
       // 0.11.2: nach der Durchsicht einmal die Bezug-Einträge mit übernommenem Status zeigen
-      if (window.top === window && GM_getValue('jaf_durchsicht_011', 0) && !GM_getValue('jaf_bezugstatus_0112', 0) && !CONFIG.DRY_RUN) {
+      if (window.top === window && GM_getValue('jaf_durchsicht_011', 0) && !GM_getValue('jaf_bezugstatus_0113', 0) && !CONFIG.DRY_RUN) {
         setTimeout(() => { try { if (!document.getElementById('jaf-fl-durchsicht') && !document.getElementById('jaf-fl-bezugstatus')) flBezugStatusPruefen(); } catch (e) { /* egal */ } }, 9000);
       }
 
