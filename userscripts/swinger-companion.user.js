@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.14
+// @version      0.13.15
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1953,7 +1953,14 @@
       if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
       ziel.prepend(host);
       // erst nach dem Aufbau messen (die leere Liste lässt ihre Ränder noch mit den Nachbarn zusammenfallen)
-      if (!fest) setTimeout(() => { try { window.scrollTo(0, Math.max(0, host.getBoundingClientRect().top + window.scrollY - kopfHoehe() - 8)); } catch (e) { /* egal */ } }, 0);
+      if (!fest) setTimeout(() => {
+        try {
+          const ziel = host.getBoundingClientRect().top + window.scrollY - kopfHoehe() - 8;
+          // 0.13.15: liegt die Liste schon ganz oben unter festen Leisten (scrollY 0 reicht nicht), rückt sie nach unten
+          if (ziel < 0) host.style.marginTop = `${12 - ziel}px`;
+          window.scrollTo(0, Math.max(0, ziel));
+        } catch (e) { /* egal */ }
+      }, 0);
       let ab = () => {};
       const zu = () => {
         listeOffen = null; ab();

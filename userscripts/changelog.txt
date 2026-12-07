@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.15 (07.12.2026)
+- Meine Fickliste: steht die Liste schon ganz oben und verdecken feste Leisten ihren Kopf (z. B. „Mein JOYclub“ auf dem
+  Handy: Navigation und Reiter in einem festen Block), rückt sie um deren Höhe nach unten
+
 0.13.14 (07.12.2026)
 - JOYclub: sperrt die GraphQL-Schnittstelle eine Party (Altersbeschränkung, Sperre durch den Veranstalter), lädt das
   Skript die Gästeliste über die Webseite (wie die Seite beim Nachladen) – für Party-Scan, direkten Abruf, AWO und

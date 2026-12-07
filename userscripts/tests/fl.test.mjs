@@ -145,3 +145,16 @@ test('Liste öffnen: unter gestapelten Leisten (feste Kopfleiste + klebende Reit
   });
   assert.ok(top >= 90 && top <= 102, 'unter beiden Leisten: ' + top);
 });
+
+test('Liste öffnen: ganz oben unter einem hohen festen Block (scrollY 0) → rückt nach unten', async () => {
+  const top = await page.evaluate(async () => {
+    document.body.innerHTML = '<div id="main_navigation" style="position:fixed;top:0;left:0;right:0;height:202px;background:#000"></div>'
+      + '<main style="padding-top:20px"><p>Inhalt</p></main><footer style="height:3000px"></footer>';
+    window.__SC.FL.liste('testpf', null);
+    await new Promise((r) => setTimeout(r, 50));
+    const t = [Math.round(document.getElementById('sc-fl-liste').getBoundingClientRect().top), scrollY];
+    history.back(); await new Promise((r) => setTimeout(r, 50));
+    return t;
+  });
+  assert.ok(top[0] >= 202 && top[0] <= 216 && top[1] === 0, 'unter dem festen Block: ' + top);
+});
