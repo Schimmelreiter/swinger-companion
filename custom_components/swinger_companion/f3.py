@@ -149,6 +149,13 @@ def check(unit: str, value: Any) -> Any:
             out["vid"] = _str(str(value["vid"]), 120)
         if isinstance(value.get("at"), (int, float)) and not isinstance(value.get("at"), bool):
             out["at"] = int(value["at"])
+        # Fingerabdrücke für Duplikate über Konten hinweg (docs/FORMAT3.md „Duplikate“)
+        if isinstance(value.get("sha"), str) and re.match(r"^[0-9a-f]{64}$", value["sha"]):
+            out["sha"] = value["sha"]
+        if isinstance(value.get("dhash"), str) and re.match(r"^[0-9a-f]{16}$", value["dhash"]):
+            out["dhash"] = value["dhash"]
+        if isinstance(value.get("px"), int) and not isinstance(value.get("px"), bool) and value["px"] > 0:
+            out["px"] = value["px"]
         return out
     if kind == "ich":
         if not isinstance(value, str) or not re.match(f"^{_I}$", value):

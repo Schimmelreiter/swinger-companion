@@ -108,3 +108,9 @@ def test_manual_media_on_person() -> None:
     assert all(x["accepted"] for x in r)
     m = {x["k"]: x for x in f3_view(hub)["person"]["p:a"]["medien"]}
     assert m["local-ab12"]["art"] == "bild" and m["local-ab13"]["personen"] == []
+
+
+def test_medium_fingerprints() -> None:
+    v = f3.check("f3/konto/joyclub:1/medium/joyclub-5", {"art": "bild", "src": "", "sha": "a" * 64, "dhash": "0f" * 8, "px": 1200, "x": 1})
+    assert v == {"art": "bild", "src": "", "sha": "a" * 64, "dhash": "0f" * 8, "px": 1200}
+    assert "dhash" not in f3.check("f3/konto/joyclub:1/medium/joyclub-5", {"art": "bild", "dhash": "zz"})

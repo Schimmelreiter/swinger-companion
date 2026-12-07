@@ -53,7 +53,7 @@ Paarkontos), sonst `ext`.
 | `personen[]` | IDs der Personen, denen das Konto gehört (Paarprofil: zwei) |
 | `tot` | Profil gelöscht/gesperrt, mit Zeit |
 | `thumb` | Vorschaubild (klein, data-URL) |
-| `medien[]` | Bilder und Videos: `{ k, art: "bild"·"video", src, vid?, at, personen[]? }` – `k` stabile Kennung wie bisher; `personen[]`: wer zu sehen ist – Personen- oder eigene IDs (`p:`/`i:`), auch Menschen, denen das Konto nicht gehört (z. B. die Partnerin auf einem Bild im eigenen Profil). Fehlt die Angabe, gelten alle Personen des Kontos (Paarkonto: beide). Leere Liste `[]` = **zeigt niemanden** (Dinge, Sprüche als Bild …) |
+| `medien[]` | Bilder und Videos: `{ k, art: "bild"·"video", src, vid?, at, sha?, dhash?, px?, personen[]? }` – `sha`/`dhash`/`px`: Fingerabdrücke (siehe „Duplikate“) – `k` stabile Kennung wie bisher; `personen[]`: wer zu sehen ist – Personen- oder eigene IDs (`p:`/`i:`), auch Menschen, denen das Konto nicht gehört (z. B. die Partnerin auf einem Bild im eigenen Profil). Fehlt die Angabe, gelten alle Personen des Kontos (Paarkonto: beide). Leere Liste `[]` = **zeigt niemanden** (Dinge, Sprüche als Bild …) |
 
 ### `eintrag` – die Fickliste einer eigenen Person
 | Feld | Bedeutung |
@@ -111,6 +111,20 @@ Ergebnis: zwei Listen – **ihre Medien** (1 + 2) und **Medien verknüpfter Pers
 
 Nicht gefiltert wird: auf der Profilseite selbst, im Profil-Archiv eines Kontos und in der Markier-Ansicht (dort alle
 Medien des Kontos, damit jedes zugeordnet werden kann).
+
+### Duplikate
+
+Dasselbe Bild kann in mehreren Konten liegen (z. B. im Paarkonto und in den Einzelkonten). Innerhalb eines Kontos ist
+das kein Duplikat – es wird erst eines, wenn ein Eintrag Medien aus mehreren Konten zusammenstellt. Deshalb:
+
+- **Gespeichert wird nie zusammengelegt.** Jedes Konto behält seine Medien.
+- **Fingerabdrücke** am Medium, gesetzt von dem, der die Datei hat (Home Assistant beim Speichern, das Skript beim
+  Laden): `sha` (SHA-256 der Datei), `dhash` (64-Bit-Differenzhash als 16 Hex-Zeichen, nur Bilder), `px` (Pixelzahl).
+- **Duplikat** = gleicher `sha`, oder zwei Bilder mit `dhash`-Abstand ≤ 6 Bit, oder Videos mit gleicher `vid`.
+- **Beim Anzeigen** (`medienFuer`) werden Duplikate zu einem Bild zusammengefasst: gezeigt wird eine Kopie – zuerst aus
+  einem eigenen Konto der Person, dann die größte (`px`), dann die älteste –, mit dem Hinweis „auch in: …“.
+- **Markieren** einer Kopie markiert alle Kopien derselben Gruppe (jede Kopie bekommt ihr eigenes Element, gleicher
+  Inhalt), damit alle Konten dieselbe Tatsache tragen.
 
 ### `treffen`
 | Feld | Bedeutung |
