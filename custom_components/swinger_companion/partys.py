@@ -255,7 +255,7 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
     (Nick eines eigenen Kontos) oder dem angegebenen Konto. Vorhandenes bleibt, nur Fehlendes kommt dazu (die
     Gästeliste wird ergänzt). ``probelauf``: nichts schreiben, nur melden. Ergebnis je Zeile."""
     konten = [k for k in historie.konten() if k.platform in ("joyclub", "poppen")]
-    abruf = next((k for k in konten if k.platform == "joyclub" and getattr(k, "client", None) is not None), None)
+    abrufer = [k for k in konten if k.platform == "joyclub" and getattr(k, "client", None) is not None]
 
     def konto_zu(text: str, pf: str) -> str | None:
         t = text.lower().strip()
@@ -289,36 +289,7 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
         gaeste: list[dict[str, Any]] | None = None
         stand: dict[str, str] = {}
         hinweis = []
-        if x["pf"] == "joyclub":
-            if abruf is None:
-                hinweis.append("kein JOYclub-Konto mit Abruf")
-            else:
-                if joy_abrufe and pause:
-                    await asyncio.sleep(pause)   # JOYclub nicht mit vielen Abrufen am Stück belasten
-                joy_abrufe += 1
-                try:
-                    d = await abruf.client.event_details_graph(parser.Card(event_id=x["eid"], url=x["link"]))
-                    if d.start:
-                        ende = parser.end_from_description(d.description or d.ics_description, d.start) or d.start + STANDARD_DAUER
-                        werte.update(name=d.title, club=d.location_name, wo=_ort_aus_anschrift(d.address),
-                                     start=d.start.isoformat(), ende=ende.isoformat())
-                except JoyclubError as err:
-                    hinweis.append(f"Angaben: {err}"[:120])
-                try:
-                    gaeste = await abruf.client.guests_graph(x["eid"])
-                except JoyclubError as err:
-                    hinweis.append(f"Gästeliste: {err}"[:120])
-            for gast in gaeste or []:
-                if (kid := eigene_nicks.get(str(gast.get("n") or "").lower())):
-                    stand[kid] = "registered"
-        if x["konto"]:
-            if (kid := konto_zu(x["konto"], x["pf"])):
-                stand[kid] = "registered"
-            elif x["club"] or not x["datum"]:
-                # kein Konto erkannt: das Wort gehört zum Club
-                x["club"] = f"{x['konto']} {x['club']}".strip()
-            else:
-                hinweis.append(f"Konto „{x['konto']}“ unbekannt")
+        liste: dict[str, str] = {}
         if x["staende"]:
             if not spalten:
                 hinweis.append("Stände ohne Kopfzeile (# … | Konto | Konto …) – nicht übernommen")
@@ -331,7 +302,57 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
                     elif kid is None:
                         hinweis.append(f"Konto „{name}“ unbekannt")
                     else:
-                        stand[kid] = st   # die Liste entscheidet, nicht die Gästeliste
+                        liste[kid] = st   # die Liste entscheidet, nicht die Gästeliste
+        abgerufen_von = ""
+        if x["pf"] == "joyclub":
+            if not abrufer:
+                hinweis.append("kein JOYclub-Konto mit Abruf")
+            else:
+                # 0.22.2: der Reihe nach über die eigenen Konten – zuerst die laut Liste angemeldeten (sehen die Party
+                # sicher), dann die übrigen; ein Veranstalter kann ein Konto ignorieren oder eine Altersgrenze haben
+                rang = {"registered": 0, "waitlist": 1, "bookmarked": 2}
+                reihe = sorted(abrufer, key=lambda k: rang.get(liste.get(konto_f3_id(k) or "", ""), 3))
+                fehler_a: list[str] = []
+                fehler_g: list[str] = []
+                for k in reihe:
+                    if joy_abrufe and pause:
+                        await asyncio.sleep(pause)   # JOYclub nicht mit vielen Abrufen am Stück belasten
+                    joy_abrufe += 1
+                    wer = str(k.options.get(CONF_NICK) or konto_f3_id(k) or "")
+                    if "name" not in werte:
+                        try:
+                            d = await k.client.event_details_graph(parser.Card(event_id=x["eid"], url=x["link"]))
+                            if d.start:
+                                ende = parser.end_from_description(d.description or d.ics_description, d.start) or d.start + STANDARD_DAUER
+                                werte.update(name=d.title, club=d.location_name, wo=_ort_aus_anschrift(d.address),
+                                             start=d.start.isoformat(), ende=ende.isoformat())
+                                abgerufen_von = abgerufen_von or wer
+                        except JoyclubError as err:
+                            fehler_a.append(f"{wer}: {err}"[:120])
+                    if gaeste is None:
+                        try:
+                            gaeste = await k.client.guests_graph(x["eid"])
+                            abgerufen_von = abgerufen_von or wer
+                        except JoyclubError as err:
+                            fehler_g.append(f"{wer}: {err}"[:120])
+                    if "name" in werte and gaeste is not None:
+                        break
+                if "name" not in werte:
+                    hinweis.extend(f"Angaben: {f}" for f in fehler_a)
+                if gaeste is None:
+                    hinweis.extend(f"Gästeliste: {f}" for f in fehler_g)
+            for gast in gaeste or []:
+                if (kid := eigene_nicks.get(str(gast.get("n") or "").lower())):
+                    stand[kid] = "registered"
+        if x["konto"]:
+            if (kid := konto_zu(x["konto"], x["pf"])):
+                stand[kid] = "registered"
+            elif x["club"] or not x["datum"]:
+                # kein Konto erkannt: das Wort gehört zum Club
+                x["club"] = f"{x['konto']} {x['club']}".strip()
+            else:
+                hinweis.append(f"Konto „{x['konto']}“ unbekannt")
+        stand.update(liste)
         if "start" not in werte and x["datum"]:
             start = dt_util.as_local(datetime.fromisoformat(f"{x['datum']}T{x['zeit'] or '20:00'}:00").replace(tzinfo=dt_util.get_default_time_zone()))
             werte.update(start=start.isoformat(), ende=(start + STANDARD_DAUER).isoformat())
@@ -363,7 +384,7 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf
                 hinweis.append(f"Gästeliste: {err}")
         out.append({"link": x["link"], "party": pid, "name": werte.get("name", ""), "datum": werte["start"][:10],
                     "gaeste": len(gaeste) if gaeste is not None else None, "eigene_konten": sorted(stand),
-                    "staende": dict(sorted(stand.items())),
+                    "staende": dict(sorted(stand.items())), "abgerufen_von": abgerufen_von,
                     "ergebnis": ("Probelauf: " if probelauf else "") + ("unverändert" if len(ch) == vorher else
                                 ("neu" if not rec else "ergänzt") + ("" if stand else ", ohne eigenes Konto")),
                     "hinweise": hinweis})

@@ -203,6 +203,9 @@ Spalten, jede Zeile `Link Datum [Uhrzeit] | Stand | Stand | Stand` mit `angemeld
 Liste entscheidet über den Stand (nicht die Gästeliste); eine Uhrzeit ersetzt 20:00 als Beginn, wenn JOYclub nichts
 liefert. Vorhandenes bleibt: nur fehlende Angaben und Konten kommen dazu, die Gästeliste wird ergänzt; ein abweichender
 Stand steht als Hinweis im Ergebnis. `probelauf: true` schreibt nichts. Zwischen zwei JOYclub-Abrufen wartet HA 1 s.
+Ab 0.22.3 fragt HA eine Party der Reihe nach über die eigenen JOYclub-Konten ab, zuerst über die laut Liste
+angemeldeten; scheitert ein Konto (Veranstalter ignoriert es, Altersgrenze, gesperrte Inhalte), versucht es das nächste
+(`abgerufen_von` im Ergebnis).
 
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).

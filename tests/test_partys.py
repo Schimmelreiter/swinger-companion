@@ -208,4 +208,32 @@ async def test_partys_nachtragen_gesamtliste() -> None:
     assert r[0]["ergebnis"] == "unverändert" and any("bleibt" in t for t in r[0]["hinweise"])
     # Stände ohne Kopfzeile: Hinweis statt Raten
     r = await async_nachtragen(h, ["https://www.joyclub.de/event/9.z.html 2024-09-01 | angemeldet"], pause=0)
-    assert "konten" not in f3_view(hub)["party"]["joyclub:9"] and "Kopfzeile" in r[0]["hinweise"][-1]
+    assert "konten" not in f3_view(hub)["party"]["joyclub:9"] and any("Kopfzeile" in t for t in r[0]["hinweise"])
+
+
+async def test_partys_nachtragen_anderes_konto() -> None:
+    """0.22.2: ignoriert der Veranstalter das erste Konto, fragt HA das nächste – zuerst das laut Liste angemeldete."""
+    from custom_components.swinger_companion.joy.api import JoyclubError
+    from custom_components.swinger_companion.partys import async_nachtragen
+
+    class Gesperrt(FakeAbruf):
+        async def event_details_graph(self, card):
+            raise JoyclubError("GetEventConsumerView: OrganiserIgnoresActor")
+
+        async def guests_graph(self, event_id):
+            raise JoyclubError("GetEventGuestListQuery: OrganiserIgnoresActor")
+
+    gesperrt, frei = Gesperrt(), FakeAbruf()
+    frei.listen = [[g("Fremd")], [g("Fremd")]]
+    a = konto("1", [], client=gesperrt)
+    a.options["nick"], a.title = "KontoA", "KontoA@JOYclub"
+    b = konto("2", [], client=frei)
+    b.options["nick"], b.title = "KontoB", "KontoB@JOYclub"
+    h = PartyHistorie(SyncHub(None), lambda: [a, b])
+    kopf = "# Link Datum | KontoA | KontoB"
+    # KontoB laut Liste angemeldet → wird zuerst gefragt, KontoA gar nicht
+    r = await async_nachtragen(h, [kopf, "https://www.joyclub.de/event/1.x.html 2024-01-01 | gemerkt | angemeldet"], pause=0)
+    assert r[0]["abgerufen_von"] == "KontoB" and r[0]["name"] == "KAI Party" and r[0]["gaeste"] == 1 and not r[0]["hinweise"]
+    # beide nur gemerkt: KontoA zuerst (Reihenfolge der Konten), scheitert → KontoB
+    r = await async_nachtragen(h, [kopf, "https://www.joyclub.de/event/2.y.html 2024-01-02 | gemerkt | gemerkt"], pause=0)
+    assert r[0]["abgerufen_von"] == "KontoB" and r[0]["name"] == "KAI Party" and not r[0]["hinweise"]
