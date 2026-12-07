@@ -220,3 +220,18 @@ test('0.12.2: Eintrag trägt die id des abzutrennenden Kontos – Person zieht u
   assert.equal(store.jaf_fl['701'].status, 'gef');
   await ctx.close();
 });
+
+test('0.12.3: zwei lokale Personen auf derselben id der Ablage – die andere bekommt ihre eigene', async () => {
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0113: 1, jaf_fl_groups: {},
+    jaf_fl: { 801: { ...P('801', 'Sie', 'gef', 1000) }, 802: { ...P('802', 'PaarProfil', '', 1000) } },
+    jaf_sh_ids: { 801: 'j:802' },
+    sc_db_fick: { 'j:802': { id: 'j:802', rev: 4, status: null, main: { pf: 'joyclub', uid: '802', nick: 'PaarProfil' }, bezug: [] } } };
+  const { page, ctx, store } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  await page.evaluate(() => window.__joy.shFickSync());
+  const db = store.sc_db_fick;
+  assert.equal(store.jaf_sh_ids['801'], 'j:801');
+  assert.equal(db['j:801'].main.uid, '801'); assert.equal(db['j:801'].status, 'done');
+  assert.equal(db['j:802'].main.uid, '802'); assert.ok(!db['j:802'].status);
+  await ctx.close();
+});

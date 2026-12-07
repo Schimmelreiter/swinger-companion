@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.12.2
+// @version      0.12.3
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -17239,7 +17239,27 @@
           // 3. Eigene Änderungen schreiben (Versionsprüfung; bei Konflikt beim nächsten Durchlauf zusammenführen)
           try { await flThumbsPrepare(); } catch (e) { /* später */ }
           const seen = new Set();
-          for (const x of flExportPersons()) {
+          const expo = flExportPersons();
+          // 0.12.3: zwei lokale Personen auf demselben Eintrag der Ablage (z. B. nach einem Zusammenführen, das lokal
+          // wieder getrennt wurde) schreiben sich gegenseitig über. Der Eintrag bleibt der Person, deren eigene id er
+          // trägt (j:<ID>); die andere bekommt ihre eigene.
+          {
+            const dflt = (lid) => (byId.has(String(lid)) ? String(lid) : (flIsExt(lid) ? 'x:' : 'j:') + lid);
+            const want = new Map();
+            for (const x of expo) { const lid = x.__lid; const sid = ids[lid] || dflt(lid); if (!want.has(sid)) want.set(sid, []); want.get(sid).push(lid); }
+            for (const [sid, lids] of want) {
+              if (lids.length < 2) continue;
+              const keep = lids.find((l) => dflt(l) === sid) || lids[0];
+              for (const l of lids) {
+                if (l === keep) continue;
+                let n = dflt(l);
+                if (n === sid || want.has(n)) n = 'x:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+                ids[l] = n; want.set(n, [l]);
+                console.info('[Swinger Companion] Fickliste: zwei Personen auf', sid, '– eine bekommt', n);
+              }
+            }
+          }
+          for (const x of expo) {
             const lid = x.__lid;
             let sid = ids[lid];
             if (!sid) { sid = byId.has(String(lid)) ? String(lid) : (flIsExt(lid) ? 'x:' : 'j:') + lid; ids[lid] = sid; }

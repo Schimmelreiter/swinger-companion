@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.12.3 (07.12.2026)
+- JOYclub: zeigten zwei Personen der lokalen Fickliste auf denselben Eintrag der gemeinsamen Ablage (nach einem
+  Zusammenführen, das lokal wieder gelöst wurde), überschrieben sie sich bei jedem Abgleich gegenseitig – in Home
+  Assistant war dann mal die eine, mal die andere zu sehen, und „+ Bezug …“ meldete „Das ist dieser Eintrag selbst.“.
+  Der Eintrag bleibt jetzt der Person, deren eigene ID er trägt; die andere bekommt ihren eigenen
+
 0.12.2 (07.12.2026)
 - „+ Bezug …“ mit dem Link eines Kontos derselben Person meldete weiter „Das ist dieser Eintrag selbst.“, wenn der
   Eintrag in der gemeinsamen Ablage die ID genau dieses Kontos trägt (j:<ID>, z. B. nach einem versehentlichen
