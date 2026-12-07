@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.12
+// @version      0.13.13
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1922,14 +1922,22 @@
     // 0.13.12: Höhe der sichtbaren festen Kopfleiste der Seite (statt fest 80 px – in JOY+ ist sie ausgeblendet,
     // dann stand über der Liste ein leerer Streifen)
     function kopfHoehe() {
-      let h = 0;
+      // 0.13.13: alle Leisten oben, auch gestapelte (feste Kopfleiste, darunter z. B. die klebenden Reiter von
+      // „Mein JOYclub“). Klebende Leisten zählen mit ihrer Position im eingerasteten Zustand (CSS top).
+      const leisten = [];
       for (const e of document.querySelectorAll('body *')) {
         const cs = getComputedStyle(e);
         if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
         if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0 || e.id === 'sc-fl-liste' || e.id === 'sc-fl-host') continue;
         const r = e.getBoundingClientRect();
-        if (r.top <= 2 && r.bottom > 0 && r.bottom < innerHeight / 2 && r.width >= innerWidth / 2 && r.height > 0) h = Math.max(h, r.bottom);
+        if (r.height <= 0 || r.width < innerWidth / 2 || r.height > innerHeight / 3) continue;
+        let oben = r.top;
+        if (cs.position === 'sticky') { const t = parseFloat(cs.top); if (!Number.isFinite(t)) continue; oben = t; }
+        leisten.push([oben, oben + r.height]);
       }
+      leisten.sort((x, y) => x[0] - y[0]);
+      let h = 0;
+      for (const [oben, unten] of leisten) if (oben <= h + 2) h = Math.max(h, unten);
       return Math.round(h);
     }
     function liste(pf = pfHier(), ziel = null) {

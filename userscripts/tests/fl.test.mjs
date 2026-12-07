@@ -131,3 +131,17 @@ test('Liste öffnen: direkt unter einer sichtbaren festen Kopfleiste, ohne Kopfl
   assert.ok(mit >= 60 && mit <= 72, 'unter der Kopfleiste: ' + mit);
   assert.ok(ohne >= 0 && ohne <= 12, 'kein leerer Streifen: ' + ohne);
 });
+
+test('Liste öffnen: unter gestapelten Leisten (feste Kopfleiste + klebende Reiter darunter)', async () => {
+  const top = await page.evaluate(async () => {
+    document.body.innerHTML = '<header style="position:fixed;top:0;left:0;right:0;height:50px;background:#000"></header>'
+      + '<div style="height:200px"></div><nav style="position:sticky;top:50px;height:40px;background:#333"></nav>'
+      + '<div style="height:200px"></div><main><p>Inhalt</p></main><footer style="height:3000px"></footer>';
+    window.__SC.FL.liste('testpf', null);
+    await new Promise((r) => setTimeout(r, 50));
+    const t = Math.round(document.getElementById('sc-fl-liste').getBoundingClientRect().top);
+    history.back(); await new Promise((r) => setTimeout(r, 50));
+    return t;
+  });
+  assert.ok(top >= 90 && top <= 102, 'unter beiden Leisten: ' + top);
+});
