@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.12.1
+// @version      0.12.2
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -662,24 +662,65 @@
     // 0.12: Eintrag „nur Bezug“ anlegen (oder einen vorhandenen mit diesem Profil finden): Link oder Name
     // 0.12.1: ein Konto, das unter „Auch als …“ eines Eintrags steht, als eigene Person abtrennen (ohne Status).
     // Rückgabe: id des neuen (oder schon vorhandenen) Eintrags. Erst danach kann ein Bezug darauf zeigen.
+    // Rückgabe: { ziel, selbst } – ziel = Eintrag des abgetrennten Kontos, selbst = id des bisherigen Eintrags (kann
+    // sich ändern, s. u.). Erst danach kann ein Bezug darauf zeigen.
     async function abspalten(id, pr, seite) {
       const cur = await SC.SH.call('get', { s: 'fick', k: id });
       if (!cur || cur.deleted) throw new Error('Eintrag nicht in der Fickliste');
-      const hit = (cur.profiles || []).find((x) => gleichesProfil(x, pr));
+      const hit = (cur.profiles || []).find((x) => gleichesProfil(x, pr)) || (gleichesProfil(cur.main, pr) && (cur.profiles || []).length ? cur.main : null);
       if (!hit) throw new Error('Das ist dieser Eintrag selbst.');
       const at = SC.now();
+      const by = { pf: String(seite || '').toLowerCase(), ver: SC.VER };
+      const rid = () => 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6);
       const uid = joyUid(hit) || hit.uid;
-      const nid = hit.pf === 'joyclub' && uid ? 'j:' + uid : 'x:' + at.toString(36) + Math.random().toString(36).slice(2, 6);
+      const nid = hit.pf === 'joyclub' && uid ? 'j:' + uid : rid();
       const nick = hit.name || hit.nick || pr.nick || '';
-      await aendern(id, (v) => { const n = (v.profiles || []).length; v.profiles = (v.profiles || []).filter((x) => !gleichesProfil(x, hit)); return v.profiles.length !== n; }, `Konto abgetrennt: ${nick}`, seite);
-      const alt = await SC.SH.call('get', { s: 'fick', k: nid });
-      if (alt && !alt.deleted) return nid;
-      const v = { id: nid, status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at,
+      const kontoEintrag = (rev0) => ({ id: nid, status: null, statusAt: 0, profiles: [], meets: [], bezug: [], created: at,
         main: Object.fromEntries(Object.entries({ pf: hit.pf, uid: uid || undefined, nick, url: hit.url }).filter(([, x]) => x != null && x !== '')),
-        history: [{ at, what: `abgetrennt von ${name(cur)} (${seite})` }] };
-      const r = await SC.SH.call('put', { s: 'fick', v, expect: alt ? (alt.rev || 0) : null, by: { pf: String(seite || '').toLowerCase(), ver: SC.VER } });
-      if (!r || !r.ok) throw new Error('Konto konnte nicht abgetrennt werden');
-      return nid;
+        history: [{ at, what: `abgetrennt von ${name(cur)} (${seite})` }] });
+      if (nid !== id && hit !== cur.main) {
+        await aendern(id, (v) => { const n = (v.profiles || []).length; v.profiles = (v.profiles || []).filter((x) => !gleichesProfil(x, hit)); return v.profiles.length !== n; }, `Konto abgetrennt: ${nick}`, seite);
+        const alt = await SC.SH.call('get', { s: 'fick', k: nid });
+        if (alt && !alt.deleted) return { ziel: nid, selbst: id };
+        const r = await SC.SH.call('put', { s: 'fick', v: kontoEintrag(), expect: alt ? (alt.rev || 0) : null, by });
+        if (!r || !r.ok) throw new Error('Konto konnte nicht abgetrennt werden');
+        return { ziel: nid, selbst: id };
+      }
+      // 0.12.2: Der Eintrag trägt die id des abzutrennenden Kontos (j:<dessen ID>, z. B. nach einem Zusammenführen).
+      // Die Person zieht auf eine eigene id um (j:<ID ihres Hauptprofils> bzw. x:…), samt Status, Treffen und Bezügen;
+      // die alte id bleibt dem Konto. Bezüge anderer Einträge zeigen danach auf die neue id.
+      const rest = (cur.profiles || []).filter((x) => !gleichesProfil(x, hit));
+      const neuMain = gleichesProfil(cur.main, hit) ? rest.shift() : cur.main;
+      if (!neuMain) throw new Error('Das ist dieser Eintrag selbst.');
+      const mu = joyUid(neuMain) || neuMain.uid;
+      let sid = neuMain.pf === 'joyclub' && mu ? 'j:' + mu : rid();
+      const schon = await SC.SH.call('get', { s: 'fick', k: sid });
+      if (schon && !schon.deleted) sid = rid();
+      const person = clone(cur);
+      for (const k of ['rev', 'updatedAt', 'updatedBy']) delete person[k];
+      Object.assign(person, { id: sid, main: neuMain === cur.main ? cur.main : { pf: neuMain.pf, uid: mu || undefined, nick: neuMain.name || neuMain.nick, url: neuMain.url }, profiles: rest });
+      person.history = (person.history || []).concat([{ at, what: `umgezogen von ${id}: Konto ${nick} abgetrennt (${seite})` }]).slice(-200);
+      const r1 = await SC.SH.call('put', { s: 'fick', v: person, expect: schon && schon.id === sid ? (schon.rev || 0) : null, by });
+      if (!r1 || !r1.ok) throw new Error('Eintrag konnte nicht umziehen');
+      const r2 = await SC.SH.call('put', { s: 'fick', v: Object.assign(kontoEintrag(), { id, history: (cur.history || []).concat([{ at, what: `Person ${name(person)} nach ${sid} umgezogen, bleibt Konto ${nick} (${seite})` }]).slice(-200) }), expect: cur.rev || 0, by });
+      if (!r2 || !r2.ok) throw new Error('Konto konnte nicht abgetrennt werden');
+      // Gegenseiten der Bezüge umhängen
+      for (const b of sichtbar(cur)) {
+        try {
+          await aendern(b.id, (v) => { const x = (v.bezug || []).find((y) => y.id === id); if (!x) return false; v.bezug = v.bezug.filter((y) => y.id !== id).concat([Object.assign({}, x, { id: sid, at })]); }, `Bezug umgehängt: ${id} → ${sid}`, seite);
+        } catch (e) { /* Eintrag fehlt – reparieren() ergänzt */ }
+      }
+      // Zuordnung der Plattform-Skripte (JOYclub: lokale Person → id in der Ablage)
+      try {
+        const ids = SC.gm('jaf_sh_ids', null);
+        if (ids && typeof ids === 'object') {
+          for (const [lid, x] of Object.entries(ids)) if (x === id && String(lid) !== String(uid)) ids[lid] = sid;
+          SC.gs('jaf_sh_ids', ids);
+          const st = SC.gm('jaf_sh_fick', null);
+          if (st && typeof st === 'object') { st[sid] = { rev: r1.rev || 1, h: null }; st[id] = { rev: r2.rev || 0, h: null }; SC.gs('jaf_sh_fick', st); }
+        }
+      } catch (e) { /* egal */ }
+      return { ziel: id, selbst: sid };
     }
     async function zielAnlegen(eingabe, seite, selbst) {
       const t = String(eingabe || '').trim();
@@ -689,7 +730,7 @@
       if (pr) {
         const da = alle.find((x) => [x.main, ...(x.profiles || [])].some((y) => gleichesProfil(y, pr)));
         // 0.12.1: steht das Konto unter „Auch als …“ dieses Eintrags, wird es abgetrennt (dieselbe Person → andere Person)
-        if (da && da.id === selbst && !gleichesProfil(da.main, pr)) return abspalten(selbst, pr, seite);
+        if (da && da.id === selbst) return abspalten(selbst, pr, seite);
         if (da) return da.id;
       }
       const at = SC.now();
@@ -810,7 +851,7 @@
           z.append(x); kopf.append(z);
         }
         const plus = h('button', KNOPF, '+ Bezug …');
-        plus.addEventListener('click', () => dialog(id, seite).then(async (ok) => { if (ok) { await zeichnen(); if (fertig) fertig(); } }));
+        plus.addEventListener('click', () => dialog(id, seite).then(async (ok) => { if (ok && ok.umgezogen) id = ok.umgezogen; if (ok) { await zeichnen(); if (fertig) fertig(); } }));
         kopf.append(plus);
         box.append(kopf);
       };
@@ -849,9 +890,10 @@
         hg.addEventListener('click', (e) => { if (e.target === hg) zu(false); });
         ok.addEventListener('click', async () => {
           try {
-            const ziel = nach.get(inp.value) || await zielAnlegen(inp.value, seite, id);
-            if (ziel === id) throw new Error('Das ist dieser Eintrag selbst.');
-            await setzen(id, ziel, sel.value, txt.value, seite); zu(true);
+            let ziel = nach.get(inp.value) || await zielAnlegen(inp.value, seite, id), selbst = id;
+            if (ziel && typeof ziel === 'object') ({ ziel, selbst } = ziel);   // abgetrennt (0.12.1/0.12.2)
+            if (ziel === selbst) throw new Error('Das ist dieser Eintrag selbst.');
+            await setzen(selbst, ziel, sel.value, txt.value, seite); zu(selbst === id ? true : { umgezogen: selbst });
           } catch (e) { msg.textContent = e.message; }
         });
         zeile.append(ab, ok);
@@ -12937,15 +12979,16 @@
         // 0.12.1: Steht das Konto in der gemeinsamen Ablage unter „Auch als …“ des Eintrags, zuerst dort abtrennen –
         // sonst holt der Abgleich es als „dieselbe Person“ zurück und der Bezug findet keinen eigenen Eintrag
         for (let i = 0; i < 20 && shFickBusy; i++) await sleep(500);
-        const a = flSid(prim);
+        let a = flSid(prim);
         let b = flSid(mem);
         {
           const A = await SC.SH.call('get', { s: 'fick', k: a });
           const mq = flGet(mem) || {};
           const pr = { pf: 'joyclub', uid: String(mem), nick: mq.nick || '' };
           if (A && !A.deleted && (A.profiles || []).some((x) => x && x.pf === 'joyclub' && (String(x.uid || '') === String(mem) || new RegExp('/profile/' + mem + '\\.').test(x.url || '')))) {
-            b = await SC.Person.abspalten(a, pr, 'JOYclub');
-            const ids = GM_getValue('jaf_sh_ids', {}) || {}; ids[mem] = b; GM_setValue('jaf_sh_ids', ids);
+            const r = await SC.Person.abspalten(a, pr, 'JOYclub');
+            b = r.ziel; a = r.selbst;
+            const ids = GM_getValue('jaf_sh_ids', {}) || {}; ids[mem] = b; ids[prim] = a; GM_setValue('jaf_sh_ids', ids);
           }
         }
         await shFickSync();   // beide stehen danach als eigene Einträge in der gemeinsamen Ablage
@@ -18294,7 +18337,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests, flDurchsicht, flExportPersons, flGroups, getFl, flSid, shFickSync, shCheckOwner, flImportRun, flBezugStatusPruefen, flRootsLinked });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, readGroupMembers, parseGuest, htmlToItems, scrollGuests, flDurchsicht, flExportPersons, flGroups, getFl, flSid, shFickSync, shCheckOwner, flImportRun, flBezugStatusPruefen, flRootsLinked, personDialog: (id) => SC.Person.dialog(id, 'JOYclub') });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();

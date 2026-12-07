@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.12.2 (07.12.2026)
+- „+ Bezug …“ mit dem Link eines Kontos derselben Person meldete weiter „Das ist dieser Eintrag selbst.“, wenn der
+  Eintrag in der gemeinsamen Ablage die ID genau dieses Kontos trägt (j:<ID>, z. B. nach einem versehentlichen
+  Zusammenführen). Jetzt zieht die Person auf eine eigene ID um (mit Status, Treffen und Bezügen, die Gegenseiten
+  werden umgehängt), die alte ID bleibt dem Konto als eigener Eintrag ohne Status, und beide werden verknüpft
+
 0.12.1 (07.12.2026)
 - Konto, das als „dieselbe Person“ unter „Auch als …“ eines Eintrags steht, zum Bezug machen: Es wird jetzt in der
   gemeinsamen Ablage abgetrennt (eigener Eintrag ohne Status), dann verknüpft. Vorher schlug das mit einer

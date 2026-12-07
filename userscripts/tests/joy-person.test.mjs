@@ -186,3 +186,37 @@ test('0.12.1: Profil zum Bezug machen, das in der gemeinsamen Ablage unter „Au
   assert.equal(store.jaf_fl['602'].status, '', 'übernommener Status weg');
   await ctx.close();
 });
+
+test('0.12.2: Eintrag trägt die id des abzutrennenden Kontos – Person zieht um, Bezüge werden umgehängt', async () => {
+  const gm = { jaf_durchsicht_011: 1, jaf_bezugstatus_0113: 1, jaf_fl_groups: {},
+    jaf_fl: { 701: { ...P('701', 'Sie', 'gef', 1000) }, 702: { ...P('702', 'PaarProfil', '', 1000) }, 703: { ...P('703', 'Stecher', '', 1000), xid: 'j:703' } },
+    jaf_sh_ids: { 701: 'j:702', 703: 'j:703' },
+    sc_db_fick: {
+      'j:702': { id: 'j:702', rev: 5, status: 'done', statusAt: 1000, main: { pf: 'joyclub', uid: '701', nick: 'Sie' },
+        profiles: [{ pf: 'joyclub', uid: '702', name: 'PaarProfil', url: 'https://www.joyclub.de/profile/702.PaarProfil.html' }],
+        meets: [{ id: 'm1', date: '2026-10-01' }], bezug: [{ id: 'j:703', art: 'stamm', at: 5 }] },
+      'j:703': { id: 'j:703', rev: 2, status: null, main: { pf: 'joyclub', uid: '703', nick: 'Stecher' }, bezug: [{ id: 'j:702', art: 'stamm', at: 5 }] } } };
+  const { page, ctx, store } = await joy(gm);
+  await page.evaluate(() => window.__joy.shCheckOwner([]));
+  // Dialog über den Kern (wie „+ Bezug …“ in der Eintragung von „Sie“)
+  const p = page.evaluate(() => window.__joy.personDialog('j:702'));
+  await page.waitForSelector('input[list="sc-bezug-dl"]');
+  await page.fill('input[list="sc-bezug-dl"]', 'https://www.joyclub.de/profile/702.PaarProfil.html');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Verknüpfen').click());
+  const ok = await p;
+  assert.deepEqual(ok, { umgezogen: 'j:701' });
+  const db = store.sc_db_fick;
+  assert.equal(db['j:701'].main.uid, '701'); assert.equal(db['j:701'].status, 'done'); assert.equal(db['j:701'].meets.length, 1);
+  assert.equal((db['j:701'].profiles || []).length, 0);
+  assert.deepEqual(db['j:701'].bezug.filter((b) => !b.deleted).map((b) => [b.id, b.art]).sort(), [['j:702', 'paar'], ['j:703', 'stamm']]);
+  assert.equal(db['j:702'].main.uid, '702'); assert.ok(!db['j:702'].status);
+  assert.deepEqual(db['j:702'].bezug.filter((b) => !b.deleted).map((b) => [b.id, b.art]), [['j:701', 'paar']]);
+  assert.deepEqual(db['j:703'].bezug.filter((b) => !b.deleted).map((b) => [b.id, b.art]), [['j:701', 'stamm']]);
+  assert.equal(store.jaf_sh_ids['701'], 'j:701');
+  // Abgleich danach: nichts wird zurückgemischt
+  await page.evaluate(() => window.__joy.shFickSync());
+  assert.equal(store.sc_db_fick['j:702'].main.uid, '702');
+  assert.ok(!(store.sc_db_fick['j:701'].profiles || []).some((x) => x.uid === '702'));
+  assert.equal(store.jaf_fl['701'].status, 'gef');
+  await ctx.close();
+});
