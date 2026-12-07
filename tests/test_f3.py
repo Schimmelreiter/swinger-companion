@@ -1,5 +1,6 @@
 """0.20: Fickliste Format 3 (docs/FORMAT3.md) im Abgleich."""
 
+import re
 import time
 
 from homeassistant.core import HomeAssistant
@@ -98,6 +99,18 @@ async def test_api(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert (await client.get(f"{API}/f3")).status == 401
     info = await (await client.get(f"{API}/info", headers=auth)).json()
     assert "f3_v1" in info["capabilities"]
+    # 0.22.2: Webhook-Adresse des Userscripts für JOY+ (nur gekoppelt)
+    assert "skript_adresse_v1" in info["capabilities"]
+    assert (await client.get(f"{API}/skript_adresse")).status == 401
+    r = await client.get(f"{API}/skript_adresse", headers=auth)
+    assert r.headers.get("Cache-Control") == "no-store"
+    alle = (await r.json())["adressen"]
+    assert [x["person_id"] for x in alle] == [entry.entry_id]
+    assert re.fullmatch(r"https?://[^#\s]+/api/webhook/[A-Za-z0-9_-]+#[A-Za-z0-9_-]{43}", alle[0]["adresse"]), "Form wie im Skript"
+    assert alle[0]["adresse"].endswith("#" + entry.data["key"])
+    eine = await (await client.get(f"{API}/skript_adresse", headers=auth, params={"person_id": entry.entry_id})).json()
+    assert eine["adresse"] == alle[0]["adresse"] and eine["person_label"] == entry.title
+    assert (await client.get(f"{API}/skript_adresse", headers=auth, params={"person_id": "weg"})).status == 422
 
 
 def test_manual_media_on_person() -> None:

@@ -342,11 +342,15 @@
     },
     "partys_nachtragen": {
       "name": "Partys nachtragen",
-      "description": "Übernimmt Partys anhand ihrer Links in die Event-Historie (je Zeile ein Link, wahlweise mit Konto, Datum und Club). JOYclub-Links liest Home Assistant über den Abruf eines JOYclub-Kontos, mit Gästeliste.",
+      "description": "Übernimmt Partys anhand ihrer Links in die Event-Historie (je Zeile ein Link, wahlweise mit Konto, Datum, Uhrzeit und Club). Eine Gesamtliste mit Kopfzeile „# … | KontoA | KontoB“ gibt je Konto den Stand an (angemeldet, warteliste, gemerkt). JOYclub-Links liest Home Assistant über den Abruf eines JOYclub-Kontos, mit Gästeliste. Vorhandenes bleibt, nur Fehlendes kommt dazu.",
       "fields": {
         "links": {
           "name": "Links",
-          "description": "Je Zeile eine Party: Link [Konto] [Datum] [Club]."
+          "description": "Je Zeile eine Party: Link [Konto] [Datum] [Uhrzeit] [Club] [| Stand | Stand …]."
+        },
+        "probelauf": {
+          "name": "Probelauf",
+          "description": "Nichts schreiben, nur zeigen, was übernommen würde."
         }
       }
     }

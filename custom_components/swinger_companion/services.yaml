@@ -101,3 +101,8 @@ partys_nachtragen:
       selector:
         text:
           multiline: true
+    probelauf:
+      required: false
+      default: false
+      selector:
+        boolean:

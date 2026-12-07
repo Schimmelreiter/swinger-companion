@@ -15,6 +15,7 @@ In der Seite (Userscript/App) wird die Historie nicht angezeigt; sie dient zum V
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 import hashlib
@@ -194,9 +195,27 @@ _JOY_EVENT = re.compile(r"joyclub\.de/event/(\d+)")
 _DATUM = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
 
 
+_STAENDE = {"angemeldet": "registered", "registered": "registered", "warteliste": "waitlist", "waitlist": "waitlist",
+            "gemerkt": "bookmarked", "bookmarked": "bookmarked"}
+_ZEIT = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
+
+
+def kopf_lesen(zeile: str) -> list[str] | None:
+    """Kopfzeile einer Gesamtliste (``# … | KontoA | KontoB | KontoC …``) → Kontonamen der Spalten; sonst None."""
+    z = zeile.strip()
+    if not z.startswith("#") or "|" not in z:
+        return None
+    namen = [(t.strip().split() or [""])[0] for t in z.split("|")[1:]]
+    return namen if all(namen) else None
+
+
 def zeile_lesen(zeile: str) -> dict[str, Any] | None:
-    """``<Link> [Konto] [Datum] [Club …]`` → {link, pf, eid, konto, datum, club}; None ohne Link."""
-    teile = zeile.strip().split()
+    """``<Link> [Konto] [Datum] [Uhrzeit] [Club …] [| Stand | Stand …]`` → {link, pf, eid, konto, datum, zeit, club,
+    staende}; None ohne Link. ``staende``: die Spalten nach ``|`` (angemeldet, warteliste, gemerkt) in der Reihenfolge
+    der Kopfzeile."""
+    vorne, *spalten = zeile.split("|")
+    staende = [(t.strip().split() or [""])[0].lower() for t in spalten]
+    teile = vorne.strip().split()
     link = next((t for t in teile if t.startswith("https://")), "")
     if not link:
         return None
@@ -207,15 +226,21 @@ def zeile_lesen(zeile: str) -> dict[str, Any] | None:
         y, mo, d = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(6), m.group(5), m.group(4))
         datum = f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
         text = (text[:m.start()] + text[m.end():]).strip()
+    zeit = None
+    if datum and (m := _ZEIT.search(text)):
+        zeit = f"{int(m.group(1)):02d}:{m.group(2)}"
+        text = (text[:m.start()] + text[m.end():]).strip()
     konto, club = "", ""
     if text:
         erstes, _, rest_text = text.partition(" ")
         konto, club = erstes, rest_text.strip()
     if m := _JOY_EVENT.search(link):
-        return {"link": link.split("#")[0], "pf": "joyclub", "eid": m.group(1), "konto": konto, "datum": datum, "club": club}
+        return {"link": link.split("#")[0], "pf": "joyclub", "eid": m.group(1), "konto": konto, "datum": datum, "zeit": zeit,
+                "club": club, "staende": staende}
     pf = "poppen" if "poppen.de" in link else re.sub(r"[^a-z0-9]", "", (re.search(r"https://(?:www\.)?([^./]+)", link) or [None, "web"])[1].lower())[:16] or "web"
     eid = "u:" + hashlib.sha256(link.encode()).hexdigest()[:16]
-    return {"link": link.split("#")[0], "pf": pf, "eid": eid, "konto": konto, "datum": datum, "club": club}
+    return {"link": link.split("#")[0], "pf": pf, "eid": eid, "konto": konto, "datum": datum, "zeit": zeit, "club": club,
+            "staende": staende}
 
 
 def _ort_aus_anschrift(adresse: str) -> str:
@@ -223,9 +248,12 @@ def _ort_aus_anschrift(adresse: str) -> str:
     return re.sub(r"^\d{4,5}\s*", "", letzte)
 
 
-async def async_nachtragen(historie: PartyHistorie, zeilen: list[str]) -> list[dict[str, Any]]:
+async def async_nachtragen(historie: PartyHistorie, zeilen: list[str], probelauf: bool = False,
+                           pause: float = 1.0) -> list[dict[str, Any]]:
     """Vergangene Partys (Links) in die Historie: Angaben und Gästeliste über den Abruf eines JOYclub-Kontos, eigener
-    Stand aus der Gästeliste (Nick eines eigenen Kontos) oder dem angegebenen Konto. Ergebnis je Zeile."""
+    Stand aus den Spalten einer Gesamtliste (0.22.2, Kopfzeile ``# … | KontoA | KontoB``), sonst aus der Gästeliste
+    (Nick eines eigenen Kontos) oder dem angegebenen Konto. Vorhandenes bleibt, nur Fehlendes kommt dazu (die
+    Gästeliste wird ergänzt). ``probelauf``: nichts schreiben, nur melden. Ergebnis je Zeile."""
     konten = [k for k in historie.konten() if k.platform in ("joyclub", "poppen")]
     abruf = next((k for k in konten if k.platform == "joyclub" and getattr(k, "client", None) is not None), None)
 
@@ -243,7 +271,14 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str]) -> list[d
     V = historie._view()
     ch: list[tuple[str, Any]] = []
     out: list[dict[str, Any]] = []
+    spalten: list[str] = []
+    joy_abrufe = 0
     for z in zeilen:
+        if (kopf := kopf_lesen(z)) is not None:
+            spalten = kopf
+            continue
+        if z.strip().startswith("#"):
+            continue
         x = zeile_lesen(z)
         if x is None:
             if z.strip():
@@ -258,6 +293,9 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str]) -> list[d
             if abruf is None:
                 hinweis.append("kein JOYclub-Konto mit Abruf")
             else:
+                if joy_abrufe and pause:
+                    await asyncio.sleep(pause)   # JOYclub nicht mit vielen Abrufen am Stück belasten
+                joy_abrufe += 1
                 try:
                     d = await abruf.client.event_details_graph(parser.Card(event_id=x["eid"], url=x["link"]))
                     if d.start:
@@ -281,8 +319,21 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str]) -> list[d
                 x["club"] = f"{x['konto']} {x['club']}".strip()
             else:
                 hinweis.append(f"Konto „{x['konto']}“ unbekannt")
+        if x["staende"]:
+            if not spalten:
+                hinweis.append("Stände ohne Kopfzeile (# … | Konto | Konto …) – nicht übernommen")
+            else:
+                for name, wort in zip(spalten, x["staende"]):
+                    st = _STAENDE.get(wort)
+                    kid = konto_zu(name, x["pf"])
+                    if st is None:
+                        hinweis.append(f"Stand „{wort}“ unbekannt" if wort else f"kein Stand für {name}")
+                    elif kid is None:
+                        hinweis.append(f"Konto „{name}“ unbekannt")
+                    else:
+                        stand[kid] = st   # die Liste entscheidet, nicht die Gästeliste
         if "start" not in werte and x["datum"]:
-            start = dt_util.as_local(datetime.fromisoformat(x["datum"] + "T20:00:00").replace(tzinfo=dt_util.get_default_time_zone()))
+            start = dt_util.as_local(datetime.fromisoformat(f"{x['datum']}T{x['zeit'] or '20:00'}:00").replace(tzinfo=dt_util.get_default_time_zone()))
             werte.update(start=start.isoformat(), ende=(start + STANDARD_DAUER).isoformat())
         if x["club"] and not werte.get("club"):
             werte["club"] = x["club"]
@@ -290,21 +341,32 @@ async def async_nachtragen(historie: PartyHistorie, zeilen: list[str]) -> list[d
             out.append({"link": x["link"], "ergebnis": "nicht übernommen: weder Angaben von JOYclub noch ein Datum", "hinweise": hinweis})
             continue
         rec = V.get(pid) or {}
+        vorher = len(ch)
         if not rec:
             ch.append((f"f3/party/{pid}", True))
         for feld, wert in werte.items():
-            if wert and rec.get(feld) != wert[:400]:
+            if wert and not rec.get(feld):   # Vorhandenes bleibt
                 ch.append((f"f3/party/{pid}/{feld}", wert[:400]))
+        alt_konten = rec.get("konten") or {}
         for kid, st in stand.items():
-            ch.append((f"f3/party/{pid}/konto/{kid}", st))
+            if kid not in alt_konten:
+                ch.append((f"f3/party/{pid}/konto/{kid}", st))
+            elif alt_konten[kid] != st:
+                hinweis.append(f"{kid}: bleibt „{alt_konten[kid]}“ (Liste: „{st}“)")
         if gaeste is not None:
             try:
                 g = f3.check(f"f3/party/{pid}/gaeste", gaeste)
-                ch.append((f"f3/party/{pid}/gaeste", gaeste_mischen(rec.get("gaeste") or [], g, True)))
+                neu = gaeste_mischen(rec.get("gaeste") or [], g, True)
+                if neu != (rec.get("gaeste") or []):
+                    ch.append((f"f3/party/{pid}/gaeste", neu))
             except f3.F3Error as err:
                 hinweis.append(f"Gästeliste: {err}")
         out.append({"link": x["link"], "party": pid, "name": werte.get("name", ""), "datum": werte["start"][:10],
                     "gaeste": len(gaeste) if gaeste is not None else None, "eigene_konten": sorted(stand),
-                    "ergebnis": "übernommen" if stand else "übernommen, ohne eigenes Konto", "hinweise": hinweis})
-    historie.schreiben(ch)
+                    "staende": dict(sorted(stand.items())),
+                    "ergebnis": ("Probelauf: " if probelauf else "") + ("unverändert" if len(ch) == vorher else
+                                ("neu" if not rec else "ergänzt") + ("" if stand else ", ohne eigenes Konto")),
+                    "hinweise": hinweis})
+    if not probelauf:
+        historie.schreiben(ch)
     return out

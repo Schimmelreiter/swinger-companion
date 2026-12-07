@@ -198,6 +198,12 @@ JOYclub-Links liest Home Assistant über den Abruf eines JOYclub-Kontos (Angaben
 aus der Gästeliste (Nick eines eigenen Kontos) oder vom angegebenen Konto. Andere Links brauchen ein Datum. Nachgetragene
 Partys ohne erkanntes Konto bleiben stehen (gelöscht werden nur gerade beendete Partys ohne Konto).
 
+Seit 0.22.2 nimmt der Dienst auch eine Gesamtliste: eine Kopfzeile `# … | KontoA | KontoB | KontoC` nennt die Konten der
+Spalten, jede Zeile `Link Datum [Uhrzeit] | Stand | Stand | Stand` mit `angemeldet`, `warteliste` oder `gemerkt`. Die
+Liste entscheidet über den Stand (nicht die Gästeliste); eine Uhrzeit ersetzt 20:00 als Beginn, wenn JOYclub nichts
+liefert. Vorhandenes bleibt: nur fehlende Angaben und Konten kommen dazu, die Gästeliste wird ergänzt; ein abweichender
+Stand steht als Hinweis im Ergebnis. `probelauf: true` schreibt nichts. Zwischen zwei JOYclub-Abrufen wartet HA 1 s.
+
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
 

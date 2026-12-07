@@ -287,9 +287,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         from .partys import async_nachtragen
 
         zeilen = str(call.data.get("links") or "").splitlines()
-        return {"partys": await async_nachtragen(hass.data[DOMAIN]["partys"], zeilen)}
+        return {"partys": await async_nachtragen(hass.data[DOMAIN]["partys"], zeilen, probelauf=call.data.get("probelauf", False))}
 
-    hass.services.async_register(DOMAIN, "partys_nachtragen", partys_nachtragen, schema=vol.Schema({vol.Required("links"): cv.string}),
+    hass.services.async_register(DOMAIN, "partys_nachtragen", partys_nachtragen, schema=vol.Schema(
+        {vol.Required("links"): cv.string, vol.Optional("probelauf", default=False): cv.boolean}),
                                  supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "answer", answer, schema=vol.Schema(
         {vol.Required("event_id"): cv.string, vol.Required("answer"): vol.In(list(ANSWERS))}))

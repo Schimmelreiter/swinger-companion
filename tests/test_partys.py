@@ -151,7 +151,8 @@ async def test_partys_nachtragen() -> None:
     from custom_components.swinger_companion.partys import async_nachtragen, zeile_lesen
 
     assert zeile_lesen("https://www.joyclub.de/event/123.kai.html wildschwein_ac") == {
-        "link": "https://www.joyclub.de/event/123.kai.html", "pf": "joyclub", "eid": "123", "konto": "wildschwein_ac", "datum": None, "club": ""}
+        "link": "https://www.joyclub.de/event/123.kai.html", "pf": "joyclub", "eid": "123", "konto": "wildschwein_ac", "datum": None,
+        "zeit": None, "club": "", "staende": []}
     assert zeile_lesen("https://www.poppen.de/e/x 24.12.2025 Club Z")["datum"] == "2025-12-24"
     assert zeile_lesen("keine Party") is None
     hub = SyncHub(None)
@@ -175,3 +176,36 @@ async def test_partys_nachtragen() -> None:
     # ein späterer Lauf löscht nachgetragene alte Partys ohne Konto nicht
     await h.async_lauf(dt_util.now())
     assert "joyclub:404" in f3_view(hub)["party"]
+
+
+async def test_partys_nachtragen_gesamtliste() -> None:
+    """0.22.2: Gesamtliste mit Kopfzeile – Stand je Konto aus den Spalten, Probelauf, Vorhandenes bleibt."""
+    from custom_components.swinger_companion.partys import async_nachtragen, kopf_lesen, zeile_lesen
+
+    kopf = "# Je Zeile: Link Datum [Uhrzeit] | KontoA | KontoB – nicht angemeldet = gemerkt (Vorgabe)"
+    assert kopf_lesen(kopf) == ["KontoA", "KontoB"] and kopf_lesen("# nur Text") is None
+    x = zeile_lesen("https://www.joyclub.de/event/7.x.html 2024-07-26 20:14 | gemerkt | angemeldet")
+    assert x["datum"] == "2024-07-26" and x["zeit"] == "20:14" and x["staende"] == ["gemerkt", "angemeldet"] and x["konto"] == ""
+    hub = SyncHub(None)
+    a = konto("1", [])
+    a.options["nick"], a.title = "KontoA", "KontoA@JOYclub"
+    b = konto("2", [])
+    b.options["nick"], b.title = "KontoB", "KontoB@JOYclub"
+    h = PartyHistorie(hub, lambda: [a, b])
+    zeilen = [kopf, "# Kommentar", "https://www.joyclub.de/event/7.x.html 2024-07-26 20:14 | gemerkt | angemeldet",
+              "https://www.joyclub.de/event/8.y.html 2024-08-01 | warteliste | unsinn"]
+    r = await async_nachtragen(h, zeilen, probelauf=True, pause=0)
+    assert f3_view(hub)["party"] == {} and r[0]["ergebnis"].startswith("Probelauf: neu"), "Probelauf schreibt nichts"
+    assert len(r) == 2, "Kopf- und Kommentarzeilen sind keine Partys"
+    r = await async_nachtragen(h, zeilen, pause=0)
+    P = f3_view(hub)["party"]
+    assert P["joyclub:7"]["konten"] == {"joyclub:1": "bookmarked", "joyclub:2": "registered"}
+    assert P["joyclub:7"]["start"].startswith("2024-07-26T20:14")
+    assert P["joyclub:8"]["konten"] == {"joyclub:1": "waitlist"} and any("unsinn" in t for t in r[1]["hinweise"])
+    # zweiter Lauf: nichts mehr zu tun; ein abweichender Stand überschreibt nicht
+    r = await async_nachtragen(h, [kopf, "https://www.joyclub.de/event/7.x.html 2024-07-26 | angemeldet | angemeldet"], pause=0)
+    assert f3_view(hub)["party"]["joyclub:7"]["konten"]["joyclub:1"] == "bookmarked"
+    assert r[0]["ergebnis"] == "unverändert" and any("bleibt" in t for t in r[0]["hinweise"])
+    # Stände ohne Kopfzeile: Hinweis statt Raten
+    r = await async_nachtragen(h, ["https://www.joyclub.de/event/9.z.html 2024-09-01 | angemeldet"], pause=0)
+    assert "konten" not in f3_view(hub)["party"]["joyclub:9"] and "Kopfzeile" in r[0]["hinweise"][-1]

@@ -46,7 +46,7 @@ _LOGGER = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 # 0.18: config_v1, config_src_v1, config_raw_v1 und fickliste_write_v2/v3 entfallen (JOY+ ab 0.9.26 nur sync_v1)
 CAPABILITIES = ["pair_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "awo_write_v1",
-                "sync_v1", "media_upload_v1", "media_delete_v1", "bezug_v1", "nur_bezug_v1", "f3_v1"]
+                "sync_v1", "media_upload_v1", "media_delete_v1", "bezug_v1", "nur_bezug_v1", "f3_v1", "skript_adresse_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"
@@ -438,6 +438,34 @@ def _one_person(hass: HomeAssistant, person_id: Any, account: Any) -> tuple[Any,
     return found[0], None
 
 
+class SkriptAdresseView(HomeAssistantView):
+    """0.22.2: GET /api/swinger_companion/v1/skript_adresse[?person_id=…|account=…] – die Webhook-Adresse des Userscripts
+    samt Schlüssel (``https://…/api/webhook/<id>#<Schlüssel>``), wie die Konfiguration sie für die Browser zeigt. Mit
+    ``person_id``/``account`` eine Person, sonst alle (``adressen``). Nur für gekoppelte Geräte; nie im Log."""
+
+    url = f"{API}/v1/skript_adresse"
+    name = "api:swinger_companion:v1_skript_adresse"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        from .config_flow import script_address
+
+        hass: HomeAssistant = request.app["hass"]
+        if clients_of(hass).client_for(request) is None:
+            return _error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Gerät nicht (mehr) gekoppelt")
+
+        def eintrag(e: Any) -> dict[str, Any]:
+            return {"person_id": e.entry_id, "person_label": e.title, "konten": _accounts(e), "adresse": script_address(hass, e)}
+
+        kopf = {"Cache-Control": "no-store"}
+        if request.query.get("person_id") or request.query.get("account") not in (None, ""):
+            e, err = _one_person(hass, request.query.get("person_id"), request.query.get("account"))
+            if err is not None:
+                return err
+            return web.json_response(eintrag(e), headers=kopf)
+        return web.json_response({"adressen": [eintrag(e) for e in _entries(hass) if hasattr(e, "runtime_data")]}, headers=kopf)
+
+
 def _who(hass: HomeAssistant, client_id: str, body: dict[str, Any]) -> str:
     c = clients_of(hass).clients.get(client_id) or {}
     by = _text(body.get("by")) or f"joyplus {c.get('app_version') or ''} {c.get('device_name') or ''}"
@@ -733,5 +761,5 @@ def _error(status: HTTPStatus, code: str, message: str) -> web.Response:
 
 @callback
 def async_register_views(hass: HomeAssistant) -> None:
-    for view in (PairView(), PairQrView(), InfoView(), AwoChecksView(), FicklisteView(), MediaView(), F3View(), SyncView(), SyncAnnounceView(), AppLatestView(), AppDownloadView()):
+    for view in (PairView(), PairQrView(), InfoView(), AwoChecksView(), FicklisteView(), MediaView(), F3View(), SkriptAdresseView(), SyncView(), SyncAnnounceView(), AppLatestView(), AppDownloadView()):
         hass.http.register_view(view)

@@ -342,11 +342,15 @@
     },
     "partys_nachtragen": {
       "name": "Add past parties",
-      "description": "Adds parties to the event history from their links (one per line, optionally followed by an account, a date and the club). JOYclub links are read through the pull of a JOYclub account, including the guest list.",
+      "description": "Adds parties to the event history from their links (one per line, optionally followed by an account, a date, a time and the club). A combined list with a header line \"# … | AccountA | AccountB\" gives each account's status (angemeldet, warteliste, gemerkt). JOYclub links are read through the pull of a JOYclub account, including the guest list. Existing data is kept, only missing data is added.",
       "fields": {
         "links": {
           "name": "Links",
-          "description": "One party per line: link [account] [date] [club]."
+          "description": "One party per line: link [account] [date] [time] [club] [| status | status …]."
+        },
+        "probelauf": {
+          "name": "Dry run",
+          "description": "Write nothing, only show what would be added."
         }
       }
     }
