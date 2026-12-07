@@ -1255,7 +1255,23 @@
       if (alt === (st || null) && !ch.length) return 0;
       ch.push({ unit: U('eintrag', ich, p, 'status'), value: st || null });
       ch.push(verlauf(ich, p, st ? `Status: ${ST[st].label} (${PF_NAME[pf] || pf || 'Skript'})` : `Status zurückgesetzt (${PF_NAME[pf] || pf || 'Skript'})`));
-      return F.aendern(ch, quelle(pf));
+      const r = F.aendern(ch, quelle(pf));
+      nachStatus(pf, st || null, p);
+      return r;
+    }
+    // Plattform erfährt einen neuen Status (z. B. eroNity → P6 Companion); Fehler dort stören nicht
+    function nachStatus(pf, st, p) {
+      const a = pf && PF[pf];
+      if (a && a.nachStatus) try { a.nachStatus(st, p); } catch (e) { console.warn('[Swinger Companion] nachStatus', e); }
+    }
+    // Status für das Profil einer Plattform setzen, ohne Dialog (z. B. aus einer Liste der Plattform)
+    function setzeStatus(pf, prof, st, ich = ichAktiv(pf)) {
+      if (!ich) throw new Error('Keine eigene Person zu diesem Konto');
+      const ch = [];
+      const { ps } = kontoMitPerson(pf, prof, ch);
+      if (ch.length) F.aendern(ch, quelle(pf));
+      const V = F.view(), p = ps.find((q) => (F.eintrag(ich, q, V) || {}).status) || ps[0];
+      return statusSetzen(ich, p, st, pf);
     }
 
     // ---------- Oberfläche: eigener Schatten-Baum (Seiten-CSS greift nicht) ----------
@@ -1645,6 +1661,7 @@
           if (JSON.stringify(adrNeu) !== JSON.stringify(P2.anschrift || {})) ch.push({ unit: U('person', p, 'anschrift'), value: Object.keys(adrNeu).length ? adrNeu : null });
           if (komm.value !== (P2.kommentar || '')) ch.push({ unit: U('person', p, 'kommentar'), value: komm.value.slice(0, 8000) || null });
           if (ch.length) F.aendern(ch, quelle(l.pf));
+          if (st && e.status !== st) nachStatus(l.pf, st, p);
           zu(); toast('Gespeichert');
         } catch (err) { toast('Nicht gespeichert: ' + (err.message || err), 6000); }
       };
@@ -1765,7 +1782,7 @@
       return true;
     }
 
-    return Object.freeze({ kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -34392,122 +34409,44 @@
           // Fickliste/Kontakte noch nicht bekannt (erster Besuch): nachsehen und bei Schutz neu zeichnen
           if (!wl && !ign) schutzlistenAktuell().then(() => { if (aufWhitelist(n)) location.reload(); }).catch(() => {});
           (h3.closest('.ern-kopf') || h3).after(l);
-          // Fickliste: eroNity kennt "hatten schon Sex" (angezeigt als "haben schon miteinander gefickt" (Beziehungsstatus Sexpartner in den Kontakten) -> zaehlt als gefickt
+          // Fickliste (0.13: gemeinsame Fickliste im Kern): Symbol, Stand und „Ficken? ▾“ (Menü des Kerns)
+          // eroNity kennt "hatten schon Sex" (Beziehungsstatus Sexpartner) -> beim ersten Besuch als gefickt eintragen
           const gefickt = [...document.querySelectorAll('.content_box .h5box')].some((b) => /hatten schon Sex|haben schon miteinander gefickt/.test(b.textContent) && b.textContent.includes(nick));
           const f = document.createElement('div');
           f.className = 'ern-opa-profil ern-fl-profil';
-          f.innerHTML = `<span style="display:inline-flex">${FL_SVG(26, gefickt, gefickt ? '#e01b1b' : '#c9cbd1')}</span>`;
-          const fk = (text, tun) => { const b = document.createElement('a'); b.href = '#'; b.className = 'ern-opa-btn'; b.innerHTML = FL_SVG(16, true); b.appendChild(Object.assign(document.createElement('span'), { textContent: text })); b.addEventListener('click', (e) => { e.preventDefault(); (tun || muster)(e); }); return b; };
-          // Auswahl wie bei JOYclub: "Ficken? ▾" mit den vier Zustaenden
-          const wahl = document.createElement('span');
-          wahl.className = 'ern-fl-wahl';
-          const wk = fk(gefickt ? 'Gefickt \u25be' : 'Ficken? \u25be', (e) => { e.stopPropagation(); wahl.classList.toggle('ern-offen'); });
-          const menue = document.createElement('div');
-          menue.className = 'ern-fl-menue';
-          for (const [t2, voll, farbe] of [['Will ich ficken', false, '#c9cbd1'], ['Gefickt', true, '#e01b1b'], ['Nein, danke!', false, '#8a8f94'], ['Nie wieder!', true, '#c9cbd1']]) {
-            const a = document.createElement('a');
-            a.href = '#';
-            a.innerHTML = FL_SVG(16, voll, farbe);
-            a.append(t2);
-            const code = { 'Will ich ficken': 'want', 'Gefickt': 'done', 'Nein, danke!': 'no', 'Nie wieder!': 'never' }[t2];
-            const setzen = async (p6) => {
-              try {
-                await flStatus(n, code); toastErn(`Fickliste: ${n} \u2192 ${t2}`); flStand();
-                document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: code, p6 }) }));
-              } catch (err) { toastErn(err.message); }
-            };
-            a.addEventListener('click', async (e) => {
-              e.preventDefault(); e.stopPropagation(); wahl.classList.remove('ern-offen');
-              // 0.8.20: in P6 Companion als Nutte markiert und noch nicht auf der Fickliste: in beiden Listen führen, verschieben oder abbrechen
-              let neu = true;
-              try { const r = flPerson(await flAlle(), n); neu = !r || !r.status; } catch (err) { /* wie neu */ }
-              if (!neu || !p6Nicks()[nk(n)]) { setzen(); return; }
-              const btn = (text, rot, tun) => el('button', { type: 'button', class: 'ern-s-btn' + (rot ? ' ern-rot' : ''), onclick: tun }, text);
-              const zu = popup('Fickliste', [
-                el('p', { text: `${n} ist in P6 Companion markiert (Interessant/Besucht).` }),
-                el('p', { text: `„Verschieben“ setzt ${n} auf die Fickliste (${t2}) und nimmt die Markierung in P6 Companion weg.` }),
-              ], el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end' },
-                btn('In beiden Listen führen', false, () => { zu(); setzen('beide'); }),
-                btn('Verschieben', true, () => { zu(); setzen('verschieben'); }),
-                btn('Abbrechen', false, () => zu())));
-            });
-            menue.appendChild(a);
-          }
-          // 0.8.20: „Fickstatus zurücksetzen“ wie bei JOYclub ("Nein, danke!" ist selbst ein Eintrag); nur sichtbar mit Status
-          const weg = document.createElement('a');
-          weg.href = '#';
-          weg.className = 'ern-fl-weg';
-          weg.style.display = 'none';
-          weg.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" style="flex:none" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm4 2v9h1.6v-9H10zm3.4 0v9H15v-9h-1.6z"/></svg>';
-          weg.append('Fickstatus zurücksetzen');
-          weg.addEventListener('click', async (e) => {
-            e.preventDefault(); e.stopPropagation(); wahl.classList.remove('ern-offen');
-            let r = null;
-            try { r = flPerson(await flAlle(), n); } catch (err) { toastErn(err.message); return; }
-            if (!r || !r.status) { flStand(); return; }
-            const melden = () => { flStand(); document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: null }) })); };
-            const btn = (text, rot, tun) => el('button', { type: 'button', class: 'ern-s-btn' + (rot ? ' ern-rot' : ''), onclick: tun }, text);
-            const zu = popup('Fickstatus zurücksetzen', [
-              el('p', { text: `${n}: Status „${FL_STATUS[r.status]}“.` }),
-              el('p', { text: '„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen, Bilder und Verlauf bleiben.' }),
-              el('p', { text: '„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person aus der Fickliste (auch Bilder und Verlauf), auf allen Seiten.' }),
-            ], el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end' },
-              btn('Zurücksetzen', false, async () => {
-                zu();
-                try { await flStatus(n, null, 'Fickstatus zurückgesetzt'); toastErn(`Fickliste: ${n} zurückgesetzt`); melden(); } catch (err) { toastErn(err.message); }
-              }),
-              btn('Zurücksetzen und Daten löschen', true, async () => {
-                zu();
-                try {
-                  const cur = flPerson(await flAlle(), n);
-                  const res = cur && await SC.SH.call('del', { s: 'fick', k: cur.id, expect: cur.rev || 0, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } });
-                  if (!res || !res.ok) throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
-                  try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (err) { /* egal */ }
-                  flNicksMerken().catch(() => {});
-                  toastErn(`Fickliste: ${n} gelöscht`); melden();
-                } catch (err) { toastErn(err.message); }
-              }),
-              btn('Abbrechen', false, () => zu())));
-          });
-          menue.appendChild(weg);
-          wahl.append(wk, menue);
-          document.addEventListener('click', () => wahl.classList.remove('ern-offen'));
-          const oeffnen = fk('Fickliste', () => { location.href = SEITE_FL; });
-          const standText = Object.assign(document.createElement('span'), { textContent: '\u2026' });
-          f.append(standText, wahl, oeffnen);
+          const sym = Object.assign(document.createElement('span'), { style: 'display:inline-flex' });
+          const standText = Object.assign(document.createElement('span'), { textContent: '…' });
+          const wk = document.createElement('a'); wk.href = '#'; wk.className = 'ern-opa-btn';
+          wk.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); SC.FL.menu(wk, 'eronity'); });
+          const oeffnen = document.createElement('a'); oeffnen.href = '#'; oeffnen.className = 'ern-opa-btn';
+          oeffnen.innerHTML = FL_SVG(16, true); oeffnen.append(Object.assign(document.createElement('span'), { textContent: 'Fickliste' }));
+          oeffnen.addEventListener('click', (e) => { e.preventDefault(); SC.FL.liste('eronity'); });
+          f.append(sym, standText, wk, oeffnen);
           l.after(f);
-          // Stand aus der gemeinsamen Fickliste; "haben schon miteinander gefickt" zaehlt als gefickt
-          const flStand = async () => {
-            try {
-              let r = flPerson(await flAlle(), n);
-              // nur beim ersten Mal: wer sie bewusst von der Liste genommen hat, bekommt sie nicht zurück
-              if (gefickt && !r) { await flStatus(n, 'done', 'eroNity: \u201ehaben schon miteinander gefickt\u201c'); r = flPerson(await flAlle(), n); }
-              const s2 = r && r.status;
-              flStatusTeilen(null, n, s2);
-              weg.style.display = s2 ? '' : 'none';
-              standText.textContent = s2 ? FL_STATUS[s2] + (gefickt && s2 === 'done' ? ' (eroNity: \u201ehaben schon miteinander gefickt\u201c)' : '') : 'Nicht auf der Fickliste';
-              wk.querySelector('span').textContent = (s2 ? FL_STATUS[s2] : 'Ficken?') + ' \u25be';
-              f.querySelector('span').innerHTML = FL_SVG(26, s2 === 'done' || s2 === 'never', s2 === 'done' ? '#e01b1b' : '#c9cbd1');
-              // 0.11: Bezug zu anderen Personen (Kern-Baustein), nur für Personen der Fickliste
-              const alt = f.nextElementSibling && f.nextElementSibling.classList.contains('ern-bezug') ? f.nextElementSibling : null;
-              if (r) SC.Person.bereich(r.id, 'eronity').then((b) => { b.className = 'ern-opa-profil ern-bezug'; if (alt) alt.replaceWith(b); else f.after(b); }).catch(() => {});
-              else if (alt) alt.remove();
-            } catch (e) { standText.textContent = 'Fickliste nicht lesbar'; }
+          const flStand = () => {
+            const lg = SC.FL.lage('eronity');
+            const s2 = (lg && lg.st) || '';
+            flStatusTeilen(null, n, s2);
+            standText.textContent = s2 ? FL_STATUS[s2] + (gefickt && s2 === 'done' ? ' (eroNity: „haben schon miteinander gefickt“)' : '') : 'Nicht auf der Fickliste';
+            wk.innerHTML = FL_SVG(16, true); wk.append(Object.assign(document.createElement('span'), { textContent: (s2 ? FL_STATUS[s2] : 'Ficken?') + ' ▾' }));
+            sym.innerHTML = FL_SVG(26, s2 === 'done' || s2 === 'never', s2 === 'done' ? '#e01b1b' : '#c9cbd1');
           };
+          // nur beim ersten Mal: wer sie bewusst von der Liste genommen hat, bekommt sie nicht zurück
+          try { const lg = SC.FL.lage('eronity'); if (gefickt && lg && !lg.ps.length) SC.FL.setzeStatus('eronity', lg.prof, 'done'); } catch (e) { /* keine eigene Person */ }
+          try { SC.FL.profilBesucht('eronity', ernArchiv(n)); } catch (e) { /* egal */ }
           flStand();
+          SC.F3.beiAenderung(() => { if (f.isConnected) flStand(); });
           // P6 Companion hat die Person markiert: anbieten, sie von der Fickliste zu nehmen
           document.addEventListener('p6c-markiert', async (e) => {
             let d = {};
             try { d = JSON.parse(e.detail || '{}'); } catch (err) { return; }
             if (nk(d.nick) !== nk(n)) return;
-            try {
-              const r = flPerson(await flAlle(), n);
-              if (!r || !r.status) return;
-              // 0.8.20: P6 Companion 1.5.4 hat schon gefragt (in beiden Listen führen / verschieben / abbrechen)
-              if (d.sc === 'beide') return;
-              if (d.sc !== 'verschieben' && !confirm(`${n} steht auf der Fickliste (${FL_STATUS[r.status]}). Von der Fickliste nehmen?`)) return;
-              await flStatus(n, null, 'in P6 Companion markiert'); toastErn(`Fickliste: ${n} entfernt`); flStand();
-            } catch (err) { toastErn(err.message); }
+            const lg = SC.FL.lage('eronity');
+            if (!lg || !lg.st) return;
+            // 0.8.20: P6 Companion 1.5.4 hat schon gefragt (in beiden Listen führen / verschieben / abbrechen)
+            if (d.sc === 'beide') return;
+            if (d.sc !== 'verschieben' && !confirm(`${n} steht auf der Fickliste (${FL_STATUS[lg.st]}). Von der Fickliste nehmen?`)) return;
+            try { SC.FL.statusSetzen(lg.ich, lg.p, null, 'eronity'); toastErn(`Fickliste: ${n} entfernt`); } catch (err) { toastErn(err.message); }
           });
         }
       }
@@ -34534,7 +34473,7 @@
     setTimeout(() => {
       const nick = ichNick();
       if (!nick || window.top !== window || Date.now() - (SC.gm('ern_ha_konto_at', 0) || 0) < 7 * 86400000) return;
-      SC.haFickliste('eronity', { nick }, { force: true }).then((r) => { if (r && r.ok) SC.gs('ern_ha_konto_at', Date.now()); }).catch(() => {});
+      SC.haMelden(SC.haUrl(), 'eronity', { nick }, 'konto', {}, { min: 0 }).then((r) => { if (r && r.ok) SC.gs('ern_ha_konto_at', Date.now()); }).catch(() => {});
     }, 15000);
     // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; eroNity kennt hier keine uid)
     async function entblocke(nick) {
@@ -34566,7 +34505,7 @@
       lesen: [
         { name: 'Eigenes Konto', fn: async () => (ichNick() ? 'angemeldet' : { status: 'fehler', info: 'nicht angemeldet?' }) },
         { name: 'Ignorierliste', fn: async () => Object.keys(await ignoreAbgleichen()).length },
-        { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
+        { name: 'Fickliste (Format 3)', fn: async () => Object.keys(SC.F3.view().eintrag).length },
       ],
       stand: async (p) => ({ gesperrt: nk(p.nick) in (await ignoreAbgleichen()) }),
       aktionen: [
@@ -34647,11 +34586,15 @@
       } catch (e) { /* voll oder gesperrt */ }
     }
     async function flNicksMerken() {
-      const m = {};
-      const st = {};
-      for (const r of await flAlle()) for (const x of [r.main, ...(r.profiles || [])]) {
-        const n = x && (x.nick || x.name);
-        if (n && !/\.(php|html?)$/i.test(n)) { m[nk(n)] = 1; if (r.status && x.pf === 'eronity') st[nk(n)] = r.status; }
+      const V = SC.F3.view(), m = {}, st = {};
+      const mitStatus = {};
+      for (const e of Object.values(V.eintrag)) if (e.status) { const p = e.id.split('/')[1]; if (!mitStatus[p]) mitStatus[p] = e.status; }
+      for (const k of Object.values(V.konto)) {
+        const s0 = (k.personen || []).map((p) => mitStatus[p]).find(Boolean);
+        const n = k.nick;
+        if (!s0 || !n || /\.(php|html?)$/i.test(n)) continue;
+        m[nk(n)] = 1;
+        if (k.pf === 'eronity') st[nk(n)] = s0;
       }
       SC.gs('ern_fl_nicks', m); SC.gs('ern_fl_nicks_at', Date.now());
       flStatusTeilen(st);
@@ -34891,229 +34834,6 @@
         scanPanel('Opa-Scan abgebrochen: ' + e.message, true);
       } finally { scanLaeuft = false; }
     }
-    // ---- Medien der Fickliste (wie auf poppen.de und xHamster): Vorschaubild, Bilder und Videos der eroNity-Profile
-    // Sammeln: je Person höchstens einmal am Tag – Galerien (amateurpics.php → gallery.php) und Videos (uservideos.php → video.php),
-    // jeweils nur, wenn die Seite wirklich dieser Person gehört (Name in der Überschrift). Nie etwas entfernen.
-    // Senden: eroNity schickt seine Bilder und Videos selbst an Home Assistant (Video-Adressen tragen eine Zeit und
-    // werden direkt vor dem Senden frisch geholt); das JOYclub-Skript lässt pf „eronity“ aus.
-    const M_DONE = 'ern_media_done', M_WAIT = 'ern_media_wait', M_SCAN = 'ern_media_scan', M_THUMB = 'ern_media_thumb';
-    const mLock = () => { const l = SC.gm('ern_media_lock', null); return !l || l.tab === SC.TAB_ID || Date.now() - l.at > 120000; };
-    const mLockSetzen = () => SC.gs('ern_media_lock', { tab: SC.TAB_ID, at: Date.now() });
-    const absUrl = (u) => new URL(u, location.origin).href;
-    const ernDoc = async (u) => new DOMParser().parseFromString(await fetch(u, { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
-    const ernProfil = (rec) => [rec.main, ...(rec.profiles || [])].find((x) => x && x.pf === 'eronity' && !x.dead && x.nick);
-    const gehoert = (d, nick) => [...d.querySelectorAll('.content_box h1 a[href^="profil.php?n="]')].some((a) => nk(a.textContent) === nk(nick));
-    function b64Bytes(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
-    async function verkleinern(url, max = 150) {
-      const blob = await fetch(url, { credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
-      const bm = await createImageBitmap(blob);
-      const f = Math.min(1, max / Math.max(bm.width, bm.height));
-      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bm.width * f)); c.height = Math.max(1, Math.round(bm.height * f));
-      c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.82);
-    }
-    async function flPut(v, rev) {
-      const r = await SC.SH.call('put', { s: 'fick', v, expect: rev || 0, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } });
-      return r && r.ok;
-    }
-    // Profilbild einer Profilseite: { klein, gross, name } (die Adressen tragen ein „valid=“, der Dateiname bleibt)
-    function profilbild(d) {
-      const im = d.querySelector('.content_box img.modalbox_trigger');
-      const klein = im && im.getAttribute('src') || '', gross = im && im.getAttribute('href') || klein;
-      if (!/\/content\/amateur\//.test(klein)) return null;
-      const name = (/\/([^/?#]+)\.(?:jpe?g|png|webp)/i.exec(gross) || [])[1];
-      return name ? { klein: absUrl(klein), gross: absUrl(gross), name } : null;
-    }
-    async function medienSammeln(rec) {
-      const p = ernProfil(rec);
-      if (!p) return 0;
-      const nick = p.nick;
-      const have = new Set((rec.pics || []).map((x) => x.k));
-      const neu = [];
-      let erstesBild = '';
-      // Galerien (eine Galerie = ein Upload mit einem oder mehreren Bildern)
-      const gids = new Set();
-      let seite = await ernDoc('amateurpics.php?n=' + encodeURIComponent(nick));
-      const weitere = [...new Set([...seite.querySelectorAll('.content_box a[href*="amateurpics.php"][href*="start="]')].map((a) => a.getAttribute('href')))].slice(0, 30);
-      const sammle = (d) => d.querySelectorAll('.content_box a[href*="gallery.php?id="]').forEach((a) => { const m = /gallery\.php\?id=(\d+)/.exec(a.getAttribute('href')); if (m) gids.add(m[1]); });
-      sammle(seite);
-      for (const u of weitere) { await SC.sleep(1200 + Math.random() * 1500); sammle(await ernDoc(u)); }
-      for (const gid of gids) {
-        if ([...have].some((k) => k.startsWith('eronity-' + gid + '-'))) { if (!erstesBild) erstesBild = (rec.pics || []).find((x) => x.k.startsWith('eronity-' + gid + '-'))?.src || ''; continue; }
-        await SC.sleep(1200 + Math.random() * 1500);
-        const d = await ernDoc('gallery.php?id=' + gid);
-        if (!gehoert(d, nick)) continue;
-        // Bilder liegen als /content/galleries/…/<id>-<n>.jpg oder hinter pic.php?pic=<Schlüssel> (Schlüssel kann sich ändern:
-        // beim Senden wird die Galerie dann neu gelesen)
-        [...d.querySelectorAll('.content_box img.thumbnailingallery')].forEach((im, i) => {
-          const src = im.getAttribute('src') || '';
-          if (!/\/content\/galleries\/|pic\.php\?pic=/.test(src)) return;
-          const k = 'eronity-' + gid + '-' + (i + 1);
-          if (!erstesBild) erstesBild = absUrl(src);
-          if (have.has(k)) return;
-          have.add(k);
-          neu.push({ k, src: absUrl(src), pf: 'eronity', at: Date.now(), gid, i });
-        });
-      }
-      // Videos
-      const vs = await ernDoc('uservideos.php?n=' + encodeURIComponent(nick));
-      const vids = [...new Set([...vs.querySelectorAll('.content_box a[href*="video.php?id="]')].map((a) => (/[?&]id=(\d+)/.exec(a.getAttribute('href')) || [])[1]).filter(Boolean))];
-      for (const vid of vids) {
-        const k = 'eronity-v' + vid;
-        if (have.has(k)) continue;
-        await SC.sleep(1200 + Math.random() * 1500);
-        const d = await ernDoc('video.php?id=' + vid);
-        if (!gehoert(d, nick) || !d.querySelector('video source[src*=".mp4"], video[src*=".mp4"]')) continue;
-        have.add(k);
-        neu.push({ k, src: '', pf: 'eronity', at: Date.now(), v: 1, vid });
-      }
-      // 0.8.22: Profilbild (img.modalbox_trigger, groß unter href) – als Bild und als Vorschaubild
-      let pb = null;
-      try { pb = profilbild(await ernDoc('profil.php?n=' + encodeURIComponent(nick))); } catch (e) { /* ohne Profilbild */ }
-      if (pb) {
-        const k = 'eronity-pb-' + pb.name;
-        if (!have.has(k)) { have.add(k); neu.unshift({ k, src: pb.gross, pf: 'eronity', at: Date.now(), pb: nick }); }
-      }
-      // Vorschaubild: Profilbild (sonst erstes Galeriebild); ohne Vorschaubild sofort, sonst bei eroNity als Hauptprofil höchstens wöchentlich
-      const profs = [rec.main, ...(rec.profiles || [])].filter(Boolean);
-      let thumb = '';
-      const tm = SC.gm(M_THUMB, {}) || {};
-      if (!rec.thumb || (SC.vorrangPf(profs) === 'eronity' && Date.now() - (tm[rec.id] || 0) > 7 * 864e5)) {
-        try {
-          const u = (pb && pb.klein) || erstesBild;
-          if (u) thumb = await verkleinern(u);
-        } catch (e) { /* ohne Vorschaubild */ }
-        tm[rec.id] = Date.now(); SC.gs(M_THUMB, tm);
-      }
-      if (!neu.length && (!thumb || thumb === rec.thumb)) return 0;
-      for (let i = 0; i < 3; i++) {
-        const cur = (await flAlle()).find((r) => r.id === rec.id);
-        if (!cur) return;
-        const v = R.clone(cur);
-        const da = new Set((v.pics || []).map((x) => x.k));
-        v.pics = (v.pics || []).concat(neu.filter((x) => !da.has(x.k)));   // nie entfernen
-        if (thumb) v.thumb = thumb;
-        if (await flPut(v, cur.rev)) { if (neu.length) toastErn(`Fickliste: ${neu.length} Bilder/Videos von ${nick} übernommen`); return neu.length || 1; }
-      }
-      return 0;
-    }
-    // 0.8.22: Home Assistant nimmt ein Bild nur an, wenn es die Person mit diesem Bild schon aus der Fickliste kennt
-    // („unknown picture“). Die Liste schickt sonst oft nur der JOYclub-Teil, und das kann dauern: also selbst schicken.
-    const haListeSchicken = () => SC.haFickliste('eronity', { nick: ichNick() }, { force: true }).catch(() => null);
-    async function medienSenden(zweiter = false) {
-      if (!SC.haAdresse(SC.haUrl())) return;
-      let liste = false;
-      const t0 = Date.now();
-      const done = new Set(SC.gm(M_DONE, []) || []);
-      // 0.8.22: bis hier warteten „unbekannte“ Bilder eine Stunde – einmal alles neu versuchen
-      if ((SC.gm('ern_media_wait_v', 0) || 0) < 1) { SC.gs(M_WAIT, {}); SC.gs('ern_media_wait_v', 1); }
-      const wait = SC.gm(M_WAIT, {}) || {};
-      const frage = (obj) => SC.haFrage(SC.haUrl(), obj);
-      // Home Assistant kennt die Person unter der ID der Fickliste (manchmal ohne Vorsilbe)
-      const mitPid = async (rec, fn) => { let last = { ok: false, error: 'unknown picture' }; for (const pid of [...new Set([rec.id, String(rec.id).replace(/^[a-z]+:/i, '')])]) { last = await fn(pid); if (last.ok || !/unknown picture/.test(last.error || '')) return last; } return last; };
-      for (const rec of await flAlle()) {
-        for (const p of rec.pics || []) {
-          if (Date.now() - t0 > 240000) return;
-          if (!p || p.pf !== 'eronity' || !p.k || p.off || done.has(p.k) || (wait[p.k] && Date.now() - wait[p.k] < 3600000)) continue;
-          mLockSetzen();
-          let ok = false, why = '';
-          try {
-            if (!p.v) {
-              const holen = (u) => fetch(u, { credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
-              let blob = await holen(p.src).catch(() => null);
-              if ((!blob || !/^image\//.test(blob.type)) && p.pb) {
-                const pb = profilbild(await ernDoc('profil.php?n=' + encodeURIComponent(p.pb)));   // frische Adresse
-                if (pb) blob = await holen(pb.gross).catch(() => null);
-              }
-              if ((!blob || !/^image\//.test(blob.type)) && p.gid) {
-                const gd = await ernDoc('gallery.php?id=' + p.gid);
-                const im = [...gd.querySelectorAll('.content_box img.thumbnailingallery')][p.i || 0];
-                if (im) blob = await holen(absUrl(im.getAttribute('src')));
-              }
-              if (!blob || !/^image\//.test(blob.type)) throw new Error('Bild nicht ladbar');
-              const mime = /^image\//.test(blob.type) ? blob.type : 'image/jpeg';
-              const data = b64Bytes(new Uint8Array(await blob.arrayBuffer()));
-              const r = await mitPid(rec, (pid) => frage({ kind: 'pic', pid, k: p.k, mime, data }));
-              ok = !!r.ok; why = r.error || '';
-            } else {
-              // frische Adresse aus der Videoseite (sie trägt eine Zeit)
-              const d = await ernDoc('video.php?id=' + p.vid);
-              const q = d.querySelector('video source[src*=".mp4"], video[src*=".mp4"]');
-              if (!q) throw new Error('keine Video-Adresse');
-              const buf = new Uint8Array(await fetch(absUrl(q.getAttribute('src')), { credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }));
-              let pid = '';
-              const rr = await mitPid(rec, async (x) => { const r = await frage({ kind: 'vidresume', pid: x, k: p.k }); if (r.ok) pid = x; return r; });
-              if (!rr.ok) throw new Error(rr.error || 'abgelehnt');
-              const PART = 5 << 20, resume = Number(rr.next) || 0;
-              for (let off = 0, i = 0; off < buf.length; off += PART, i++) {
-                if (i < resume) continue;
-                const last = off + PART >= buf.length;
-                const r = await frage({ kind: 'vidpart', pid, k: p.k, i, last, mime: 'video/mp4', data: b64Bytes(buf.subarray(off, off + PART)) });
-                if (!r.ok) throw new Error(r.error || 'Video abgelehnt');
-                if (last) ok = true;
-              }
-            }
-          } catch (e) { why = String((e && e.message) || e); }
-          if (ok) { done.add(p.k); delete wait[p.k]; SC.gs(M_DONE, [...done].slice(-20000)); }
-          else if (/unknown picture/.test(why)) {
-            // Home Assistant kennt das Bild noch nicht: Liste schicken (höchstens alle 10 Minuten), dann bald wieder versuchen
-            wait[p.k] = Date.now() - 3600000 + 10 * 60000;
-            if (Date.now() - (SC.gm('ern_media_liste', 0) || 0) > 10 * 60000) {
-              SC.gs('ern_media_liste', Date.now());
-              const r = await haListeSchicken();
-              if (r) { delete wait[p.k]; liste = true; }
-            }
-          } else { wait[p.k] = Date.now(); if (why) console.warn('[eroNity-SC] Medien an Home Assistant', p.k, why); }
-          SC.gs(M_WAIT, wait);
-          await SC.sleep(800);
-        }
-      }
-      // die Liste ging gerade an Home Assistant: was dabei „unbekannt“ war, gleich noch einmal
-      if (liste && !zweiter) await medienSenden(true);
-    }
-    let medienBusy = false, medienTimer = 0;
-    async function medienLauf() {
-      if (medienBusy || !mLock()) return;
-      medienBusy = true;
-      try {
-        const scan = SC.gm(M_SCAN, {}) || {};
-        // 0.8.20: wer noch gar keine Medien hat (gerade erst auf die Liste gekommen), zuerst
-        const ohne = (r) => !r.thumb && !(r.pics || []).some((x) => x && x.pf === 'eronity');
-        const due = (await flAlle()).filter((r) => ernProfil(r) && Date.now() - (scan[r.id] || 0) > 24 * 3600000)
-          .sort((a, b) => ohne(b) - ohne(a));
-        if (due.length) {
-          mLockSetzen();
-          scan[due[0].id] = Date.now(); SC.gs(M_SCAN, scan);
-          let neu = 0;
-          try { neu = await medienSammeln(due[0]); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
-          if (neu) { SC.gs('ern_media_liste', Date.now()); await haListeSchicken(); }
-        }
-        await medienSenden();
-      } finally { medienBusy = false; }
-    }
-    // 0.8.20: gerade auf die Fickliste gesetzt (Will ich / Gefickt): Medien sofort sammeln und senden, nicht erst in der Warteschlange
-    async function medienSofort(nick) {
-      if (window.top !== window) return;
-      for (let i = 0; i < 30 && (medienBusy || !mLock()); i++) await SC.sleep(2000);
-      if (medienBusy || !mLock()) return;
-      medienBusy = true;
-      try {
-        const rec = flPerson(await flAlle(), nick);
-        if (!rec || !ernProfil(rec)) return;
-        const scan = SC.gm(M_SCAN, {}) || {};
-        scan[rec.id] = Date.now(); SC.gs(M_SCAN, scan);
-        mLockSetzen();
-        let neu = 0;
-        try { neu = await medienSammeln(rec); } catch (e) { console.warn('[eroNity-SC] Medien sammeln', e); }
-        if (neu) { SC.gs('ern_media_liste', Date.now()); await haListeSchicken(); }
-        await medienSenden();
-      } finally { medienBusy = false; }
-    }
-    function medienStart() {
-      if (medienTimer || window.top !== window) return;
-      medienTimer = setInterval(() => { medienLauf().catch(() => {}); }, 5 * 60000);
-      setTimeout(() => { medienLauf().catch(() => {}); }, 20000);
-    }
     // ---- Quallen-Suche (Teil des Opa-Scans, nur für Moppel-Liebhaber)
     // Mitgliedersuche mit Körperbau Mollig (10) / Übergewichtig (11), je Frauen und Paare, bis „Ignorieren ab“ − 1.
     // eroNity zeigt höchstens 1000 Treffer (100 Seiten à 10): größere Suchen werden nach Alter geteilt.
@@ -35336,35 +35056,46 @@
       }
     }
 
-    // ---- Fickliste (gemeinsame Ablage „fick“)
+    // ---- Fickliste (0.13: gemeinsame Fickliste im Kern, Format 3)
     const FL_STATUS = SC.Gfx.FICK_STATUS;
-    const flId = (nick) => 'er:' + nk(nick);
     const flUrl = (nick) => location.origin + '/profil.php?n=' + encodeURIComponent(nick);
-    const istEr = (pr, nick) => !!pr && pr.pf === 'eronity' && nk(pr.nick) === nk(nick);
-    async function flAlle() { return ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted); }
-    function flFinden(liste, nick) { return liste.find((r) => istEr(r.main, nick) || (r.profiles || []).some((x) => istEr(x, nick))) || null; }
-    // gleicher Nick auf einer anderen Plattform gilt als dieselbe Person (eroNity-Profil wird angehängt statt doppelt angelegt)
-    function flPerson(liste, nick) { return flFinden(liste, nick) || liste.find((r) => [r.main, ...(r.profiles || [])].some((x) => x && !x.dead && nk(x.nick) === nk(nick))) || null; }
-    async function flStatus(nick, status, warum) {
-      const r = await SC.Fick.aendern({
-        seite: 'eroNity', alle: flAlle, finden: (liste) => flPerson(liste, nick),
-        schreiben: (v, expect) => SC.SH.call('put', { s: 'fick', v, expect, by: { pf: 'eronity', ver: SC.VER, acc: ichNick() } }),
-        was: warum || (status ? `Status „${FL_STATUS[status]}“` : 'Status entfernt'),
-        neu: (at) => (status ? { id: flId(nick), main: { pf: 'eronity', nick, url: flUrl(nick) }, profiles: [], status, statusAt: at, created: at, history: [] } : null),
-        anpassen: (v, cur, at) => {
-          const neuProfil = !flFinden([cur], nick);
-          if (neuProfil) v.profiles = (v.profiles || []).concat([{ pf: 'eronity', nick, url: flUrl(nick), added: at }]);
-          if (!neuProfil && (v.status || null) === (status || null)) return false;
-          if (status !== undefined && (v.status || null) !== (status || null) && !(neuProfil && !status)) { v.status = status; v.statusAt = at; }
-          return true;
-        },
-      });
-      if (r && r.v && !r.unveraendert) {
-        try { SC.haFickliste('eronity', { nick: ichNick() }); } catch (e) { /* egal */ }
+    const ernProfilSeite = () => /\/profil\.php$/.test(location.pathname) && !!new URLSearchParams(location.search).get('n');
+    SC.FL.plattform('eronity', {
+      name: 'eroNity',
+      ich: () => { const n = ichNick(); return n ? { uid: nk(n), nick: n } : null; },
+      profil: () => {
+        if (!ernProfilSeite()) return null;
+        const n = new URLSearchParams(location.search).get('n'), ich = ichNick();
+        if (!n || (ich && nk(ich) === nk(n))) return null;
+        const info = profilLesen() || {};
+        return { uid: nk(n), nick: n, url: flUrl(n), typ: info.typ || '' };
+      },
+      // 0.8.20: in P6 Companion markiert und neu auf die Fickliste: in beiden Listen führen oder verschieben
+      nachStatus: (st) => {
+        const n = new URLSearchParams(location.search).get('n');
+        if (!n) return;
         flNicksMerken().catch(() => {});
-        if (status === 'want' || status === 'done') medienSofort(nick).catch(() => {});
+        const melden = (p6) => document.dispatchEvent(new CustomEvent('sc-fickliste', { detail: JSON.stringify({ nick: n, status: st, p6 }) }));
+        if (!st || !p6Nicks()[nk(n)]) { melden(); return; }
+        const btn = (text, rot, tun) => el('button', { type: 'button', class: 'ern-s-btn' + (rot ? ' ern-rot' : ''), onclick: tun }, text);
+        const zu = popup('Fickliste', [
+          el('p', { text: `${n} ist in P6 Companion markiert (Interessant/Besucht).` }),
+          el('p', { text: '„Verschieben“ nimmt die Markierung in P6 Companion weg; „In beiden Listen führen“ lässt sie.' }),
+        ], el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end' },
+          btn('In beiden Listen führen', false, () => { zu(); melden('beide'); }),
+          btn('Verschieben', true, () => { zu(); melden('verschieben'); })));
+      },
+    });
+    // Angaben des Profils für das Archiv
+    function ernArchiv(n) {
+      const info = profilLesen() || {};
+      const texte = {};
+      for (const b of document.querySelectorAll('.content_box .h5box, .content_box .UniversialBox_text')) {
+        const h = (b.querySelector('h5, b') || {}).textContent;
+        const t = (b.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) texte[(h || 'Text').trim().slice(0, 40) + (texte[(h || 'Text').trim().slice(0, 40)] ? ' ' + Object.keys(texte).length : '')] = t.slice(0, 2000);
       }
-      return r;
+      return { nick: n, typ: info.typ || '', ort: info.ort || '', alter: String(info.alter || '').split('/').map(Number).filter(Boolean), daten: { texte } };
     }
 
     // ---- Seite: Opa-Schutz-Einstellungen mit Leben (gemeinsame Regeln)
@@ -35530,49 +35261,6 @@
     }
     function eigeneSeiteNeu() { document.querySelector('.content_box > .ern-seite')?.remove(); eigeneSeite(); }
 
-    // ---- Seite: Fickliste mit Leben
-    const FL_THUMB_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-    const flThumb = (t) => (typeof t === 'string' && t.length < 200000 && FL_THUMB_RE.test(t) ? t : '');
-    async function fickListeFuellen(s) {
-      const box = s.querySelector('.ern-fl-liste');
-      if (!box) return;
-      let liste = [];
-      try { liste = (await flAlle()).filter((r) => !SC.Person.nurBezug(r)); } catch (e) { box.replaceChildren(grau('Fickliste nicht lesbar: ' + e.message)); return; }
-      const filterN = s.querySelector('.ern-fl-filter input[type=text]');
-      const plattform = s.querySelector('.ern-fl-filter select:nth-of-type(1)');
-      const zeigen = () => {
-        const q = nk(filterN ? filterN.value : '');
-        const an = new Set([...s.querySelectorAll('.ern-fl-status input')].map((c, i) => c.checked && ['want', 'done', 'never', 'no'][i]).filter(Boolean));
-        const zeilen = liste.filter((r) => an.has(r.status) || (!r.status && an.size === 4)).filter((r) => {
-          const namen = [r.alias, r.main && r.main.nick, ...(r.profiles || []).map((x) => x.nick)].filter(Boolean).map(nk);
-          return !q || namen.some((n) => n.includes(q));
-        }).sort((a, b) => (b.statusAt || b.created || 0) - (a.statusAt || a.created || 0));
-        s.querySelector('.ern-fl-zahl').textContent = `${zeilen.length} Einträge · Sortieren:`;
-        box.replaceChildren(...zeilen.slice(0, 300).map((r) => {
-          const name = r.alias || (r.main && r.main.nick) || '?';
-          const prof = [r.main, ...(r.profiles || [])].filter(Boolean);
-          const link = SC.namensLink(prof, 'eronity');
-          const treffen = (r.meets || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
-          // Vorschaubild aus der gemeinsamen Ablage (JOYclub/poppen legen es als data-URL in „thumb“ bzw. „ext.img“ ab);
-          // eroNity-Profile: Bild aus der Quallen-Suche, sonst Ersatzbild
-          const ern = prof.find((x) => x.pf === 'eronity');
-          const bild = flThumb(r.thumb) || (r.ext && flThumb(r.ext.img)) || (ern && (quallen()[nk(ern.nick)] || {}).img) || '';
-          return el('div', { class: 'ern-fl-zeile' }, el('img', { src: bild || ERSATZ.andere, alt: '', style: bild ? 'object-fit:cover' : 'object-fit:contain' }),
-            el('div', {}, el('span', {}, link ? el('a', { href: link, text: name }) : el('b', { text: name }), ' ', el('span', { html: FL_SVG(14, r.status === 'done' || r.status === 'never', r.status === 'done' ? '#e01b1b' : '#c9cbd1') }), ' ', grau(FL_STATUS[r.status] || '')),
-              el('span', { class: 'ern-s-grau', text: treffen ? [treffen.wo, treffen.club].filter(Boolean).join(' · ') || 'Treffen' : 'Kein Treffen eingetragen' })),
-            el('span', { class: 'ern-s-grau', text: [...new Set(prof.map((x) => ({ joyclub: 'JOYclub', poppen: 'poppen', xhamster: 'xHamster', eronity: 'eroNity' })[x.pf] || x.pf))].join(', ') }),
-            el('span', { class: 'ern-fl-datum' }, treffen && treffen.date ? treffen.date.split('-').reverse().join('.') : '', el('br'), grau(treffen && treffen.time || '')));
-        }));
-        const z = { want: 0, done: 0, never: 0, no: 0 };
-        for (const r of liste) if (r.status in z) z[r.status]++;
-        [...s.querySelectorAll('.ern-fl-status b:not(:first-child)')].forEach((b, i) => { b.textContent = String(z[['want', 'done', 'never', 'no'][i]]); });
-      };
-      filterN?.addEventListener('input', zeigen);
-      plattform?.addEventListener('change', zeigen);
-      s.querySelectorAll('.ern-fl-status input').forEach((c) => c.addEventListener('change', zeigen));
-      zeigen();
-    }
-
     // ------------------------------------------------------------------ 5. Seiten: Opa-Schutz-Einstellungen und Fickliste (Design, noch ohne Funktion)
     // Aufruf ueber settings.php#opa-schutz bzw. settings.php#fickliste (wie bei JOYclub: Konto-Seite + Anker).
     // Alles ist bedienbar wie eine echte Seite (Schalter klappen um), gespeichert wird nichts; "Speichern" ist ausgegraut.
@@ -35726,30 +35414,14 @@
     }
 
 
-    // ---- Seite: Fickliste
+    // ---- Seite: Fickliste (0.13: Liste des Kerns)
     function seiteFickliste() {
       const s = el('div', { class: 'ern-seite' });
       s.append(el('h1', {}, el('span', { html: FL_SVG(30, true, '#e01b1b') }), 'Meine Fickliste'));
-      s.append(el('p', { class: 'ern-s-intro', text: 'Nur für dich sichtbar. Jede Zeile ist ein Treffen – ein Klick öffnet die Eintragung, der Nick das Profil, „Profil-Archiv“ die gespeicherten Stände. Gemeinsam mit JOYclub, poppen, xHamster und Home Assistant.' }));
-      s.append(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px' }, knopf('+ Externen Fick zufügen', { rot: true, rund: false }), knopf('Exportieren', { rund: true }), knopf('Importieren', { rund: true })));
-      const sel = (opts) => el('select', {}, ...opts.map((t) => el('option', { text: t })));
-      const filter = el('div', { class: 'ern-fl-filter' },
-        el('label', {}, 'Mitglied', txt('', 'Name …')), el('label', {}, 'Was/Wo (enthält)', txt('', 'z. B. Halloween')),
-        el('label', {}, 'Wo', sel(['alle'])), el('label', {}, 'Plattform', sel(['alle', 'eroNity', 'JOYclub', 'poppen', 'xHamster', 'extern'])),
-        el('label', {}, 'Datum von', el('input', { type: 'date' })), el('label', {}, 'Datum bis', el('input', { type: 'date' })),
-        el('a', { href: '#', style: 'color:#faa900;font-weight:700', text: 'Filter zurücksetzen', onclick: (e) => e.preventDefault() }));
-      const gefickt = document.querySelectorAll('.ern-fl-muster').length;
-      const status = el('div', { class: 'ern-fl-status' }, el('b', { text: 'Status', style: 'margin:0 0 6px' }),
-        ...[['will', 'Will ich', false, '#c9cbd1'], ['gef', 'Gefickt', true, '#e01b1b'], ['nie', 'Nie wieder!', true, '#c9cbd1'], ['nein', 'Nein, danke!', false, '#8a8f94']].map(([, t, voll, f], i) =>
-          el('div', {}, el('input', { type: 'checkbox', checked: i < 3 }), el('span', { html: FL_SVG(18, voll, f) }), el('span', { text: t }), el('b', { text: '–' }))));
-      s.append(el('div', { class: 'ern-fl-oben' }, filter, status));
-      s.append(el('div', { style: 'display:flex;gap:10px;align-items:center;margin:14px 0 4px' }, el('span', { class: 'ern-fl-zahl', text: '\u2026' })));
-      s.append(el('div', { class: 'ern-fl-liste' }, grau('Lade die Fickliste \u2026')));
-      void gefickt;
-      setTimeout(() => fickListeFuellen(s), 0);
+      s.append(knopf('Fickliste öffnen', { rot: true, tun: (e) => { e.preventDefault(); SC.FL.liste('eronity'); } }));
+      setTimeout(() => SC.FL.liste('eronity'), 0);
       return s;
     }
-
     // ---- Popups: Opa-Scan (wie poppen) und Quallen-Scan
     const QUALLE_SVG = (h) => `<svg viewBox="0 0 64 64" width="${h}" height="${h}" style="flex:none" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">` +
       '<path d="M10 32c0-13 10-22 22-22s22 9 22 22c-4 3-8-2-11 1s-7-2-11 1-7-2-11-1-7 2-11-1z" fill="currentColor" fill-opacity=".25"/>' +
@@ -35885,7 +35557,7 @@
         zahl.textContent = `${rows.length} von ${alle.length}`;
         box.replaceChildren(...rows.slice(0, zeigen).map((x) => {
           const info = [QU_SEX[x.t], x.a, x.bmi ? `BMI ${String(x.bmi).replace('.', ',')}${x.paar ? ' (einer von beiden)' : ''} \u2192 ${lab(x.st)}` : `${lab(x.st)} (laut Körperbau)`, `Profil: ${QU_KB[x.kb] || '?'}`, [x.ort && !/^(Deutschland|Österreich|Oesterreich|Schweiz)$/i.test(x.ort) ? x.ort : '', (x.rg || '').replace('Wuerttemberg', 'Württemberg').replace('Thueringen', 'Thüringen')].filter(Boolean).join(', ')].filter(Boolean).join(' \u00b7 ');
-          const fl = knopf('Auf die Fickliste', { rund: true, tun: async (e) => { e.preventDefault(); try { await flStatus(x.n, 'want', `${name}-Liste`); toastErn(`Fickliste: ${x.n} \u2192 Will ich`); e.target.disabled = true; } catch (err) { toastErn(err.message); } } });
+          const fl = knopf('Auf die Fickliste', { rund: true, tun: async (e) => { e.preventDefault(); try { SC.FL.setzeStatus('eronity', { uid: nk(x.n), nick: x.n, url: flUrl(x.n) }, 'want'); toastErn(`Fickliste: ${x.n} \u2192 Will ich`); e.target.disabled = true; } catch (err) { toastErn(err.message); } } });
           return el('div', { class: 'ern-fl-zeile' }, el('img', { src: x.img || ersatz(x.t === 'p' ? 'paar' : 'frau'), alt: '', style: x.img ? '' : 'object-fit:contain' }),
             el('div', {}, el('a', { href: 'profil.php?n=' + encodeURIComponent(x.n), text: x.n, style: 'font-weight:700' }), ign[nk(x.n)] ? el('span', { class: 'ern-s-grau', text: ' (blockiert)' }) : null, el('br'), el('span', { class: 'ern-s-grau', text: info })),
             fl, el('span', { class: 'ern-fl-datum' }, grau('gefunden'), el('br'), new Date(x.first || x.at).toLocaleDateString('de-DE')));
@@ -36245,7 +35917,6 @@
       try { omaTexte(); } catch (e) { /* egal */ }
       try { listeMerken(); schilderSetzen(); } catch (e) { console.warn('[eroNity-SC]', e); }
       try { ignoreBeiBedarf(); } catch (e) { /* egal */ }
-      try { medienStart(); } catch (e) { /* egal */ }
       schutzlistenAktuell().catch(() => {});
       try { const st = scanStand(); if (st && st.running) setTimeout(opaScanLauf, 1500); } catch (e) { /* egal */ }
       try { const bs = SC.gm(K_BST, null); if (bs && bs.running) setTimeout(blockLauf, 2500); } catch (e) { /* egal */ }

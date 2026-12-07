@@ -510,7 +510,7 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
     sub = subentry_for(entry, platform, uid, nick)
     akey = sub.unique_id if sub is not None and sub.unique_id else account_key(platform, uid, nick)
     rt = entry.runtime_data
-    if payload.get("kind") in ("cal", "msg"):
+    if payload.get("kind") in ("cal", "msg", "konto"):
         return await _handle_konto(hass, entry, payload, sub, platform, uid, nick, akey)
     rt.data.ack(payload.get("ack"))
     if files := rt.data.drop_pics(payload.get("dropPics")):
@@ -608,7 +608,8 @@ async def _pics_back(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[st
 
 async def _handle_konto(hass: HomeAssistant, entry: SCConfigEntry, payload: dict[str, Any], sub: ConfigSubentry | None,
                         platform: str, uid: str, nick: str, akey: str) -> web.Response:
-    """0.7: Termine (kind "cal": events, complete) und Nachrichten (kind "msg": counts) eines Kontos."""
+    """0.7: Termine (kind "cal": events, complete) und Nachrichten (kind "msg": counts) eines Kontos; 0.21: "konto" macht es
+    nur bekannt."""
     key = entry.data[CONF_KEY]
     if sub is None:
         _LOGGER.info("Swinger Companion %s: new account %s@%s (first %s), added as a device; the script sends again",
@@ -623,7 +624,9 @@ async def _handle_konto(hass: HomeAssistant, entry: SCConfigEntry, payload: dict
         return web.json_response(encrypt(key, {"ok": False, "retry": True}))
     now = dt_util.utcnow()
     out: dict[str, Any] = {"ok": True}
-    if payload["kind"] == "cal":
+    if payload["kind"] == "konto":
+        pass  # 0.21: nur bekannt machen (Gerät), z. B. eroNity ohne Termine und Nachrichten
+    elif payload["kind"] == "cal":
         out["count"] = konto.push_termine(payload.get("events") or [], bool(payload.get("complete")), now)
     else:
         konto.push_nachrichten(payload.get("counts") or {}, now)

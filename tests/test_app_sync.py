@@ -509,3 +509,17 @@ async def test_f3_media_upload_and_get(hass: HomeAssistant, hass_client_no_auth,
     assert bad["ok"] is False and "SHA-256" in bad["error"]
     # JOY+ findet die Datei über /v1/media
     assert (await client.get(f"{API}/media/{sha}", headers=auth)).status == 200
+
+
+async def test_konto_kind_registers_account(hass: HomeAssistant, hass_client_no_auth) -> None:
+    """0.21: kind "konto" macht ein Konto bekannt (Gerät), ohne Termine oder Nachrichten."""
+    entry, _auth = await _setup(hass)
+    client = await hass_client_no_auth()
+    url, key = f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}", entry.data[CONF_KEY]
+    body = {"format": "swinger-companion", "v": 1, "kind": "konto", "platform": "eronity", "account": {"nick": "Hase"}}
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, body))).json())
+    assert ans == {"ok": False, "retry": True}
+    await hass.async_block_till_done()
+    assert any(s.title == "Hase@eroNity" for s in hass.config_entries.async_get_entry(entry.entry_id).subentries.values())
+    ans = decrypt(key, await (await client.post(url, json=encrypt(key, body))).json())
+    assert ans == {"ok": True}
