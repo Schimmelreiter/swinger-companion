@@ -598,7 +598,7 @@ _CARD_ANON = re.compile(r"(Paare?|Frauen?|Männer|Mann)\s*\((Anonym|Extern)\)", 
 def guest_cards(html: str) -> list[tuple[str, dict]]:
     """Karten der Gästeliste (HTML) → [(Schlüssel, {n?, t, a, l?, anon?})] – nur, was die Karte zeigt."""
     out: list[tuple[str, dict]] = []
-    for teil in re.split(r'<li\b[^>]*class="[^"]*\bdate_card\b', html)[1:]:
+    for teil in re.split(r'<li\b[^>]*class="[^"]*\bdate_card\b[^>]*>', html)[1:]:
         text = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", teil))).strip()
         link = _CARD_LINK.search(teil)
         andere = re.search(r'<a\b[^>]*href="([^"]+)"', teil)
