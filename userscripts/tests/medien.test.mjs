@@ -95,3 +95,52 @@ test('Archivstand nur bei Änderung; flüchtige Felder (warum, Bild) zählen nic
   assert.equal(r.av.warum, 'Profilaufruf'); assert.equal(r.av.bildUrl, undefined);
   assert.equal(r.b, 0); assert.equal(r.c, 1);
 });
+
+test('Profil-Links: aktuelle Plattform als Hauptlink, dann JOYclub, poppen, eroNity, xHamster; erst eigene, dann verknüpfte', async () => {
+  const r = await page.evaluate(() => {
+    const F = window.__SC.F3, FL = window.__SC.FL;
+    F.aendern([
+      { unit: 'f3/konto/poppen:55', value: true }, { unit: 'f3/konto/poppen:55/nick', value: 'Xpop' }, { unit: 'f3/konto/poppen:55/person/p:x', value: true },
+      { unit: 'f3/konto/eronity:xero', value: true }, { unit: 'f3/konto/eronity:xero/nick', value: 'Xero' }, { unit: 'f3/konto/eronity:xero/person/p:x', value: true },
+      { unit: 'f3/konto/xhamster:77', value: true }, { unit: 'f3/konto/xhamster:77/nick', value: 'Ysolo' }, { unit: 'f3/konto/xhamster:77/person/p:y', value: true },
+      { unit: 'f3/konto/sdc:u:abc', value: true }, { unit: 'f3/konto/sdc:u:abc/url', value: 'https://www.sdc.com/profile/abc' }, { unit: 'f3/konto/sdc:u:abc/person/p:y', value: true },
+    ], 'Test');
+    const ids = (l) => ({ haupt: l.haupt && l.haupt.id, eigene: l.eigene.map((k) => k.id), verkn: l.verknuepft.map((k) => k.id) });
+    return { poppen: ids(FL.profilLinks('p:x', 'poppen')), xh: ids(FL.profilLinks('p:x', 'xhamster')),
+      url: [FL.kontoUrl(F.view().konto['poppen:55']), FL.kontoUrl(F.view().konto['eronity:xero']), FL.kontoUrl(F.view().konto['joyclub:10'])] };
+  });
+  assert.deepEqual(r.poppen, { haupt: 'poppen:55', eigene: ['joyclub:10', 'eronity:xero', 'xhamster:20'], verkn: ['xhamster:77', 'sdc:u:abc'] });
+  assert.equal(r.xh.haupt, 'xhamster:20');
+  assert.deepEqual(r.xh.eigene, ['joyclub:10', 'poppen:55', 'eronity:xero']);
+  assert.deepEqual(r.url, ['https://www.poppen.de/p/Xpop', 'https://www.eronity.com/profil.php?n=Xero', 'https://www.joyclub.de/profile/10.html']);
+});
+
+test('Fickliste in der Seite: alle Status an, Schalter blenden einzeln aus, Stift öffnet den Eintrag, Schließen stellt die Seite wieder her', async () => {
+  const r = await page.evaluate(async () => {
+    const FL = window.__SC.FL;
+    const main = document.querySelector('main'); main.append(Object.assign(document.createElement('p'), { id: 'orig', textContent: 'Seite' }));
+    window.__SC.gs('sc_fl_ich', 'i:anna');
+    const zu = FL.liste('xhamster');
+    const sr = document.querySelector('#sc-fl-liste').shadowRoot;
+    const zeilen = () => [...sr.querySelectorAll('.zeile .name span')].map((x) => x.textContent);
+    const namen = { x: window.__SC.F3.anzeigename('i:anna', 'p:x'), y: window.__SC.F3.anzeigename('i:anna', 'p:y') };
+    const a = { namen, zeilen: zeilen(), chips: [...sr.querySelectorAll('.chips button')].map((b) => [b.textContent.trim(), b.classList.contains('an')]), versteckt: document.getElementById('orig').style.display, hash: location.hash };
+    [...sr.querySelectorAll('.chips button')].find((b) => /Gefickt/.test(b.textContent)).click();
+    const b = { zeilen: zeilen() };
+    [...sr.querySelectorAll('.chips button')].find((b2) => /Gefickt/.test(b2.textContent)).click();
+    const links = [...sr.querySelectorAll('.zeile')].map((z) => [z.querySelector('.name span').textContent, [...z.querySelectorAll('.links [title]')].map((x) => x.getAttribute('title'))]);
+    sr.querySelector('.stift').click();
+    const dialog = !!document.querySelector('#sc-fl-host') && !!document.querySelector('#sc-fl-host').shadowRoot.querySelector('.ov');
+    document.querySelector('#sc-fl-host').shadowRoot.querySelector('.ov').remove();
+    zu();
+    return { a, b, links, dialog, nachher: document.getElementById('orig').style.display, weg: !document.querySelector('#sc-fl-liste') };
+  });
+  assert.deepEqual(r.a.zeilen.sort(), [r.a.namen.x, r.a.namen.y].sort());
+  assert.ok(r.a.chips.every(([, an]) => an), 'alle Schalter an');
+  assert.equal(r.a.versteckt, 'none'); assert.equal(r.a.hash, '#sc-fickliste');
+  assert.deepEqual(r.b.zeilen, [r.a.namen.y], 'Gefickt (p:x) ausgeblendet, „Will ich“ (p:y) bleibt');
+  const x = r.links.find(([n]) => n === r.a.namen.x)[1];
+  // Hauptlink xHamster (Xsolo, Bild/Name), danach JOYclub, poppen, eroNity; dann verknüpft (p:y): xHamster, sdc
+  assert.deepEqual(x.map((t) => t.replace(/ \(.*/, '')), ['PaarXY', 'Xpop', 'Xero', 'Ysolo', 'SDC']);
+  assert.ok(r.dialog); assert.equal(r.nachher, ''); assert.ok(r.weg);
+});

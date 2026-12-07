@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.1
+// @version      0.13.2
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1101,7 +1101,8 @@
     const ORDER = ['want', 'done', 'never', 'no'];
     const ARTEN = { paar: 'Paarkonto', stamm: 'Stammstecher/-ficke', partner: 'Partner/in', sonst: 'Sonstiger Bezug' };
     const BEZUG_KURZ = { partner: 'Partner/in', stamm: 'Stamm', sonst: 'Bezug' };
-    const PF_NAME = { joyclub: 'JOYclub', poppen: 'poppen.de', xhamster: 'xHamster', eronity: 'eroNity', tel: 'Telefon' };
+    const PF_NAME = { joyclub: 'JOYclub', poppen: 'poppen.de', xhamster: 'xHamster', eronity: 'eroNity', tel: 'Telefon',
+      spicymatch: 'SpicyMatch', sdc: 'SDC', wyylde: 'Wyylde', belswing: 'BelSwing', pornhub: 'Pornhub', xvideos: 'XVideos' };
     const RED = '#e01b1b';
     const D = SC.Gfx.FL_D;
 
@@ -1770,45 +1771,219 @@
     }
 
     // ---------- Liste („Meine Fickliste“) ----------
-    function liste(pf = pfHier()) {
+    // ---------- Profil-Links einer Person (Reihenfolge: aktuelle Plattform, dann JOYclub, poppen, eroNity, xHamster) ----------
+    const PF_RANG = ['joyclub', 'poppen', 'eronity', 'xhamster'];
+    const rang = (k) => { const i = PF_RANG.indexOf(k.pf); return i < 0 ? (k.pf === 'tel' ? 99 : 50) : i; };
+    const kontoSort = (a, b) => rang(a) - rang(b) || String(a.pf).localeCompare(String(b.pf)) || String(a.nick || '').localeCompare(String(b.nick || ''), 'de');
+    function kontoUrl(k) {
+      k = mitPf(k);
+      if (k.url && /^https:\/\//.test(k.url)) return k.url;
+      const uid = k.uid || k.id.slice(k.id.indexOf(':') + 1), nick = encodeURIComponent(k.nick || '');
+      if (/^(u|n):/.test(uid) && k.pf !== 'tel') return '';
+      if (k.pf === 'joyclub') return `https://www.joyclub.de/profile/${uid}.html`;
+      if (k.pf === 'poppen' && nick) return `https://www.poppen.de/p/${nick}`;
+      if (k.pf === 'xhamster' && nick) return `https://xhamster.com/users/${nick.toLowerCase()}`;
+      if (k.pf === 'eronity' && nick) return `https://www.eronity.com/profil.php?n=${nick}`;
+      if (k.pf === 'tel') return 'tel:' + uid;
+      return '';
+    }
+    // { haupt, eigene: [...], verknuepft: [...] } – haupt bevorzugt das Konto der aktuellen Plattform
+    const mitPf = (k) => (k.pf ? k : Object.assign({}, k, { pf: pfVonKonto(k.id) }));
+    function profilLinks(p, pf = pfHier(), V = F.view()) {
+      const eigene = F.kontenVon(p, V).map(mitPf).sort(kontoSort);
+      const lebt = (k) => !k.tot && kontoUrl(k) && k.pf !== 'tel';
+      const haupt = eigene.find((k) => k.pf === pf && lebt(k)) || eigene.find(lebt) || eigene.find((k) => k.pf === pf) || eigene.find((k) => k.pf !== 'tel') || eigene[0] || null;
+      const da = new Set(eigene.map((k) => k.id));
+      const verknuepft = [];
+      for (const b of F.bezuegeVon(p, V)) for (const k of F.kontenVon(b.mit, V).map(mitPf).sort(kontoSort)) if (!da.has(k.id)) { da.add(k.id); verknuepft.push(Object.assign({}, k, { bezug: b.art })); }
+      return { haupt, eigene: eigene.filter((k) => k !== haupt), verknuepft };
+    }
+    // ---------- Seitensymbole (Favicons; nicht nachgezeichnet, sondern von der Seite geladen und gemerkt) ----------
+    const FAV_HOST = { joyclub: 'www.joyclub.de', poppen: 'www.poppen.de', xhamster: 'xhamster.com', eronity: 'www.eronity.com', spicymatch: 'spicymatch.com',
+      sdc: 'www.sdc.com', wyylde: 'www.wyylde.com', belswing: 'www.belswing.com', pornhub: 'www.pornhub.com', xvideos: 'www.xvideos.com' };
+    const K_FAV = 'sc_fav', favLaeuft = {};
+    function favHost(k) {
+      if (FAV_HOST[k.pf]) return FAV_HOST[k.pf];
+      try { return new URL(k.url).hostname; } catch (e) { return ''; }
+    }
+    function favLaden(host) {
+      if (favLaeuft[host]) return favLaeuft[host];
+      const alsData = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => res(''); r.readAsDataURL(blob); });
+      const bild = async (u) => { const b = await SC.M.holen(u); return /^image\//.test(b.type) && b.size > 50 && b.size < 200000 ? alsData(b) : ''; };
+      favLaeuft[host] = (async () => {
+        let d = '';
+        try { d = await bild(`https://${host}/favicon.ico`); } catch (e) { /* weiter */ }
+        if (!d) {
+          try {
+            const html = await (await SC.M.holen(`https://${host}/`)).text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const l = doc.querySelector('link[rel~="icon"][href], link[rel="shortcut icon"][href], link[rel="apple-touch-icon"][href]');
+            if (l) d = await bild(new URL(l.getAttribute('href'), `https://${host}/`).href);
+          } catch (e) { /* kein Symbol */ }
+        }
+        const m = SC.gm(K_FAV, {}) || {};
+        m[host] = { d, at: SC.now() };
+        SC.gs(K_FAV, m);
+        return d;
+      })();
+      return favLaeuft[host];
+    }
+    const LINK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M10.6 13.4a1 1 0 0 1 0-1.4l3.5-3.5a3 3 0 0 1 4.2 4.2l-2 2-1.4-1.4 2-2a1 1 0 0 0-1.4-1.4l-3.5 3.5a1 1 0 0 1-1.4 0zm2.8-2.8a1 1 0 0 1 0 1.4l-3.5 3.5a3 3 0 0 1-4.2-4.2l2-2 1.4 1.4-2 2a1 1 0 0 0 1.4 1.4l3.5-3.5a1 1 0 0 1 1.4 0z"/></svg>';
+    const TEL_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>';
+    // Symbol einer Seite als Element (sofort; das Favicon kommt nach, wenn es noch nicht gemerkt ist)
+    function seitenSymbol(k, size = 16) {
+      const box = el('span', { class: 'fav', style: `width:${size}px;height:${size}px` });
+      if (k.pf === 'tel') { box.innerHTML = TEL_SVG; return box; }
+      const host = favHost(k);
+      const setz = (d) => { if (d) box.replaceChildren(el('img', { src: d, width: size, height: size, alt: '' })); else box.innerHTML = LINK_SVG; };
+      const m = (SC.gm(K_FAV, {}) || {})[host];
+      if (m && (m.d || SC.now() - m.at < 864e5)) setz(m.d);
+      else { box.innerHTML = LINK_SVG; if (host) favLaden(host).then(setz).catch(() => {}); }
+      return box;
+    }
+
+    // ---------- Meine Fickliste: direkt in der Seite (Gestaltung der Plattform, eigene Status-Symbole) ----------
+    const LISTE_CSS = `
+      :host { display: block; font: inherit; color: inherit; margin: 12px 0 24px; }
+      * { box-sizing: border-box; }
+      .kopf { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+      h2 { margin: 0; font-size: 1.5em; display: flex; align-items: center; gap: .4em; flex: 1; }
+      select, input { font: inherit; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 8px; padding: .35em .6em; }
+      select option { color: #000; }
+      button { font: inherit; color: inherit; cursor: pointer; }
+      .zu { background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 8px; padding: .3em .8em; }
+      .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+      .chips button { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 999px; padding: .3em .9em; opacity: .55; }
+      .chips button.an { background: color-mix(in srgb, var(--sc-akzent) 22%, transparent); border-color: var(--sc-akzent); opacity: 1; }
+      .zeile { display: grid; grid-template-columns: 48px 1fr auto auto; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+      .av { width: 48px; height: 48px; border-radius: 50%; color: inherit; background: color-mix(in srgb, currentColor 15%, transparent) center/cover no-repeat; display: block; }
+      .name { display: flex; align-items: center; gap: 6px; font-weight: bold; color: inherit; text-decoration: none; }
+      .name:hover { text-decoration: underline; }
+      .tot { text-decoration: line-through; opacity: .7; }
+      .links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: .85em; opacity: .85; }
+      .links a { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; }
+      .links a:hover { text-decoration: underline; }
+      .trenn { opacity: .5; }
+      .fav { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+      .fav img { display: block; border-radius: 3px; }
+      .klein { font-size: .85em; opacity: .75; }
+      .stift { background: transparent; border: 0; padding: 6px; border-radius: 50%; display: inline-flex; opacity: .8; }
+      .stift:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+      .leer { opacity: .7; padding: 12px 4px; }
+      @media (max-width: 600px) { .zeile { grid-template-columns: 40px 1fr auto; } .zeile .klein.datum { display: none; } .av { width: 40px; height: 40px; } }
+    `;
+    const STIFT_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
+    let listeOffen = null;
+    function liste(pf = pfHier(), ziel = null) {
+      if (listeOffen) listeOffen();
       let ich = ichAktiv(pf);
-      const { box } = overlay(true);
-      let filter = 'want', q = '';
-      const ichWahl = el('select', { style: 'width:auto' });
-      const tabs = el('div', { class: 'tabs' });
-      const such = el('input', { placeholder: 'Suchen …', style: 'max-width:260px' });
+      // Ziel in der Seite: Plattform-Vorgabe, sonst der Hauptbereich; dessen Inhalt wird ausgeblendet, solange die Liste offen ist
+      const fest = !!ziel;
+      ziel = ziel || (PF[pf] && PF[pf].listeZiel && PF[pf].listeZiel()) || document.querySelector('main, [role="main"], #content, #main') || document.body;
+      const host = el('div', { id: 'sc-fl-liste', style: `--sc-akzent:${(PF[pf] && PF[pf].akzent) || '#c71b1b'}` });
+      const sr = host.attachShadow({ mode: 'open' });
+      sr.append(el('style', { text: LISTE_CSS }));
+      const versteckt = [];
+      if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
+      ziel.prepend(host);
+      if (!fest) { try { window.scrollTo(0, Math.max(0, host.getBoundingClientRect().top + window.scrollY - 80)); } catch (e) { /* egal */ } }
+      let ab = () => {};
+      const zu = () => {
+        listeOffen = null; ab();
+        host.remove();
+        for (const [c, d] of versteckt) c.style.display = d;
+        window.removeEventListener('popstate', zurueck);
+        if (location.hash === '#sc-fickliste') history.replaceState(null, '', location.pathname + location.search);
+      };
+      const zurueck = () => { if (location.hash !== '#sc-fickliste') zu(); };
+      if (!fest) {
+        if (location.hash !== '#sc-fickliste') history.pushState(null, '', '#sc-fickliste');
+        window.addEventListener('popstate', zurueck);
+      }
+      listeOffen = zu;
+      const an = new Set(ORDER);   // Status-Schalter: anfangs alle an
+      let q = '';
+      const ichWahl = el('select', {});
+      const such = el('input', { placeholder: 'Suchen …', type: 'search' });
+      const chips = el('div', { class: 'chips' });
       const rows = el('div');
+      const linkEl = (k, mitName = true) => {
+        const u = kontoUrl(k);
+        const nm = k.nick || PF_NAME[k.pf] || favHost(k) || k.pf;
+        const t = `${nm} (${PF_NAME[k.pf] || k.pf}${k.tot ? ', gelöscht' : ''}${k.bezug ? ', ' + (BEZUG_KURZ[k.bezug] || ARTEN[k.bezug] || 'Bezug') : ''})`;
+        const a = el(u && !k.tot ? 'a' : 'span', { title: t, href: u && !k.tot ? u : null, target: u && !k.tot && k.pf !== 'tel' ? '_blank' : null, rel: 'noopener', class: k.tot ? 'tot' : '' }, seitenSymbol(k));
+        if (mitName) a.append(el('span', { text: nm }));
+        return a;
+      };
+      // Hauptlink: lebendes Profil (aktuelle Plattform im selben Tab), sonst letzter Archivstand, sonst der Eintrag
+      async function hauptOeffnen(ev, x) {
+        const k = x.links.haupt;
+        const u = k && !k.tot ? kontoUrl(k) : '';
+        if (u) return;   // normaler Link
+        ev.preventDefault();
+        const st = k && (k.staende || []).slice().reverse().find((s2) => s2.seite);
+        if (st && await archivOeffnen(st.seite, k.pf)) return;
+        eintragDialog({ ich, p: x.e.person, pf });
+      }
       const malen = () => {
         const V = F.view();
         ichWahl.replaceChildren(...Object.values(V.ich).map((i) => el('option', { value: i.id, selected: i.id === ich, text: i.name || i.id })));
-        if (!ich) { rows.replaceChildren(el('p', { class: 'sub', text: 'Keine eigene Person gewählt.' })); return; }
+        ichWahl.style.display = Object.keys(V.ich).length > 1 ? '' : 'none';
+        if (!ich) { rows.replaceChildren(el('p', { class: 'leer', text: 'Keine eigene Person gewählt.' })); return; }
         const alle = F.fickliste(ich, V);
         const n = Object.fromEntries(ORDER.map((k) => [k, alle.filter((e) => e.status === k).length]));
-        tabs.replaceChildren(...ORDER.map((k) => el('button', { class: filter === k ? 'an' : '', html: `${statusIcon(k, { size: 14, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { filter = k; malen(); } })),
-          el('button', { class: filter === '' ? 'an' : '', text: `Alle (${alle.length})`, onclick: () => { filter = ''; malen(); } }));
+        chips.replaceChildren(
+          el('button', { class: an.size === ORDER.length ? 'an' : '', text: `Alle (${alle.length})`, onclick: () => { if (an.size === ORDER.length) an.clear(); else ORDER.forEach((k) => an.add(k)); malen(); } }),
+          ...ORDER.map((k) => el('button', { class: an.has(k) ? 'an' : '', title: an.has(k) ? 'Ausblenden' : 'Einblenden', html: `${statusIcon(k, { size: 16, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { if (an.has(k)) an.delete(k); else an.add(k); malen(); } })));
         const ql = q.toLowerCase();
-        const l2 = alle.filter((e) => !filter || e.status === filter).map((e) => {
+        const l2 = alle.filter((e) => an.has(e.status)).map((e) => {
+          const links = profilLinks(e.person, pf, V);
           const ks = F.kontenVon(e.person, V);
           const tr = F.treffenVon(ich, e.person, V).map((t) => t.datum || '').sort().pop() || '';
-          return { e, ks, tr, name: F.anzeigename(ich, e.person, V) };
-        }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
+          return { e, ks, links, tr, name: F.anzeigename(ich, e.person, V) };
+        }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick), ...x.links.verknuepft.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
           .sort((a, b) => (b.tr || '').localeCompare(a.tr || '') || a.name.localeCompare(b.name, 'de'));
         rows.replaceChildren(...l2.map((x) => {
-          const th = (x.ks.find((k) => k.thumb) || {}).thumb;
-          const av = el('div', { class: 'av' }); if (th) av.style.backgroundImage = `url("${th}")`;
-          return el('div', { class: 'zeile', onclick: () => eintragDialog({ ich, p: x.e.person, pf }) }, av,
-            el('div', {}, el('div', { html: `${statusIcon(x.e.status, { size: 16, redGef: true, shadow: false })} <b>${esc(x.name)}</b>` }),
-              el('div', { class: 'klein', text: x.ks.map((k) => `${k.nick || k.id} (${PF_NAME[k.pf] || k.pf}${(k.personen || []).length > 1 ? ', Paar' : ''})`).join(' · ') })),
-            el('div', { class: 'klein', text: x.tr ? new Date(x.tr).toLocaleDateString('de-DE') : '' }));
+          const h = x.links.haupt, u = h && !h.tot ? kontoUrl(h) : '';
+          const fremd = h && h.pf !== pf;
+          const av = el('a', { class: 'av', href: u || '#', target: u && fremd ? '_blank' : null, rel: 'noopener', title: h ? `${h.nick || ''} (${PF_NAME[h.pf] || h.pf}${h.tot ? ', gelöscht – Archiv' : ''})` : '', onclick: (ev) => hauptOeffnen(ev, x) });
+          const th = (h && h.thumb) || (x.ks.find((k) => k.thumb) || {}).thumb;
+          if (th) av.style.backgroundImage = `url("${th}")`;
+          else bildNachladen(av, ich, x.e.person, x.ks);
+          const name = el('a', { class: 'name' + (h && h.tot ? ' tot' : ''), href: u || '#', target: u && fremd ? '_blank' : null, rel: 'noopener', onclick: (ev) => hauptOeffnen(ev, x), html: `${statusIcon(x.e.status, { size: 18, redGef: true, shadow: false })}<span>${esc(x.name)}</span>` });
+          const links = el('div', { class: 'links' });
+          if (h && fremd) links.append(seitenSymbol(h, 14));
+          x.links.eigene.forEach((k) => links.append(linkEl(k)));
+          if (x.links.verknuepft.length) {
+            if (x.links.eigene.length) links.append(el('span', { class: 'trenn', text: '·' }));
+            x.links.verknuepft.forEach((k) => links.append(linkEl(k)));
+          }
+          return el('div', { class: 'zeile' }, av, el('div', {}, name, links),
+            el('div', { class: 'klein datum', text: x.tr ? new Date(x.tr).toLocaleDateString('de-DE') : '' }),
+            el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: () => eintragDialog({ ich, p: x.e.person, pf }) }));
         }));
-        if (!l2.length) rows.append(el('p', { class: 'sub', text: 'Keine Einträge.' }));
+        if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
       };
       ichWahl.addEventListener('change', () => { ich = ichWahl.value; SC.gs('sc_fl_ich', ich); malen(); });
       such.addEventListener('input', () => { q = such.value.trim(); malen(); });
-      box.append(el('h2', { html: `<span class="rund">${icon('gef', { size: 28, color: '#fff' })}</span> Meine Fickliste` }), el('div', { class: 'reihe' }, ichWahl, such), tabs, rows);
+      sr.append(el('div', { class: 'kopf' }, el('h2', { html: `${icon('gef', { size: 28, redGef: true, shadow: false })} Meine Fickliste` }), ichWahl, such,
+        fest ? null : el('button', { class: 'zu', text: 'Schließen', onclick: () => { if (location.hash === '#sc-fickliste') history.back(); else zu(); } })), chips, rows);
       malen();
-      const ab = F.beiAenderung(() => { if (box.isConnected) malen(); else ab(); });
+      ab = F.beiAenderung(() => { if (host.isConnected) malen(); else ab(); });
+      return zu;
     }
+    // ohne Vorschaubild des Kontos: Profilbild des letzten Archivstands oder erstes eigenes Medium
+    async function bildNachladen(av, ich, p, ks) {
+      const shas = [];
+      for (const k of ks) for (const st of (k.staende || []).slice().reverse()) if (st.bild) shas.push(st.bild);
+      try { for (const m of F.medienFuer(ich, p).ihre) if (m.sha && m.art !== 'video') shas.push(m.sha); } catch (e) { /* egal */ }
+      for (const sha of shas.slice(0, 3)) {
+        const u = await SC.M.vorschauUrl(sha).catch(() => '');
+        if (u) { av.style.backgroundImage = `url("${u}")`; return; }
+      }
+    }
+    // nach dem Neuladen einer Seite mit #sc-fickliste: Liste wieder öffnen
+    if (window.top === window && location.hash === '#sc-fickliste') setTimeout(() => { if (!listeOffen && pfHier()) { history.replaceState(null, '', location.pathname + location.search); liste(); } }, 2500);
 
     // ---------- für die Regeln der Plattformen ----------
     // Kennungen der Konten einer Plattform, deren Personen in irgendeiner Fickliste stehen (Opa-Schutz: nie sperren)
@@ -2038,7 +2213,7 @@
       setInterval(tick, alle);
     }
 
-    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -12994,6 +13169,8 @@
       }
       SC.FL.plattform('joyclub', {
         name: 'JOYclub',
+        akzent: '#c71b1b',
+        listeZiel: () => document.querySelector('main') || document.querySelector('#app'),
         ich: () => { const id = sessionId() || ownProfileId(); return id ? { uid: String(id), nick: ownNick() } : null; },
         profil: () => {
           const pid = flPagePid();
@@ -13061,7 +13238,7 @@
             const lblAttrs = lblProto ? [...lblProto.attributes].filter((a) => a.name.startsWith('data-v-')).map((a) => `${a.name}=""`).join(' ') : '';
             const size = big ? 56 : 40;
             wrap.innerHTML = haveJoy
-              ? `<j-context-menu class="jaf-fl-cm"><j-button slot="activator" icon-only="true" circle="true" ${big ? 'big="true"' : ''} aria-label="Fickliste" title="Fickliste" type="button" role="" aria-controls="menu"><span class="jaf-fl-ico" slot="icon" style="display:inline-flex"></span></j-button></j-context-menu>`
+              ? `<j-context-menu class="jaf-fl-cm"><j-button slot="activator" icon-only="true" circle="true" ${big ? 'big="true"' : ''} aria-label="Fickliste" title="Fickliste" type="button" role="" aria-controls="menu"><span class="jaf-fl-ico" style="display:inline-flex;align-items:center;justify-content:center"></span></j-button></j-context-menu>`
               : `<button type="button" class="jaf-fl-fallback" title="Fickliste" style="width:${size}px;height:${size}px;border-radius:50%;border:0;background:#33363c;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer"><span class="jaf-fl-ico" style="display:inline-flex"></span></button>`;
             if (big) wrap.insertAdjacentHTML('beforeend', `<div ${lblAttrs} class="profile-label-interaction-button__label jaf-fl-lbl" aria-hidden="true"></div>`);
             box.insertBefore(wrap, ref === box.lastElementChild && !cmWrap ? null : ref);
@@ -29668,7 +29845,7 @@
           wk.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); SC.FL.menu(wk, 'eronity'); });
           const oeffnen = document.createElement('a'); oeffnen.href = '#'; oeffnen.className = 'ern-opa-btn';
           oeffnen.innerHTML = FL_SVG(16, true); oeffnen.append(Object.assign(document.createElement('span'), { textContent: 'Fickliste' }));
-          oeffnen.addEventListener('click', (e) => { e.preventDefault(); SC.FL.liste('eronity'); });
+          oeffnen.addEventListener('click', (e) => { e.preventDefault(); location.href = '/settings.php#fickliste'; });
           f.append(sym, standText, wk, oeffnen);
           l.after(f);
           const flStand = () => {
@@ -30316,6 +30493,7 @@
     const ernProfilSeite = () => /\/profil\.php$/.test(location.pathname) && !!new URLSearchParams(location.search).get('n');
     SC.FL.plattform('eronity', {
       name: 'eroNity',
+      listeZiel: () => document.querySelector('.content_box'),
       ich: () => { const n = ichNick(); return n ? { uid: nk(n), nick: n } : null; },
       profil: () => {
         if (!ernProfilSeite()) return null;
@@ -30736,9 +30914,7 @@
     // ---- Seite: Fickliste (0.13: Liste des Kerns)
     function seiteFickliste() {
       const s = el('div', { class: 'ern-seite' });
-      s.append(el('h1', {}, el('span', { html: FL_SVG(30, true, '#e01b1b') }), 'Meine Fickliste'));
-      s.append(knopf('Fickliste öffnen', { rot: true, tun: (e) => { e.preventDefault(); SC.FL.liste('eronity'); } }));
-      setTimeout(() => SC.FL.liste('eronity'), 0);
+      setTimeout(() => SC.FL.liste('eronity', s), 0);
       return s;
     }
     // ---- Popups: Opa-Scan (wie poppen) und Quallen-Scan

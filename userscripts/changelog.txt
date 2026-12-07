@@ -1,6 +1,17 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.2 (07.12.2026)
+- Meine Fickliste öffnet sich wieder direkt in der Seite (alle Plattformen, kein Popup; „Schließen“ oder Zurück stellt
+  die Seite wieder her) und übernimmt Schrift und Farben der Plattform; die Status-Symbole sind überall unsere
+- Status-Schalter blenden ihre Einträge ein und aus und lassen sich beliebig kombinieren; beim Öffnen sind alle an
+- Profilbild und Name führen direkt zum Profil (bevorzugt auf der Plattform, auf der man gerade ist), bei einem
+  gelöschten Profil zur letzten Archivkopie; Bearbeiten über das Stift-Symbol
+- Weitere Profile mit Seitensymbol, in neuem Tab: erst die der Person (JOYclub, poppen.de, eroNity, xHamster), dann die
+  verknüpften; Symbole auch für SpicyMatch, SDC, Wyylde, BelSwing, Pornhub und XVideos (Favicon der Seite)
+- Ohne Vorschaubild des Kontos zeigt die Liste das Profilbild des letzten Archivstands bzw. ein eigenes Medium
+- JOYclub: Fickliste-Knopf zeigt wieder das Status-Symbol (war nur ein leerer Kreis)
+
 0.13.1 (07.12.2026)
 - Lebendprüfung und Ficklisten-Wächter wieder da, jetzt auf allen Plattformen: die Konten der Fickliste werden im
   Hintergrund nacheinander geprüft (je Konto höchstens 1× am Tag; JOYclub nur unsichtbar angemeldet, poppen.de über
