@@ -315,7 +315,7 @@ async def test_gastbilder(tmp_path) -> None:
 
     async def laden(u):
         geladen.append(u)
-        return roh.getvalue()
+        return roh.getvalue(), ""
 
     gb._laden = laden
     gaeste = [{"t": "Frau", "a": [30], "n": "Eva", "_bild": url}, {"t": "Mann", "a": [40], "anon": True}]
@@ -352,3 +352,42 @@ async def test_gaesteliste_am_partytag_ueber_die_webseite() -> None:
     h = PartyHistorie(hub, lambda: [a])
     await h.async_lauf(T0 - timedelta(hours=5))
     assert [x.get("n") for x in f3_view(hub)["party"]["joyclub:111"]["gaeste"]] == ["Web", None] and c.calls == 1
+
+
+
+async def test_gastbilder_wiederholen_und_gruende(monkeypatch) -> None:
+    """0.23: bei 429 erneut versuchen; ein endgültiger Fehler steht mit Grund im Ergebnis."""
+    from custom_components.swinger_companion import gastbilder as gbm
+
+    antworten = {"a": [429, 200], "b": [404]}
+
+    class Antwort:
+        def __init__(self, status):
+            self.status, self.headers = status, {"Content-Type": "image/jpeg"}
+            self.content = self
+
+        async def read(self, n):
+            return b"x"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class Sitzung:
+        def get(self, url, timeout=None):
+            return Antwort(antworten[url.rsplit("/", 1)[-1]].pop(0))
+
+    monkeypatch.setattr(gbm, "async_get_clientsession", lambda hass: Sitzung())
+    monkeypatch.setattr(gbm, "VERSUCHE", (0, 0, 0, 0))
+
+    class F3M:
+        base = None
+
+        def info(self, sha):
+            return None
+
+    gb = gbm.GastBilder(None, F3M())
+    assert await gb._laden("https://image-user.feig-partner.de/x/a") == (b"x", "")
+    assert await gb._laden("https://image-user.feig-partner.de/x/b") == (None, "HTTP 404")

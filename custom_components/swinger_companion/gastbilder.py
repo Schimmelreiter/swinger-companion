@@ -26,7 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 STORE_KEY = "swinger_companion.gastbilder"
 KANTE = 120                     # px, längere Kante
 MAX_LADEN = 8 << 20             # 8 MB je Bild
-GLEICHZEITIG = 4
+GLEICHZEITIG = 2                # 0.23: der Bildserver bremst bei mehr
+VERSUCHE = (0, 3, 10, 30)       # Sekunden Pause vor jedem Versuch (429, 5xx, Zeitüberschreitung)
 ERLAUBT = ("image-user.feig-partner.de",)   # nur die Bildserver von JOYclub
 
 
@@ -65,6 +66,7 @@ class GastBilder:
         self.karte: dict[str, str] = {}
         self._store: Store | None = Store(hass, 1, STORE_KEY) if hass is not None else None
         self._sem = asyncio.Semaphore(GLEICHZEITIG)
+        self.gruende: dict[str, int] = {}   # 0.23: warum Bilder fehlen (seit dem Start)
 
     async def async_load(self) -> None:
         if self._store is not None:
@@ -74,26 +76,38 @@ class GastBilder:
         if self._store is not None:
             self._store.async_delay_save(lambda: {"karte": self.karte}, 10)
 
-    async def _laden(self, url: str) -> bytes | None:
+    async def _laden(self, url: str) -> tuple[bytes | None, str]:
+        """Bild laden; (Daten, Grund). 0.23: bei 429, 5xx und Zeitüberschreitung mit wachsender Pause erneut."""
         session = async_get_clientsession(self.hass)
-        try:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
-                if r.status != 200 or not str(r.headers.get("Content-Type", "")).startswith("image/"):
-                    return None
-                raw = await r.content.read(MAX_LADEN + 1)
-                return raw if len(raw) <= MAX_LADEN else None
-        except (aiohttp.ClientError, TimeoutError):
-            return None
+        grund = ""
+        for pause in VERSUCHE:
+            if pause:
+                await asyncio.sleep(pause)
+            try:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
+                    if r.status == 200 and str(r.headers.get("Content-Type", "")).startswith("image/"):
+                        raw = await r.content.read(MAX_LADEN + 1)
+                        return (raw, "") if len(raw) <= MAX_LADEN else (None, "zu groß")
+                    grund = f"HTTP {r.status}" if r.status != 200 else f"Typ {r.headers.get('Content-Type', '')[:30]}"
+                    if r.status != 429 and r.status < 500:
+                        return None, grund
+            except TimeoutError:
+                grund = "Zeitüberschreitung"
+            except aiohttp.ClientError as err:
+                grund = type(err).__name__
+        return None, grund
 
     async def _eins(self, url: str, key: str) -> str | None:
         async with self._sem:
             if key in self.karte and self.f3m.info(self.karte[key]):
                 return self.karte[key]
-            raw = await self._laden(url)
+            raw, grund = await self._laden(url)
             if raw is None:
+                self.gruende[grund or "unbekannt"] = self.gruende.get(grund or "unbekannt", 0) + 1
                 return None
             jpg = await self.hass.async_add_executor_job(verkleinern, raw)  # type: ignore[union-attr]
             if jpg is None:
+                self.gruende["nicht lesbar"] = self.gruende.get("nicht lesbar", 0) + 1
                 return None
             sha = hashlib.sha256(jpg).hexdigest()
             if not self.f3m.info(sha):
@@ -112,7 +126,8 @@ class GastBilder:
 
     async def zuordnen(self, gaeste: list[dict[str, Any]], probelauf: bool = False) -> dict[str, int]:
         """Jedem Gast mit ``_bild`` (Adresse) ein ``b`` (SHA-256) geben; ``_bild`` fällt weg. Ergebnis: Zählung."""
-        z = {"vorhanden": 0, "geladen": 0, "fehlt": 0}
+        z: dict[str, Any] = {"vorhanden": 0, "geladen": 0, "fehlt": 0}
+        vorher = dict(self.gruende)
         offen: list[tuple[dict[str, Any], str, str]] = []
         for g in gaeste:
             url = g.pop("_bild", None)
@@ -135,4 +150,6 @@ class GastBilder:
                     z["geladen"] += 1
                 else:
                     z["fehlt"] += 1
+        if z["fehlt"]:
+            z["gruende"] = {k: v - vorher.get(k, 0) for k, v in self.gruende.items() if v - vorher.get(k, 0)}
         return z
