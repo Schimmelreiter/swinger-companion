@@ -109,9 +109,10 @@ test('Profil-Links: aktuelle Plattform als Hauptlink, dann JOYclub, poppen, eroN
     return { poppen: ids(FL.profilLinks('p:x', 'poppen')), xh: ids(FL.profilLinks('p:x', 'xhamster')),
       url: [FL.kontoUrl(F.view().konto['poppen:55']), FL.kontoUrl(F.view().konto['eronity:xero']), FL.kontoUrl(F.view().konto['joyclub:10'])] };
   });
-  assert.deepEqual(r.poppen, { haupt: 'poppen:55', eigene: ['joyclub:10', 'eronity:xero', 'xhamster:20'], verkn: ['xhamster:77', 'sdc:u:abc'] });
+  // joyclub:10 ist ein Paarkonto (p:x und p:y): verknüpft, nicht „selbe Person“
+  assert.deepEqual(r.poppen, { haupt: 'poppen:55', eigene: ['eronity:xero', 'xhamster:20'], verkn: ['joyclub:10', 'xhamster:77', 'sdc:u:abc'] });
   assert.equal(r.xh.haupt, 'xhamster:20');
-  assert.deepEqual(r.xh.eigene, ['joyclub:10', 'poppen:55', 'eronity:xero']);
+  assert.deepEqual(r.xh.eigene, ['poppen:55', 'eronity:xero']);
   assert.deepEqual(r.url, ['https://www.poppen.de/p/Xpop', 'https://www.eronity.com/profil.php?n=Xero', 'https://www.joyclub.de/profile/10.html']);
 });
 
@@ -140,7 +141,7 @@ test('Fickliste in der Seite: alle Status an, Schalter blenden einzeln aus, Stif
   assert.equal(r.a.versteckt, 'none'); assert.equal(r.a.hash, '#sc-fickliste');
   assert.deepEqual(r.b.zeilen, [r.a.namen.y], 'Gefickt (p:x) ausgeblendet, „Will ich“ (p:y) bleibt');
   const x = r.links.find(([n]) => n === r.a.namen.x)[1];
-  // Hauptlink xHamster (Xsolo, Bild/Name), danach JOYclub, poppen, eroNity; dann verknüpft (p:y): xHamster, sdc
-  assert.deepEqual(x.map((t) => t.replace(/ \(.*/, '')), ['PaarXY', 'Xpop', 'Xero', 'Ysolo', 'SDC']);
+  // Hauptlink xHamster (Xsolo, Bild/Name), danach eigene: poppen, eroNity; dann verknüpft: Paarkonto JOYclub, p:y xHamster, SDC
+  assert.deepEqual(x.map((t) => t.replace(/ \(.*/, '')), ['Xpop', 'Xero', 'PaarXY', 'Ysolo', 'SDC']);
   assert.ok(r.dialog); assert.equal(r.nachher, ''); assert.ok(r.weg);
 });

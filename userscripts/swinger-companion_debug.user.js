@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.2
+// @version      0.13.3
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1789,13 +1789,18 @@
     }
     // { haupt, eigene: [...], verknuepft: [...] } – haupt bevorzugt das Konto der aktuellen Plattform
     const mitPf = (k) => (k.pf ? k : Object.assign({}, k, { pf: pfVonKonto(k.id) }));
+    // „Selbe Person“ = Konten nur dieser Person; Paarkonten und Konten verknüpfter Personen gelten als verknüpft
     function profilLinks(p, pf = pfHier(), V = F.view()) {
-      const eigene = F.kontenVon(p, V).map(mitPf).sort(kontoSort);
+      const alle = F.kontenVon(p, V).map(mitPf);
+      const eigene = alle.filter((k) => (k.personen || []).length <= 1).sort(kontoSort);
       const lebt = (k) => !k.tot && kontoUrl(k) && k.pf !== 'tel';
-      const haupt = eigene.find((k) => k.pf === pf && lebt(k)) || eigene.find(lebt) || eigene.find((k) => k.pf === pf) || eigene.find((k) => k.pf !== 'tel') || eigene[0] || null;
-      const da = new Set(eigene.map((k) => k.id));
-      const verknuepft = [];
-      for (const b of F.bezuegeVon(p, V)) for (const k of F.kontenVon(b.mit, V).map(mitPf).sort(kontoSort)) if (!da.has(k.id)) { da.add(k.id); verknuepft.push(Object.assign({}, k, { bezug: b.art })); }
+      const wahl = (l) => l.find((k) => k.pf === pf && lebt(k)) || l.find(lebt) || l.find((k) => k.pf === pf) || l.find((k) => k.pf !== 'tel') || l[0] || null;
+      const paar = alle.filter((k) => (k.personen || []).length > 1).sort(kontoSort);
+      const haupt = wahl(eigene) || wahl(paar);
+      const da = new Set([...eigene, ...paar].map((k) => k.id));
+      const verknuepft = paar.filter((k) => k !== haupt).map((k) => Object.assign({}, k, { bezug: 'paar' }));
+      for (const b of F.bezuegeVon(p, V)) for (const k of F.kontenVon(b.mit, V).map(mitPf)) if (!da.has(k.id)) { da.add(k.id); verknuepft.push(Object.assign({}, k, { bezug: b.art })); }
+      verknuepft.sort(kontoSort);
       return { haupt, eigene: eigene.filter((k) => k !== haupt), verknuepft };
     }
     // ---------- Seitensymbole (Favicons; nicht nachgezeichnet, sondern von der Seite geladen und gemerkt) ----------
@@ -11709,7 +11714,7 @@
             else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
           if (!menu.querySelector('.jaf-menu-fl')) {
-            const li = menuLi('jaf-menu-fl', flIcon('want', { size: 20, shadow: false }), 'Fickliste', '#', () => SC.FL.liste('joyclub'));
+            const li = menuLi('jaf-menu-fl', flIcon('want', { size: 20, shadow: false }), 'Fickliste', '#', () => { closeMainMenu(); SC.FL.liste('joyclub'); });
             const scan = menu.querySelector('.jaf-menu-scan');
             if (scan) scan.before(li); else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
