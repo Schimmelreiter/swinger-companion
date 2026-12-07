@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.15
+// @version      0.13.16
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -20941,10 +20941,24 @@
     function profileHeaderInfo() {
       const send = [...document.querySelectorAll('main button')].find((b) => norm(b.textContent) === 'nachricht senden');
       const box = send && send.closest('main > *, main');
+      // 0.13.16: mobil liegt der Nick nicht im Block mit „Nachricht senden“, sondern in main h1 > span; Typ, Alter und Ort
+      // stehen dort in der h1 hinter dem Nick (nicht in ganz main suchen: zuerst käme die Kopfzeile des eigenen Kontos)
+      const h1 = document.querySelector('main h1');
+      const h1Nick = h1 && h1.querySelector(':scope > span:first-child');
+      const slug = slugOf(location.pathname);
+      const passt = (t) => !!t && (!slug || t.toLowerCase() === String(slug).toLowerCase());
       const nameEl = box && box.querySelector('[class*="ellipsis"]');
-      const desc = box && [...box.querySelectorAll('div,span')].find((e) => e.children.length === 0 && /\d+\s*Jahre/.test(e.textContent));
+      let nick = nameEl ? nameEl.textContent.trim() : '';
+      if (!nick && h1Nick && passt(h1Nick.textContent.trim())) nick = h1Nick.textContent.trim();
+      if (!nick) nick = slug;
+      let desc = box && [...box.querySelectorAll('div,span')].find((e) => e.children.length === 0 && /\d+\s*Jahre/.test(e.textContent));
+      desc = desc ? desc.textContent : '';
+      if (!desc && h1 && h1Nick) {
+        const rest = [...h1.childNodes].filter((n) => n !== h1Nick).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+        if (/\d+\s*Jahre/.test(rest)) desc = rest;
+      }
       const img = document.querySelector('main img[alt]');
-      return { send, nick: nameEl ? nameEl.textContent.trim() : slugOf(location.pathname), desc: desc ? desc.textContent : '', avatar: img ? img.getAttribute('src') : '' };
+      return { send, nick, desc, avatar: img ? img.getAttribute('src') : '' };
     }
     let popProfil = null;   // { slug, uid, nick, url, typ } des gerade gezeigten Profils
     SC.FL.plattform('poppen', {
@@ -26139,7 +26153,7 @@
             zurueck: async (p, info) => { if (info && info.mod) { await apiPost('group/moderator/promote', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 }); return 'wieder Moderator'; } return 'nichts zu tun'; } },
         ],
       });
-      if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner });   // nur für die Tests
+      if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo });   // nur für die Tests
       if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }
@@ -27303,7 +27317,8 @@
     }
     function profileBox() {
       if (!/^\/users\/(profiles\/)?[^/]+\/?$/.test(location.pathname) || document.getElementById('xhsc-prof')) return;
-      const h = document.querySelector('.user-name');
+      // 0.13.16: mobil heißt der Kopf h1.username-<hash> (Meldung JOY+); sonst die erste h1 der Seite
+      const h = document.querySelector('.user-name') || document.querySelector('h1[class*="username"]') || document.querySelector('main h1, h1');
       const p = profilePerson();
       if (!p || !h) return;
       const ini = initials() || {};

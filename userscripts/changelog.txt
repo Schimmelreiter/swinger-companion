@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.16 (07.12.2026)
+- poppen.de, mobile Seite: Nick (in richtiger Schreibweise), Typ, Alter und Ort eines Profils kommen aus der
+  Überschrift; bisher fiel der Nick auf die kleingeschriebene Adresse zurück und Typ/Alter blieben leer (Meldung JOY+)
+- xHamster, mobile Seite: Profile bekommen wieder Infozeile, Archivstand, Medien und die Korrektur der Nick-Schreibweise
+  (der Kopf heißt mobil h1.username-…; bisher brach das Skript dort ab)
+
 0.13.15 (07.12.2026)
 - Meine Fickliste: steht die Liste schon ganz oben und verdecken feste Leisten ihren Kopf (z. B. „Mein JOYclub“ auf dem
   Handy: Navigation und Reiter in einem festen Block), rückt sie um deren Höhe nach unten
