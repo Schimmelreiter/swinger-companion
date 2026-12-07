@@ -1,10 +1,13 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.5 (07.12.2026)
+- Fickliste: keine Vermutungen mehr über die Schreibweise eines Nicks in der Anzeige (aus 0.13.4 wieder entfernt)
+
 0.13.4 (07.12.2026)
-- Fickliste: Nicks in richtiger Groß-/Kleinschreibung (ältere Daten kannten manche Konten nur klein geschrieben);
-  ein Profilbesuch ersetzt eine richtige Schreibweise nicht mehr durch die kleingeschriebene; eroNity nimmt den Nick
-  aus der Überschrift statt aus der Adresse
+- Fickliste: ein Profilbesuch ersetzt eine richtige Groß-/Kleinschreibung des Nicks nicht mehr durch die
+  kleingeschriebene und korrigiert umgekehrt einen nur klein geschriebenen; eroNity nimmt den Nick aus der
+  Überschrift statt aus der Adresse
 
 0.13.3 (07.12.2026)
 - Fickliste: Paarkonten (z. B. ein gemeinsames Profil) zählen bei den Profil-Links als verknüpft und stehen hinter den

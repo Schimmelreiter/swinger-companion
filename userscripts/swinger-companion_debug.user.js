@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.4
+// @version      0.13.5
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1790,16 +1790,6 @@
     }
     // { haupt, eigene: [...], verknuepft: [...] } – haupt bevorzugt das Konto der aktuellen Plattform
     const mitPf = (k) => (k.pf ? k : Object.assign({}, k, { pf: pfVonKonto(k.id) }));
-    // Nick in richtiger Schreibweise: ältere Daten kennen manche Konten nur klein geschrieben (aus Adresse/Kennung)
-    function nickSchoen(k, V = F.view()) {
-      const n = k.nick || '';
-      if (!n || n !== n.toLowerCase()) return n;
-      const l = n.toLowerCase();
-      const andere = Object.values(V.konto).map((x) => x.nick || '').filter((x) => x.toLowerCase() === l && x !== l);
-      if (andere.length) return andere[0];
-      for (const st of (k.staende || []).slice().reverse()) if (st.nick && st.nick.toLowerCase() === l && st.nick !== l) return st.nick;
-      return n;
-    }
     // „Selbe Person“ = Konten nur dieser Person; Paarkonten und Konten verknüpfter Personen gelten als verknüpft
     function profilLinks(p, pf = pfHier(), V = F.view()) {
       const alle = F.kontenVon(p, V).map(mitPf);
@@ -1925,7 +1915,7 @@
       const rows = el('div');
       const linkEl = (k, mitName = true) => {
         const u = kontoUrl(k);
-        const nm = nickSchoen(k) || PF_NAME[k.pf] || favHost(k) || k.pf;
+        const nm = k.nick || PF_NAME[k.pf] || favHost(k) || k.pf;
         const t = `${nm} (${PF_NAME[k.pf] || k.pf}${k.tot ? ', gelöscht' : ''}${k.bezug ? ', ' + (BEZUG_KURZ[k.bezug] || ARTEN[k.bezug] || 'Bezug') : ''})`;
         const a = el(u && !k.tot ? 'a' : 'span', { title: t, href: u && !k.tot ? u : null, target: u && !k.tot && k.pf !== 'tel' ? '_blank' : null, rel: 'noopener', class: k.tot ? 'tot' : '' }, seitenSymbol(k));
         if (mitName) a.append(el('span', { text: nm }));
@@ -1956,7 +1946,7 @@
           const links = profilLinks(e.person, pf, V);
           const ks = F.kontenVon(e.person, V);
           const tr = F.treffenVon(ich, e.person, V).map((t) => t.datum || '').sort().pop() || '';
-          return { e, ks, links, tr, name: nickSchoen({ nick: F.anzeigename(ich, e.person, V) }, V) };
+          return { e, ks, links, tr, name: F.anzeigename(ich, e.person, V) };
         }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick), ...x.links.verknuepft.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
           .sort((a, b) => (b.tr || '').localeCompare(a.tr || '') || a.name.localeCompare(b.name, 'de'));
         rows.replaceChildren(...l2.map((x) => {

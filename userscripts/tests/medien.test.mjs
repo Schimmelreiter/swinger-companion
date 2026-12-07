@@ -146,19 +146,16 @@ test('Fickliste in der Seite: alle Status an, Schalter blenden einzeln aus, Stif
   assert.ok(r.dialog); assert.equal(r.nachher, ''); assert.ok(r.weg);
 });
 
-test('Schreibweise: klein geschriebener Nick wird in der Schreibweise eines anderen Kontos gezeigt und beim Besuch nicht verschlechtert', async () => {
+test('Schreibweise: ein Profilbesuch ersetzt einen Nick in gemischter Schreibweise nicht durch die kleingeschriebene', async () => {
   const r = await page.evaluate(() => {
     const F = window.__SC.F3, FL = window.__SC.FL;
-    F.aendern([{ unit: 'f3/konto/eronity:xsolo', value: true }, { unit: 'f3/konto/eronity:xsolo/nick', value: 'xsolo' }, { unit: 'f3/konto/eronity:xsolo/person/p:x', value: true }], 'Test');
-    const l = FL.profilLinks('p:x', 'xhamster');
-    return l.eigene.map((k) => k.id);
+    F.aendern([{ unit: 'f3/konto/eronity:xsolo', value: true }, { unit: 'f3/konto/eronity:xsolo/nick', value: 'XSolo' }, { unit: 'f3/konto/eronity:xsolo/person/p:x', value: true },
+      { unit: 'f3/konto/eronity:ysolo', value: true }, { unit: 'f3/konto/eronity:ysolo/nick', value: 'ysolo' }, { unit: 'f3/konto/eronity:ysolo/person/p:y', value: true }], 'Test');
+    FL.plattform('eronity', { name: 'eroNity', aktiv: () => false, profil: () => window.__p, ich: () => null });
+    window.__p = { uid: 'xsolo', nick: 'xsolo' }; FL.profilBesucht('eronity');
+    window.__p = { uid: 'ysolo', nick: 'YSolo' }; FL.profilBesucht('eronity');
+    const V = F.view();
+    return [V.konto['eronity:xsolo'].nick, V.konto['eronity:ysolo'].nick];
   });
-  assert.ok(r.includes('eronity:xsolo'));
-  const t = await page.evaluate(() => {
-    const sr = (window.__SC.FL.liste('xhamster'), document.querySelector('#sc-fl-liste').shadowRoot);
-    const titel = [...sr.querySelectorAll('.links [title]')].map((x) => x.getAttribute('title'));
-    document.querySelector('#sc-fl-liste').remove();
-    return titel;
-  });
-  assert.ok(t.some((x) => x.startsWith('Xsolo (eroNity')), t.join(' | '));
+  assert.deepEqual(r, ['XSolo', 'YSolo'], 'Schreibweise bleibt; Kleinschreibung wird korrigiert');
 });
