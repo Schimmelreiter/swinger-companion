@@ -130,3 +130,48 @@ def test_gast_aus_graphql_und_pruefung() -> None:
         except f3.F3Error:
             pass
     assert f3.max_bytes("f3/party/joyclub:1/gaeste", 1) > 128 * 1024
+
+
+class FakeAbruf(FakeClient):
+    async def guests_graph(self, event_id: str):
+        if event_id in ("404", "405"):
+            from custom_components.swinger_companion.joy.api import JoyclubError
+            raise JoyclubError("weg")
+        return await super().guests_graph(event_id)
+
+    async def event_details_graph(self, card):
+        d = parser.EventDetails(title="KAI Party", start=T0 - timedelta(days=30), location_name="Club K", address="Club K, Weg 1, 52062 Aachen")
+        if card.event_id in ("404", "405"):
+            from custom_components.swinger_companion.joy.api import JoyclubError
+            raise JoyclubError("weg")
+        return d
+
+
+async def test_partys_nachtragen() -> None:
+    from custom_components.swinger_companion.partys import async_nachtragen, zeile_lesen
+
+    assert zeile_lesen("https://www.joyclub.de/event/123.kai.html wildschwein_ac") == {
+        "link": "https://www.joyclub.de/event/123.kai.html", "pf": "joyclub", "eid": "123", "konto": "wildschwein_ac", "datum": None, "club": ""}
+    assert zeile_lesen("https://www.poppen.de/e/x 24.12.2025 Club Z")["datum"] == "2025-12-24"
+    assert zeile_lesen("keine Party") is None
+    hub = SyncHub(None)
+    c = FakeAbruf()
+    c.listen = [[g("SizeQueenAC", t="Frau"), g("Fremd")], []]
+    a = konto("1", [], client=c)
+    a.options["nick"] = "SizeQueenAC"
+    a.title = "SizeQueenAC@JOYclub"
+    b = konto("2", [])
+    b.options["nick"] = "Wildschwein_AC"
+    b.title = "Wildschwein_AC@JOYclub"
+    h = PartyHistorie(hub, lambda: [a, b])
+    r = await async_nachtragen(h, ["https://www.joyclub.de/event/123.kai.html", "https://www.joyclub.de/event/124.x.html wildschwein_ac",
+                                   "https://www.joyclub.de/event/404.weg.html 01.11.2026 Club Alt", "https://www.joyclub.de/event/405.weg.html", ""])
+    P = f3_view(hub)["party"]
+    assert P["joyclub:123"]["konten"] == {"joyclub:1": "registered"}, "eigener Nick in der Gästeliste"
+    assert P["joyclub:123"]["wo"] == "Aachen" and P["joyclub:123"]["club"] == "Club K" and len(P["joyclub:123"]["gaeste"]) == 2
+    assert P["joyclub:124"]["konten"] == {"joyclub:2": "registered"}, "angegebenes Konto"
+    assert P["joyclub:404"]["club"] == "Club Alt" and P["joyclub:404"]["start"].startswith("2026-11-01") and "konten" not in P["joyclub:404"]
+    assert "joyclub:405" not in P and r[3]["ergebnis"].startswith("nicht übernommen")
+    # ein späterer Lauf löscht nachgetragene alte Partys ohne Konto nicht
+    await h.async_lauf(dt_util.now())
+    assert "joyclub:404" in f3_view(hub)["party"]

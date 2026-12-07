@@ -94,3 +94,10 @@ f3_import:
     by:
       selector:
         text:
+partys_nachtragen:
+  fields:
+    links:
+      required: true
+      selector:
+        text:
+          multiline: true

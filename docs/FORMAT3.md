@@ -193,6 +193,11 @@ dem Ende kein Konto mehr darauf, wird die Party gelöscht. Gästeliste: JOYclub 
 (`gaeste`, Teilnehmer der Event-Gruppe). Vor Beginn wird sie ersetzt, zwischen Beginn und Ende nur ergänzt, danach
 nicht mehr geändert.
 
+Nachtragen (Dienst `swinger_companion.partys_nachtragen`, ab 0.22.1): je Zeile `Link [Konto] [Datum] [Club]`.
+JOYclub-Links liest Home Assistant über den Abruf eines JOYclub-Kontos (Angaben und Gästeliste); der eigene Stand kommt
+aus der Gästeliste (Nick eines eigenen Kontos) oder vom angegebenen Konto. Andere Links brauchen ein Datum. Nachgetragene
+Partys ohne erkanntes Konto bleiben stehen (gelöscht werden nur gerade beendete Partys ohne Konto).
+
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
 

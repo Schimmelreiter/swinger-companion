@@ -17,14 +17,17 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
+import hashlib
 import json
 import logging
+import re
 from typing import Any
 
 from homeassistant.util import dt as dt_util
 
 from . import f3
-from .const import CONF_UID
+from .const import CONF_NICK, CONF_UID
+from .joy import parser
 from .joy.api import JoyclubError
 from .termine import END_DEFAULT, STATUSES, Termin, quellen_fuer
 
@@ -139,7 +142,8 @@ class PartyHistorie:
         # 3. nach dem Ende ohne eigenes Konto: Party löschen
         for pid, rec in V.items():
             ende = _zeit(rec.get("ende"))
-            if ende is not None and now > ende and not rec.get("konten") and pid not in aktiv:
+            # nur gerade beendete (nachgetragene ältere Partys ohne erkanntes Konto bleiben)
+            if ende is not None and now > ende and now - ende < timedelta(days=1) and not rec.get("konten") and pid not in aktiv:
                 ch.append((f"f3/party/{pid}", None))
         # 4. Gästeliste bis zum Ende
         for pid, (t, teil) in aktiv.items():
@@ -169,6 +173,10 @@ class PartyHistorie:
             gemischt = gaeste_mischen(alt, neu, now >= t.start)
             if gemischt != alt:
                 ch.append((f"f3/party/{pid}/gaeste", gemischt))
+        return self.schreiben(ch)
+
+    def schreiben(self, ch: list[tuple[str, Any]]) -> int:
+        """Änderungen (unit, wert | None = löschen) mit streng steigender Zeit in den Abgleich."""
         if not ch:
             return 0
         ts = max(int(dt_util.utcnow().timestamp() * 1000), self._ts + 1)
@@ -179,3 +187,124 @@ class PartyHistorie:
         if fehler:
             _LOGGER.debug("Event-Historie: %d Einheiten nicht übernommen: %s", len(fehler), fehler[:3])
         return len(res) - len(fehler)
+
+
+# ---------- Nachtragen vergangener Partys (Dienst ``partys_nachtragen``) ----------
+_JOY_EVENT = re.compile(r"joyclub\.de/event/(\d+)")
+_DATUM = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
+
+
+def zeile_lesen(zeile: str) -> dict[str, Any] | None:
+    """``<Link> [Konto] [Datum] [Club …]`` → {link, pf, eid, konto, datum, club}; None ohne Link."""
+    teile = zeile.strip().split()
+    link = next((t for t in teile if t.startswith("https://")), "")
+    if not link:
+        return None
+    rest = [t for t in teile if t != link]
+    datum = None
+    text = " ".join(rest)
+    if m := _DATUM.search(text):
+        y, mo, d = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(6), m.group(5), m.group(4))
+        datum = f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
+        text = (text[:m.start()] + text[m.end():]).strip()
+    konto, club = "", ""
+    if text:
+        erstes, _, rest_text = text.partition(" ")
+        konto, club = erstes, rest_text.strip()
+    if m := _JOY_EVENT.search(link):
+        return {"link": link.split("#")[0], "pf": "joyclub", "eid": m.group(1), "konto": konto, "datum": datum, "club": club}
+    pf = "poppen" if "poppen.de" in link else re.sub(r"[^a-z0-9]", "", (re.search(r"https://(?:www\.)?([^./]+)", link) or [None, "web"])[1].lower())[:16] or "web"
+    eid = "u:" + hashlib.sha256(link.encode()).hexdigest()[:16]
+    return {"link": link.split("#")[0], "pf": pf, "eid": eid, "konto": konto, "datum": datum, "club": club}
+
+
+def _ort_aus_anschrift(adresse: str) -> str:
+    letzte = (adresse or "").split(",")[-1].strip()
+    return re.sub(r"^\d{4,5}\s*", "", letzte)
+
+
+async def async_nachtragen(historie: PartyHistorie, zeilen: list[str]) -> list[dict[str, Any]]:
+    """Vergangene Partys (Links) in die Historie: Angaben und Gästeliste über den Abruf eines JOYclub-Kontos, eigener
+    Stand aus der Gästeliste (Nick eines eigenen Kontos) oder dem angegebenen Konto. Ergebnis je Zeile."""
+    konten = [k for k in historie.konten() if k.platform in ("joyclub", "poppen")]
+    abruf = next((k for k in konten if k.platform == "joyclub" and getattr(k, "client", None) is not None), None)
+
+    def konto_zu(text: str, pf: str) -> str | None:
+        t = text.lower().strip()
+        for k in konten:
+            kid = konto_f3_id(k)
+            namen = {str(k.options.get(CONF_NICK) or "").lower(), str(k.title or "").lower().split("@")[0], (kid or "").lower(),
+                     str(k.options.get(CONF_UID) or "").lower()}
+            if kid and t and t in namen and (k.platform == pf or pf not in ("joyclub", "poppen")):
+                return kid
+        return None
+
+    eigene_nicks = {str(k.options.get(CONF_NICK) or "").lower(): konto_f3_id(k) for k in konten if k.platform == "joyclub" and k.options.get(CONF_NICK)}
+    V = historie._view()
+    ch: list[tuple[str, Any]] = []
+    out: list[dict[str, Any]] = []
+    for z in zeilen:
+        x = zeile_lesen(z)
+        if x is None:
+            if z.strip():
+                out.append({"zeile": z.strip()[:120], "ergebnis": "kein Link"})
+            continue
+        pid = f"{x['pf']}:{x['eid']}"
+        werte: dict[str, str] = {"link": x["link"]}
+        gaeste: list[dict[str, Any]] | None = None
+        stand: dict[str, str] = {}
+        hinweis = []
+        if x["pf"] == "joyclub":
+            if abruf is None:
+                hinweis.append("kein JOYclub-Konto mit Abruf")
+            else:
+                try:
+                    d = await abruf.client.event_details_graph(parser.Card(event_id=x["eid"], url=x["link"]))
+                    if d.start:
+                        ende = parser.end_from_description(d.description or d.ics_description, d.start) or d.start + STANDARD_DAUER
+                        werte.update(name=d.title, club=d.location_name, wo=_ort_aus_anschrift(d.address),
+                                     start=d.start.isoformat(), ende=ende.isoformat())
+                except JoyclubError as err:
+                    hinweis.append(f"Angaben: {err}"[:120])
+                try:
+                    gaeste = await abruf.client.guests_graph(x["eid"])
+                except JoyclubError as err:
+                    hinweis.append(f"Gästeliste: {err}"[:120])
+            for gast in gaeste or []:
+                if (kid := eigene_nicks.get(str(gast.get("n") or "").lower())):
+                    stand[kid] = "registered"
+        if x["konto"]:
+            if (kid := konto_zu(x["konto"], x["pf"])):
+                stand[kid] = "registered"
+            elif x["club"] or not x["datum"]:
+                # kein Konto erkannt: das Wort gehört zum Club
+                x["club"] = f"{x['konto']} {x['club']}".strip()
+            else:
+                hinweis.append(f"Konto „{x['konto']}“ unbekannt")
+        if "start" not in werte and x["datum"]:
+            start = dt_util.as_local(datetime.fromisoformat(x["datum"] + "T20:00:00").replace(tzinfo=dt_util.get_default_time_zone()))
+            werte.update(start=start.isoformat(), ende=(start + STANDARD_DAUER).isoformat())
+        if x["club"] and not werte.get("club"):
+            werte["club"] = x["club"]
+        if "start" not in werte:
+            out.append({"link": x["link"], "ergebnis": "nicht übernommen: weder Angaben von JOYclub noch ein Datum", "hinweise": hinweis})
+            continue
+        rec = V.get(pid) or {}
+        if not rec:
+            ch.append((f"f3/party/{pid}", True))
+        for feld, wert in werte.items():
+            if wert and rec.get(feld) != wert[:400]:
+                ch.append((f"f3/party/{pid}/{feld}", wert[:400]))
+        for kid, st in stand.items():
+            ch.append((f"f3/party/{pid}/konto/{kid}", st))
+        if gaeste is not None:
+            try:
+                g = f3.check(f"f3/party/{pid}/gaeste", gaeste)
+                ch.append((f"f3/party/{pid}/gaeste", gaeste_mischen(rec.get("gaeste") or [], g, True)))
+            except f3.F3Error as err:
+                hinweis.append(f"Gästeliste: {err}")
+        out.append({"link": x["link"], "party": pid, "name": werte.get("name", ""), "datum": werte["start"][:10],
+                    "gaeste": len(gaeste) if gaeste is not None else None, "eigene_konten": sorted(stand),
+                    "ergebnis": "übernommen" if stand else "übernommen, ohne eigenes Konto", "hinweise": hinweis})
+    historie.schreiben(ch)
+    return out

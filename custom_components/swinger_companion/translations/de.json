@@ -339,6 +339,16 @@
           "description": "Wird als Urheber der Änderungen gezeigt."
         }
       }
+    },
+    "partys_nachtragen": {
+      "name": "Partys nachtragen",
+      "description": "Übernimmt Partys anhand ihrer Links in die Event-Historie (je Zeile ein Link, wahlweise mit Konto, Datum und Club). JOYclub-Links liest Home Assistant über den Abruf eines JOYclub-Kontos, mit Gästeliste.",
+      "fields": {
+        "links": {
+          "name": "Links",
+          "description": "Je Zeile eine Party: Link [Konto] [Datum] [Club]."
+        }
+      }
     }
   },
   "issues": {
