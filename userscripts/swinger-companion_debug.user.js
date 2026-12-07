@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.11
+// @version      0.13.12
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1919,6 +1919,19 @@
     `;
     const STIFT_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
     let listeOffen = null;
+    // 0.13.12: Höhe der sichtbaren festen Kopfleiste der Seite (statt fest 80 px – in JOY+ ist sie ausgeblendet,
+    // dann stand über der Liste ein leerer Streifen)
+    function kopfHoehe() {
+      let h = 0;
+      for (const e of document.querySelectorAll('body *')) {
+        const cs = getComputedStyle(e);
+        if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+        if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0 || e.id === 'sc-fl-liste' || e.id === 'sc-fl-host') continue;
+        const r = e.getBoundingClientRect();
+        if (r.top <= 2 && r.bottom > 0 && r.bottom < innerHeight / 2 && r.width >= innerWidth / 2 && r.height > 0) h = Math.max(h, r.bottom);
+      }
+      return Math.round(h);
+    }
     function liste(pf = pfHier(), ziel = null) {
       if (listeOffen) listeOffen();
       let ich = ichAktiv(pf);
@@ -1931,7 +1944,8 @@
       const versteckt = [];
       if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
       ziel.prepend(host);
-      if (!fest) { try { window.scrollTo(0, Math.max(0, host.getBoundingClientRect().top + window.scrollY - 80)); } catch (e) { /* egal */ } }
+      // erst nach dem Aufbau messen (die leere Liste lässt ihre Ränder noch mit den Nachbarn zusammenfallen)
+      if (!fest) setTimeout(() => { try { window.scrollTo(0, Math.max(0, host.getBoundingClientRect().top + window.scrollY - kopfHoehe() - 8)); } catch (e) { /* egal */ } }, 0);
       let ab = () => {};
       const zu = () => {
         listeOffen = null; ab();

@@ -114,3 +114,20 @@ test('Konto aus Eingabe: Telefon, JOYclub, eroNity, unbekannte Seite', async () 
   assert.deepEqual([r[2].pf, r[2].uid], ['eronity', 'hase']);
   assert.equal(r[3], 'example');
 });
+
+test('Liste öffnen: direkt unter einer sichtbaren festen Kopfleiste, ohne Kopfleiste ganz oben (JOY+)', async () => {
+  const lage = async (mitKopf) => page.evaluate(async (mitKopf) => {
+    document.body.innerHTML = '';
+    if (mitKopf) document.body.insertAdjacentHTML('beforeend', '<header style="position:fixed;top:0;left:0;right:0;height:60px;background:#000"></header>');
+    else document.body.insertAdjacentHTML('beforeend', '<header style="position:fixed;top:0;left:0;right:0;height:60px;display:none"></header>');
+    document.body.insertAdjacentHTML('beforeend', '<div style="height:400px"></div><main><p>Inhalt</p></main><footer style="height:3000px"></footer>');
+    window.__SC.FL.liste('testpf', null);
+    await new Promise((r) => setTimeout(r, 50));
+    const top = Math.round(document.getElementById('sc-fl-liste').getBoundingClientRect().top);
+    history.back(); await new Promise((r) => setTimeout(r, 50));
+    return top;
+  }, mitKopf);
+  const mit = await lage(true), ohne = await lage(false);
+  assert.ok(mit >= 60 && mit <= 72, 'unter der Kopfleiste: ' + mit);
+  assert.ok(ohne >= 0 && ohne <= 12, 'kein leerer Streifen: ' + ohne);
+});

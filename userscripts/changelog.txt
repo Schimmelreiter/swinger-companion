@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.12 (07.12.2026)
+- Meine Fickliste: beim Öffnen steht die Liste direkt unter der sichtbaren Kopfleiste der Seite (bisher fest 80 px
+  Abstand – auf dem Handy in JOY+, wo die Kopfleiste ausgeblendet ist, blieb darüber ein leerer Streifen)
+
 0.13.11 (07.12.2026)
 - Gastgeber-Schnittstelle: mit window.__scHost.kontobindung === false (JOY+, eigener Speicher und eigene Sitzung je
   Konto) fragt das Skript nicht mehr „Daten zuordnen“ und sperrt nicht; der Besitzer der Daten (JOYclub, poppen.de,
