@@ -1782,7 +1782,38 @@
       return true;
     }
 
-    return Object.freeze({ setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    // Vermerk im Verlauf aller Einträge, deren Person dieses Konto gehört (z. B. „Typ geändert“)
+    function vermerk(pf, uid, text) {
+      const V = F.view(), k = V.konto[kontoId(pf, uid)];
+      if (!k) return 0;
+      const ch = Object.values(V.eintrag).filter((e) => (k.personen || []).includes(e.id.split('/')[1])).map((e) => { const [i, p] = e.id.split('/'); return verlauf(i, p, text); });
+      return ch.length ? F.aendern(ch, quelle(pf)) : 0;
+    }
+    // Event/Party einer Plattform als Treffen eintragen: Person aus der eigenen Fickliste wählen
+    // t = { wo, club, datum (JJJJ-MM-TT), zeit, link }
+    async function treffenEintragen(t, pf = pfHier()) {
+      let ich = ichAktiv(pf);
+      if (!ich) ich = await ichWaehlen();
+      if (!ich) return;
+      const { box, zu } = overlay();
+      let ziel = null;
+      box.append(el('h2', { text: 'Als Treffen eintragen' }),
+        el('p', { class: 'sub', text: [t.wo, t.club, t.datum && t.datum.split('-').reverse().join('.'), t.zeit].filter(Boolean).join(' · ') }),
+        el('label', { class: 't', text: 'Mit wem?' }), personSuche(ich, [], (x) => { ziel = x.id; }),
+        el('p', { class: 'klein', text: 'Gibt es an dem Tag schon ein Treffen mit dieser Person, wird es ergänzt.' }),
+        el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu }), el('button', { class: 'btn rot', text: 'Eintragen', onclick: () => {
+          if (!ziel) { toast('Bitte eine Person wählen'); return; }
+          const V = F.view(), ch = [];
+          const same = F.treffenVon(ich, ziel, V).find((x) => t.datum && x.datum === t.datum);
+          const id = same ? same.id : F.neueId('t');
+          if (!same) ch.push({ unit: U('treffen', id), value: true }, { unit: U('treffen', id, 'ich'), value: ich }, { unit: U('treffen', id, 'person', ziel), value: true });
+          for (const f of ['wo', 'club', 'datum', 'zeit', 'link']) if (t[f] && !(same && same[f]) && (f !== 'link' || String(t[f]).startsWith('https://'))) ch.push({ unit: U('treffen', id, f), value: String(t[f]).slice(0, 400) });
+          ch.push(...eintragAenderungen(ich, ziel, V), verlauf(ich, ziel, `Treffen eingetragen: ${t.wo || ''} (${t.datum || ''})`));
+          F.aendern(ch, quelle(pf)); zu(); toast(`Treffen bei ${F.anzeigename(ich, ziel)} eingetragen`);
+        } })));
+    }
+
+    return Object.freeze({ vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -19976,8 +20007,8 @@
         if (st.i >= st.steps.length) { G.set('rec_scan', null); recScanLog('Scan-Lauf fertig'); toast('Scan-Lauf fertig – geht mit dem nächsten Senden an Home Assistant.'); setTimeout(() => recToHa(true), 3000); return; }
         let s = st.steps[st.i];
         if (s === '@fick') {
-          const p = (await Fick.all()).find((q) => q && !q.deleted && pm(q) && pm(q).nick);
-          s = p ? pathOfName(pm(p).nick) : '';
+          const ids = SC.FL.uidsMitStatus('poppen'), k = Object.values(SC.F3.view().konto).find((x) => x.pf === 'poppen' && x.nick && ids.has(x.uid));
+          s = k ? pathOfName(k.nick) : '';
           if (!s) { recScanLog('übersprungen: Fickliste'); st.i++; G.set('rec_scan', st); setTimeout(recScanTick, 500); return; }
         }
         const here = (location.pathname.replace(/\/+$/, '') + location.hash) === s.replace(/\/+$/, '') || (location.pathname + location.hash) === s;
@@ -20306,8 +20337,7 @@
       const name = (g) => (g || []).map((c) => TYPE_NAMES[c] || c).join(' + ');
       log(`Typwechsel: ${m.nick} ${name(tc.from)} → ${name(tc.to)}`);
       try {
-        const f = await Fick.get(Fick.idOf(m.uid));
-        if (f && !f.deleted) { f.notes = ((f.notes ? f.notes + '\n' : '') + `Typ geändert am ${deDate(new Date(tc.at))}: ${name(tc.from)} → ${name(tc.to)}`).slice(0, 8000); await Fick.put(f); }
+        SC.FL.vermerk('poppen', m.uid, `Typ geändert am ${deDate(new Date(tc.at))}: ${name(tc.from)} → ${name(tc.to)}`);
       } catch (e) { /* Fickliste später */ }
       if (m.blk && m.blk.opa && !m.unblk) {
         const c = classify(Object.assign({}, m, { g: tc.to }), m.blk.src || 'suche');
@@ -22986,9 +23016,7 @@
         settingsDirty = false;
       }
       if (h === 'opa-schutz') { showOwn('opa', renderSettings); setTimeout(openPendingScanProgress, 600); }
-      else if (h === 'fickliste') showOwn('fick', renderFickList);
-      else if (h === 'archiv') showOwn('archiv:' + arg, (el) => renderArchive(el, decodeURIComponent(arg || '')));
-      else if (h === 'extern') showOwn('extern:' + arg, (el) => renderExternal(el, decodeURIComponent(arg || '')));
+      else if (h === 'fickliste') { history.replaceState(null, '', location.pathname + location.search); SC.FL.liste('poppen'); }
       else if (ownView) { if (!settingsDirty || confirmLeaveSync()) hideOwn(); }
       settingsMenu();
     }
@@ -24168,365 +24196,30 @@
     // Favicons der Plattformen (einmalig über den Google-Favicon-Dienst bezogen, fest eingebaut).
     // Die Symbole gehören den jeweiligen Markeninhabern. Eronity: kein Favicon verfügbar → Kürzel.
     // =====================================================================================
-    const PF_FAVICONS = {
-      joyclub: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABEUlEQVQ4jZWOv2rCYBRHzw0h6FARCkK/IVRcxc3FZ/AdnMzg4OLb6OQ7+AxZBAdxFSuCBaEgdkj9EnM7hJZatPS78OPA/ccRjSIljnGuTgcZj8UnjqHfd38wmQDgYS2cz0WGw2v+1bcWAMnrdZVez1lAp1O8zUZIw1BVVXU0cmIahgogiTFa6nadDT5mM8r7vZAYU3yOIicmxhQG77WaBkHgbGCt5eFwEO9yuXw3g93uXwT4upO3alUrlYqzwel04vF4FC/LMnzfv852e5s/kmVZYbAvl/Wp0XA2eF2vMUkifp7nUCrd3prPod2+OcrzHAA/TdO7SwwGd2fpYgGAaKulL6uVmz/w3Gwiy6U4H/6uTxDi2OxBMhgHAAAAAElFTkSuQmCC',
-      poppen: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEd0lEQVRYhb2Xa2xUZRCGnzlnW7rUphcK2ysqCCgRCXc1GIRYQmJMJbElRqJBSimXxPBHiQEpGKMkAmJSoKVIQmIIbQyGajCAFrkEFGiMCLUEbcRettCyvQC9bPeMP4Cy2+3ZHgg4/843M+/7zjnfzPk+4UGssNDweD3JURoTD9Abra3eLxc1I6L3CyVOAzOW7h7jJ7BAIEvRSUBcv5A2kCpED9HLvqbSJbUPRUDqsp1T1GKDCvNQDId6AyAVqPlRU8mi8w8kIGPVZre/M+4zlBWA6ZC4P3qvoJuTUhLWXizM7XEsIDm/ONUlxgGFqQ9EHEYiJwwNzG8oWdo8qIDk/OJUU+RnkDEPgzzIzptqzekvIuSbZqwqc7swKh4BOcAES8z943PKom0F+G+1bVRhyiMgB0DRmS1J7YXBa32fIGVJyTQ15HR/UY/A/GLpJO/O/AuEkLmMDf8DOUAUhhTefRCAtGW7xgUsq5oIbTnaE8/cCSOJHeLiXO01jlbXoUFzLy0xljdmPIU72kVV7VV+/KMOS20HY8A0zScbtr37rwvAUuvNSOQr5j7Hh69PxTTuvaDKi3UsLj7Cre5enhgex8HV2STGxvT5T11q5O3th+noHLD9TcsK5AKbDACFLDvyWc+ks2b+9BBygNnjM/g453kAMofFhZADvDA2tc9vY1kABjllJspEu6iFM59GbN7NghfHMiLezYmaBuqu3wjzz58+mqHRrgFzVW93m5Hp6fAAsXYCRiY/ZluCyzCYkJmMKtRebQ/zD3GZpCQMtUsfNiq/ON7w+yXBlgG4fqPb1qcKDb7blacnhtegqvhu2uZLV0xM/KBtd7ymwda38cBZqut9zJv4OKM88WH+C3XXIwkAwIiK0tZIAftOXbLbybR39vD+a5PZkTd7QH/pTxciQetQNVuFnDLTk9TWRoR98NbMcWxa+FIksDA7/mc9C7b+YD8LRK417cgbYVCeG0D4LRLY1ydq2FUZsZoQu+xtpaC0MtIgQtAquDN6xeLwYKBry06z51i1I/LcrQdpudEVMU7UONQnwIzSvUDEA6Wlygd7T7L5+yrsCjv791WyN31Hg+9mZJVCr5hd5XDnqNVxpqIlblr2DGDQc8DJS41caW5nzrOZuMx7TbT/zF/klRyhvdM/GAQifNO4vWAXBP39RHQtEBg0Gyj/5TLZn1dwpbkDf8CisPw0y7+qpLPHUbpfDNb18QZ7PAWlX6D6nhMUgDh3NGkJsdQ0+pymgPBJ044la+4+hgwid4q5WoQzTrE6Onvui1yQYxmWtT50rZ8NX747xbR6j6oyzjGyI3b53WV2zakvWtkSvBw2iq9tW+QNGD0vI/z68LjlmMuMCiMfUMBtESu87i7XLES24HBj2pgf9NN0K/BKfdE7YeTg4GqWVlA6KaCsB33VTvAAFhCRbzGtdd6i/Igj1PHldER+8WgRMxfIAmsySNDvT1REWxXOiXBIDClrLMr7xwmuYwEhpirpK/ck+Q1NoLub6FjTV7dlsQ/u/3r+HzWCm+ylyNaoAAAAAElFTkSuQmCC',
-      xhamster: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAflBMVEVHcEz////////////////////////9/f3///////////////////////////////8BAQEwMDAaGhoSEhIjIyPs7OwtLS1KSkq/v7/19fWMjIzh4eGCgoIpKSnIyMikpKRzc3PX19esrKxdXV03NzeZmZnQ0NC3t7cA2DtHcEwRgJGfAAAAKnRSTlMAzyizYnve/DoRgKfBib7//////////////////////////////////wBsgjnhAAACEElEQVQ4jY1TiY6jMAylZzqdw84FJOQAEpj//8O1aTutVrPSWlVN7Bcfz07T/JfsD+f3t1fD2+F8uDyPR/j2CV4MF0j+G44/cAhocIG35nI8XY8XMixkCPAIehrQmBaTADGs00AqYWsMDqc74DCjdTXWueAmZZZROovz4Q74yAiQVKs6369r7zv6TACYP+6A928cwGppZthkNlJbGLB/fzRB0SAbKfXE/klLaTJQ3uNPF3XMFEAZZQEsKQqRx/rTRQOdIVNIXncAnfYpENx08GBFDEpK1dtZBEwJg5htz5ZJXG6sZZSy7RwqGVTOKlSFrmulxLyxS6xpRYCV/qLqexVbqVYCKE3sbjQWmJSMhe60LUDLukTKAIXJ3Hl0MFBnUVJQ6nOihJJAegCHfteIQpVzTSQmMA/BbAfVU0dFNFDKHdDG6BngI1VxA5Cv2S2UwnEfxvpbimAN98DmZcdFLgCj4Ruiw45+giPGEag/njiMaHlUmsP33vesNY/L4shkXh0TnHWFOTkxTMKlGarOTLq7MpXnREiKAz0qXatW2MPNks73YWY+Bwd1gWmCpYIL7M+Pce6pmsKZLfJGUUkkhWrfP7d8xsrLYmkrC/unSjv08g72YopIOe5iA8bpeX+TnfCIYyKMSyOiF7u/X9+R7unb2mtvn6/qRa4C1ux9XkGcfnFvxX5+nc9fn5d/uH+XP5IMOpRrzmiWAAAAAElFTkSuQmCC',
-      spicymatch: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAPFBMVEWNKJpxGnxgEGt4HYRpFXT///+FJJNMBldWCWGLJ5h/IYxpAXawlLZ5CoeHT5DGssrv6vDWyNl0PH2Zcp8S7yOlAAAAAXRSTlPk54H+BwAAAUlJREFUOI2FkoGSgyAMRFHA5AgB1P//10sCotPp1GUE2X3GNuLc30+5l1yIV2B70QBS+QwuZwCl8bYxs0XMaeOzcQeSinPMxLlm9olLroVTi2zRBGJrUVSo6rLLnh5A8urGJn62WVSvCt5U1GPS7LAiO5mfXM89kxb1SRM+Z+79BXgyUx5Oy3LImyawDEkkZvCV5D5Gf/kTWBYBcglElSgq9glQPinvRCUi7TMXIFwifU2BFjHc5uJ0CsPpTRIg3K6bbFgD5Qcw5MS3gUdBROlAW9dwj+DWLtAeVsQjg3DrrQFgiXuWr6XxGTN+AzKAthhx2WPBB4A25N8dpUDVInI4EIe/OhzS/u8AxU5FuFxUYLU7OCTS9ay5R/2aFUB7UOU3AgA+JIDtQQI5jGA7m6GvDiyzC2zFx2RAtycx4PmAewRf5V5yeKuA/ymzHEVOrf18AAAAAElFTkSuQmCC',
-      kaufmich: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACwElEQVRYhbWXQW7bMBBFH4PunW6yIuDkBM2ieycHKOoCXRaIeYKqJ3BygiQnkLztJgp6gMonqHOC2oAOYO+6YxccWQxFKXJif8CwSY40n8PPmbGy1nJolMocA9fAd5ky2qYZwLuI8SlwCqy1TRd7cl4AH7zpBGgSEOcLYCDjFTDRNi08m3PgGDiXqQWAbxMgC5zjj8MIjCvngiHwu1TmRhx+bnFCqQzAHMiBTNt0XSozaXlmXv04ChaOW94/7XLuYQTcAstSmWtc6J8idss2AvvCAEe6AO6ATbCeHZpAhaEQWHpzc18vIYGC/WNALboNMPEXVZgHSmUOmRi+aJvm/sT2FpTKjHEifKSf4F6DBHdLtvCPYELzvPaNUanMRRuBc9x5jQ9IAAIN+ASGwfchMMPVhCiBQ8PId+ZPNopRT2xwV3aBK1wXdEdujtPWFXDjLxwFRn0x1jattFIIAUMz41XI5HMPZKUySYzAegcCuXdtE1zxyYRIjMRa2/SUOmq3MQLFDgQGwAPwDyeqMYD0D9cR+7FcvweeV9s6E0ov8HcHEhU2uF0V1AKLvecT8KsaaJsq8CKgbbokXjpfwgBXhqe4o1i22H2k1tnWT3gN715BwMdSOqYYEuBnZRclIEJavYFAgRNiDAPgRN5fRAkIkshcHzzJBrqenwLf6GpIpFzOXkFgIm3YS6n8q7bp9sq3peKE3QRpcHlkKuMVrqyHmFF30+0EhOFFTxIzCb1fRYdC6BKXen8AZ7jQj3yhthajniRW1GcedtRXuKSUa5ve4cpwHtp2VkOPxH2LSeadZ+xf1Aj4I1lwimTBrqY0SkLbNMGFM7yihWeXE1Q6wUwcVsJ+tpne/YC2aSEF5RInsA3N9i0H3mubKkm1Z7jkVEXpTDazRaMrfgtKZXK6G9pGV7zXjkh6hBuaR/UIXIbOAf4DpT32sZ3VgREAAAAASUVORK5CYII=',
-      fetish: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAFuElEQVRYhcWXbYxcZRXHf+feO/fu3Zkt2y6lS7vFpiWbIltTWlllqVjaoKnFjKwyUaMomvAFTQ3V2MQ1Qi2mJtKokPjFCPEDLRNZmJT9UNuuWFsbAvR1I1C32haXUsrotjM79965L48fZnY6b+wsDYTz6d7nOef8/+c8L+c8wiwlTfoa27Q3RhKtE5GVKlJLEDoBUEyKJmeUUsc0pY06RWckRerSbPxKK4Vha7jXUMYWJeqrgD1Lvo4o2RVIsH3QGzx1VQTSpG3LsrYB3wdiswSuFx943PO8oRQpZ9YEMlbmRkGeU6i+qwSuA5Exhbon6SXHWxLIxDK3iCZ7FGr+BwFeReKiitTnk37y6HsSKEf+9w8avIYEaqA6E9r0R5q0XU77hwIOoFDzBXkuTbqymY3pD8uytjVbc+nw0fuzaNe5qEmT4OUu1LtWU4DYhreIDZ5DdAjHE/i7ewhPdtaT6LMsaxsem6G8BMPWcK+OPkbVbpfOIvbWE5j3/RtpC694CIXi8z0UNq9CvV0KRFuaw37kJOZXztUuqoLi8GIK37sV9T+zmocfEvYNeoOnDIDyOa+Aaz0FEntG0Zflm+WxJPkY6Ar7l0exHhhHzKhRV8D88ptovTny69ejLlcgYoYytgDfkTTpayzLOs/0JaMrOg7sxVj930bsvEFuw52EL3dBW0jbQ69h/3Ss6WFWWZNipgf/L92o821oiwsUdy6pVnE8z7vesE17Y0RU2RTmvWcbwSMhODif/NduR2UtjDveof23r6Avv9wIPGky9eAnCfZ3oyZN0BVtQyext/yD8FQH4atd06q2bdobjUiiddUOzHvPNTgtpm9g6tu3lay2HqftR681RF3cvQj34RWoyzGiN+MAaEvyxP94GKM/C0Bs/YVqAkQSrTNEZKVSqjKoVUcVCO6vl+NsXYHWe5n2XxwndvdEbcSehveHZTibV0FUZmWFxNZdIP77l5Au74rvRYUaWxFZaZSrWtVohR75L30Wf183Mt8l8cxB9JtqU+4+thz30T5UoXKaMe8/TfzxV8BQ1IuaMmr/I7XEqJTUadzX56AvzeM+0Yu/rxujP0si81dkbrHG2HtqKc7QytKpEEXbpjewfvA62gL3PUtceGRe7YDQadQrFZ9dTHShDednnyiBv/AiMsevzAeHrsXZ1kdwYAGoUlrjTx/C+FS2MeKcgT+yiOLOjxH+s4PobKJBRzJm5l2ErvoJvW+Sjr2jNZGH/0qQ/8JaojMlR8ZtF4nvPITW7dbYRhM2zsMrCPZdT3R+hhZCkTXKnUwtASMi/szBK+AKnJ+vwN2xHFwd43PniX3mHaxNb9ReQIHg/q4Xd2sfKte6hRBNzhhKqWPA6pqZQGPqmwMknv0bMsdn6lufxn+hB+ks0v7kYcx7/lMfCcGReRQevJXw2NyWwBUzpY4ZmtJGI4m+Wz8ZHplHbs1dSE+B8KVrwYzoOLAXvTdXoxdN2OQH7yAc64SwtPu0hQViX5yg+KcbUNnmhQtAU9qo4RSdEcuyHJr0e9FEO0y0Q3tA4ulDteBRqSi52z9OeGIussDF/skYEg8w1lwkn1ozIzjgOEVnREuRuiRKds2Yq4JBcPA6KC939JZNbsNapr5+O9qNOTr276fzdAbrgXH0my+Ru3M94fGZl0KU7EqRumQABBJs19G/wQzNp/urm4jOxrEfOUHxz91oiwskdr9I7K63Kzr+yEKm7htouHCaiB9IsB2qroyMlXkMeKiVpXn/adp/82pD+XWf6MX58S2VfdBCdiS95Gaoask8zxsSZKyVZfHJZeQ3riXKlhuMQChsWo3zw1WzAhdkzPO8oSv/VfJ+mlJtaZ74U4dxH70Zf8/ClsBl8Iam9CNvy7V6xaSfPKpQA7NZjvcBPqZQA/XgTQkAJL3kuOu5/cAOSs+rqxUf2OF6bn+zV1GJXAv5yB6n9fJhPc//D03FgIqlrjuNAAAAAElFTkSuQmCC',
-      gays: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACWUlEQVRYhdWXS2tTQRSAv7lJNY9atUlq2hqFLgQfVaIUKjXW+kBB7cLHSnClRTeuXfkT1JWP6MpVVhpQUUqDSMGNohVBEWNDHq2hbTRNE03TJteF9TYlEe692lxzVmdm7jnnmzkzc+YKk//akZKMH1n2UEsRIi4JBiRDggPIsqck45cMCV4GIRkWfEHMeoxMQuBrbWd7s4uiXGIkNcmL5DhyLQD2uNu56dvP1mbnkv6XE0kuDod4PTWhyZ+mFGxZ62Dw6ImK4ABdLW6Gjp3E07hq+QDu9R3GYl5ctFcTSUbKZrxmpYW7vYc0AahOgctiZadrndI+NfiQ+5EwAOc3d3J770EA+to8rJBMFEpFVX5Vr4DX2aLo8eyMEhzgzod35ObmADBLEp2OyhT9NUCrza7oU/kfFeNfZ/OK7rbaVAPoOobVpCcYwCz9mk/ye672AIlcVpddfd6Ev8VhsbChsami/3MmTaZQWH6A0x2buOE7UNF//EmQx7GIKh/1nYJP02kC4Y8A9G/swNbQUFuA0FiM0FgMgOiZc7oADE9BfQIIIwBi2RlFd5fVBQBJCFwWa9Vv/xnAm7K677bZubTNq7Sv7OpW3gmzxXnef0upBlB9CtKFWZ6PJ+htWw/A9Z59XPZ2YRYSTuvi7B9FIxRl9a9DTXvg7LOnpMvLrs2+JPiXXJYLw0NaXGoDiGdn6H4QYCgRrRgLRsLsDgZI5fNVLP8sQty6quc1TUfTanY4XMyXSrxNTWraeOWi+yYczUwzmpnWa67If3ARCRE3LLoQcUkSDBgCsfB7/hOW1bjQgjQfQgAAAABJRU5ErkJggg==',
-      telegram: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEj0lEQVRYhbWXT0xUVxTGf/e9N8MMU8A//HdsQUHEqpuqwaaaYGtq0xqTJmrcWOyicdGoiUlXjV26auLCtK6UuhFt0qQ7TaukxkRFNy0qAQcadITCiBRmGIbhvXe6eDMD6ryZociX3M28eef7zn3n3Hs+RQHY8PMLA2gEPgRagU1ADVCc+kscGAa6gU7gOvD40f4VZr7YKjfxmA5sAY4AHwNBwMgT0wTCwDXgAnD/0f6V1oIFNF95XqvgBKg2oCIPqRsiIO0CZ3oOlA8VLKD5yvOtwPfAB7lEFggBbgEnew6U38sroPlypBXFOWDdIolfRR/C0Z6DFZ2uApovj24DdRFoesPkafSCHO45WNn1moDmy6O1wCVg5xKRp3ETONRzsHIIQANY3zGiichxEdkpIizx2ikix9d3jGgZAcA2oO1NpCeAJYJpO4QuaEtxotZfGtZBnQWOLobYBkQg4FE0lhkEAzr3Ikki07ZbG50D+doAmkD2/B9SAWwBTUEwoLOjpojdQR+bVhiUeDVOdU3SEYpjaFlf3wM0GQK7cE64wolFsAWKDcWGFR72rPbRuspHMKCjqTlxs7YAgmTfgyCwy0CklfzHK6SyBVjp09heXcRn7/jYUuGl1Kthy8s9nbSE0WkrrThbOANoNUA25sw2RawrqC81+Cjo45O3/TQtM/Ck0h2MmvwWTrC3zk+VXwdgykwLcC1EgI0GQk12YsES8BuKd5d7+bTOz65VPmoDeibTpCVcezpNRyjO5/XFVPj0zPvjMzbjCQuFgLie5jWGIIFsT0o8zjbvrfPTUlVEqfflSnoSMzn3IMrtkRmOby5lX10xah7PSNwiOut0gLjvQsB49fsITtbfbiljb10x+ivik7bw+9NpznZHmUzanNq6jN2r/a+VWThmMmPabsQZGMAUUJL+QQGzlkPiUbC53EuVX8ejKZ7ETM73RPllYIpyn87p7cvZUePLGngwamKKYKicl+mUATI8XwCAacPVwTjXw3Gq/DpryzyUeDQevkgyMGmy+i2d0y3LaanOTm4JDEZnnerPfZkPGyLygCxXr6bAsuFZzORpzMzsDsCmlV7eqyxyjRqbtQnHTOf7ux/HAA80nBnOdXZTymlBXTmiNIRbQ9Oc/WuCsUT2SWssYRGJm04HuMMEOjVEbiASRoRClkpl+GP3BMduRrg7ksgcUGk8i5lMJFMF6B4rjMgNDUUvyFWn/gtbCkEQ7vyT4NgfEX7o/pfxmbmKD03MkjDtfHGuouhVAA0X/25B+BWozLVn2SAISiner/bx1cYyqosNvrs7xu3haTT3DhhFsS90uP6OAaCgS5B24JuFClAA4tTFn89nCBiKSMJKXUquNdCuUF2Z9wEafhqoBVnUSCbiUGq5W+8mqEOhL9YMvSQAoKG9fxuwxEMph0Nta18fStNY2x5qhSUay+Fof1uD+1g+T8RWRN6sMVHqZH9bQ35jkhFx4XEtcAJngFyENaMdONN/pLFwazYnom/OnMoCzalKm1N1v/9I48LN6XysOd83z55LHnuuOoHrCh73f7kurz3/D7m0PchUhAS/AAAAAElFTkSuQmCC',
-      whatsapp: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABcAAAAXCAMAAADX9CSSAAAAYFBMVEX///8l02b8//0713U21nKE5qm+8tJV3Yj4/vri+eov1W1D2Xvw/PXo++9q4ZZ35KDY9+TS9uCu78Z/5aWz8MpL2oFj35Hr+/HE89WN6K/L9dun7cKS6bOZ6rdz45248c6vq6y0AAABAElEQVQokWVSWZbEIAik1Lhmt7N1pyf3v+WgWecNHwkWUAUi0W7tYqSXZmnpaW+D08buQm0EZKGddbqQQCEOeIDvD5/Ex8Pshxrqydp5xPR/AUxp75AG3lwYsHKSkuIKRJgUlZYEy/UXXnq0HFy4e24w3BINvjQkMsf4z41vGEnBsRcQbn4uDwSU7K3I4cMmePI7YBCqR75k/jm5TkF2og4fmycwez8ph1sdWF5NlDENtStOdb5PPpWKe+R5vwftzBGliQoMlL7xnrTj2hlZcoD+syPt0aQUeOu211XRAMbmmb1iObNVJJyO6txXTFfWjP/2OzZ9GrT61oHfw3qu5xftDQn2WS5NigAAAABJRU5ErkJggg==',
-      threema: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADAklEQVRYhZ1X7ZHjIAx98m0flxRyY7yVpJI1bCPpJMJbyW0j1v0Ag/hysseMEyMEekjiCQMARMSKCMuLbX+tcz5PxIIA7MH4j9q5mSczy8mWREQQmwAgAUBa0LzCswcAuE8HYwwAYJ7n9D5qeo1jKdSo9t72oswYIwCEwlr5oSyz1lZu2qv/suEFpwkzlwbPnggmARngOLoox/diwi4i1trhbsNDQzDWlSAap2QAGl4eDcbHBmpgPVn2xN4NQpGEdcJMRL0hAARjdNIRnF0heTgsEF+YeZyg3aCLiLO2vytAXNzVg1mYWWRvQ6XDZIxpwxB7DYAjF3qGj0VzeEKfmas5VACgpNOimFrnAuy3vrfUu/c+HWrnXAyLSZptXCVLVWQbAADwtSkARA17yEEp3ewpbVD82bavJC2m9fzSHD11EoYtTkcndACJWUxPPYRANGYBvN+qXQcNsxjdVTsRSMz8RWU76T1X3jqWn6CVIAAhxFIaz+dFqFwEoORqqdSPvjGmG7EpK+fl5vlPkGkENZqT+GtdTSU9VpnKQSpVDzKJ7tVF8thtl8a0bhxf148u/syERa0UvC/v4M1neZxhrcU8z8VCpF6WZWnwGLOA+dFBipDWPY7WFZAocv2A7xtZxYQFCVVtwIShhfpPT409r4jjO1QBYK8Q1Aabi8iTZ1wDsnDILC0ZPX8InZtR325qb03+FcljAADrumKL9GytLZJSv0ucs65rVX4zdQuV9863NA4UKOZ5xse6JpGpGE4QC1IUrB9ro5d3lplLd4HjGFYuGHlkJB+1oH8+ayoPcgLaWepF41LrtxSquWtK/C3j5b3f8OlcA8h7H+8CqlHQd841deFQKIryOEfDPzMnEgrHas+35XhD1qVWX2T1MRzZae4D9Z0tMyIJKKs/qm+FozE/uvLRMfxlrTUALv2IES6XC4gI3ntYa1OWX6McAG63Wyq333+/cb1eAQLu9zt+Xy5NFpRXDRG7V+h+8ME7UDqZVH2cBn74jy/k58ZOkXMwDvwDUCDuAtixfl0AAAAASUVORK5CYII=',
-      signal: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEIklEQVRYhbWXQW7bRhSGvzckjQDqgj5B2BNU2blmgzJoKQjdRD1BlBPEOYHlE1g9gZQbyDsHMhAFiJLurJzA7AmiRe2FqJnXBUmFlpXaSeR/RbzhzPvnzXvz/hG+EnFqByBN0AgIS/N8OvZ2AfbTZXen4Y0mI5nfZT1z2w97bY0et+xxzdQFbdacU/8WZJBfuk9xagdJW6NvJpB0NIxbeuxZd+GUg9WA8lKxj4KG2Z2OPZmOPQkaZrdGYFIRza27iFt6nHQ05AuQTca9tkaedW+AagfD6dh7ftturs+3PZBnpSkLGubRpmO5QSBJNMwDdw5ECJmq/fP9eGcGRVQWV7wQ1QTRCF0RnIPMUD0JfDOanEq2IuLcG3Hu1buzoHfnCPzye95TkShoeAeTkcyLHekANLljEIaBZ44qItc22NGwHgn50kCFn1N9YXA9rifdXTB3hqMPr71+Zdhv6aGo69aPY5WE+RWH+y09rK+w39JDg+t/g3OA0DiOqzWTREPBdYEov2LlR2CVdBcAQcPsTkYyL3fe37Ty18IZXn547fX300VT8M4BAs/8ODmVzAB41lWMhtWZl2HfCozjMGlrVCSzvgJYWncAYJJEQ6BbsjqqEfqWsH8JYW51AGA9rweg8CzpaGgWge1AcYFMTiXbK26v7hadl9Ak6Wj496lkFJdVaC9txxfkVwA1egLgLV1nc3F+P5ZX7gDoTcfmSWUzAk0AsW4GgMjT+3EPqsVm6/Dfjb1Ha78174tA2UGr2/YTMN/UjLaZfOuIACaT1YUXmji1GqdW79Hp/8IAcyiuYgCE7B79Fb6SVXueG6FwuFiUnU1vNpBtQZAZwPJBkfiIZEZFPwKIdUlh07f3RaAqdV26goDqzKgyAcAV5bc0ZnhfBAIxI4Dpmdcv1dRzs5N7I2AOmiRtjYzN76sKhpv0gV+WxErTPf5t2XG3StWvxrzqM4Wqpksp8264ciLR1t2rPVrvMxUhE7eWwzi1+jhddgFEVjpvKxB1R9OznX7S0bAUugjur+o4bgZb9eGWfM9R+7ISo4t/dUApdP2G36t+8lHzEBRVzQrKEn2vZ0EmvifPJ6deVtkM9qOKaQbGPKlrT399sgqhqMxQMsT+o2oyo5pZ4zIAUS8Rkadafx0JmahkqH3r/+D3KwdJW6Mq1O/Ogt5eW4fT9UqIW/YiTq3e9oy6yzOrwl5bozi1gzi1ui5017GKwBKipK0sy47lsBHA+1N/CJBbdxGnboLqifhm5j9gVg/l/h/alIVLEHlKeasCGF2uSnwjAVFOFF6odW/y2oB8lkXDz1ZNEBK1jvwS4tQyHXsCILk7L6YowFxwr3zP79fzYCMBPze9PLAhUqgVKZuRotcmBg2zu7i0HYFEMD/p9ec5gswUnSn6tniee3d6nv8HxAEAdLK9GeYAAAAASUVORK5CYII=',
-    };
 
     // =====================================================================================
-    // Fickliste
+    // Fickliste (0.13: gemeinsame Fickliste im Kern, Format 3)
     // =====================================================================================
-    const FSTATES = {
-      want: { label: 'Will ich', i: 1 },
-      done: { label: 'Gefickt', i: 2 },
-      no: { label: 'Nein, danke!', i: 3 },
-      never: { label: 'Nie wieder!', i: 4 },
-    };
-    // Symbole wie beim JOYclub-Skript (Ficken-Icon; Quelle: SVG Repo „sex-doggy“)
-    const FL_D = SC.Gfx.FL_D;
-    const FL_RED = '#e01b1b';
-    const FL_KIND = ['', 'will', 'gef', 'nein', 'nie'];
-    // kind: '' (Umriss dünn = inaktiv) | will | gef | nein | nie | trash; opt: { size, color, shadow, redGef }
-    function flIcon(kind, opt = {}) {
-      const size = opt.size || 20;
-      const sh = opt.shadow === false ? '' : 'filter:drop-shadow(1px 2px 1.5px rgba(0,0,0,.7));';
-      const st = `width:${size}px;height:${size}px;flex:none;vertical-align:middle;${sh}`;
-      if (kind === 'trash') {
-        return `<svg class="vaf-fl-svg" viewBox="0 0 24 24" style="${st}color:${opt.color || 'currentColor'}" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm4 2v9h1.6v-9H10zm3.4 0v9H15v-9h-1.6z"/></svg>`;
-      }
-      const fill = `<path fill="currentColor" d="${FL_D}"/>`;
-      const line = `<path fill="none" stroke="currentColor" stroke-width="${kind === 'nein' ? 12 : 9}" stroke-linejoin="round" d="${FL_D}"/>`;
-      const col = opt.color || (kind === 'gef' && opt.redGef ? FL_RED : 'currentColor');
-      if (kind === 'nein' || kind === 'nie') {
-        return `<svg class="vaf-fl-svg" viewBox="-48 -71.5 352 352" style="${st}color:${col}" aria-hidden="true">` +
-          `<g transform="translate(128 104.5) scale(.78) translate(-128 -104.5)">${kind === 'nein' ? line : fill}</g>` +
-          `<circle cx="128" cy="104.5" r="158" fill="none" stroke="${FL_RED}" stroke-width="22"/>` +
-          `<line x1="16.3" y1="216.2" x2="239.7" y2="-7.2" stroke="${FL_RED}" stroke-width="22" stroke-linecap="round"/></svg>`;
-      }
-      return `<svg class="vaf-fl-svg" viewBox="${kind ? '-4 -4 264 217' : '-8 -8 272 225'}" style="${st}color:${col}" aria-hidden="true">${kind ? fill : line}</svg>`;
+    const FSTATES = { want: { label: 'Will ich', i: 1 }, done: { label: 'Gefickt', i: 2 }, no: { label: 'Nein, danke!', i: 3 }, never: { label: 'Nie wieder!', i: 4 } };
+    const fickIcon = (i, size = 18, red = false) => SC.FL.icon(['', 'will', 'gef', 'nein', 'nie'][i] || '', { size, redGef: red });
+    async function cryptKey(pass, salt) {
+      const base = await SUB.importKey('raw', new TextEncoder().encode(norm(pass)), 'PBKDF2', false, ['deriveKey']);
+      return SUB.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     }
-    // 0 inaktiv · 1 will ich · 2 gefickt · 3 nein danke · 4 nie wieder; red = „Gefickt“ rot (Listen, Karten)
-    const fickIcon = (i, size = 18, red = false) => flIcon(FL_KIND[i] || '', { size, redGef: red });
-    const TRASH = flIcon('trash', { size: 16, shadow: false });
-
-    // ---------- Plattformen und Links ----------
-    // Kürzel und Farben wie im JOYclub-Skript
-    const PLATFORMS = {
-      joyclub: { name: 'JOYclub', icon: 'J', color: '#c71b1b' },
-      poppen: { name: 'poppen.de', icon: 'P', color: '#d6246e' },
-      xhamster: { name: 'xHamster', icon: 'xH', color: '#d9700b' },
-      eronity: { name: 'Eronity', icon: 'Er', color: '#7b3fb5' },
-      spicymatch: { name: 'SpicyMatch', icon: 'SM', color: '#b4440f' },
-      kaufmich: { name: 'Kaufmich', icon: 'KM', color: '#a3164f' },
-      fetish: { name: 'Fetish.com', icon: 'Fe', color: '#3f3f46' },
-      gays: { name: 'Gays.com', icon: 'G', color: '#2563eb' },
-      telegram: { name: 'Telegram', icon: 'TG', color: '#1f8bc4' },
-      whatsapp: { name: 'WhatsApp', icon: 'WA', color: '#1f8a3a' },
-      threema: { name: 'Threema', icon: 'Th', color: '#3c3c3c' },
-      signal: { name: 'Signal', icon: 'Si', color: '#3a6fd8' },
-      other: { name: 'Andere …', icon: '?', color: '#5c6470' },
-    };
-    const OWN_PF = 'poppen';
-    const PF_HINT = {
-      telegram: '@Name oder t.me/Name', whatsapp: 'Telefonnummer oder wa.me-Link', threema: 'Threema-ID (8 Zeichen)',
-      signal: 'Telefonnummer, signal.me-Link oder Benutzername', other: 'Link oder Name',
-    };
-    const pfHint = (pf) => PF_HINT[pf] || `Profil-Link oder Name auf ${(PLATFORMS[pf] || PLATFORMS.other).name}`;
-    const pfLabel = (pf, pfName) => (pf === 'other' && pfName ? pfName : (PLATFORMS[pf] || PLATFORMS.other).name.replace(' …', ''));
-    const pfBadge = (pf, title = '', pfName = '', size = 16) => {
-      const p = PLATFORMS[pf] || PLATFORMS.other;
-      const fav = pf !== 'other' && PF_FAVICONS[pf];
-      if (fav) return `<img class="vaf-pf" data-pf="${esc(pf)}" src="${fav}" alt="${esc(p.icon)}" title="${esc(title || pfLabel(pf, pfName))}" width="${size}" height="${size}" style="width:${size}px;height:${size}px;margin-right:3px;vertical-align:-3px;border-radius:3px;flex:none;object-fit:contain">`;
-      const ab = pf === 'other' && pfName ? pfName.slice(0, 2) : p.icon;
-      return `<span class="vaf-pf" data-pf="${esc(pf || 'other')}" title="${esc(title || pfLabel(pf, pfName))}" style="display:inline-flex;align-items:center;justify-content:center;min-width:${size}px;height:${size}px;padding:0 3px;margin-right:3px;` +
-        `border-radius:4px;background:${p.color};color:#fff;font:bold ${Math.round(size * 0.58)}px system-ui,sans-serif;line-height:1;vertical-align:-3px;box-sizing:border-box;flex:none">${esc(ab)}</span>`;
-    };
-    // „Profil gelöscht“: Austauschfeld dead (ältere Stände: deleted / gone)
-    const isDead = (x) => !!(x && (x.dead || x.deleted || x.gone));
-    const copyBtn = (t) => `<a href="#" data-copy="${esc(t)}" title="kopieren" style="margin-left:3px">⧉</a>`;
-    document.addEventListener('click', (e) => {
-      const a = e.target.closest && e.target.closest('[data-copy]');
-      if (!a) return;
-      e.preventDefault(); e.stopPropagation();
-      try { navigator.clipboard.writeText(a.dataset.copy); toast('Kopiert.'); } catch {}
-    }, true);
-    const digits = (s) => String(s || '').replace(/\D/g, '');
-    function phoneIntl(s) {
-      let d = String(s || '').trim();
-      if (/^\+/.test(d)) return digits(d);
-      d = digits(d);
-      if (d.startsWith('00')) return d.slice(2);
-      if (d.startsWith('0')) return '49' + d.slice(1);
-      return d.length >= 10 && !d.startsWith('49') && d.length <= 11 ? '49' + d : d;
+    const b64 = SC.b64;
+    const unb64 = SC.unb64;
+    async function encryptJSON(obj, pass) {
+      const salt = SUB.rnd(new Uint8Array(16)), iv = SUB.rnd(new Uint8Array(12));
+      const key = await cryptKey(pass, salt);
+      const data = new Uint8Array(await SUB.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj))));
+      let bin = ''; for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
+      return { alg: 'AES-GCM/PBKDF2', salt: b64(salt), iv: b64(iv), data: btoa(bin) };
     }
-    const phonePretty = (intl) => { const d = digits(intl); return d.startsWith('49') ? `+49 ${d.slice(2, 5)} ${d.slice(5)}` : '+' + d; };
-    // Eingabe → { pf, url, name, text }  (url = gespeicherte Schreibweise)
-    function normalizeProfile(pf, input) {
-      const v = String(input || '').trim();
-      if (!v) return null;
-      if (pf === 'telegram') {
-        const m = /^(?:@|(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/)([A-Za-z0-9_]{3,})/i.exec(v) || /^([A-Za-z0-9_]{3,})$/.exec(v);
-        return m ? { pf, url: 'https://t.me/' + m[1], name: '@' + m[1] } : null;
-      }
-      if (pf === 'whatsapp') {
-        const m = /wa\.me\/\+?(\d+)/i.exec(v);
-        const intl = m ? m[1] : phoneIntl(v);
-        return intl.length >= 8 ? { pf, url: 'https://wa.me/' + intl, name: phonePretty(intl) } : null;
-      }
-      if (pf === 'threema') {
-        const m = /threema\.id\/([A-Za-z0-9*]{8})/i.exec(v) || /^([A-Za-z0-9*]{8})$/.exec(v);
-        return m ? { pf, url: 'https://threema.id/' + m[1].toUpperCase(), name: m[1].toUpperCase() } : null;
-      }
-      if (pf === 'signal') {
-        if (/signal\.me\//i.test(v)) return { pf, url: v.replace(/^http:/i, 'https:'), name: 'Signal-Link' };
-        if (/^\+?[\d\s/()-]{8,}$/.test(v)) { const intl = phoneIntl(v); return { pf, url: 'https://signal.me/#p/+' + intl, name: phonePretty(intl) }; }
-        return { pf, url: '', name: v, text: v };                     // Benutzername: kein Link möglich
-      }
-      if (/^https?:\/\//i.test(v) || /^[\w.-]+\.[a-z]{2,}\//i.test(v)) {
-        const url = /^https?:/i.test(v) ? v : 'https://' + v;
-        // 0.8.31: Nick aus ?n=… (eroNity: profil.php?n=Nick), sonst der letzte Pfadteil (ohne Dateinamen wie „profil.php“)
-        let name = '';
-        try {
-          const u = new URL(url);
-          name = u.searchParams.get('n') || u.searchParams.get('nick') || u.searchParams.get('name') || '';
-          if (!name) { const seg = decodeURIComponent(u.pathname.replace(/\/+$/, '').split('/').pop() || ''); if (!/\.(php|html?|aspx?|jsp)$/i.test(seg)) name = seg; }
-        } catch (e) { /* kein gültiger Link */ }
-        return { pf, url, name: name || decodeURIComponent((url.split('/').filter(Boolean).pop() || url)) };
-      }
-      if (pf === 'poppen') return { pf, url: 'https://www.poppen.de' + pathOfName(v), name: v };
-      return { pf, url: '', name: v, text: v };
+    async function decryptJSON(enc, pass) {
+      const key = await cryptKey(pass, unb64(enc.salt));
+      const plain = await SUB.decrypt({ name: 'AES-GCM', iv: unb64(enc.iv) }, key, unb64(enc.data));
+      return JSON.parse(new TextDecoder().decode(plain));
     }
-    // Vereinheitlichter Link zum Vergleichen
-    function linkKey(p) {
-      if (!p) return '';
-      if (!p.url) return p.text ? `${p.pf}:${norm(p.text)}` : '';
-      let u = String(p.url).trim();
-      try { u = decodeURIComponent(u); } catch {}
-      u = u.toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, (x) => (/signal\.me/.test(u) ? x : '')).replace(/\/+$/, '');
-      u = u.replace(/^telegram\.me\//, 't.me/');
-      return u;
-    }
-    function platformOfUrl(url) {
-      const u = String(url || '').toLowerCase();
-      if (/poppen\.de/.test(u)) return 'poppen';
-      if (/joyclub\.(de|com)/.test(u)) return 'joyclub';
-      if (/xhamster/.test(u)) return 'xhamster';
-      if (/eronity/.test(u)) return 'eronity';
-      if (/spicymatch/.test(u)) return 'spicymatch';
-      if (/kaufmich/.test(u)) return 'kaufmich';
-      if (/fetish\.com/.test(u)) return 'fetish';
-      if (/gays\.com/.test(u)) return 'gays';
-      if (/t\.me|telegram\.me/.test(u)) return 'telegram';
-      if (/wa\.me|whatsapp/.test(u)) return 'whatsapp';
-      if (/threema\.id/.test(u)) return 'threema';
-      if (/signal\.me/.test(u)) return 'signal';
-      return 'other';
-    }
-
-    // ---------- Datenhaltung ----------
-    const Fick = {
-      // gemeinsame Fickliste im Briefkasten (siehe FickStore); der Abgleich per Nachricht läuft für ältere JOYclub-Skripte weiter
-      async get(id) { return FickStore.get(id); },
-      async all() { return FickStore.all(); },
-      async put(p) {
-        p.updated = now();
-        try { await FickStore.put(p); } catch (e) { toast(esc(e.message || String(e))); throw e; }
-        chan.post({ t: 'fick' }); Bus.emit('fick');
-        return p;
-      },
-      async del(id) { await FickStore.del(id); Bus.emit('fick'); },
-      idOf: (uid) => 'p:' + uid,
-      async forMember(uid, nick) {
-        let p = await Fick.byUid(uid);
-        if (!p) p = { id: Fick.idOf(uid), status: null, statusAt: 0, profiles: [], meets: [], history: [], created: now(), main: { pf: 'poppen', uid: String(uid), nick } };
-        const mainPop = p.main && (!p.main.pf || p.main.pf === 'poppen');
-        if (nick && mainPop) p.main.nick = nick;
-        const url = 'https://www.poppen.de' + pathOfName(nick || (pm(p) && pm(p).nick) || '');
-        if (nick && !p.profiles.some((x) => x.pf === 'poppen' && x.uid === String(uid))) p.profiles.unshift({ pf: 'poppen', url, name: nick, uid: String(uid) });
-        else for (const x of p.profiles) if (x.pf === 'poppen' && x.uid === String(uid) && nick) { x.url = url; x.name = nick; }
-        return p;
-      },
-      // Person zu einer poppen-uid finden – egal, ob das poppen-Profil Hauptprofil ist oder (z. B. nach dem
-      // Zurückschreiben durch das JOYclub-Skript, das sein Profil zum Hauptprofil macht) unter `profiles` steht.
-      async byUid(uid) {
-        uid = String(uid);
-        const p = await Fick.get(Fick.idOf(uid));
-        if (p && !p.deleted) return p;
-        return (await Fick.all()).find((q) => !q.deleted && pmUid(q) === uid) || null;
-      },
-      // Einträge, die ein poppen-Profil dieses Mitglieds nur per Link (ohne uid) enthalten: uid nachtragen.
-      // Hauptprofil und Kennung bleiben unverändert (seit 2.38 – vorher wurde zur p:-Person umgebaut, was mit dem
-      // JOYclub-Skript hin und her ginge).
-      async adopt(uid, nick) {
-        uid = String(uid);
-        const have = await Fick.byUid(uid);
-        if (have) return have;
-        const key = nick ? linkKey({ url: 'https://www.poppen.de' + pathOfName(nick) }) : '';
-        if (!key) return null;
-        const t = (await Fick.all()).find((q) => !q.deleted && (q.profiles || []).some((x) => x.pf === 'poppen' && !x.uid && linkKey(x) === key));
-        if (!t) return null;
-        for (const x of t.profiles) if (x.pf === 'poppen' && !x.uid && linkKey(x) === key) { x.uid = uid; if (nick) x.name = nick; }
-        t.history = [...(t.history || []), { at: now(), what: 'Mit poppen-Profil verbunden' }];
-        await Fick.put(t);
-        return t;
-      },
-      async setStatus(p, st) {
-        const old = p.status;
-        p.status = st || null; p.statusAt = now();
-        for (const x of p.profiles || []) if (x.sync === true) { x.status = p.status; x.statusAt = p.statusAt; }
-        p.history = [...(p.history || []), { at: now(), what: `Fickstatus: ${old ? FSTATES[old].label : 'Ficken?'} → ${st ? FSTATES[st].label : 'zurückgesetzt'}` }];
-        if (!p.status && !(p.meets || []).length && !p.ext) { await Fick.del(p.id); return null; }
-        return Fick.put(p);
-      },
-    };
-    const isFickDone = (p) => p.status === 'done' || p.status === 'never';
-    // Hauptprofil auf poppen.de? (Personen aus dem JOYclub-Import behalten ihr fremdes Hauptprofil)
-    // poppen-Profil der Person: Hauptprofil oder (seit JOYclub 1.96 möglich) ein Eintrag in `profiles`
-    const pm = (p) => {
-      if (!p) return null;
-      if (p.main && (!p.main.pf || p.main.pf === 'poppen') && p.main.uid) return p.main;
-      const x = (p.profiles || []).find((y) => y && y.pf === 'poppen' && y.uid && !y.dead && !y.deleted && !y.gone);
-      return x ? { pf: 'poppen', uid: String(x.uid), nick: x.name || x.nick || '', url: x.url } : null;
-    };
-    const pmUid = (p) => { const m = pm(p); return m ? String(m.uid) : ''; };
-    // 2.51: Vorschaubild der gemeinsamen Ablage (thumb, data-URL): poppen liefert es für Personen mit poppen-Hauptprofil
-    // (und eigene Externe mit Bild), das JOYclub-Skript für Personen mit JOYclub-Hauptprofil
-    const THUMB_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-    const thumbOk = (t) => (typeof t === 'string' && t.length < 200000 && THUMB_RE.test(t) ? t : '');
-    const mainIsPoppen = (p) => !!(p && p.main && (!p.main.pf || p.main.pf === 'poppen') && p.main.uid);
-    async function fickImg(p) {
-      // 2.52: Hauptprofil auf einer anderen Plattform → deren Bild zuerst
-      if (foreignUrl(p) && thumbOk(p.thumb)) return thumbOk(p.thumb);
-      const own = pm(p) ? await Images.get(pm(p).uid) : '';
-      return own || thumbOk(p.thumb) || (p.ext && thumbOk(p.ext.img)) || '';
-    }
-    let fickThumbsBusy = false;
-    async function fickThumbs() {
-      if (fickThumbsBusy) return;
-      fickThumbsBusy = true;
-      try {
-        for (const p of await Fick.all()) {
-          if (!p || p.deleted) continue;
-          let t = '';
-          if (mainIsPoppen(p)) {
-            t = await Images.get(p.main.uid);
-            if (!t) { const m = await Members.get(String(p.main.uid)); if (m && m.avatar && !isPlaceholderAvatar(m.avatar)) Images.want(m.uid, m.avatar); }
-          } else if (p.ext && (!p.main || !p.main.pf || !['joyclub'].includes(p.main.pf))) t = thumbOk(p.ext.img);
-          else continue;
-          t = thumbOk(t);
-          if (!t || p.thumb === t) continue;
-          p.thumb = t;
-          try { await Fick.put(p); } catch (e) { /* beim nächsten Mal */ }
-          await sleep(200);
-        }
-      } finally { fickThumbsBusy = false; }
-    }
-    const foreignUrl = (p) => (p && p.main && p.main.pf && p.main.pf !== 'poppen' && p.main.url) || '';
-    // 2.47: gelöschtes JOYclub-Profil (keine Adresse mehr) → Profil-Archiv im JOYclub-Skript auf joyclub.de
-    const joyArchUrl = (p) => {
-      const m = p && p.main;
-      if (!m || m.pf !== 'joyclub' || (m.url && !m.dead)) return '';
-      const q = new URLSearchParams({ flx: p.id });
-      const nick = m.nick || m.name || (p.ext && p.ext.name) || '';
-      if (nick) q.set('flnick', nick);
-      if (/^\d+$/.test(String(m.uid || ''))) q.set('fluid', String(m.uid));
-      return 'https://www.joyclub.de/edit/homepage/?fickliste&' + q.toString();
-    };
-    const extUrl = (p) => (p && p.main && p.main.dead ? '' : foreignUrl(p)) || joyArchUrl(p) || '/setting/profile#extern=' + encodeURIComponent(p.id);
-
-    // 2.48: alle Bilder der Personen aus der Fickliste – aus den Galerie-Abfragen der Seite selbst (kein zusätzlicher
-    // Abruf), nie gelöscht, gleiche Bilder nur einmal. p.pics = [{ k, src, pf, at }]; das JOYclub-Skript lädt sie und
-    // überträgt sie an Home Assistant.
-    async function fickPicsFromGallery(d, info) {
-      const nick = String((info.query && info.query.nickname) || (info.body && info.body.nickname) || '').trim();
-      const items = (d && (d.items || d.list)) || [];
-      if (!nick || !items.length) return;
-      const nl = norm(nick);
-      const p = (await Fick.all()).find((q) => !q.deleted && ((pm(q) && norm(pm(q).nick || '') === nl) ||
-        (q.profiles || []).some((x) => x.pf === 'poppen' && !x.dead && norm(x.name || x.nick || '') === nl)));
-      if (!p) return;
-      const list = (p.pics || []).slice(), have = new Set(list.map((x) => x.k));
-      let n = 0;
-      for (const it of items) {
-        const md = it.media_data || {};
-        const src = md.source_url || md.preview_url || '';
-        if (it.media_type !== 'image' || !realPhoto(src)) continue;
-        const k = 'poppen-' + String(grPhotoKey(src)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-        if (have.has(k)) continue;
-        have.add(k);
-        list.push({ k, src, pf: 'poppen', at: now() });
-        n++;
-      }
-      if (!n) return;
-      const q = (await Fick.get(p.id)) || p;
-      q.pics = list;
-      await Fick.put(q);
-    }
-    if (ON_POPPEN) onApi(/^v3\/profile\/gallery$/, (d, info) => { fickPicsFromGallery(d, info).catch((e) => warn('Fickliste-Bilder', e)); });
-
-    // 2.50: Videos der Personen aus der Fickliste – aus der Video-Vorschau des Profils (video/user/preview-list). Gemerkt
-    // wird die signierte HLS-Adresse (gilt etwa einen Tag, exp in ms); das JOYclub-Skript lädt das Video und überträgt
-    // es an Home Assistant. Gesperrte Videos (ohne Adresse) bleiben weg. p.pics += [{ k, src, pf, at, v: 1, vid, exp }]
-    const fickVideoExp = (src) => {
-      try {
-        const r = new URL(src).searchParams.get('resource') || '';
-        const j = JSON.parse(atob(r.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((r.length + 3) % 4)));
-        const e = Number(j.e) || 0;
-        return e > 1e11 ? e : e * 1000;
-      } catch { return 0; }
-    };
-    let fickVideosOwn = false;
-    async function fickVideosFrom(d, info) {
-      if (fickVideosOwn) return;
-      const nick = String((info.query && info.query.nickname) || (info.body && info.body.nickname) || '').trim();
-      let items = (d && (d.items || d.list)) || [];
-      if (!nick || !items.length) return;
-      const nl = norm(nick);
-      const p = (await Fick.all()).find((q) => !q.deleted && ((pm(q) && norm(pm(q).nick || '') === nl) ||
-        (q.profiles || []).some((x) => x.pf === 'poppen' && !x.dead && norm(x.name || x.nick || '') === nl)));
-      if (!p) return;
-      // die Seite fragt nur die ersten 6 ab: den Rest selbst holen
-      if (Number(d.total) > items.length) {
-        fickVideosOwn = true;
-        try {
-          items = [];
-          for (let page = 1; page <= 10; page++) {
-            const g = await apiGet('video/user/preview-list', { _version: 2, nickname: nick.toLowerCase(), page, limit: 50 });
-            items.push(...((g && g.items) || []));
-            if (!g || !g.next_page) break;
-          }
-        } finally { fickVideosOwn = false; }
-      }
-      const list = (p.pics || []).slice();
-      let n = 0;
-      for (const it of items) {
-        const md = it.media_data || {};
-        const src = md.source_url || '';
-        if (it.media_type !== 'video' || !/^https:\/\//.test(src) || !it.media_id) continue;
-        const k = 'poppen-v' + String(it.media_id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
-        const exp = fickVideoExp(src);
-        const old = list.find((x) => x.k === k);
-        if (old) { if ((old.exp || 0) < exp || old.src !== src && !old.exp) { old.src = src; old.exp = exp; n++; } continue; }
-        list.push({ k, src, pf: 'poppen', at: now(), v: 1, vid: String(it.media_id), exp });
-        n++;
-      }
-      if (!n) return;
-      const q = (await Fick.get(p.id)) || p;
-      q.pics = list;
-      await Fick.put(q);
-    }
-    if (ON_POPPEN) onApi(/^video\/user\/preview-list$/, (d, info) => { fickVideosFrom(d, info).catch((e) => warn('Fickliste-Videos', e)); });
-
-    // ---------- Profil-Fakten (Persönliche Details) ----------
     function detailsFrom(doc = document) {
       const h = [...doc.querySelectorAll('main h2, h2')].find((x) => x.textContent.trim().startsWith('Persönliche Details'));
       if (!h) return {};
@@ -24555,7 +24248,7 @@
       });
     }
 
-    // ---------- Profilseite: Button, Abschnitt, Archiv, eigenes Profil ----------
+    // ---------- Profilseite: Knopf (Menü des Kerns), Angaben und Archiv ----------
     const profileNick = () => (/^\/p\/([^/]+)\/?$/.exec(location.pathname) || [])[1];
     function profileHeaderInfo() {
       const send = [...document.querySelectorAll('main button')].find((b) => norm(b.textContent) === 'nachricht senden');
@@ -24565,6 +24258,19 @@
       const img = document.querySelector('main img[alt]');
       return { send, nick: nameEl ? nameEl.textContent.trim() : slugOf(location.pathname), desc: desc ? desc.textContent : '', avatar: img ? img.getAttribute('src') : '' };
     }
+    let popProfil = null;   // { slug, uid, nick, url, typ } des gerade gezeigten Profils
+    SC.FL.plattform('poppen', {
+      name: 'poppen.de',
+      ich: () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick } : null; },
+      profil: () => (popProfil && popProfil.slug === profileNick() ? popProfil : null),
+      partys: async (q) => {
+        const n = norm(q || '');
+        return [...evtInfo.values()].filter((ev) => ev && (!n || norm(ev.name).includes(n))).slice(0, 30).map((ev) => {
+          const m = evtMeetFrom(ev);
+          return { wo: m.where, club: m.club, datum: m.date, zeit: m.time, link: m.link };
+        });
+      },
+    });
     let profBusy = false;
     async function profilePage() {
       const slug = profileNick();
@@ -24572,692 +24278,50 @@
       const pi = profileHeaderInfo();
       const me = Me.get();
       const own = me && norm(me.nick) === norm(slugOf(location.pathname));
-      if (own) { ownProfileBox(); return; }
-      if (!pi.send) return;
+      if (own || !pi.send) return;
       profBusy = true;
       try {
         let uid = uidFromAvatar(pi.avatar);
         let m = uid ? await Members.get(uid) : await Members.byNick(pi.nick);
         if (m && !uid) uid = m.uid;
         if (!uid) return;
+        popProfil = { slug, uid: String(uid), nick: pi.nick, url: 'https://www.poppen.de' + pathOfName(pi.nick), typ: (/(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)/.exec(pi.desc) || [])[1] || '' };
         if (!document.body.dataset.vafProfileSeen || document.body.dataset.vafProfileSeen !== uid) {
           document.body.dataset.vafProfileSeen = uid;
           m = await seen({ uid, nick: pi.nick, ages: agesFromText(pi.desc), g: genderFromText(pi.desc), avatar: pi.avatar }, 'Profil');
-          setTimeout(async () => { await applyFacts({ uid, nick: pi.nick }, detailsFrom()); await snapshot(uid, pi.nick, 'Profilaufruf'); }, 2500);
+          setTimeout(async () => {
+            const f = detailsFrom();
+            await applyFacts({ uid, nick: pi.nick }, f);
+            try { SC.FL.profilBesucht('poppen', { nick: pi.nick, typ: popProfil.typ, alter: agesFromText(pi.desc), daten: { details: f } }); } catch (e) { warn('Fickliste: Profil', e); }
+          }, 2500);
         }
-        await Fick.adopt(uid, pi.nick).catch((e) => warn('Fickliste verbinden', e));
-        await fickButton(uid, pi);
-        await fickSection(uid, pi.nick);
+        fickButton(pi);
       } finally { profBusy = false; }
     }
-
-    // Button nach „Nachricht senden“
-    async function fickButton(uid, pi) {
+    // Knopf nach „Nachricht senden“; „Gefickt“ wie auf JOYclub als roter (primärer) Knopf
+    function fickButton(pi) {
       const bar = pi.send.parentElement;
       let b = bar.querySelector('#vaf-fick-btn');
-      const p = await Fick.byUid(uid);
-      const st = p && p.status;
-      const i = st ? FSTATES[st].i : 0;
-      const label = st ? FSTATES[st].label : 'Ficken?';
-      if (b && b.dataset.st === (st || '') ) return;
+      const l = SC.FL.lage('poppen');
+      const st = (l && l.st) || '';
+      if (b && b.dataset.st === st) return;
       if (!b) {
         const tpl = [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
         b = tpl.cloneNode(false);
         b.id = 'vaf-fick-btn';
         b.className = tpl.className.replace(/ant-btn-primary|ant-btn-color-primary|ant-btn-variant-solid/g, '') + ' ant-btn-default ant-btn-variant-outlined';
         b.type = 'button';
-        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fickMenu(b, uid, pi.nick); });
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); SC.FL.menu(b, 'poppen'); });
         pi.send.after(b);
       }
-      b.dataset.st = st || '';
-      // wie auf JOYclub: „Gefickt“ als roter (primärer) Button mit weißem Symbol
+      b.dataset.st = st;
       const prim = ['ant-btn-primary', 'ant-btn-color-primary', 'ant-btn-variant-solid'], dflt = ['ant-btn-default', 'ant-btn-color-default', 'ant-btn-variant-outlined'];
       b.classList.remove(...prim, ...dflt); b.classList.add(...(st === 'done' ? prim : dflt));
-      b.innerHTML = `<span class="ant-btn-icon" style="display:inline-flex">${fickIcon(i, 18)}</span><span>${esc(label)}</span>`;
+      b.innerHTML = `<span class="ant-btn-icon" style="display:inline-flex">${fickIcon(st ? FSTATES[st].i : 0, 18)}</span><span>${esc(st ? FSTATES[st].label : 'Ficken?')}</span>`;
       b.title = 'Fickliste – nur für dich sichtbar';
     }
-    // Menü wie „Speichern“: alle anderen Zustände + zurücksetzen
-    async function fickMenu(anchor, uid, nick) {
-      const old = document.getElementById('vaf-fick-menu'); if (old) { old.remove(); return; }
-      const p = await Fick.forMember(uid, nick);
-      const r = anchor.getBoundingClientRect();
-      const menu = document.createElement('div');
-      menu.id = 'vaf-fick-menu';
-      menu.className = 'ant-dropdown ant-theme';
-      menu.style.cssText = `position:fixed;left:${r.left}px;top:${r.bottom + 6}px;z-index:2147483600`;
-      const items = Object.entries(FSTATES).filter(([k]) => k !== p.status).map(([k, v]) => `<li class="ant-dropdown-menu-item" role="menuitem" data-k="${k}" style="display:flex;gap:8px;align-items:center">${fickIcon(v.i, 16)}<span>${esc(v.label)}</span></li>`);
-      if (p.status) items.push(`<li class="ant-dropdown-menu-item" role="menuitem" data-k="reset" style="display:flex;gap:8px;align-items:center">${TRASH}<span>Fickstatus zurücksetzen</span></li>`);
-      items.push(`<li class="ant-dropdown-menu-item" role="menuitem" data-k="meet" style="display:flex;gap:8px;align-items:center">＋<span>Treffen eintragen …</span></li>`);
-      items.push(`<li class="ant-dropdown-menu-item" role="menuitem" data-k="also" style="display:flex;gap:8px;align-items:center">${pfBadge('joyclub', 'andere Plattformen')}<span>Auch auf …</span></li>`);
-      menu.innerHTML = `<ul class="ant-dropdown-menu ant-dropdown-menu-root ant-dropdown-menu-vertical ant-dropdown-menu-light" role="menu">${items.join('')}</ul>`;
-      document.body.appendChild(menu);
-      const close = (e) => { if (!menu.contains(e.target) && e.target !== anchor) { menu.remove(); document.removeEventListener('mousedown', close, true); } };
-      document.addEventListener('mousedown', close, true);
-      menu.querySelectorAll('[data-k]').forEach((li) => li.addEventListener('click', async () => {
-        menu.remove(); document.removeEventListener('mousedown', close, true);
-        const k = li.dataset.k;
-        if (k === 'meet') { editMeet(p, null); return; }
-        if (k === 'also') {
-          const fresh = !(await Fick.get(p.id));
-          if (fresh) await Fick.put(p);
-          // neu angelegt und nichts eingetragen → wieder entfernen
-          addProfileDialog(p, async () => { const q = await Fick.get(p.id); if (fresh && q && !q.status && !(q.meets || []).length && !otherProfiles(q).length) await Fick.del(p.id); refreshProfileFick(); });
-          return;
-        }
-        if (k === 'reset') {
-          // 0.8.21: wie bei JOYclub – nur den Status oder alles zu dieser Person
-          const v = await ask('Fickstatus zurücksetzen',
-            `<p>${esc(p.nick || nick || 'Dieses Profil')}: Status „${esc((FSTATES[p.status] || {}).label || p.status)}“.</p>`
-            + '<p>„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen und das Profil-Archiv bleiben.</p>'
-            + '<p>„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person (auch Archiv und Bilder).</p>',
-            [{ label: 'Zurücksetzen', value: 'reset', primary: true }, { label: 'Zurücksetzen und Daten löschen', value: 'delete' }, { label: 'Abbrechen', value: null, cancel: true, focus: true }]);
-          if (!v) return;
-          if (v === 'delete') { await Fick.del(p.id); refreshProfileFick(); return; }
-        }
-        await Fick.setStatus(p, k === 'reset' ? null : k);
-        await snapshot(uid, nick, 'Fickstatus geändert', true);
-        refreshProfileFick();
-      }));
-    }
-    function refreshProfileFick() {
-      const b = document.getElementById('vaf-fick-btn'); if (b) b.dataset.st = '#';
-      const s = document.getElementById('vaf-fick-sec'); if (s) s.remove();
-      profilePage();
-    }
+    SC.F3.beiAenderung(() => { const pi = document.getElementById('vaf-fick-btn') && profileHeaderInfo(); if (pi && pi.send) fickButton(pi); });
 
-    // ---------- Anmerkungen einer Person (persons[].notes, höchstens 8000 Zeichen) ----------
-    const NOTES_MAX = 8000;
-    const notesOf = (p) => String((p && (p.notes != null ? p.notes : (p.joy && p.joy.notes != null ? p.joy.notes : p.note))) || '');
-    async function setNotes(p, text) {
-      const t = String(text || '').slice(0, NOTES_MAX);
-      if (t === notesOf(p)) return p;
-      const me = Me.get() || {};
-      p.notes = t; p.notesAt = now(); p.notesBy = { platform: 'poppen', account: me.nick || '' };
-      delete p.note;
-      p.history = [...(p.history || []), { at: now(), what: t ? 'Anmerkungen geändert' : 'Anmerkungen gelöscht' }];
-      return Fick.put(p);
-    }
-    function editNotes(p, done) {
-      const m = modal({ title: 'Anmerkungen', sub: esc((pm(p) && pm(p).nick) || (p.ext && p.ext.name) || (p.main && p.main.nick) || ''),
-        html: `<textarea class="vaf-in" data-f="n" rows="8" maxlength="${NOTES_MAX}" style="resize:vertical">${esc(notesOf(p))}</textarea><div class="vaf-mini" data-f="c" style="text-align:right"></div>` });
-      const ta = m.body.querySelector('[data-f=n]'), c = m.body.querySelector('[data-f=c]');
-      const upd = () => { c.textContent = `Noch ${fmtN(NOTES_MAX - ta.value.length)} Zeichen möglich`; };
-      ta.addEventListener('input', upd); upd();
-      m.buttons([
-        { label: 'Speichern', primary: true, fn: async () => { if (!(await Fick.get(p.id))) await Fick.put(p); await setNotes(p, ta.value.trim()); m.close(); if (done) done(); else refreshProfileFick(); } },
-        { label: 'Abbrechen', focus: true, fn: () => m.close() },
-      ]);
-      setTimeout(() => ta.focus(), 50);
-    }
-    // 2.49: eigener Name (gilt in beiden Skripten und in Home Assistant: „Name (Nick)“)
-    async function setAlias(p, text) {
-      const t = String(text || '').trim().slice(0, 60);
-      if (t === (p.alias || '')) return p;
-      p.alias = t; p.aliasAt = now();
-      p.history = [...(p.history || []), { at: now(), what: t ? `Eigener Name: ${t}` : 'Eigener Name entfernt' }];
-      return Fick.put(p);
-    }
-    function editAlias(p, done) {
-      const m = modal({ title: 'Eigener Name', sub: esc((pm(p) && pm(p).nick) || (p.ext && p.ext.name) || (p.main && p.main.nick) || ''),
-        html: `<input class="vaf-in" data-f="n" maxlength="60" value="${esc(p.alias || '')}" placeholder="z. B. Vorname"><div class="vaf-mini">Erscheint in Home Assistant als „Name (Nick)“. Leer = nur der Nick.</div>` });
-      const inp = m.body.querySelector('[data-f=n]');
-      m.buttons([
-        { label: 'Speichern', primary: true, fn: async () => { if (!(await Fick.get(p.id))) await Fick.put(p); await setAlias(p, inp.value); m.close(); if (done) done(); else refreshProfileFick(); } },
-        { label: 'Abbrechen', focus: true, fn: () => m.close() },
-      ]);
-      setTimeout(() => inp.focus(), 50);
-    }
-    const aliasBlock = (p) => `<div style="margin-bottom:8px"><span style="color:#8c8c8c">Eigener Name</span> <a href="#" data-a="alias" title="Eigenen Namen bearbeiten">✎</a>${p.alias ? ` <b>${esc(p.alias)}</b>` : ''}</div>`;
-    const notesBlock = (p) => `<div style="margin-bottom:8px"><span style="color:#8c8c8c">Anmerkungen</span> <a href="#" data-a="notes" title="Anmerkungen bearbeiten">✎</a>${notesOf(p) ? `<div style="white-space:pre-wrap;margin-top:2px">${esc(notesOf(p))}</div>` : ''}</div>`;
-
-    // Abschnitt „Fickliste“ unter „Fotos“ und „Videos“
-    async function fickSection(uid, nick) {
-      const p = await Fick.byUid(uid);
-      let sec = document.getElementById('vaf-fick-sec');
-      if (!p) { if (sec) sec.remove(); return; }
-      if (sec && sec.dataset.u === String(p.updated)) return;
-      const h2s = [...document.querySelectorAll('main h2')];
-      const blockOf = (h) => { let b = h; while (b.parentElement && b.parentElement.tagName !== 'MAIN' && b.parentElement.children.length < 3) b = b.parentElement; return b; };
-      const vid = h2s.find((h) => /^Videos/.test(h.textContent.trim()));
-      const fot = h2s.find((h) => /^Fotos/.test(h.textContent.trim()));
-      const stat = h2s.find((h) => /^Statistiken/.test(h.textContent.trim()));
-      const ref = vid || fot;
-      const host = ref ? blockOf(ref) : stat ? blockOf(stat) : null;
-      if (!host) return;
-      if (!sec) { sec = document.createElement('div'); sec.id = 'vaf-fick-sec'; sec.dataset.vafSkip = '1'; }
-      sec.className = host.className;
-      sec.dataset.u = String(p.updated);
-      const st = p.status ? FSTATES[p.status] : null;
-      const meets = [...(p.meets || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      sec.innerHTML = `<div class="${(host.firstElementChild && host.firstElementChild.className) || ''}"><h2>Fickliste <span style="font-size:12px;font-weight:400;color:#8c8c8c">· Nur für dich sichtbar</span></h2></div>
-        <div style="padding:4px 0 12px;font-size:14px;color:#e8e8e8">
-          <div style="margin-bottom:8px">${fickIcon(st ? st.i : 0, 18, true)} <b>${esc(st ? st.label : 'kein Fickstatus')}</b></div>
-          ${meets.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px">${meets.map((t) => meetLine(t)).join('')}</div>` : '<div style="color:#8c8c8c;margin-bottom:8px">Noch keine Treffen eingetragen.</div>'}
-          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px"><a href="#" data-a="add">+ Treffen eintragen</a></div>
-          ${aliasBlock(p)}
-          ${notesBlock(p)}
-          <div class="vaf-also" style="margin-bottom:6px"><span style="color:#8c8c8c" title="Weitere Konten derselben Person">Auch als:</span>${(p.profiles || []).filter((x) => !(x.pf === 'poppen' && x.uid === String(uid))).map(profLink).map((h) => `<span class="vaf-also-i">${h}</span>`).join('')}<button type="button" class="vaf-plus" data-a="prof" title="Profil auf einer anderen Plattform zufügen">+</button></div>
-          <div style="display:flex;gap:16px"><a href="/setting/profile#archiv=${encodeURIComponent(uid)}" target="_blank">Profil-Archiv</a><a href="/setting/profile#fickliste" target="_blank">Zu meiner Fickliste</a></div>
-        </div>`;
-      if (!sec.isConnected || sec.previousElementSibling !== (ref ? host : null)) { if (ref) host.after(sec); else host.before(sec); }
-      sec.querySelector('[data-a=add]').addEventListener('click', (e) => { e.preventDefault(); editMeet(p, null); });
-      // 0.11: Bezug zu anderen Personen (Partner, Paarprofil …), Kern-Baustein
-      SC.Person.bereich(p.id, 'poppen').then((b) => { b.className = 'sc-bezug'; b.style.marginBottom = '6px'; const alt = sec.querySelector('.sc-bezug'); if (alt) alt.replaceWith(b); else sec.querySelector('.vaf-also').after(b); }).catch(() => {});
-      sec.querySelector('[data-a=prof]').addEventListener('click', (e) => { e.preventDefault(); addProfileDialog(p); });
-      sec.querySelector('[data-a=notes]').addEventListener('click', (e) => { e.preventDefault(); editNotes(p); });
-      sec.querySelector('[data-a=alias]').addEventListener('click', (e) => { e.preventDefault(); editAlias(p); });
-      sec.querySelectorAll('[data-meet]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); editMeet(p, p.meets.find((t) => t.id === a.dataset.meet)); }));
-    }
-    function meetLine(t) {
-      const d = t.date ? deDate(new Date(t.date + 'T12:00')) : 'ohne Datum';
-      const where = [t.where, t.club].filter(Boolean).map(esc).join(' · ');
-      const link = t.link ? ` <a href="${esc(t.link)}" target="_blank" rel="noopener">${pfBadge(t.pf || platformOfUrl(t.link))}Link</a>` : '';
-      return `<div><a href="#" data-meet="${esc(t.id)}" title="Treffen bearbeiten">${esc(d)}${t.time ? ' ' + esc(t.time) : ''}</a>${where ? ' · ' + where : ''}${link}${t.note ? ` <span style="color:#a6a6a6">– ${esc(t.note)}</span>` : ''}</div>`;
-    }
-    function profLink(x) {
-      const strike = isDead(x) ? 'vaf-strike' : '';
-      const title = pfLabel(x.pf, x.pfName) + (isDead(x) ? ' · Profil gelöscht' : '');
-      if (!x.url) return `<span class="${strike}">${pfBadge(x.pf, title, x.pfName)}${esc(x.name || x.text)}</span>${copyBtn(x.text || x.name || '')}`;
-      const own = 'status' in x && x.sync !== true ? ` <span title="eigener Status dieses Profils: ${esc(x.status ? FSTATES[x.status].label : 'kein')}">${fickIcon(x.status ? FSTATES[x.status].i : 0, 14, true)}</span>` : '';
-      return `<a href="${esc(x.url)}" target="_blank" rel="noopener" class="${strike}">${pfBadge(x.pf, title, x.pfName)}${esc(x.name || x.url)}</a>${own}`;
-    }
-    // Treffen eintragen / bearbeiten
-    function editMeet(p, t) {
-      const isNew = !t;
-      t = t ? { ...t } : { id: 'm' + now().toString(36), date: isoDay(new Date()), time: '', where: '', club: '', link: '', note: '', pf: 'poppen' };
-      const m = modal({ title: isNew ? 'Treffen eintragen' : 'Treffen bearbeiten', sub: esc((p.main && p.main.nick) || (p.ext && p.ext.name) || ''),
-        html: `<div class="vaf-grid"><label>Datum<input class="vaf-in" type="date" data-f="date" value="${esc(t.date)}"></label><label>Uhrzeit<input class="vaf-in" type="time" data-f="time" value="${esc(t.time)}"></label>
-          <label>Was (Party, Anlass)<input class="vaf-in" data-f="where" value="${esc(t.where)}"></label><label>Wo (Club, Ort)<input class="vaf-in" data-f="club" value="${esc(t.club)}"></label></div>
-          <label>Link (Party, Club, poppen-Ort …)<input class="vaf-in" data-f="link" value="${esc(t.link)}" placeholder="https://…"></label>
-          <label style="display:block;margin-top:10px">Notiz<textarea class="vaf-in" data-f="note" rows="3">${esc(t.note)}</textarea></label>` });
-      const read = () => { m.body.querySelectorAll('[data-f]').forEach((i) => { t[i.dataset.f] = i.value.trim(); }); if (t.link && !/^https?:/i.test(t.link)) t.link = 'https://' + t.link; t.pf = t.link ? platformOfUrl(t.link) : 'poppen'; };
-      m.buttons([
-        { label: 'Speichern', primary: true, focus: true, fn: async () => {
-          read();
-          p.meets = (p.meets || []).filter((x) => x.id !== t.id).concat([{ ...t, at: now() }]);
-          p.history = [...(p.history || []), { at: now(), what: `${isNew ? 'Treffen eingetragen' : 'Treffen geändert'}: ${t.date}` }];
-          if (!p.status) { p.status = 'done'; p.statusAt = now(); }
-          await Fick.put(p); m.close(); refreshProfileFick(); Bus.emit('fick');
-        } },
-        ...(isNew ? [] : [{ label: 'Treffen löschen', fn: async () => { if (!W.confirm('Treffen löschen?')) return; p.meets = p.meets.filter((x) => x.id !== t.id); await Fick.put(p); m.close(); refreshProfileFick(); } }]),
-        { label: 'Abbrechen', fn: () => m.close() },
-      ]);
-    }
-    // Profile, die im Popup „Auch auf …“ erscheinen (nicht das eigene poppen-Hauptprofil)
-    const otherProfiles = (p) => (p.profiles || []).filter((x) => !(x.pf === OWN_PF && pm(p) && x.uid === String(pm(p).uid)));
-    // Importierte Einträge einer Plattform ohne eigenes Profil hier (Vorschläge zum Zusammenführen)
-    async function importSuggestions(p, pf) {
-      const all = await Fick.all();
-      return all.filter((q) => q.id !== p.id && !pm(q) && (q.imported || String(q.id).startsWith('i:')) &&
-        ((q.main && q.main.pf === pf) || (q.profiles || []).some((x) => x.pf === pf)));
-    }
-    // Importierten Eintrag q mit Person p zusammenführen: neuerer Status, Treffen/Profile/Verlauf übernehmen, Anmerkungen anhängen
-    async function mergeImported(p, q) {
-      mergeFick(p, q);
-      const note = [q.ext && q.ext.short, q.ext && q.ext.texts, q.note].filter(Boolean).join('\n').trim();
-      if (note) {
-        const k = q.main && q.main.url ? linkKey(q.main) : '';
-        const x = (k && p.profiles.find((y) => linkKey(y) === k)) || null;
-        if (x) x.text = [x.text, note].filter(Boolean).join('\n');
-        else p.notes = [notesOf(p), note].filter(Boolean).join('\n').slice(0, NOTES_MAX);
-      }
-      p.history = [...(p.history || []), { at: now(), what: `Zusammengeführt mit importiertem Eintrag ${(q.main && q.main.nick) || (q.ext && q.ext.name) || ''}` }];
-      await Fick.put(p);
-      await Fick.del(q.id);
-    }
-    function addProfileDialog(p, done) {
-      // 0.7.7: Person ohne poppen-Profil (auf einer anderen Seite angelegt): hier auch ihr poppen-Profil zufügen
-      const pfOpts = Object.entries(PLATFORMS).filter(([k]) => k !== OWN_PF || !pm(p)).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
-      const nick = (pm(p) && pm(p).nick) || (p.ext && p.ext.name) || (p.main && p.main.nick) || '';
-      const m = modal({ title: 'Auch auf …', sub: esc(nick), html: `<div data-f="list"></div>
-        <h3 style="margin:14px 0 6px;font-size:15px">+ Profil zufügen</h3>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <select class="vaf-in" data-f="pf" style="width:auto">${pfOpts}</select>
-          <input class="vaf-in" data-f="pfName" placeholder="Name der Plattform" style="width:180px;display:none">
-          <input class="vaf-in" data-f="v" style="flex:1;min-width:200px">
-          <button type="button" class="vaf-big vaf-pri" data-a="add" style="width:auto">Zufügen</button></div>
-        <div class="vaf-cur" data-f="hint"></div><div data-f="sugg"></div>`, onClose: () => { if (done) done(); else refreshProfileFick(); } });
-      const $ = (f) => m.body.querySelector(`[data-f=${f}]`);
-      const pfSel = $('pf'), inp = $('v'), hint = $('hint'), pfName = $('pfName');
-      pfSel.value = 'joyclub';
-      const drawList = () => {
-        const l = otherProfiles(p);
-        $('list').innerHTML = l.length ? l.map((x, i) => `<div style="display:flex;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid #2c2c2c">
-            <span style="flex:1;min-width:0">${profLink(x)}</span>
-            <label style="display:flex;gap:5px;align-items:center;font-size:12px;color:#a6a6a6;white-space:nowrap"><input type="checkbox" data-dead="${i}" ${isDead(x) ? 'checked' : ''}> Profil gelöscht</label>
-            <a href="#" data-rm="${i}" title="entfernen" style="color:#ff7875;text-decoration:none">✕</a></div>`).join('')
-          : '<div style="color:#8c8c8c">Noch keine Profile auf anderen Plattformen.</div>';
-        $('list').querySelectorAll('[data-dead]').forEach((c) => c.addEventListener('change', async () => {
-          const x = l[+c.dataset.dead];
-          delete x.deleted; delete x.gone;
-          if (c.checked) x.dead = true; else delete x.dead;
-          p.history = [...(p.history || []), { at: now(), what: `${pfLabel(x.pf, x.pfName)} ${x.name || ''}: ${c.checked ? 'Profil gelöscht' : 'Profil wieder da'}` }];
-          await Fick.put(p); drawList();
-        }));
-        $('list').querySelectorAll('[data-rm]').forEach((a) => a.addEventListener('click', async (e) => {
-          e.preventDefault();
-          const x = l[+a.dataset.rm];
-          if (!W.confirm(`${pfLabel(x.pf, x.pfName)}-Profil „${x.name || x.url}“ entfernen?`)) return;
-          p.profiles = p.profiles.filter((y) => y !== x);
-          p.history = [...(p.history || []), { at: now(), what: `Profil entfernt: ${pfLabel(x.pf, x.pfName)} ${x.name || ''}` }];
-          await Fick.put(p); drawList();
-        }));
-      };
-      const drawSugg = async () => {
-        const pf = pfSel.value;
-        const l = await importSuggestions(p, pf);
-        $('sugg').innerHTML = l.length ? `<div class="vaf-mini" style="margin:8px 0 4px">Importierte Einträge von ${esc(pfLabel(pf))} – Klick führt sie mit dieser Person zusammen</div>` +
-          l.map((q) => { const n = (q.main && q.main.nick) || (q.ext && q.ext.name) || '?'; const st = q.status ? FSTATES[q.status] : null;
-            return `<div data-q="${esc(q.id)}" style="display:flex;gap:8px;align-items:center;padding:5px 8px;border-radius:6px;cursor:pointer;background:#2a2a2a;margin-bottom:4px">${pfBadge(pf)}<span>${esc(n)}</span>${st ? fickIcon(st.i, 15, true) : ''}<span class="vaf-mini">${(q.meets || []).length} Treffen</span></div>`; }).join('') : '';
-        $('sugg').querySelectorAll('[data-q]').forEach((d) => d.addEventListener('click', async () => {
-          const q = l.find((x) => x.id === d.dataset.q);
-          const n = (q.main && q.main.nick) || (q.ext && q.ext.name) || '?';
-          if (!W.confirm(`„${n}“ mit dieser Person zusammenführen? Der importierte Eintrag verschwindet danach.`)) return;
-          await mergeImported(p, q);
-          hint.textContent = `„${n}“ zusammengeführt.`;
-          drawList(); drawSugg();
-        }));
-      };
-      const upd = () => {
-        pfName.style.display = pfSel.value === 'other' ? '' : 'none';
-        inp.placeholder = pfHint(pfSel.value);
-        const r = normalizeProfile(pfSel.value, inp.value);
-        hint.textContent = !inp.value.trim() ? '' : r ? (r.url ? 'Gespeichert als: ' + r.url : 'Ohne Link (nur Text): ' + r.name) : 'Das passt nicht zu ' + pfLabel(pfSel.value, pfName.value) + '.';
-      };
-      pfSel.addEventListener('change', () => { upd(); drawSugg(); }); inp.addEventListener('input', upd);
-      const add = async () => {
-        const r = normalizeProfile(pfSel.value, inp.value);
-        if (!r) { hint.textContent = `Das passt nicht zu ${pfLabel(pfSel.value, pfName.value)} (${pfHint(pfSel.value)}).`; return; }
-        if (r.pf === 'other') { const n = pfName.value.trim(); if (!n) { hint.textContent = 'Bitte den Namen der Plattform eingeben.'; pfName.focus(); return; } r.pfName = n; }
-        if ((p.profiles || []).some((x) => linkKey(x) === linkKey(r)) || (p.main && p.main.url && linkKey(p.main) === linkKey(r))) { hint.textContent = 'Dieses Profil ist schon eingetragen.'; return; }
-        p.profiles = [...(p.profiles || []), r];
-        p.history = [...(p.history || []), { at: now(), what: `Profil zugefügt: ${pfLabel(r.pf, r.pfName)} ${r.name}` }];
-        await Fick.put(p);
-        inp.value = ''; upd(); hint.textContent = 'Zugefügt.'; drawList();
-      };
-      m.body.querySelector('[data-a=add]').addEventListener('click', add);
-      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-      m.buttons([{ label: 'Schließen', focus: true, fn: () => m.close() }]);
-      drawList(); upd(); drawSugg();
-    }
-
-    // ---------- Profil-Archiv ----------
-    async function hashText(s) { const b = await SUB.digest('SHA-1', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
-    async function snapshot(uid, nick, reason, force = false) {
-      const main = document.querySelector('main');
-      if (!main || !uid) return;
-      const c = main.cloneNode(true);
-      c.querySelectorAll('script, style, iframe, #vaf-fick-sec, #vaf-fick-btn, .vaf-mark, [data-vaf-own]').forEach((e) => e.remove());
-      c.querySelectorAll('input, textarea').forEach((e) => e.setAttribute('disabled', ''));
-      const html = c.innerHTML;
-      if (html.length < 500) return;
-      const h = await hashText(html.replace(/==,\d+\//g, '/'));
-      const prev = await DB.byIndex('archive', 'uid', String(uid));
-      prev.sort((a, b) => a.at - b.at);
-      const last = prev[prev.length - 1];
-      if (last && last.hash === h && !force) return;
-      const p = await Fick.byUid(uid);
-      const img = await Images.get(uid);
-      await DB.put('archive', { uid: String(uid), nick, at: now(), reason: last && last.nick !== nick ? `Nick geändert (${last.nick} → ${nick})` : reason, html, hash: h, img });
-      // ohne Fickliste-Eintrag nur den letzten Stand behalten
-      if (!p) for (const old of prev) await DB.del('archive', old.id);
-      else if (prev.length > 60) for (const old of prev.slice(0, prev.length - 60)) await DB.del('archive', old.id);
-    }
-    async function renderArchive(el, uid) {
-      ensureStyle();
-      const list = (await DB.byIndex('archive', 'uid', String(uid))).sort((a, b) => a.at - b.at);
-      const m = await Members.get(uid);
-      const p = await Fick.byUid(uid);
-      if (!list.length) { el.innerHTML = `<div style="padding:24px;color:#e8e8e8"><h2>Profil-Archiv</h2><p>Für ${esc((m && m.nick) || (p && p.main && p.main.nick) || (p && p.ext && p.ext.name) || uid)} gibt es noch keinen gespeicherten Stand. Er entsteht, sobald du das Profil öffnest.</p></div>`; return; }
-      let idx = list.length - 1;
-      try { const k = sessionStorage.getItem('vaf_arch_' + uid); if (k != null && list[+k]) idx = +k; } catch {}
-      const meetDates = ((p && p.meets) || []).map((t) => t.date).filter(Boolean).sort();
-      const draw = () => {
-        const a = list[idx];
-        try { sessionStorage.setItem('vaf_arch_' + uid, String(idx)); } catch {}
-        const opts = list.map((x, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${deDateTime(x.at)} – ${esc(x.reason || '')}</option>`).join('') + '<option value="live">aktuell (echtes Profil)</option>';
-        el.innerHTML = `<div style="position:sticky;top:0;z-index:5;background:#141414;padding:10px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:#e8e8e8">
-            <b>Profil-Archiv: ${esc(a.nick || '')}</b>
-            <button type="button" class="vaf-big" style="width:auto;padding:4px 10px" data-n="ff" title="Stand direkt vor dem vorigen Treffen">«</button>
-            <button type="button" class="vaf-big" style="width:auto;padding:4px 10px" data-n="p">‹</button>
-            <select class="vaf-in" style="width:auto" data-n="sel">${opts}</select>
-            <button type="button" class="vaf-big" style="width:auto;padding:4px 10px" data-n="n">›</button>
-            <button type="button" class="vaf-big" style="width:auto;padding:4px 10px" data-n="fn" title="Stand direkt nach dem nächsten Treffen">»</button></div>
-          <div data-n="body" style="pointer-events:auto"></div>`;
-        el.querySelector('[data-n=body]').innerHTML = a.html;
-        el.querySelectorAll('[data-n=body] a[href^="/"]').forEach((x) => { x.target = '_blank'; });
-        const at = (i) => { if (i >= 0 && i < list.length) { idx = i; draw(); } };
-        el.querySelector('[data-n=p]').onclick = () => at(idx - 1);
-        el.querySelector('[data-n=n]').onclick = () => at(idx + 1);
-        el.querySelector('[data-n=sel]').onchange = (e) => { if (e.target.value === 'live') W.open(profileUrl(a.nick), '_blank'); else at(+e.target.value); };
-        const day = (x) => isoDay(new Date(x.at));
-        el.querySelector('[data-n=ff]').onclick = () => { const cur = day(list[idx]); const md = [...meetDates].reverse().find((d) => d < cur); if (!md) return; let j = -1; list.forEach((x, i) => { if (day(x) <= md) j = i; }); at(Math.max(0, j)); };
-        el.querySelector('[data-n=fn]').onclick = () => { const cur = day(list[idx]); const md = meetDates.find((d) => d > cur); if (!md) return; const j = list.findIndex((x) => day(x) >= md); at(j < 0 ? list.length - 1 : j); };
-      };
-      draw();
-      if (m && m.del) toast(`<b>Dieser Benutzer ist nicht mehr auf poppen.de</b><br>Du betrachtest eine statische Kopie seines alten Profils.`, 10000);
-    }
-
-    // ---------- Externe Ficks ----------
-    async function renderExternal(el, id) {
-      ensureStyle();
-      let p = id ? await Fick.get(id) : null;
-      if (!p) { el.innerHTML = '<div style="padding:24px;color:#e8e8e8">Eintrag nicht gefunden.</div>'; return; }
-      const x = p.ext || (p.ext = {});
-      const draw = () => {
-        el.innerHTML = `<div style="padding:16px 0;color:#e8e8e8;max-width:760px">
-          <div style="display:flex;gap:16px;align-items:center">
-            <label style="cursor:pointer" title="Bild ändern"><img src="${esc(x.img || '')}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;background:#2a2a2a"><input type="file" accept="image/*" data-f="img" style="display:none"></label>
-            <div style="flex:1"><input class="vaf-in" data-f="name" value="${esc(x.name || '')}" placeholder="Name" style="font-size:20px;font-weight:700">
-            <div class="vaf-grid" style="margin-top:6px"><input class="vaf-in" data-f="typ" value="${esc(x.typ || '')}" placeholder="Typ (Mann, Frau, Paar …)"><input class="vaf-in" data-f="city" value="${esc(x.city || '')}" placeholder="Ort"></div></div></div>
-          <textarea class="vaf-in" data-f="short" rows="2" placeholder="Kurztext" style="margin-top:10px">${esc(x.short || '')}</textarea>
-          <textarea class="vaf-in" data-f="texts" rows="6" placeholder="Steckbrief, Beschreibung, Notizen …" style="margin-top:10px">${esc(x.texts || '')}</textarea>
-          <label class="vaf-chk"><input type="checkbox" data-f="gone" ${x.gone ? 'checked' : ''}> Profil gelöscht (war auf einer Plattform)</label>
-          <div style="margin:10px 0">${fickIcon(p.status ? FSTATES[p.status].i : 0, 18, true)} <select class="vaf-in" data-f="status" style="width:auto">${['', ...Object.keys(FSTATES)].map((k) => `<option value="${k}" ${k === (p.status || '') ? 'selected' : ''}>${k ? FSTATES[k].label : 'Ficken?'}</option>`).join('')}</select></div>
-          <div class="vaf-also"><b>Auch auf:</b> ${[...(foreignUrl(p) ? [{ pf: p.main.pf, url: p.main.url, name: p.main.nick }] : []), ...(p.profiles || [])].map(profLink).map((h) => `<span class="vaf-also-i">${h}</span>`).join('')}<button type="button" class="vaf-plus" data-a="prof" title="Profil auf einer anderen Plattform zufügen">+</button></div>
-          <h3>Treffen</h3><div>${[...(p.meets || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(meetLine).join('') || '–'}</div>
-          <div style="margin-top:10px">${aliasBlock(p)}${notesBlock(p)}</div>
-          <div style="margin-top:8px"><a href="#" data-a="add">+ Treffen eintragen</a> · <a href="/setting/profile#archiv=${encodeURIComponent(p.id)}">Profil-Archiv</a> · <a href="#" data-a="del">Eintrag löschen</a></div></div>`;
-        const save = async (what) => { await Fick.put(p); await DB.put('archive', { uid: p.id, nick: x.name, at: now(), reason: what, html: el.innerHTML, hash: '' }); };
-        el.querySelectorAll('input[data-f]:not([type=file]):not([type=checkbox]), textarea[data-f]').forEach((i) => i.addEventListener('change', () => { x[i.dataset.f] = i.value.trim(); save(`${i.dataset.f} geändert`); }));
-        el.querySelector('[data-f=gone]').addEventListener('change', (e) => { x.gone = e.target.checked ? now() : 0; save('Profil gelöscht'); });
-        el.querySelector('[data-f=status]').addEventListener('change', async (e) => { p = await Fick.setStatus(p, e.target.value || null) || p; draw(); });
-        el.querySelector('[data-f=img]').addEventListener('change', async (e) => {
-          const f = e.target.files[0]; if (!f) return;
-          const bmp = await createImageBitmap(f); const c = document.createElement('canvas'); const s = 200 / Math.max(bmp.width, bmp.height);
-          c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-          x.img = c.toDataURL('image/jpeg', 0.8); await save('Profilbild geändert'); draw();
-        });
-        el.querySelector('[data-a=prof]').onclick = (e) => { e.preventDefault(); addProfileDialog(p, draw); };
-        el.querySelector('[data-a=add]').onclick = (e) => { e.preventDefault(); editMeet(p, null); };
-        el.querySelector('[data-a=notes]').onclick = (e) => { e.preventDefault(); editNotes(p, draw); };
-        el.querySelector('[data-a=alias]').onclick = (e) => { e.preventDefault(); editAlias(p, draw); };
-        el.querySelectorAll('[data-meet]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); editMeet(p, p.meets.find((t) => t.id === a.dataset.meet)); }; });
-        el.querySelector('[data-a=del]').onclick = async (e) => { e.preventDefault(); if (W.confirm('Diesen externen Eintrag löschen?')) { await Fick.del(p.id); goHash('fickliste'); } };
-      };
-      draw();
-      Bus.on('fick', async () => { const n = await Fick.get(p.id); if (n && ownView && ownView.kind === 'extern:' + id) { p = n; draw(); } });
-    }
-    async function newExternal() {
-      const p = { id: 'x:' + now().toString(36) + Math.random().toString(36).slice(2, 6), status: null, statusAt: 0, profiles: [], meets: [], history: [{ at: now(), what: 'angelegt' }], created: now(), ext: { name: 'Neuer Eintrag' } };
-      await Fick.put(p);
-      goHash('extern=' + encodeURIComponent(p.id));
-    }
-
-    // ---------- 0.8.0: Lebendprüfung (wie JOYclub): poppen-Profile der Fickliste, je Profil höchstens 1× am Tag ----------
-    // über user/info (kein Profilaufruf, keine Besucherspur); nicht gefunden → Profil als gelöscht (dead) markieren, wieder da → Vermerk weg
-    let liveBusy = false;
-    async function flLiveCheck(max = 25) {
-      if (liveBusy || !isOn()) return 0;
-      liveBusy = true;
-      let n = 0;
-      try {
-        const chk = G.get('live_chk', {}) || {};
-        const due = (await Fick.all()).filter((p) => p && !p.deleted && pm(p) && pm(p).nick && now() - (chk[pm(p).uid || pm(p).nick] || 0) > DAY).slice(0, max);
-        for (const p of due) {
-          const x = pm(p), key = x.uid || x.nick;
-          let state = '';
-          try { const d = await (Footprint.premium() ? Footprint.userInfo(x.nick) : apiGet('user/info/' + encodeURIComponent(x.nick), { _version: 2 })); state = d && (d.userInfo || d.user_trait) ? 'ok' : 'dead'; }
-          catch (e) { state = e && (e.status === 404 || /not.?found|nicht gefunden|gelöscht|deleted|existiert nicht/i.test(String(e.message))) ? 'dead' : ''; }
-          chk[key] = now();
-          if (state === 'dead' && !isDead(x)) { x.dead = true; x.deadAt = now(); await Fick.put(p); n++; }
-          else if (state === 'ok' && isDead(x)) { delete x.dead; delete x.deleted; delete x.gone; await Fick.put(p); n++; }
-          await sleep(800 + Math.random() * 1200);
-        }
-        G.set('live_chk', chk);
-      } finally { liveBusy = false; }
-      return n;
-    }
-    // ---------- Meine Fickliste ----------
-    async function renderFickList(el) {
-      ensureStyle();
-      setTimeout(() => flLiveCheck().then((n) => { if (n) toast(`Lebendprüfung: ${n} Profile geändert (gelöscht/wieder da)`); }).catch(() => {}), 3000);
-      const persons = (await Fick.all()).filter((p) => !SC.Person.nurBezug(p));   // 0.12: Bezug-Ziele nur unter „Bezug zu“
-      const st = { sort: 'date', dir: -1, member: '', where: '', club: '', from: '', to: '', pfs: [], status: '' };
-      try { Object.assign(st, JSON.parse(sessionStorage.getItem('vaf_fl') || '{}')); } catch {}
-      if (!Array.isArray(st.pfs)) st.pfs = [];
-      delete st.pf;
-      const memberOf = async (p) => (pm(p) ? await Members.get(pm(p).uid) : null);
-      const rows = [];
-      for (const p of persons) {
-        const m = await memberOf(p);
-        // 2.52: Hauptprofil auf einer anderen Plattform (z. B. JOYclub) → dessen Nick und Link; das poppen-Profil als Zeichen daneben
-        const fu = foreignUrl(p);
-        const name = (fu && (p.main.nick || p.main.name)) || (m && m.nick) || (pm(p) && pm(p).nick) || (p.main && p.main.nick) || (p.ext && p.ext.name) || '?';
-        const base = { p, name, img: await fickImg(p), del: fu ? !!p.main.dead : !!(m && m.del) || !!(p.ext && p.ext.gone), inactive: !fu && m && m.active === false, url: pm(p) ? profileUrl((m && m.nick) || pm(p).nick || name) : (SC.namensLink([...(p.main ? [Object.assign({}, p.main, { url: fu || p.main.url })] : []), ...(p.profiles || [])], OWN_PF) || extUrl(p)),
-          popTitle: fu && pm(p) ? `poppen: ${(m && m.nick) || pm(p).nick || ''}` : '', popUrl: fu && pm(p) ? profileUrl((m && m.nick) || pm(p).nick || '') : '', arch: '/setting/profile#archiv=' + encodeURIComponent(pm(p) ? pm(p).uid : p.id), pfs: uniq([...(p.main && p.main.pf && p.main.pf !== 'poppen' ? [p.main.pf] : []), ...(p.profiles || []).map((x) => x.pf)]),
-          badges: uniq([...(foreignUrl(p) ? [p.main.pf + '|'] : []), ...otherProfiles(p).map((x) => `${x.pf}|${x.pf === 'other' ? (x.pfName || '') : ''}`)]) };
-        if (!(p.meets || []).length) rows.push({ ...base, t: null });
-        for (const t of p.meets || []) rows.push({ ...base, t });
-      }
-      const clubs = uniq(rows.map((r) => (r.t && r.t.club) || '')).sort();
-      const pfOrder = Object.keys(PLATFORMS);
-      const pfAll = uniq(rows.flatMap((r) => [...r.pfs, ...(r.t && r.t.link ? [r.t.pf || platformOfUrl(r.t.link)] : [])])).sort((a, b) => pfOrder.indexOf(a) - pfOrder.indexOf(b));
-      const counts = Object.fromEntries(Object.keys(FSTATES).map((k) => [k, persons.filter((p) => p.status === k).length]));
-      const draw = () => {
-        try { sessionStorage.setItem('vaf_fl', JSON.stringify(st)); } catch {}
-        let list = rows.filter((r) => {
-          if (st.status && r.p.status !== st.status) return false;
-          if (st.member && !norm(r.name).includes(norm(st.member))) return false;
-          if (st.where && !norm(r.t && r.t.where).includes(norm(st.where))) return false;
-          if (st.club) { const c = (r.t && r.t.club) || ''; if (st.club === '(unbekannt)' ? c : c !== st.club) return false; }
-          if (st.from && (!r.t || (r.t.date || '') < st.from)) return false;
-          if (st.to && (!r.t || (r.t.date || '') > st.to)) return false;
-          if (st.pfs.length) {
-            const foreign = r.pfs.filter((x) => x !== OWN_PF && x !== 'other');
-            const ok = st.pfs.some((f) => f === 'none' ? !foreign.length : r.pfs.includes(f) || (r.t && r.t.pf === f));
-            if (!ok) return false;
-          }
-          return true;
-        });
-        list.sort((a, b) => st.sort === 'name' ? st.dir * a.name.localeCompare(b.name, 'de') : st.dir * (((a.t && a.t.date) || '').localeCompare((b.t && b.t.date) || '') || a.name.localeCompare(b.name, 'de')));
-        el.innerHTML = `<div style="padding:8px 0 40px;color:#e8e8e8">
-          <h2 style="color:#fff;margin:4px 0 12px">Meine Fickliste <span style="font-size:12px;font-weight:400;color:#8c8c8c">· Nur für dich sichtbar</span></h2>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(FSTATES).map(([k, v]) => `<button type="button" class="vaf-tile ${st.status === k ? 'vaf-on' : ''}" data-st="${k}" title="${esc(v.label)}" style="padding:6px 12px">${fickIcon(v.i, 18, true)} <b style="display:inline">${counts[k]}</b></button>`).join('')}</div>
-          <div class="vaf-grid" style="grid-template-columns:repeat(6,1fr)">
-            <input class="vaf-in" data-f="member" list="vaf-fl-names" placeholder="Mitglied" value="${esc(st.member)}"><datalist id="vaf-fl-names">${uniq(rows.map((r) => r.name)).map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
-            <input class="vaf-in" data-f="where" placeholder="Was (Party, Anlass)" value="${esc(st.where)}">
-            <select class="vaf-in" data-f="club"><option value="">Wo: alle Clubs/Orte</option><option value="(unbekannt)" ${st.club === '(unbekannt)' ? 'selected' : ''}>(unbekannt)</option>${clubs.filter(Boolean).map((c) => `<option ${c === st.club ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-            <input class="vaf-in" type="date" data-f="from" value="${esc(st.from)}" title="von"><input class="vaf-in" type="date" data-f="to" value="${esc(st.to)}" title="bis">
-            <div style="position:relative"><button type="button" class="vaf-in" data-a="pfdd" style="text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Plattform: ${st.pfs.length ? st.pfs.map((f) => (f === 'none' ? 'Andere / ohne' : pfLabel(f))).map(esc).join(', ') : 'alle'}</button>
-              <div data-a="pfmenu" style="display:none;position:absolute;z-index:50;top:100%;right:0;background:#1f1f1f;border:1px solid #444;border-radius:8px;padding:6px 10px;min-width:190px">
-                ${[...pfAll.filter((k) => k !== 'other'), 'none'].map((k) => `<label style="display:flex;gap:8px;align-items:center;padding:3px 0;cursor:pointer"><input type="checkbox" data-pfc="${k}" ${st.pfs.includes(k) ? 'checked' : ''}>${k === 'none' ? 'Andere / ohne' : pfBadge(k) + esc(pfLabel(k))}</label>`).join('')}
-                <a href="#" data-a="pfall" style="font-size:12px">alle</a></div></div></div>
-          <table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr style="text-align:left;color:#a6a6a6">
-            <th style="cursor:pointer;padding:6px" data-sort="date">Datum ${st.sort === 'date' ? (st.dir < 0 ? '▼' : '▲') : ''}</th><th></th><th style="cursor:pointer;padding:6px" data-sort="name">Mitglied ${st.sort === 'name' ? (st.dir < 0 ? '▼' : '▲') : ''}</th><th></th><th>Was</th><th>Wo</th><th>Notiz</th></tr></thead>
-            <tbody>${list.map((r, i) => `<tr data-i="${i}" style="border-top:1px solid #2c2c2c;cursor:pointer">
-              <td style="padding:6px;white-space:nowrap">${r.t && r.t.date ? deDate(new Date(r.t.date + 'T12:00')) : '–'}</td>
-              <td style="padding:6px;width:52px">${r.img ? `<img src="${esc(r.img)}" alt="" style="width:48px;height:48px;border-radius:6px;object-fit:cover;display:block${r.del ? ';filter:grayscale(1);opacity:.7' : ''}">` : `<div style="width:48px;height:48px;border-radius:6px;background:#5c6470;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">${esc((r.name || '?').slice(0, 1).toUpperCase())}</div>`}</td>
-              <td style="padding:6px"><a href="${esc(r.url)}" target="_blank" rel="noopener" class="${r.del ? 'vaf-strike' : ''}" style="${r.inactive ? 'color:#ff7875' : ''}">${esc(r.name)}</a><br><a href="${esc(r.arch)}" style="font-size:12px;color:#a6a6a6">Profil-Archiv</a> · <a href="#" data-also="${i}" style="font-size:12px;color:#a6a6a6">Auch auf …</a>${notesOf(r.p) ? `<div title="${esc(notesOf(r.p))}" style="font-size:12px;color:#8c8c8c;max-width:360px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap">${esc(notesOf(r.p))}</div>` : ''}</td>
-              <td style="white-space:nowrap">${fickIcon(r.p.status ? FSTATES[r.p.status].i : 0, 18, true)} ${r.popUrl ? `<a href="${esc(r.popUrl)}" target="_blank" rel="noopener">${pfBadge('poppen', r.popTitle)}</a>` : ''}${r.badges.map((b) => { const [pf, n] = b.split('|'); return pfBadge(pf, '', n); }).join('')}</td>
-              <td>${esc((r.t && r.t.where) || '')}</td><td>${esc((r.t && r.t.club) || '')}${r.t && r.t.link ? ` <a href="${esc(r.t.link)}" target="_blank" rel="noopener">${pfBadge(r.t.pf || platformOfUrl(r.t.link))}</a>` : ''}</td>
-              <td style="color:#a6a6a6">${esc((r.t && r.t.note) || '')}</td></tr>`).join('') || '<tr><td colspan="7" style="padding:12px;color:#8c8c8c">Keine Einträge.</td></tr>'}</tbody></table>
-          <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button type="button" class="vaf-big" style="width:auto" data-a="ext">+ Externen Fick zufügen</button>
-            <button type="button" class="vaf-big" style="width:auto" data-a="exp">Exportieren</button><button type="button" class="vaf-big" style="width:auto" data-a="imp">Importieren</button></div></div>`;
-        el.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => { st.status = st.status === b.dataset.st ? '' : b.dataset.st; draw(); }));
-        el.querySelectorAll('[data-f]').forEach((i) => i.addEventListener('change', () => { st[i.dataset.f] = i.value; draw(); }));
-        el.querySelectorAll('[data-sort]').forEach((h) => h.addEventListener('click', () => { if (st.sort === h.dataset.sort) st.dir = -st.dir; else { st.sort = h.dataset.sort; st.dir = h.dataset.sort === 'date' ? -1 : 1; } draw(); }));
-        el.querySelectorAll('tr[data-i]').forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('a')) return; const r = list[+tr.dataset.i]; if (r.t) editMeet(r.p, r.t); else if (!pm(r.p)) goHash('extern=' + encodeURIComponent(r.p.id)); else editMeet(r.p, null); }));
-        const dd = el.querySelector('[data-a=pfmenu]');
-        el.querySelector('[data-a=pfdd]').onclick = (e) => { e.stopPropagation(); dd.style.display = dd.style.display === 'none' ? '' : 'none'; };
-        dd.querySelectorAll('[data-pfc]').forEach((c) => c.addEventListener('change', () => { const k = c.dataset.pfc; st.pfs = c.checked ? uniq([...st.pfs, k]) : st.pfs.filter((x) => x !== k); draw(); el.querySelector('[data-a=pfmenu]').style.display = ''; }));
-        dd.querySelector('[data-a=pfall]').onclick = (e) => { e.preventDefault(); st.pfs = []; draw(); };
-        el.querySelectorAll('[data-also]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); addProfileDialog(list[+a.dataset.also].p, () => renderFickList(el)); }));
-        el.querySelector('[data-a=ext]').onclick = () => newExternal();
-        el.querySelector('[data-a=exp]').onclick = () => exportFick();
-        el.querySelector('[data-a=imp]').onclick = () => importFick().then(() => { hideOwn(); routeSettings(); });
-      };
-      draw();
-    }
-
-    // ---------- Kasten im eigenen Profil ----------
-    async function ownProfileBox() {
-      if (document.getElementById('vaf-own-fick')) return;
-      const stat = [...document.querySelectorAll('main h2')].find((h) => /^Statistiken/.test(h.textContent.trim()));
-      if (!stat) return;
-      let host = stat; while (host.parentElement && host.parentElement.tagName !== 'MAIN' && host.parentElement.children.length < 3) host = host.parentElement;
-      const persons = await Fick.all();
-      const counts = Object.fromEntries(Object.keys(FSTATES).map((k) => [k, persons.filter((p) => p.status === k).length]));
-      const last = persons.filter(isFickDone).map((p) => ({ p, t: [...(p.meets || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0] })).filter((x) => x.t)
-        .sort((a, b) => (b.t.date || '').localeCompare(a.t.date || '')).slice(0, 3);
-      const box = document.createElement('div');
-      box.id = 'vaf-own-fick'; box.className = host.className; box.dataset.vafSkip = '1';
-      const rowsH = await Promise.all(last.map(async ({ p, t }) => {
-        const img = await fickImg(p);
-        const name = (p.main && p.main.nick) || (p.ext && p.ext.name);
-        return `<div style="display:flex;gap:8px;align-items:center;margin:4px 0"><img src="${esc(img)}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;background:#3a3a3a"><a href="${pm(p) ? esc(profileUrl(name)) : esc(extUrl(p))}" target="_blank">${esc(name)}</a><span style="color:#a6a6a6">${esc([t.where, t.club].filter(Boolean).join(' · '))} · ${t.date ? deDate(new Date(t.date + 'T12:00')) : ''}</span></div>`;
-      }));
-      box.innerHTML = `<div><h2>Fickliste <span style="font-size:12px;font-weight:400;color:#8c8c8c">· Nur für dich sichtbar</span></h2></div>
-        <div style="display:flex;gap:14px;margin:6px 0 10px">${Object.entries(FSTATES).map(([k, v]) => `<a href="/setting/profile#fickliste" data-st="${k}" title="${esc(v.label)}" style="color:#e8e8e8">${fickIcon(v.i, 18, true)} ${counts[k]}</a>`).join('')}</div>
-        <div style="color:#a6a6a6;font-size:12px">Letzte Ficks</div>${rowsH.join('') || '<div style="color:#8c8c8c">–</div>'}
-        <a href="/setting/profile#fickliste" style="display:inline-block;margin-top:8px">Zu meiner Fickliste</a>`;
-      box.querySelectorAll('[data-st]').forEach((a) => a.addEventListener('click', () => { try { sessionStorage.setItem('vaf_fl', JSON.stringify({ status: a.dataset.st })); } catch {} }));
-      host.before(box);
-    }
-
-    // ---------- Export / Import mit automatischem Verknüpfen ----------
-    async function cryptKey(pass, salt) {
-      const base = await SUB.importKey('raw', new TextEncoder().encode(norm(pass)), 'PBKDF2', false, ['deriveKey']);
-      return SUB.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    }
-    const b64 = SC.b64;
-    const unb64 = SC.unb64;
-    async function encryptJSON(obj, pass) {
-      const salt = SUB.rnd(new Uint8Array(16)), iv = SUB.rnd(new Uint8Array(12));
-      const key = await cryptKey(pass, salt);
-      const data = new Uint8Array(await SUB.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj))));
-      let bin = ''; for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
-      return { alg: 'AES-GCM/PBKDF2', salt: b64(salt), iv: b64(iv), data: btoa(bin) };
-    }
-    async function decryptJSON(enc, pass) {
-      const key = await cryptKey(pass, unb64(enc.salt));
-      const plain = await SUB.decrypt({ name: 'AES-GCM', iv: unb64(enc.iv) }, key, unb64(enc.data));
-      return JSON.parse(new TextDecoder().decode(plain));
-    }
-    async function exportFick() {
-      const me = Me.get() || await loadMe();
-      const persons = await Fick.all();
-      for (const p of persons) for (const x of p.profiles || []) { if (isDead(x)) x.dead = true; delete x.deleted; delete x.gone; }
-      for (const p of persons) if (pm(p)) {
-        const m = await Members.get(pm(p).uid);
-        if (!(m && m.nick)) continue;
-        if (p.main && (!p.main.pf || p.main.pf === 'poppen')) p.main.nick = m.nick;           // poppen ist Hauptprofil
-        else for (const x of p.profiles || []) if (x.pf === 'poppen' && String(x.uid) === String(m.uid)) x.name = m.nick;   // JOYclub-Hauptprofil bleibt
-      }
-      const payload = { format: 'fickliste', version: 1, platform: 'poppen', exported: new Date().toISOString(), persons };
-      const enc = await encryptJSON(payload, me.nick);
-      download(`fickliste-poppen-${stamp()}.json`, JSON.stringify({ format: 'fickliste-enc', platform: 'poppen', account: me.nick, ...enc }));
-      toast(`${persons.length} Einträge exportiert (verschlüsselt mit deinem Nick).`);
-    }
-    async function readFickFile(text) {
-      let j = JSON.parse(text);
-      if (j.format === 'fickliste-enc' || j.alg) {
-        let pass = (Me.get() || {}).nick || '';
-        for (let i = 0; i < 3; i++) {
-          try { return await decryptJSON(j, pass); }
-          catch { pass = W.prompt(`Entschlüsseln fehlgeschlagen. Mit welchem Nick wurde die Datei erstellt?${j.account ? ` (Datei von: ${j.account})` : ''}`, j.account || ''); if (!pass) return null; }
-        }
-        return null;
-      }
-      return j;
-    }
-    async function importFick(...a) { return Prio.run('Fickliste-Import', () => importFick_(...a)); }
-    async function importFick_() {
-      const text = await pickFile();
-      if (!text) return;
-      let data;
-      try { data = await readFickFile(text); } catch (e) { toast('Datei nicht lesbar: ' + esc(e.message)); return; }
-      if (!data || !Array.isArray(data.persons)) { toast(Array.isArray(data && data.templates) ? 'Das ist eine Textvorlagen-Datei (Fickliste → Meine Fickliste, Textvorlagen → Messenger).' : 'Keine Fickliste in der Datei.'); return; }
-      const from = data.platform || 'joyclub';
-      const local = await Fick.all();
-      const mainLink = (p) => (!p.main ? null : pm(p) ? { pf: 'poppen', url: 'https://www.poppen.de' + pathOfName(pm(p).nick || '') } : p.main.url ? { pf: p.main.pf, url: p.main.url } : null);
-      const keysOf = (p) => uniq([...(p.profiles || []), mainLink(p)].map(linkKey).filter(Boolean));
-      const index = new Map();
-      for (const p of local) for (const k of keysOf(p)) { if (!index.has(k)) index.set(k, new Set()); index.get(k).add(p.id); }
-      const sum = { neu: 0, verknuepft: 0, konflikt: 0, gleich: 0 };
-      for (const ip0 of data.persons) {
-        const ip = clone(ip0);
-        ip.origin = ip.origin || from;
-        // Herkunfts-Profil als Link aufnehmen
-        const hits = new Set();
-        for (const k of keysOf(ip)) for (const id of index.get(k) || []) hits.add(id);
-        let target = null;
-        if (hits.size === 1) target = local.find((p) => p.id === [...hits][0]);
-        else if (hits.size > 1) {
-          sum.konflikt++;
-          const names = [...hits].map((id) => { const p = local.find((x) => x.id === id); return (p.main && p.main.nick) || (p.ext && p.ext.name) || id; });
-          const v = await ask('Import – Konflikt', `<p>Der Eintrag <b>${esc((ip.main && ip.main.nick) || (ip.ext && ip.ext.name) || '?')}</b> passt zu mehreren Personen: ${names.map(esc).join(', ')}.</p>`, [
-            { label: 'Zusammenführen', value: 'merge', primary: true }, { label: 'Getrennt lassen', value: 'sep', focus: true, cancel: true }]);
-          if (v === 'merge') { target = local.find((p) => p.id === [...hits][0]); for (const id of [...hits].slice(1)) { const o = local.find((p) => p.id === id); mergeFick(target, o); await Fick.del(id); } }
-        }
-        if (target) {
-          const before = JSON.stringify([target.status, target.meets, target.profiles]);
-          mergeFick(target, ip);
-          if (JSON.stringify([target.status, target.meets, target.profiles]) === before) sum.gleich++; else { sum.verknuepft++; await Fick.put(target); }
-        } else if (!hits.size || hits.size > 1) {
-          const np = { ...ip, id: from === 'poppen' && ip.id ? ip.id : `i:${from}:${(ip.id || Math.random().toString(36).slice(2))}`, imported: from };
-          if (!pm(np)) np.ext = np.ext || { name: (np.main && np.main.nick) || '?' };
-          await Fick.put(np); local.push(np); sum.neu++;
-          for (const k of keysOf(np)) { if (!index.has(k)) index.set(k, new Set()); index.get(k).add(np.id); }
-        }
-      }
-      // Importierte Einträge mit poppen-Profil gleich verbinden, wenn das Mitglied bekannt ist (sonst beim nächsten Profilaufruf)
-      let adopted = 0;
-      for (const q of await Fick.all()) {
-        if (pm(q)) continue;
-        for (const x of (q.profiles || []).filter((y) => y.pf === 'poppen' && y.url)) {
-          const mm = /poppen\.de\/p\/([^/?#]+)/i.exec(x.url);
-          const nick = mm ? decodeURIComponent(mm[1]) : '';
-          const mem = x.uid ? await Members.get(x.uid) : nick ? await Members.byNick(nick) : null;
-          if (mem && await Fick.adopt(mem.uid, mem.nick || nick)) { adopted++; break; }
-        }
-      }
-      if (adopted) sum.verknuepft += adopted;
-      await ask('Import fertig', `<div class="vaf-stats"><span>Neu</span><b>${sum.neu}</b><span>Automatisch verknüpft</span><b>${sum.verknuepft}</b><span>Konflikte</span><b>${sum.konflikt}</b><span>Unverändert</span><b>${sum.gleich}</b></div>`, [{ label: 'OK', value: 1, primary: true, focus: true }]);
-    }
-    // b in a zusammenführen: Status = zuletzt geändert, Treffen und Profile vereinigen
-    function mergeFick(a, b) {
-      // Anmerkungen: notes (sonst joy.notes); neuerer Stand gewinnt, leere Seite übernimmt
-      {
-        const bn = b.notes != null ? b.notes : (b.joy && b.joy.notes != null ? b.joy.notes : null);
-        if (bn != null) {
-          const an = notesOf(a);
-          if (!an || ((b.notesAt || 0) > (a.notesAt || 0) && bn !== an)) {
-            if (String(bn).length > NOTES_MAX) log(`Anmerkungen gekürzt (${String(bn).length} → ${NOTES_MAX} Zeichen)`);
-            a.notes = String(bn).slice(0, NOTES_MAX); a.notesAt = b.notesAt || a.notesAt || now(); if (b.notesBy) a.notesBy = b.notesBy; delete a.note;
-          }
-        }
-      }
-      if (typeof b.alias === 'string' && (b.aliasAt || 0) > (a.aliasAt || 0)) { a.alias = b.alias; a.aliasAt = b.aliasAt; }
-      if (b.pics && b.pics.length) { const have = new Set((a.pics || []).map((x) => x.k)); a.pics = [...(a.pics || []), ...b.pics.filter((x) => x && x.k && !have.has(x.k))]; }
-      if ((b.statusAt || 0) > (a.statusAt || 0)) { a.status = b.status; a.statusAt = b.statusAt; }
-      if (a.bezug || b.bezug) a.bezug = SC.Person.mischen(a.bezug, b.bezug);   // 0.11: je Bezug gewinnt der jüngere
-      const mk = (t) => `${t.pf || ''}|${t.uid || ''}|${t.date || ''}|${norm(t.where)}|${norm(t.club)}|${linkKey({ url: t.link })}`;
-      const seenM = new Set((a.meets || []).map(mk));
-      a.meets = [...(a.meets || [])];
-      for (const t of b.meets || []) if (!seenM.has(mk(t))) { a.meets.push({ ...t, id: t.id || 'm' + Math.random().toString(36).slice(2) }); seenM.add(mk(t)); }
-      const seenP = new Set((a.profiles || []).map(linkKey));
-      a.profiles = [...(a.profiles || [])];
-      for (const p of b.profiles || []) {
-        const k = linkKey(p);
-        if (!k) continue;
-        if (!seenP.has(k)) { a.profiles.push({ ...p }); seenP.add(k); continue; }
-        const x = a.profiles.find((y) => linkKey(y) === k);
-        if ('status' in p && (p.statusAt || 0) > (x.statusAt || 0)) { x.status = p.status; x.statusAt = p.statusAt; }
-        if ('sync' in p && !('sync' in x)) x.sync = p.sync;
-        for (const f of Object.keys(p)) if (!(f in x)) x[f] = p[f];          // unbekannte Felder durchreichen
-      }
-      if (b.main && !a.main) a.main = { ...b.main };
-      else if (b.main && b.main.url && a.main && (b.main.pf || 'poppen') !== (a.main.pf || 'poppen')) {
-        // fremdes Hauptprofil der anderen Seite als Profil behalten
-        const k = linkKey(b.main);
-        if (k && !seenP.has(k)) { a.profiles.push({ pf: b.main.pf, url: b.main.url, name: b.main.nick || '', uid: b.main.uid, main: true }); seenP.add(k); }
-      }
-      for (const f of Object.keys(b)) if (!(f in a)) a[f] = clone(b[f]);      // unbekannte Felder durchreichen
-      a.history = [...(a.history || []), ...(b.history || []).map((h) => ({ ...h, what: h.what + ' (importiert)' }))].sort((x, y) => x.at - y.at).slice(-200);
-      if (b.ext && !a.main) a.ext = { ...(b.ext || {}), ...(a.ext || {}) };
-      return a;
-    }
     // =====================================================================================
     // Figur („Moppel-Liebhaber“) – alles hier greift nur, wenn in den Einstellungen
     // „Benutzer ist Moppel-Liebhaber“ an ist; sonst entfällt es ersatzlos.
@@ -25937,7 +25001,6 @@
       for (const k of GM_listValues()) if (k.startsWith('vaf2_') && !k.startsWith('vaf2_lock_')) gm[k] = GM_getValue(k);
       const out = { format: 'opa-schutz-backup', version: VERSION, at: new Date().toISOString(), account: me.nick, gm, stores: {} };
       for (const st of ['members', 'queue', 'kv', 'images', 'archive']) out.stores[st] = await DB.all(st);
-      out.fick = await encryptJSON(await Fick.all(), me.nick);
       download(`opa-schutz-sicherung-${stamp()}.json`, JSON.stringify(out));
       tt.innerHTML = `Gesichert: ${fmtN(out.stores.members.length)} Mitglieder, ${fmtN(out.stores.queue.length)} auf der Warteliste.`;
       setTimeout(() => tt.remove(), 6000);
@@ -25958,18 +25021,11 @@
       const ok = await ask('Alle Daten wiederherstellen', `<p>Alle Daten werden durch die Sicherung vom ${esc(deDateTime(d.at))} (${esc(d.account || '?')}) ersetzt.</p>`, [
         { label: 'Wiederherstellen', value: true, primary: true }, { label: 'Abbrechen', value: false, focus: true, cancel: true }]);
       if (!ok) return;
-      let fick = null;
-      let pass = (Me.get() || {}).nick || d.account || '';
-      for (let i = 0; i < 3 && d.fick; i++) {
-        try { fick = await decryptJSON(d.fick, pass); break; }
-        catch { pass = W.prompt('Die Fickliste ist mit dem Nick verschlüsselt, der beim Sichern galt. Welcher war es? (leer = ohne Fickliste wiederherstellen)', d.account || ''); if (!pass) break; }
-      }
       for (const k of GM_listValues()) if (k.startsWith('vaf2_') && !k.startsWith('vaf2_lock_')) GM_deleteValue(k);
       for (const [k, v] of Object.entries(d.gm || {})) GM_setValue(k, v);
       // kleine Stores sofort, große gechunkt mit Yield (kein Einfrieren bei vielen Mitgliedern)
       const tt2 = toast('Stelle Daten wieder her …', 0);
       for (const st of ['kv', 'queue']) { await DB.clear(st); await DB.putMany(st, d.stores[st] || []); }
-      if (fick) { try { await assertSharedWrite(); await SC.SH.call('putMany', { s: 'fick', list: fick.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || now() })) }, 60000); FickStore.invalidate(); } catch (e) { toast('Fickliste konnte nicht in die gemeinsame Ablage geschrieben werden: ' + esc(e.message)); } }
       for (const st of ['members', 'images', 'archive']) {
         await DB.clear(st);
         const arr = d.stores[st] || [];
@@ -25978,7 +25034,7 @@
       tt2.remove();
       Members.cached().clear();
       loadSettings();
-      toast(`Wiederhergestellt${fick ? '' : ' (ohne Fickliste)'}. Seite wird neu geladen …`);
+      toast('Wiederhergestellt. Seite wird neu geladen …');
       setTimeout(() => location.reload(), 1500);
     }
 
@@ -25992,11 +25048,10 @@
       await Members.each((m) => { const o = {}; for (const f of MEM_FIELDS) if (m[f] !== undefined) o[f] = m[f]; if (m.msg) o.msg = m.msg; list.push(o); });
       const out = { format: 'opa-schutz-gedaechtnis', version: VERSION, at: new Date().toISOString(), account: me ? { uid: me.uid, nick: me.nick } : null, members: list };
       if (withImages) out.images = await DB.all('images');
-      // Fickliste (verschlüsselt mit dem eigenen Nick) und Textvorlagen
-      try { if (me && me.nick) out.fick = await encryptJSON(await Fick.all(), me.nick); } catch (e) { warn('Export Fickliste', e); }
+      // Textvorlagen (0.13: die Fickliste sichert der Export von Format 3)
       try { const te = await tplExportForFile(); out.templates = te.list; out.templatesDeleted = te.deleted; out.templatesFmt = 'joyclub'; } catch {}
       download(`opa-schutz-gedaechtnis-${stamp()}.json`, JSON.stringify(out));
-      tt.innerHTML = `${fmtN(list.length)} Mitglieder exportiert${withImages ? ` (${fmtN(out.images.length)} Bilder)` : ''}${out.fick ? ', Fickliste' : ''}${out.templates ? ', Textvorlagen' : ''}.`;
+      tt.innerHTML = `${fmtN(list.length)} Mitglieder exportiert${withImages ? ` (${fmtN(out.images.length)} Bilder)` : ''}${out.templates ? ', Textvorlagen' : ''}.`;
       setTimeout(() => tt.remove(), 6000);
     }
     // Mischregel je Mitglied (wie im JOYclub-Skript):
@@ -26086,20 +25141,7 @@
         if (ibatch.length) await DB.putMany('images', ibatch.splice(0));
       }
       Members.cached().clear();
-      let fickNote = '';
-      if (d.fick && d.account && d.account.nick) {
-        let persons = null;
-        try { persons = await decryptJSON(d.fick, d.account.nick); } catch (e) { warn('Fickliste der Datei nicht lesbar', e); }
-        if (persons && sameProfile) {
-          // eigene Sicherung: neuere Einträge gewinnen
-          try { await assertSharedWrite(); await SC.SH.call('putMany', { s: 'fick', list: persons.map((p) => ({ ...p, updatedAt: p.updatedAt || p.updated || 0 })) }, 60000); FickStore.invalidate(); fickNote = `<br>Fickliste: ${fmtN(persons.length)} Einträge abgeglichen.`; } catch (e) { fickNote = `<br>Fickliste: ${esc(e.message || 'Gemeinsame Ablage nicht lesbar.')}`; }
-        } else if (persons) {
-          tt.innerHTML = `Gedächtnis gemischt: <b>${fmtN(neu)}</b> neu, <b>${fmtN(erg)}</b> ergänzt, <b>${fmtN(eig)}</b> unverändert.`;
-          const n = await fickImportForeign(persons, d.account, d.templates).catch((e) => { warn('Fickliste-Import', e); return 0; });
-          fickNote = n ? `<br>Fickliste von ${esc(d.account.nick)}: übernommen.` : '';
-        }
-      }
-      tt.innerHTML = `Gedächtnis gemischt: <b>${fmtN(neu)}</b> neu, <b>${fmtN(erg)}</b> ergänzt, <b>${fmtN(eig)}</b> unverändert.` + fickNote;
+      tt.innerHTML = `Gedächtnis gemischt: <b>${fmtN(neu)}</b> neu, <b>${fmtN(erg)}</b> ergänzt, <b>${fmtN(eig)}</b> unverändert.`;
       setTimeout(() => tt.remove(), 10000);
       if (fileTpls && tplMode !== 'C') {
         const rep = await tplImportFile(fileTpls, d.templatesDeleted || [], tplMode).catch((e) => { warn('Textvorlagen-Import', e); return [['Textvorlagen', 'Fehler: ' + e.message]]; });
@@ -26918,10 +25960,22 @@
         m.buttons([{ label: 'Importieren', primary: true, fn: () => { const v = m.body.querySelector('[data-f=t]').value; m.close(); tplImport(v, done); } }, { label: 'Abbrechen', focus: true, fn: () => m.close() }]);
       });
     }
+    // Exportdatei lesen (verschlüsselt mit dem Nick oder offen)
+    async function readExportFile(text) {
+      const j = JSON.parse(text);
+      if (j.format === 'fickliste-enc' || j.alg) {
+        let pass = (Me.get() || {}).nick || '';
+        for (let i = 0; i < 3; i++) {
+          try { return await decryptJSON(j, pass); } catch { pass = W.prompt(`Entschlüsseln fehlgeschlagen. Mit welchem Nick wurde die Datei erstellt?${j.account ? ` (Datei von: ${j.account})` : ''}`, j.account || ''); if (!pass) return null; }
+        }
+        return null;
+      }
+      return j;
+    }
     async function tplImport(text, done) {
       if (!text) return;
       let data;
-      try { data = await readFickFile(text); } catch (e) { toast('Datei nicht lesbar: ' + esc(e.message)); return; }
+      try { data = await readExportFile(text); } catch (e) { toast('Datei nicht lesbar: ' + esc(e.message)); return; }
       if (!data || !Array.isArray(data.templates)) { toast('Keine Textvorlagen in der Datei.'); return; }
       const from = data.platform || 'joyclub';
       const list = getTpls();
@@ -27090,7 +26144,6 @@
       setTpls(list);
       function applyName(L2, R2) { if (R2.name && (R2.updatedAt || 0) >= (L2.updatedAt || 0) && tplNameKey(R2.name) !== tplNameKey(L2.name) && !list.some((x) => x !== L2 && tplNameKey(x.name) === tplNameKey(R2.name))) L2.name = R2.name; }
     }
-    async function bkMergePerson(R) { if (R) { const local = await Fick.all(); const t = local.find((p) => p.id === R.id) || null; if (t) { mergeFick(t, R); await Fick.put(t); } else { await Fick.put({ ...R }); } } }
 
     // ---------- Papierkorb (Grabsteine, 30 Tage) ----------
     const bkTrashStore = () => G.get('tpl_trash', []);
@@ -28143,7 +27196,7 @@
       const used = new Set(grUsedFields(cms, g, rules));
       const uid = String(pr.uid || '');
       if (used.has('single')) pr.single = (pr.relCats || []).length === 0;
-      if (used.has('fickliste') && uid) { const p = await Fick.byUid(uid).catch(() => null); pr.fickArr = [p && p.status != null ? String(p.status) : '0']; }
+      if (used.has('fickliste') && uid) { const st = Object.values(SC.FL.statusVon('poppen', uid))[0]; pr.fickArr = [st ? String({ want: 1, done: 2, no: 3, never: 4 }[st]) : '0']; }
       if (used.has('whitelist')) { const m = uid ? await Members.get(uid) : null; pr.white = !!whiteReason(m, pr.nick); }
       if (used.has('ignoriert') && uid) pr.ign = (await grMyIgnore()).has(uid);
       if (used.has('ignoriert_mich') && uid) pr.ignByHim = (await grByHim()).has(uid);
@@ -29418,70 +28471,6 @@
       return new Response(new Blob([B64.dec(s)]).stream().pipeThrough(ds)).text();
     }
 
-    // ---------- Fickliste: EINE Liste für alle Skripte, im Briefkasten ----------
-    //  Lesen aus einem Zwischenspeicher je Tab (wird bei Änderungen aus anderen Tabs/Skripten verworfen),
-    //  Schreiben mit Versionszähler: Hat ein anderes Skript den Eintrag inzwischen geändert, wird die eigene
-    //  Änderung auf den neuen Stand gemischt (mergeFick) statt ihn zu überschreiben.
-    //  Briefkasten nicht erreichbar → nur lesen, aus dem Rettungsanker.
-    const FickStore = (() => {
-      let cache = null, loading = null, readOnly = false;
-      const clone = (x) => (x ? JSON.parse(JSON.stringify(x)) : x);
-      async function load() {
-        try {
-          const l = await SC.SH.call('all', { s: 'fick' }, 20000);
-          readOnly = false;
-          const m = new Map(); for (const p of l || []) if (p && !p.deleted) m.set(p.id, p);
-          return m;
-        } catch (e) {
-          readOnly = true;
-          warn('Fickliste: gemeinsame Ablage nicht lesbar – lese den Rettungsanker', e && e.message);
-          const m = new Map();
-          try { const raw = G.get('mir_fick', ''); if (raw) for (const p of JSON.parse(await unGzB64(raw))) if (p && !p.deleted) m.set(p.id, p); } catch {}
-          setTimeout(() => { cache = null; }, 30000);
-          return m;
-        }
-      }
-      async function ensure() { if (cache) return cache; if (!loading) loading = load().then((m) => (cache = m)).finally(() => { loading = null; }); return loading; }
-      SC.beiAenderung('fick', () => { cache = null; Bus.emit('fick'); });
-      const by = () => ({ pf: 'poppen', ver: VERSION, acc: (Me.get() || {}).nick || '' });
-      return {
-        get readOnly() { return readOnly; },
-        async get(id) { return clone((await ensure()).get(id)) || undefined; },
-        async all() { return [...(await ensure()).values()].map(clone); },
-        async put(p) {
-          let c = await ensure();
-          if (readOnly) throw new Error('Gemeinsame Ablage nicht lesbar – die Fickliste kann gerade nicht gespeichert werden.');
-          await assertSharedWrite();
-          let v = clone(p); delete v.__fromBk;
-          for (let attempt = 0; attempt < 4; attempt++) {
-            c = cache || c;
-            const known = c.get(v.id);
-            const expect = v.rev != null ? v.rev : known ? known.rev || 0 : null;
-            const r = await SC.SH.call('put', { s: 'fick', v, expect, by: by() });
-            if (r && r.ok) { if (cache) cache.set(v.id, r.v); p.rev = r.v.rev; p.updatedAt = r.v.updatedAt; return p; }
-            const cur = r && r.conflict;
-            if (!cur) throw new Error('Fickliste: Speichern fehlgeschlagen');
-            if (cur.deleted) { v.rev = cur.rev; continue; }
-            const merged = clone(cur);
-            mergeFick(merged, v);                       // fremde Änderung behalten, eigene darauf anwenden
-            for (const k of Object.keys(v)) if (!(k in merged)) merged[k] = v[k];
-            merged.rev = cur.rev;
-            v = merged;
-            log(`Fickliste: gleichzeitige Änderung an ${v.id} zusammengeführt`);
-          }
-          throw new Error('Fickliste: zu viele gleichzeitige Änderungen');
-        },
-        async del(id) {
-          await ensure();
-          if (readOnly) throw new Error('Gemeinsame Ablage nicht lesbar');
-          await assertSharedWrite();
-          await SC.SH.call('del', { s: 'fick', k: id, by: by() });
-          if (cache) cache.delete(id);
-        },
-        invalidate() { cache = null; },
-      };
-    })();
-
     // ---------- Kontobindung der gemeinsamen Ablage (Regelwerk 3.4) ----------
     //  Steht in tpl ein `owner` (ich-ID eines JOYclub-Kontos), der nicht unter den eigenen „Ich“-Profilen ist, gehört die
     //  Ablage einem anderen Konto: dann weder in `tpl` noch in `fick` schreiben. Ergebnis 10 Minuten gemerkt.
@@ -29496,7 +28485,6 @@
       Owner.sharedOk = ok; Owner.sharedAt = now();
       return ok;
     }
-    async function assertSharedWrite() { if (!(await sharedOwnerCheck())) throw new Error(SHARED_BLOCK_MSG); }
 
     // ---------- Textvorlagen: Briefkasten = gemeinsamer Bestand, Tampermonkey-Speicher = Zwischenspeicher ----------
     // Textvorlagen in der gemeinsamen Ablage nach dem gemeinsamen Regelwerk (FORMAT.md, „Textvorlagen“):
@@ -29686,19 +28674,12 @@
         const byU = new Map(); for (const a of arch) { const l = byU.get(a.uid) || []; l.push(a); byU.set(a.uid, l); }
         const keep = []; for (const l of byU.values()) keep.push(...l.sort((x, y) => x.at - y.at).slice(-5));
         G.set('mir_arch', await gzB64(JSON.stringify(keep)));
-        await mirrorFick();
         let size = 0; for (const k of GM_listValues()) if (k.startsWith('vaf2_mir_')) { const v = GM_getValue(k, ''); size += typeof v === 'string' ? v.length : 0; }
-        const out = { at: now(), full: full ? now() : (meta.full || 0), n, size, fick: (G.get('mir_fick_n', 0) || 0), v: MIR_V };
+        const out = { at: now(), full: full ? now() : (meta.full || 0), n, size, v: MIR_V };
         G.set('mir_meta', out);
         return out;
       } finally { Lock.release('mirror'); }
     }
-    let mirFickT = null;
-    async function mirrorFick() {
-      if (FickStore.readOnly) return;
-      try { const l = await Fick.all(); G.set('mir_fick', await gzB64(JSON.stringify(l))); G.set('mir_fick_n', l.length); } catch (e) { warn('Rettungsanker Fickliste', e); }
-    }
-    // Wiederherstellen aus dem Rettungsanker
     async function mirrorRestore(silentCheck = false) {
       const meta = G.get('mir_meta', null);
       if (!meta || !meta.at) { if (!silentCheck) toast('Kein Rettungsanker vorhanden.'); return false; }
@@ -29726,164 +28707,24 @@
         }
         const q = G.get('mir_q', ''); if (q) { const l = JSON.parse(await unGzB64(q)); for (const it of l) if (!(await DB.get('queue', it.uid))) await DB.put('queue', it); }
         const a = G.get('mir_arch', ''); if (a) await DB.putMany('archive', JSON.parse(await unGzB64(a)));
-        const f = G.get('mir_fick', '');
-        if (f) { const l = JSON.parse(await unGzB64(f)); try { await assertSharedWrite(); await SC.SH.call('putMany', { s: 'fick', list: l }, 60000); FickStore.invalidate(); } catch (e) { warn('Rettungsanker Fickliste', e); } }
         Members.cached().clear();
-        tt.textContent = `Wiederhergestellt: ${fmtN(n)} Mitglieder${f ? ' und die Fickliste' : ''}.`;
+        tt.textContent = `Wiederhergestellt: ${fmtN(n)} Mitglieder.`;
         setTimeout(() => tt.remove(), 8000);
         return true;
       } catch (e) { tt.textContent = 'Wiederherstellen fehlgeschlagen: ' + (e && e.message); setTimeout(() => tt.remove(), 10000); return false; }
     }
 
     function initShared() {
-      Bus.on('fick', () => { clearTimeout(mirFickT); mirFickT = setTimeout(() => mirrorFick(), 60000); });
       SC.beiAenderung('tpl', (remote) => { if (remote) TplSync.pull().catch(() => {}); });
       setTimeout(async () => {
         await registerIch().catch(() => {});
         await TplSync.pull().catch((e) => warn('Textvorlagen abgleichen', e));
-        // 2.51: Vorschaubilder in die gemeinsame Fickliste
-        setTimeout(() => fickThumbs().catch((e) => warn('Vorschaubilder', e)), 20000);
-        setInterval(() => fickThumbs().catch(() => {}), 30 * 60000);
       }, 4000);
       setTimeout(() => mirrorRestore(true).catch(() => {}), 15000);
       setTimeout(() => mirrorRun().catch((e) => warn('Rettungsanker', e)), 120000);
       setInterval(() => mirrorRun().catch(() => {}), 3 * 3600000);
     }
 
-    // =====================================================================================
-    // Import einer FREMDEN Fickliste (aus einem Gedächtnis-Export eines anderen Profils)
-    //  Übernommen wird nur, wo man selbst „der Fick“ ist (Partner = eines der eigenen Profile aus „Ich“).
-    //  Je nach eigenem und fremdem Status erscheint ein Dialog (Fälle siehe FORMAT.md / Changelog 2.32).
-    // =====================================================================================
-    const FS_RANK = { no: 0, want: 1, done: 2, never: 3 };
-    const fiNorm = (s) => norm(String(s || ''));
-    // Gehört ein Eintrag der fremden Liste zu mir? (poppen-ID/Nick oder irgendein Profil aus „Ich“, z. B. JOYclub)
-    function fiIsMe(p, ich) {
-      const keys = new Set(), uids = new Set(), nicks = new Set();
-      for (const i of ich) { if (i.url) keys.add(linkKey({ url: i.url })); if (i.uid) uids.add(i.pf + ':' + String(i.uid)); if (i.nick) nicks.add(i.pf + ':' + fiNorm(i.nick)); }
-      const profs = [...(p.profiles || [])];
-      if (p.main) profs.push({ ...p.main, name: p.main.nick, url: p.main.url || (p.main.pf === 'poppen' || !p.main.pf ? 'https://www.poppen.de' + pathOfName(p.main.nick || '') : '') });
-      return profs.some((x) => {
-        const pf = x.pf || 'poppen';
-        if (x.uid && uids.has(pf + ':' + String(x.uid))) return true;
-        if ((x.name || x.nick) && nicks.has(pf + ':' + fiNorm(x.name || x.nick))) return true;
-        const k = x.url ? linkKey(x) : ''; return !!(k && keys.has(k));
-      });
-    }
-    // Ort eines Treffens zum Vergleich: Club/Ort bzw. Link
-    const fiPlace = (t) => fiNorm(t.club) || (t.link ? linkKey({ url: t.link }) : '') || fiNorm(t.where);
-    const fiSamePlace = (a, b) => { const pa = fiPlace(a), pb = fiPlace(b); if (!pa || !pb) return false; return pa === pb || (a.link && b.link && linkKey({ url: a.link }) === linkKey({ url: b.link })); };
-    // zukünftige Termine aus der fremden Textvorlage „Termine“
-    function fiTerms(tpls) {
-      const t = (tpls || []).find((x) => x && !x.deletedAt && fiNorm(x.name) === 'termine');
-      if (!t || typeof upcomingTerms !== 'function') return [];
-      return upcomingTerms(t.text || '').list;
-    }
-    const fiTermsHtml = (head, terms) => (terms.length ? `<h3>${esc(head)}</h3>` + terms.map((x) => `<div class="vaf-fi-term">${esc([x.wann, x.wo].filter(Boolean).join(' · '))}${x.was ? ' · ' + (x.link ? `<a href="${esc(/^https?:/i.test(x.link) ? x.link : 'https://' + x.link)}" target="_blank" rel="noopener">${esc(x.was)} ↗</a>` : `<span>${esc(x.was)}</span>`) : (x.link ? ` · <a href="${esc(/^https?:/i.test(x.link) ? x.link : 'https://' + x.link)}" target="_blank" rel="noopener">Link ↗</a>` : '')}</div>`).join('') : '');
-    function fiStyle() {
-      if (document.getElementById('vaf-fi-style')) return;
-      const st = document.createElement('style'); st.id = 'vaf-fi-style';
-      st.textContent = `.vaf-fi-tr{display:flex;gap:10px;align-items:flex-start;background:#2a2a2a;border-radius:10px;padding:9px 12px;margin-bottom:6px}
-        .vaf-fi-tr .vaf-sw{width:34px;height:19px;border-radius:10px;background:#555;position:relative;flex:none;margin-top:2px;border:0;cursor:pointer}
-        .vaf-fi-tr .vaf-sw::after{content:'';position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff;transition:left .15s}
-        .vaf-fi-tr .vaf-sw.on{background:#ffc21a}.vaf-fi-tr .vaf-sw.on::after{left:17px}
-        .vaf-fi-tr small{display:block;color:#a6a6a6;font-size:12px}.vaf-fi-chg{background:rgba(255,194,26,.18);color:#ffd35c;border-radius:4px;padding:0 3px}
-        .vaf-fi-warn{color:#ff7875;font-size:12px;display:block;margin-top:2px}
-        .vaf-fi-term{padding:3px 0}.vaf-fi-term a{color:#ffc21a;text-decoration:none}.vaf-fi-term span{color:#a6a6a6}
-        .vaf-fi-big{font-size:1.15em}`;
-      document.head.appendChild(st);
-    }
-    // Treffen-Liste mit Schaltern; liefert die ausgewählten (zusammengeführten) Treffen
-    function fiMeetsUi(box, cands, myAll, exporter) {
-      const rows = cands.map((t) => {
-        const sameDay = myAll.filter((x) => x.t.date && x.t.date === t.date);
-        const same = sameDay.find((x) => fiSamePlace(x.t, t));
-        const other = sameDay.find((x) => !fiSamePlace(x.t, t));
-        const merged = { ...t };
-        const changed = [];
-        if (same) for (const f of ['time', 'where', 'club', 'link', 'note']) if (!merged[f] && same.t[f]) { merged[f] = same.t[f]; changed.push(f); }
-        return { t, merged, changed, same, other, on: !other || !!same };
-      });
-      const fmt = (r) => {
-        const v = r.merged; const c = (f, txt) => (r.changed.includes(f) ? `<span class="vaf-fi-chg">${esc(txt)}</span>` : esc(txt));
-        const parts = [v.where ? 'Was: ' + c('where', v.where) : '', v.club ? 'Wo: ' + c('club', v.club) : '', v.link ? 'Link: ' + c('link', v.link.replace(/^https?:\/\//, '')) : '', v.note ? 'Notiz: ' + c('note', '„' + v.note + '“') : ''].filter(Boolean);
-        return parts.join(' · ');
-      };
-      box.innerHTML = rows.map((r, i) => `<div class="vaf-fi-tr"><button type="button" class="vaf-sw${r.on ? ' on' : ''}" data-i="${i}"></button><div><b>${esc(r.t.date ? deDate(new Date(r.t.date + 'T12:00')) : 'ohne Datum')}${r.t.time ? ' ' + esc(r.t.time) : ''}${r.t.club || r.t.where ? ' · ' + esc(r.t.club || r.t.where) : ''}</b>
-        <small>${r.same ? `Du warst laut Fickliste am selben Ort (Treffen mit ${esc(r.same.who)}) → so würde Dein neues Treffen mit ${esc(exporter)} aussehen:` : r.other ? '' : 'neu – an dem Tag hast Du nichts eingetragen'}</small>
-        <small>${fmt(r)}</small>${r.other ? `<span class="vaf-fi-warn">Laut Deiner Fickliste warst Du an dem Tag woanders (${esc(r.other.t.club || r.other.t.where || 'anderer Ort')}, mit ${esc(r.other.who)}).</span>` : ''}</div></div>`).join('');
-      box.querySelectorAll('.vaf-sw').forEach((b) => b.addEventListener('click', () => { const r = rows[+b.dataset.i]; r.on = !r.on; b.classList.toggle('on', r.on); }));
-      return () => rows.filter((r) => r.on).map((r) => ({ ...r.merged, id: 'm' + Math.random().toString(36).slice(2, 9), pf: r.merged.pf || 'poppen', at: now(), imported: exporter }));
-    }
-    // Ein Dialog; liefert { status?, meets? } oder null (nichts tun)
-    function fiDialog({ title, sub, terms, termsHead, meets, myAll, exporter, buttons }) {
-      fiStyle();
-      return new Promise((resolve) => {
-        const m = modal({ title: '', closable: false });
-        m.md.querySelector('.vaf-body').innerHTML = `<h2 style="margin:0 0 6px">${title}</h2>${sub ? `<div class="vaf-sub">${esc(sub)}</div>` : ''}<div data-meets></div>${fiTermsHtml(termsHead, terms)}`;
-        let pick = () => [];
-        if (meets && meets.length) pick = fiMeetsUi(m.body.querySelector('[data-meets]'), meets, myAll, exporter);
-        m.buttons(buttons.map((b, i) => ({ label: b.label, primary: i === 0, focus: i === 0, fn: () => { m.close(); resolve(b.status === undefined && !b.meets ? null : { status: b.status, meets: b.meets ? pick() : [] }); } })), buttons.length > 1);
-      });
-    }
-    async function fickImportForeign(persons, account, tpls) {
-      const ich = await ichList();
-      const me = Me.get();
-      if (me && !ich.some((i) => i.pf === 'poppen' && String(i.uid) === String(me.uid))) ich.push({ pf: 'poppen', uid: String(me.uid), nick: me.nick, url: 'https://www.poppen.de' + pathOfName(me.nick) });
-      const mine = (persons || []).filter((p) => p && !p.deleted && fiIsMe(p, ich));
-      if (!mine.length || !account || !account.uid) return 0;
-      // I: mehrfach eingetragen → zusammenfassen, höchster Status
-      const foreign = { status: null, meets: [] };
-      for (const p of mine) {
-        if (p.status && (foreign.status == null || FS_RANK[p.status] > FS_RANK[foreign.status])) foreign.status = p.status;
-        foreign.meets.push(...(p.meets || []));
-      }
-      if (!foreign.status && foreign.meets.length) foreign.status = 'done';      // H: ohne Status, aber mit Treffen
-      if (!foreign.status || foreign.status === 'no') return 0;                    // G: „Nein, danke!“ → nichts
-      const E = account.nick || ('Profil ' + account.uid);
-      let own = await Fick.adopt(account.uid, account.nick).catch(() => null) || await Fick.byUid(account.uid);
-      if (!own) own = await Fick.forMember(account.uid, account.nick);
-      const S0 = own.status || null;
-      const terms = fiTerms(tpls);
-      // eigene Treffen aller Personen (für den Widerspruchs-Abgleich)
-      const myAll = [];
-      for (const q of await Fick.all()) for (const t of q.meets || []) myAll.push({ t, who: (q.main && q.main.nick) || (q.ext && q.ext.name) || '?', id: q.id });
-      const mk = (t) => `${t.date || ''}|${fiPlace(t)}`;
-      const have = new Set((own.meets || []).map(mk));
-      const newMeets = foreign.meets.filter((t) => !have.has(mk(t))).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-      const F = foreign.status;
-      const GRIN = '<span class="vaf-fi-big">😁</span>', WOW = '<span class="vaf-fi-big">😳</span>';
-      const B4 = [{ label: 'Ja, gerne wieder', status: 'done', meets: true }, { label: 'Ja, einmal ist keinmal', status: 'never', meets: true }, { label: 'Im Leben nicht', status: 'no' }, { label: 'Stimmt nicht' }];
-      let res = null;
-      if (F === 'want') {
-        if (!S0) res = await fiDialog({ title: `${esc(E)} will Dich ficken! ${GRIN}`, sub: `Du hast ${E} noch nicht in Deiner Fickliste.`, terms, termsHead: 'Hier hättet Ihr die Gelegenheit dazu:', buttons: [{ label: 'Will ich auch!', status: 'want' }, { label: 'Nein, danke!', status: 'no' }, { label: 'Mal sehen' }] });
-        else if (S0 === 'want') res = await fiDialog({ title: `<b>${esc(E)} will Dich auch ficken! ${GRIN}</b>`, terms, termsHead: 'Hier hättet Ihr die Gelegenheit dazu:', buttons: [{ label: 'OK' }] });
-        else if (S0 === 'done') res = await fiDialog({ title: `${esc(E)} will Dich ficken! ${GRIN}`, sub: `Ihr hattet laut Deiner Fickliste schon das Vergnügen – ${E} hat es offenbar noch nicht eingetragen.`, terms, termsHead: 'Hier hättet Ihr erneut die Gelegenheit dazu:', buttons: [{ label: 'OK' }] });
-        else if (S0 === 'never') res = await fiDialog({ title: `${esc(E)} will Dich ficken! ${WOW}`, sub: '... aber eine Wiederholung ist eigentlich überflüssig.', terms, termsHead: 'Hier hättet Ihr erneut die Gelegenheit dazu:', buttons: [{ label: 'OK' }] });
-        else if (S0 === 'no') res = await fiDialog({ title: `${esc(E)} will Dich ficken! ${WOW}`, sub: '... das beruht nicht auf Gegenseitigkeit.', terms, termsHead: 'Hier hättet Ihr die Gelegenheit dazu:', buttons: [{ label: 'Doch, will ich!', status: 'want' }, { label: 'Bleibt dabei' }] });
-      } else {                                                                     // fremd: Gefickt / Nie wieder
-        const sub0 = `${E} hat diese Treffen mit Dir eingetragen. Ausgewählte werden als eigene Treffen mit ${E} übernommen.`;
-        if (!S0 || S0 === 'want') {
-          res = await fiDialog({ title: `${esc(E)} hat wohl schon mit Dir gefickt!?`, sub: S0 === 'want' && F === 'never' ? '... fand es aber nicht so toll.' : sub0, meets: newMeets, myAll, exporter: E, terms, termsHead: 'Hier hättet Ihr erneut die Gelegenheit dazu:', buttons: B4 });
-        } else if (S0 === 'no') {
-          res = await fiDialog({ title: `${esc(E)} hat wohl schon mit Dir gefickt!? ${WOW}`, sub: `Dabei steht ${E} bei Dir auf „Nein, danke!“.`, meets: newMeets, myAll, exporter: E, terms, termsHead: 'Hier hättet Ihr erneut die Gelegenheit dazu:', buttons: B4 });
-        } else {                                                                   // eigen: Gefickt / Nie wieder
-          if (!newMeets.length && !terms.length) return 0;
-          const sub = S0 === 'never' && F === 'never' ? `${E} fand es auch nicht so toll.` : S0 === 'done' && F === 'never' ? 'Beim nächsten Mal mehr Mühe geben!' : S0 === 'never' && F === 'done' ? 'Hätte aber nicht sein müssen ...' : 'Immer wieder gerne 😁';
-          res = await fiDialog({ title: 'Erneut gelandet!', sub, meets: newMeets, myAll, exporter: E, terms, termsHead: `${E} wäre hier wieder fickbar:`,
-            buttons: newMeets.length ? [{ label: 'Ja, gerne wieder', status: 'done', meets: true }, { label: 'Ja, wieder nicht aufgepasst', status: 'never', meets: true }, { label: 'Im Leben nicht', status: 'no' }, { label: 'Stimmt nicht' }] : [{ label: 'OK' }] });
-        }
-      }
-      if (!res) return 0;
-      const p = await Fick.get(own.id) || own;
-      if (res.meets && res.meets.length) {
-        p.meets = [...(p.meets || []), ...res.meets];
-        p.history = [...(p.history || []), { at: now(), what: `${res.meets.length} Treffen aus der Fickliste von ${E} übernommen` }];
-      }
-      if (res.status) { await Fick.setStatus(p, res.status); }
-      else if (res.meets && res.meets.length) await Fick.put(p);
-      return 1;
-    }
     // =====================================================================================
     // Events (poppens Gegenstück zu den JOYclub-Partys)
     //  - vorerst NUR einfärben: keine Warteliste (Blacklisting) und keine Veranstalter-Whitelist (seit 2.36)
@@ -29999,28 +28840,9 @@
       b.addEventListener('click', () => evtToFick(ev).catch((e) => toast('Fickliste: ' + e.message)));
       h1.after(b);
     }
-    async function evtToFick(ev) {
-      const meet = evtMeetFrom(ev);
-      const all = (await Fick.all()).filter((p) => !p.deleted);
-      const name = (p) => (p.main && p.main.nick) || (p.ext && p.ext.name) || p.id;
-      const opts = all.sort((a, b) => name(a).localeCompare(name(b), 'de')).map((p) => `<option value="${esc(p.id)}">${esc(name(p))}</option>`).join('');
-      if (!all.length) { toast('Deine Fickliste ist noch leer.'); return; }
-      let pid = all[0] ? all.sort((a, b) => name(a).localeCompare(name(b), 'de'))[0].id : '';
-      const pr = ask('Event als Treffen eintragen', `<p><b>${esc(meet.where)}</b><br>${esc(meet.date.split('-').reverse().join('.'))} ${esc(meet.time)} · ${esc(meet.club || '')}</p>
-        <p>Mit wem? <select id="vaf-evt-p" style="min-width:220px">${opts}</select></p>
-        <p class="vaf-mini">Das Treffen wird bei dieser Person eingetragen. Gibt es an dem Tag schon ein Treffen mit ihr, wird es ergänzt.</p>`,
-      [{ label: 'Eintragen', value: 'ok', primary: true, focus: true }, { label: 'Abbrechen', value: null, cancel: true }]);
-      const sel = document.getElementById('vaf-evt-p'); if (sel) { pid = sel.value; sel.addEventListener('change', () => { pid = sel.value; }); }
-      if ((await pr) !== 'ok') return;
-      const p = await Fick.get(pid);
-      if (!p) return;
-      p.meets = p.meets || [];
-      const same = p.meets.find((t) => t.date === meet.date);
-      if (same) { for (const k of ['time', 'where', 'club', 'link', 'pf']) if (!same[k] && meet[k]) same[k] = meet[k]; }
-      else p.meets.push({ id: 'm' + Math.random().toString(36).slice(2, 10), ...meet, at: now() });
-      p.history = [...(p.history || []), { at: now(), what: `Treffen eingetragen: ${meet.where} (${meet.date})` }];
-      await Fick.put(p);
-      toast(`Treffen „${meet.where}“ bei ${name(p)} eingetragen.`);
+    function evtToFick(ev) {
+      const m = evtMeetFrom(ev);
+      return SC.FL.treffenEintragen({ wo: m.where, club: m.club, datum: m.date, zeit: m.time, link: m.link }, 'poppen');
     }
     // ---------- AWO-Faktor (gemeinsame Formel mit dem JOYclub-Skript) ----------
     //  Je „Gehe“-Gast: Gruppe (m/w/p) und Stufe 1–3 mit den Grenzen der Quelle „Partygäste“; Paar-Regel wie eingestellt
@@ -30320,7 +29142,7 @@
         try { add('Gedächtnis', 'Mitglieder', 'ok', `${fmtN(await Members.count())} gemerkt`); } catch (e) { add('Gedächtnis', 'Mitglieder', 'err', e.message); }
         try { add('Blockieren', 'Warteliste', 'ok', `${fmtN(await Queue.count())} warten`); } catch (e) { add('Blockieren', 'Warteliste', 'err', e.message); }
         add('Blockieren', 'Blockierliste', G.get('blocked_count', null) == null ? 'warn' : 'ok', G.get('blocked_count', null) == null ? 'noch nicht gezählt' : `${fmtN(G.get('blocked_count', 0))} Einträge`);
-        try { const l = await Fick.all(); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.filter((x) => !x.deleted).length} Einträge`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
+        try { const i0 = SC.FL.ichAktiv('poppen'); add('Fickliste', 'Fickliste (Format 3)', i0 ? 'ok' : 'warn', i0 ? `${SC.F3.fickliste(i0).length} Einträge` : 'keine eigene Person zu diesem Konto'); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
         try { const r = await SC.SH.call('get', { s: 'meta', k: 'schema' }, 15000); add('Ablage', 'Gemeinsame Ablage', r ? 'ok' : 'warn', r ? 'Format ' + r.schema : 'leer'); } catch (e) { add('Ablage', 'Gemeinsame Ablage', 'err', e.message); }
         for (const x of SC.haStatus('poppen', ['msg', 'cal', 'fick'])) add('Home Assistant', { msg: 'Nachrichten-Zähler', cal: 'Eigene Events', fick: 'Fickliste' }[x.kind] || x.kind, x.art, x.text);
         add('Rekorder', 'API-Rekorder', 'ok', s.expert.recorder ? 'läuft' : 'aus');
@@ -30482,7 +29304,7 @@
           { name: 'Freunde', fn: async () => { const d = await apiPost('friends/list', { sort: 'online', page: 1 }); return ((d && d.users) || []).length; } },
           { name: 'Favoriten', fn: async () => { const d = await apiPost('favourite/list', { sort: 'online', page: 1 }); return ((d && d.users) || []).length; } },
           { name: 'Zweiter Wohnort', fn: async () => { G.set('second_at', 0); await loadSecondHome(); return !!((Me.get() || {}).cities || [])[1]; } },
-          { name: 'Fickliste (gemeinsame Ablage)', fn: async () => (await Fick.all()).length },
+          { name: 'Fickliste (Format 3)', fn: async () => Object.keys(SC.F3.view().eintrag).length },
           { name: 'Gedächtnis', fn: async () => Members.cached().size },
         ],
         stand: async (p) => {
@@ -30531,7 +29353,7 @@
         ],
       });
       if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure });   // nur für die Tests
-      if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, Fick, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, bkMergePerson, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, FickStore, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, fickImportForeign, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
+      if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }
     if (/^\/view\/announcement\/page\/1236\b/.test(location.pathname) && W.top === W) { try { skipRegie(); } catch {} }
