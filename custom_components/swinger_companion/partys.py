@@ -166,6 +166,11 @@ class PartyHistorie:
                         neu = await k.client.guests_graph(t.event_id.split(":")[-1])
                     except JoyclubError as err:
                         _LOGGER.debug("Gästeliste %s: %s", pid, err)
+                        # 0.23: von GraphQL gesperrte Party → über die Webseite (guests_scroll_data)
+                        try:
+                            neu = await k.client.guests_page(t.event_id.split(":")[-1], t.url or None)
+                        except JoyclubError as err2:
+                            _LOGGER.debug("Gästeliste %s (Web): %s", pid, err2)
             if neu is None:
                 continue
             if self.bilder is not None:

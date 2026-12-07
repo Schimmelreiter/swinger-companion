@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.13
+// @version      0.13.14
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -9146,7 +9146,16 @@
         const kind = n.__typename === 'ExternalEventGuestView' ? 'Extern' : 'Anonym';
         return `<li class="date_card jaf-syn"><div class="user_card_footer_line_one">${e(word || 'Mann')} (${kind}) ${agesTxt}</div></li>`;
       }
+      // 0.13.14: GraphQL sperrt manche Partys für jedes Konto (EventAccessRestrictedByAge, OrganiserContentRestricted);
+      // die Webseite zeigt sie weiter → dann die Karten über guests_scroll_data (wie die Seite beim Nachladen)
       async function apiGuests(eventId, gender = 'alle', onProgress) {
+        try { return await apiGuestsGraph(eventId, gender, onProgress); } catch (e) {
+          const web = await scrollGuests(eventId, onProgress).catch(() => null);
+          if (web && web.length) { console.info('[Alter-Filter] Gästeliste über die Webseite (GraphQL: ' + (e && e.message || e) + ')'); return web; }
+          throw e;
+        }
+      }
+      async function apiGuestsGraph(eventId, gender = 'alle', onProgress) {
         const out = [];
         let after = null;
         for (let guard = 0; guard < 100; guard++) {

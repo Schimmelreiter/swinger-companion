@@ -261,3 +261,26 @@ test('poppen im Browser (ohne Schalter): fremder Besitzer sperrt wie bisher', as
   assert.equal(store.vaf2_owner.uid, '999');
   await ctx.close();
 });
+
+test('JOYclub: von GraphQL gesperrte Party → Gästeliste über die Webseite (guests_scroll_data)', async () => {
+  const graph = (b) => (b.operationName === 'GetEventGuestListQuery'
+    ? { data: { eventAttendeeAdministration: { getEventGuestsByRelevance: { __typename: 'EventAccessRestrictedByAge', message: 'gesperrt' } } } } : { data: null });
+  const karte = (id, name, alter, g) => `<li class="date_card"><a class="card normal" href="https://www.joyclub.de/my/${id}.${name.toLowerCase()}.html"><strong>${name}</strong><div class="user_card_footer_line_one"><span>${alter} Jahre <j-gender-icon universal-gender="${g}"></j-gender-icon></span></div></a></li>`;
+  const seiten = { 1: [karte(11, 'Anna', 40, 2), karte(12, 'Bert', 50, 1)], 2: [karte(13, 'Cara', 30, 2)], 3: [] };
+  const base = joyApi(graph);
+  const api = (path, req) => {
+    if (path === '/event/guests_scroll_data') {
+      const d = JSON.parse(new URLSearchParams(req.body).get('data'));
+      return { json: { status_code: 200, content: { elements: seiten[d.page] || [], page: d.page } } };
+    }
+    return base(path, req);
+  };
+  const html = JOY_HTML.replace('<main>', '<main><div data-cache-killer="ck1"></div>');
+  const { page, ctx, calls } = await openPage(browser, { url: 'https://www.joyclub.de/', html, api, init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const g = await page.evaluate(async () => { const j = window.__joy; return j.htmlToItems(await j.apiGuests('123', 'alle')).map(j.parseGuest).map(({ id, name, ages, type }) => ({ id, name, ages, type })); });
+  assert.deepEqual(g.map((x) => x.name), ['Anna', 'Bert', 'Cara']);
+  assert.deepEqual(g[0], { id: '11', name: 'Anna', ages: [40], type: 'Frau' });
+  assert.ok(calls.some((c) => c.path === '/event/guests_scroll_data'));
+  await ctx.close();
+});

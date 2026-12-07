@@ -189,7 +189,8 @@ Vervollständigen von Treffen („Party wählen …“, Vorschlag bei leeren Tre
 Ablauf (`partys.py`, alle 10 Minuten): ab 24 h vor Beginn bis zum Ende aus den Terminen der Konten (Push und Pull).
 Verschwindet eine Party vor ihrem Ende aus einem vollständigen Stand eines Kontos, fällt dessen Stand weg; steht nach
 dem Ende kein Konto mehr darauf, wird die Party gelöscht. Gästeliste: JOYclub fragt Home Assistant selbst ab
-(Pull, `GetEventGuestListQuery`, höchstens alle 30 Minuten), poppen.de schickt das Skript mit den Terminen
+(Pull, `GetEventGuestListQuery`, höchstens alle 30 Minuten; ab 0.23 bei einer von GraphQL gesperrten Party über die
+Webseite, `guests_scroll_data`), poppen.de schickt das Skript mit den Terminen
 (`gaeste`, Teilnehmer der Event-Gruppe). Vor Beginn wird sie ersetzt, zwischen Beginn und Ende nur ergänzt, danach
 nicht mehr geändert.
 

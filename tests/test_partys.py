@@ -332,3 +332,23 @@ async def test_gastbilder(tmp_path) -> None:
     alt = [{"t": "Frau", "a": [30], "n": "Eva", "l": "https://www.joyclub.de/profile/5.eva.html"}]
     neu = [dict(alt[0], b=gaeste[0]["b"])]
     assert gaeste_mischen(alt, neu, True) == neu
+
+
+async def test_gaesteliste_am_partytag_ueber_die_webseite() -> None:
+    """0.23: sperrt GraphQL die Party, holt HA die Gästeliste am Partytag über die Webseite."""
+    from custom_components.swinger_companion.joy.api import JoyclubError
+
+    class Gesperrt(FakeClient):
+        async def guests_graph(self, event_id):
+            raise JoyclubError("GetEventGuestListQuery: EventAccessRestrictedByAge")
+
+        async def guests_page(self, event_id, url=None):
+            self.calls += 1
+            return [g("Web"), g(anon=True, t="Paar", a=(40, 41))]
+
+    c = Gesperrt()
+    a = konto("1", [termin(status="registered")], client=c)
+    hub = SyncHub(None)
+    h = PartyHistorie(hub, lambda: [a])
+    await h.async_lauf(T0 - timedelta(hours=5))
+    assert [x.get("n") for x in f3_view(hub)["party"]["joyclub:111"]["gaeste"]] == ["Web", None] and c.calls == 1
