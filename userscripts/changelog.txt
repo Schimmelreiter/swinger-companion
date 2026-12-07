@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.11.4 (07.12.2026)
+- „+ Bezug …“ tat in der JOYclub-Eintragung scheinbar nichts: der Dialog „Bezug hinzufügen“ öffnete sich hinter dem
+  Popup. Er liegt jetzt ganz oben
+
 0.11.3 (07.12.2026)
 - JOYclub: der Dialog „Fickliste: Status bei Bezügen“ zeigt jetzt jeden Bezug-Eintrag mit Status ohne eigenes Treffen
   (0.11.2 nur die mit demselben Status wie der Partner; die übrigen standen weiter als eigene Zeile in der Liste). Ohne

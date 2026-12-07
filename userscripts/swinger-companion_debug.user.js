@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.11.3
+// @version      0.11.4
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -762,7 +762,8 @@
       return new Promise(async (fertig) => {
         const alle = ((await SC.SH.call('all', { s: 'fick' })) || []).filter((x) => x && !x.deleted && x.id !== id);
         const v = await SC.SH.call('get', { s: 'fick', k: id });
-        const hg = h('div', 'position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center');
+        // 0.11.4: ganz oben – er öffnet sich oft aus einem Popup (JOYclub-Eintragung: z-index 2147483646/7), sonst lag er dahinter
+        const hg = h('div', 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center');
         const box = h('div', 'background:#1f2024;color:#eee;border-radius:10px;padding:16px;width:min(420px,calc(100vw - 32px));font:14px system-ui;box-shadow:0 8px 30px rgba(0,0,0,.5)');
         box.append(h('div', 'font-weight:bold;font-size:17px;margin-bottom:4px', 'Bezug hinzufügen'));
         box.append(h('div', 'opacity:.75;font-size:12.5px;margin-bottom:10px', `${name(v)} – eine andere Person aus der Fickliste (nicht dieselbe Person; deren Konten gehören unter „Auch als …“).`));

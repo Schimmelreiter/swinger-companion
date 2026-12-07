@@ -70,3 +70,14 @@ test('Format 2: Status je Konto wird zum Status des Eintrags (der jüngste) und 
   assert.equal(v.status, 'done'); assert.equal(v.statusAt, 20);
   for (const pr of v.profiles) { assert.equal(pr.status, undefined); assert.equal(pr.sync, undefined); assert.equal(pr.statusAt, undefined); }
 });
+
+test('Dialog „Bezug hinzufügen“ liegt über einem Popup mit höchstem z-index (JOYclub-Eintragung)', async () => {
+  await page.evaluate(() => { const o = document.createElement('div'); o.id = 'popup-test'; o.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#000'; document.body.append(o); });
+  const p = page.evaluate(() => window.__SC.Person.dialog('j:1', 'Test'));
+  await page.waitForSelector('input[list="sc-bezug-dl"]');
+  const oben = await page.evaluate(() => { const i = document.querySelector('input[list="sc-bezug-dl"]'); const r = i.getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.y + 5) === i; });
+  assert.equal(oben, true, 'Eingabefeld ist sichtbar und anklickbar');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Abbrechen').click());
+  assert.equal(await p, false);
+  await page.evaluate(() => document.getElementById('popup-test').remove());
+});
