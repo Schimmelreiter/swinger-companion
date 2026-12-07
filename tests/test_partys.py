@@ -1,0 +1,132 @@
+"""0.22: Event-Historie (f3/party/…): Übernahme aus den Terminen, Stand je Konto, Gästeliste vor/ab Beginn."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+from homeassistant.util import dt as dt_util
+
+from custom_components.swinger_companion import f3
+from custom_components.swinger_companion.app_sync import SyncHub, f3_view
+from custom_components.swinger_companion.joy import parser
+from custom_components.swinger_companion.partys import PartyHistorie, gaeste_mischen
+from custom_components.swinger_companion.termine import END_DEFAULT, END_PLATFORM, Termin
+
+T0 = dt_util.as_local(datetime(2027, 3, 12, 19, 0, tzinfo=dt_util.UTC))
+
+
+def termin(eid="111", status="registered", start=T0, end=None, src=END_PLATFORM, platform="joyclub", gaeste=None) -> Termin:
+    return Termin(event_id=eid, url=f"https://www.joyclub.de/event/{eid}.html" if platform == "joyclub" else "https://www.poppen.de/e/x",
+                  status=status, title="BIG LOVER", start=start, end=end or start + timedelta(hours=6), end_source=src,
+                  location="Club", city="Stadt", platform=platform, gaeste=gaeste)
+
+
+class FakeClient:
+    def __init__(self) -> None:
+        self.listen: list[list[dict[str, Any]]] = []
+        self.calls = 0
+
+    async def guests_graph(self, event_id: str) -> list[dict[str, Any]]:
+        self.calls += 1
+        return self.listen.pop(0)
+
+
+def konto(uid: str, termine: list[Termin], voll=True, client=None, platform="joyclub", mode="both") -> SimpleNamespace:
+    return SimpleNamespace(platform=platform, options={"uid": uid}, mode=mode, client=client, last_update_success=voll,
+                           alle_termine={t.event_id: t for t in termine})
+
+
+def g(n=None, t="Mann", a=(50,), anon=False):
+    x = {"t": t, "a": list(a)}
+    if n:
+        x["n"], x["l"] = n, f"https://www.joyclub.de/profile/1.{n.lower()}.html"
+    if anon:
+        x["anon"] = True
+    return x
+
+
+async def test_party_mit_staenden_und_gaesteliste() -> None:
+    hub = SyncHub(None)
+    c = FakeClient()
+    a = konto("1", [termin(status="registered")], client=c)
+    b = konto("2", [termin(status="bookmarked")])
+    h = PartyHistorie(hub, lambda: [a, b])
+    # zwei Tage vorher: noch nichts
+    assert await h.async_lauf(T0 - timedelta(days=2)) == 0
+    # am Partytag: Party, Stand je Konto, Gästeliste (vor Beginn: ersetzt)
+    c.listen = [[g("Anna"), g("Bernd"), g(anon=True, t="Paar", a=(40, 42))], [g("Anna")]]
+    await h.async_lauf(T0 - timedelta(hours=5))
+    p = f3_view(hub)["party"]["joyclub:111"]
+    assert p["name"] == "BIG LOVER" and p["link"] == "https://www.joyclub.de/event/111.html" and p["club"] == "Club"
+    assert p["konten"] == {"joyclub:1": "registered", "joyclub:2": "bookmarked"}
+    assert [x.get("n") for x in p["gaeste"]] == ["Anna", "Bernd", None]
+    # vor Beginn ersetzt: Bernd und das anonyme Paar abgemeldet (30 Minuten später)
+    await h.async_lauf(T0 - timedelta(hours=4))
+    assert [x.get("n") for x in f3_view(hub)["party"]["joyclub:111"]["gaeste"]] == ["Anna"]
+    # ab Beginn nur ergänzen: Anna fliegt raus, Clara kommt dazu → beide bleiben
+    c.listen = [[g("Clara")]]
+    await h.async_lauf(T0 + timedelta(hours=1))
+    assert [x.get("n") for x in f3_view(hub)["party"]["joyclub:111"]["gaeste"]] == ["Anna", "Clara"]
+    # nach dem Ende: eingefroren, Party bleibt (Konten standen am Ende noch darauf)
+    a.alle_termine = {}
+    b.alle_termine = {}
+    c.listen = [[g("Dora")]]
+    await h.async_lauf(T0 + timedelta(hours=7))
+    p = f3_view(hub)["party"]["joyclub:111"]
+    assert p["konten"] == {"joyclub:1": "registered", "joyclub:2": "bookmarked"}
+    assert [x.get("n") for x in p["gaeste"]] == ["Anna", "Clara"] and c.calls == 3
+
+
+async def test_abgemeldet_vor_dem_ende_und_ohne_ende() -> None:
+    hub = SyncHub(None)
+    a = konto("1", [termin(eid="222", src=END_DEFAULT, end=T0 + timedelta(hours=4))])
+    b = konto("2", [termin(eid="222", status="waitlist", src=END_DEFAULT, end=T0 + timedelta(hours=4))], voll=False)
+    h = PartyHistorie(hub, lambda: [a, b])
+    await h.async_lauf(T0 - timedelta(hours=1))
+    p = f3_view(hub)["party"]["joyclub:222"]
+    assert p["ende"] == (T0 + timedelta(hours=8)).isoformat(), "Ende unbekannt: Beginn + 8 h"
+    assert p["konten"] == {"joyclub:1": "registered", "joyclub:2": "waitlist"}
+    # A meldet sich vor dem Ende ab (vollständiger Stand), B liefert nur einen unvollständigen Stand
+    a.alle_termine, b.alle_termine = {}, {}
+    await h.async_lauf(T0 + timedelta(hours=2))
+    assert f3_view(hub)["party"]["joyclub:222"]["konten"] == {"joyclub:2": "waitlist"}
+    # B ebenfalls vollständig ohne die Party: nach dem Ende ist die Party weg
+    b.last_update_success = True
+    await h.async_lauf(T0 + timedelta(hours=3))
+    await h.async_lauf(T0 + timedelta(hours=11))
+    assert "joyclub:222" not in f3_view(hub)["party"]
+
+
+async def test_poppen_gaeste_vom_skript() -> None:
+    hub = SyncHub(None)
+    t = termin(eid="poppen:77", platform="poppen", gaeste=[g("Emil")])
+    a = konto("9", [t], platform="poppen", mode="push")
+    h = PartyHistorie(hub, lambda: [a])
+    await h.async_lauf(T0 - timedelta(hours=2))
+    p = f3_view(hub)["party"]["poppen:77"]
+    assert p["konten"] == {"poppen:9": "registered"} and p["gaeste"][0]["n"] == "Emil"
+
+
+def test_gaeste_mischen_anonyme_zaehlen() -> None:
+    alt = [g(anon=True, t="Paar", a=(40, 42)), g(anon=True, t="Paar", a=(40, 42))]
+    assert len(gaeste_mischen(alt, [g(anon=True, t="Paar", a=(40, 42))], True)) == 2
+    assert len(gaeste_mischen(alt, [g(anon=True, t="Paar", a=(40, 42))] * 3, True)) == 3
+    assert len(gaeste_mischen(alt, [], False)) == 0
+
+
+def test_gast_aus_graphql_und_pruefung() -> None:
+    assert parser.guest_from_graph({"__typename": "RegularEventGuestView", "guestId": 5, "name": "Anna B", "registrationGender": "COUPLE",
+                                    "age": 40, "agePartner": 44}) == {"t": "Paar", "a": [40, 44], "n": "Anna B", "l": "https://www.joyclub.de/profile/5.annab.html"}
+    assert parser.guest_from_graph({"__typename": "AnonymousEventGuestView", "registrationGender": "MALE", "age": 50}) == {"t": "Mann", "a": [50], "anon": True}
+    assert parser.guest_from_graph({"__typename": "ExternalEventGuestView", "registrationGender": "FEMALE", "age": 30})["t"] == "Frau (extern)"
+    assert f3.check("f3/party/joyclub:1/konto/joyclub:2", "waitlist") == "waitlist"
+    for unit, bad in (("f3/party/joyclub:1/konto/joyclub:2", "done"), ("f3/party/joyclub:1/gaeste", [{"t": "Mann", "l": "http://x"}]),
+                      ("f3/party/joyclub:1/link", "http://x")):
+        try:
+            f3.check(unit, bad)
+            raise AssertionError(unit)
+        except f3.F3Error:
+            pass
+    assert f3.max_bytes("f3/party/joyclub:1/gaeste", 1) > 128 * 1024

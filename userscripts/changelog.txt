@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.7 (07.12.2026)
+- Event-Historie (Home Assistant 0.22): „Party wählen …“ findet auch vergangene Partys der eigenen Konten (über alle
+  Plattformen); ein leeres Treffen schlägt die Party der letzten zwei Tage vor
+- poppen.de: am Partytag bis zum Ende schickt das Skript alle 30 Minuten die Gästeliste der eigenen Events mit
+
 0.13.6 (07.12.2026)
 - JOYclub-Kalender (Eigene Partys an Home Assistant): nur noch Events, die die GraphQL-Schnittstelle als eigene führt
   (getProfileEvents); Altlasten der Seite „Meine Anmeldungen“ fallen weg. Ist die Schnittstelle nicht lesbar, wird

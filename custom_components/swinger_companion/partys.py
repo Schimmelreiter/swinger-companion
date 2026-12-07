@@ -1,0 +1,181 @@
+"""0.22: Event-Historie (``f3/party/…``, docs/FORMAT3.md „Event-Historie“).
+
+Eine Party je ``<pf>:<event-id>``, gemeinsam für alle eigenen Konten; je Konto nur der eigene Stand (angemeldet,
+Warteliste, gemerkt). Ab dem Partytag (24 h vor Beginn) bis zum Ende hält Home Assistant den Eintrag aktuell:
+
+* Name, Club, Ort, Beginn, Ende und Link aus den Terminen der Konten (Push und Pull);
+* der Stand je Konto – verschwindet die Party vor ihrem Ende aus einem vollständigen Stand des Kontos, fällt der Stand
+  weg (abgemeldet/entmerkt); nach dem Ende bleibt alles, wie es war;
+* die Gästeliste (JOYclub: Abruf durch HA, poppen.de: vom Skript geschickt): vor Beginn ersetzt, zwischen Beginn und
+  Ende nur ergänzt (Veranstalter streichen manchmal Gäste nachträglich), danach eingefroren.
+
+Ist das Ende unbekannt, gilt Beginn + 8 h. Steht nach dem Ende kein eigenes Konto mehr auf der Party, wird sie gelöscht.
+In der Seite (Userscript/App) wird die Historie nicht angezeigt; sie dient zum Vervollständigen von Treffen.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
+import json
+import logging
+from typing import Any
+
+from homeassistant.util import dt as dt_util
+
+from . import f3
+from .const import CONF_UID
+from .joy.api import JoyclubError
+from .termine import END_DEFAULT, STATUSES, Termin, quellen_fuer
+
+_LOGGER = logging.getLogger(__name__)
+
+VORLAUF = timedelta(hours=24)          # ab dem Partytag
+NACHLAUF = timedelta(hours=2)          # Termine nach dem Ende noch zuordnen (Stand je Konto)
+STANDARD_DAUER = timedelta(hours=8)    # Ende unbekannt
+GAESTE_ALLE = timedelta(minutes=30)    # Gästeliste höchstens so oft abrufen
+WER = "HA Event-Historie"
+
+
+def party_id(t: Termin) -> str:
+    return t.event_id if ":" in t.event_id else f"{t.platform}:{t.event_id}"
+
+
+def party_ende(t: Termin) -> datetime:
+    return t.end if t.end_source != END_DEFAULT and t.end > t.start else t.start + STANDARD_DAUER
+
+
+def konto_f3_id(k: Any) -> str | None:
+    uid = str((getattr(k, "options", {}) or {}).get(CONF_UID) or "").strip()
+    return f"{k.platform}:{uid}" if k.platform and uid else None
+
+
+def _gast_schluessel(g: dict[str, Any]) -> str:
+    return g.get("l") or json.dumps([g.get("n"), g.get("t"), g.get("a"), bool(g.get("anon"))], ensure_ascii=False)
+
+
+def gaeste_mischen(alt: list[dict[str, Any]], neu: list[dict[str, Any]], ab_beginn: bool) -> list[dict[str, Any]]:
+    """Vor Beginn gilt die neue Liste; ab Beginn kommen nur neue Gäste dazu. Anonyme Gäste ohne Namen sind nicht
+    unterscheidbar: ab Beginn bleibt je Art (Typ, Alter) die größere Anzahl."""
+    if not ab_beginn:
+        return list(neu)
+    out = list(alt)
+    anzahl_alt: dict[str, int] = {}
+    for g in alt:
+        anzahl_alt[_gast_schluessel(g)] = anzahl_alt.get(_gast_schluessel(g), 0) + 1
+    gesehen: dict[str, int] = {}
+    for g in neu:
+        k = _gast_schluessel(g)
+        gesehen[k] = gesehen.get(k, 0) + 1
+        if gesehen[k] > anzahl_alt.get(k, 0):
+            out.append(g)
+    return out
+
+
+def _zeit(v: Any) -> datetime | None:
+    return dt_util.parse_datetime(str(v)) if v else None
+
+
+class PartyHistorie:
+    """Hält ``f3/party/…`` aktuell (aus den Terminen aller Konten)."""
+
+    def __init__(self, hub: Any, konten: Callable[[], Iterable[Any]]) -> None:
+        self.hub = hub
+        self.konten = konten
+        self._gaeste_at: dict[str, datetime] = {}
+        self._ts = 0   # Zeitstempel je Lauf streng steigend (zwei Läufe in derselben Millisekunde)
+
+    def _view(self) -> dict[str, dict[str, Any]]:
+        return f3.view(self.hub.persons.get(f3.F3_PID) or {})["party"]
+
+    async def async_lauf(self, now: datetime | None = None) -> int:
+        """Ein Durchgang; Ergebnis: Zahl der geschriebenen Einheiten."""
+        now = now or dt_util.now()
+        V = self._view()
+        ch: list[tuple[str, Any]] = []   # (unit, wert) – wert None = löschen
+        aktiv: dict[str, tuple[Termin, list[tuple[Any, str, str]]]] = {}
+        gesehen_je_konto: dict[str, set[str]] = {}
+        konten = [k for k in self.konten() if k.platform in ("joyclub", "poppen")]
+        for k in konten:
+            kid = konto_f3_id(k)
+            if not kid:
+                continue
+            ids: set[str] = gesehen_je_konto.setdefault(kid, set())
+            for t in (k.alle_termine or {}).values():
+                if t.status not in STATUSES:
+                    continue
+                pid = party_id(t)
+                ids.add(pid)
+                if not t.start - VORLAUF <= now <= party_ende(t) + NACHLAUF:
+                    continue
+                eintrag = aktiv.setdefault(pid, (t, []))
+                eintrag[1].append((k, kid, t.status))
+        # 1. Angaben und Stand je Konto
+        for pid, (t, teil) in aktiv.items():
+            rec = V.get(pid) or {}
+            if not rec:
+                ch.append((f"f3/party/{pid}", True))
+            werte = {"name": t.title, "club": t.location, "wo": t.city, "start": t.start.isoformat(),
+                     "ende": party_ende(t).isoformat(), "link": t.url if t.url.startswith("https://") else ""}
+            ende_alt = _zeit(rec.get("ende"))
+            if ende_alt is not None and now > ende_alt:
+                werte = {}   # nach dem Ende eingefroren
+            for feld, wert in werte.items():
+                if wert and rec.get(feld) != wert[:400]:
+                    ch.append((f"f3/party/{pid}/{feld}", wert[:400]))
+            if ende_alt is None or now <= ende_alt:
+                for _k, kid, st in teil:
+                    if (rec.get("konten") or {}).get(kid) != st:
+                        ch.append((f"f3/party/{pid}/konto/{kid}", st))
+        # 2. vor dem Ende abgemeldet/entmerkt: Stand des Kontos weg (nur bei vollständigem Stand des Kontos)
+        voll = {konto_f3_id(k): k for k in konten if k.last_update_success}
+        for pid, rec in V.items():
+            ende = _zeit(rec.get("ende"))
+            if ende is None or now > ende:
+                continue
+            for kid in list(rec.get("konten") or {}):
+                if kid in voll and pid not in gesehen_je_konto.get(kid, set()):
+                    ch.append((f"f3/party/{pid}/konto/{kid}", None))
+        # 3. nach dem Ende ohne eigenes Konto: Party löschen
+        for pid, rec in V.items():
+            ende = _zeit(rec.get("ende"))
+            if ende is not None and now > ende and not rec.get("konten") and pid not in aktiv:
+                ch.append((f"f3/party/{pid}", None))
+        # 4. Gästeliste bis zum Ende
+        for pid, (t, teil) in aktiv.items():
+            ende = party_ende(t)
+            ende_alt = _zeit((V.get(pid) or {}).get("ende"))
+            if now > (ende_alt or ende):
+                continue
+            neu: list[dict[str, Any]] | None = None
+            if pid.startswith("poppen:"):
+                neu = next((tt.gaeste for tt in [t] if tt.gaeste is not None), None)
+            elif now - self._gaeste_at.get(pid, datetime.min.replace(tzinfo=now.tzinfo)) >= GAESTE_ALLE:
+                k = next((k for k, _kid, _st in teil if getattr(k, "client", None) is not None and quellen_fuer(k.mode)[1]), None)
+                if k is not None:
+                    self._gaeste_at[pid] = now
+                    try:
+                        neu = await k.client.guests_graph(t.event_id.split(":")[-1])
+                    except JoyclubError as err:
+                        _LOGGER.debug("Gästeliste %s: %s", pid, err)
+            if neu is None:
+                continue
+            try:
+                neu = f3.check(f"f3/party/{pid}/gaeste", neu)
+            except f3.F3Error as err:
+                _LOGGER.warning("Gästeliste %s nicht übernommen: %s", pid, err)
+                continue
+            alt = (V.get(pid) or {}).get("gaeste") or []
+            gemischt = gaeste_mischen(alt, neu, now >= t.start)
+            if gemischt != alt:
+                ch.append((f"f3/party/{pid}/gaeste", gemischt))
+        if not ch:
+            return 0
+        ts = max(int(dt_util.utcnow().timestamp() * 1000), self._ts + 1)
+        self._ts = ts + len(ch)
+        changes = [({"unit": u, "ts": ts + i, "deleted": True} if v is None else {"unit": u, "ts": ts + i, "value": v}) for i, (u, v) in enumerate(ch)]
+        res = self.hub.put("", changes, WER, server_ms=ts + len(ch))
+        fehler = [r for r in res if not r.get("accepted")]
+        if fehler:
+            _LOGGER.debug("Event-Historie: %d Einheiten nicht übernommen: %s", len(fehler), fehler[:3])
+        return len(res) - len(fehler)

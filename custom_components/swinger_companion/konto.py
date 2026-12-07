@@ -159,6 +159,13 @@ class Konto:
         return {k: v for k, v in out.items() if v.end >= now}
 
     @property
+    def alle_termine(self) -> dict[str, Termin]:
+        """0.22: wie ``data``, aber auch Termine, deren Ende schon vorbei ist (für die Event-Historie)."""
+        push_ok, pull_ok = quellen_fuer(self.mode)
+        staende = [s for s, ok in ((self.push, push_ok), (self.pull, pull_ok)) if ok and s is not None]
+        return zusammenfuehren(staende) or {}
+
+    @property
     def last_update_success(self) -> bool:
         """Für das Löschen abgemeldeter Termine: nur, wenn der geltende Stand vollständig ist."""
         push_ok, pull_ok = quellen_fuer(self.mode)

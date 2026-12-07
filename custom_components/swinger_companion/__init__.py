@@ -10,7 +10,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -187,6 +187,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if (deb := hass.data[DOMAIN].get("debouncer")) is not None:
             deb.async_shutdown()
         await hass.async_add_executor_job(ged.schliessen)
+        if (unsub := hass.data[DOMAIN].get("partys_unsub")) is not None:
+            unsub()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _ged_zu)
 
@@ -235,6 +237,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hub.async_load()
     hass.data[DOMAIN]["app_sync"] = hub
     setup_bridges(hass, hub)
+    # 0.22: Event-Historie (f3/party/…): alle 10 Minuten aus den Terminen der Konten, Gästelisten am Partytag
+    from homeassistant.helpers.event import async_track_time_interval
+
+    from .partys import PartyHistorie
+
+    historie = PartyHistorie(hub, lambda: alle_konten(hass))
+    hass.data[DOMAIN]["partys"] = historie
+
+    async def _partys(_now: Any = None) -> None:
+        try:
+            await historie.async_lauf()
+        except Exception:  # noqa: BLE001 – ein Fehler hier darf nichts anderes aufhalten
+            _LOGGER.exception("Event-Historie")
+
+    hass.data[DOMAIN]["partys_unsub"] = async_track_time_interval(hass, _partys, timedelta(minutes=10))
     hass.data[DOMAIN]["version"] = str((await async_get_integration(hass, DOMAIN)).version or "")
     if hass.http is not None:
         async_register_views(hass)

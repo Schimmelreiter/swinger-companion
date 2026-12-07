@@ -14,7 +14,7 @@ from typing import Any
 
 F3_PID = "_f3"
 F3_PREFIX = "f3/"
-COLLECTIONS = ("ich", "person", "konto", "eintrag", "treffen", "bezug")
+COLLECTIONS = ("ich", "person", "konto", "eintrag", "treffen", "bezug", "party")
 
 _I = r"i:[A-Za-z0-9_-]{1,40}"
 _P = r"p:[A-Za-z0-9_-]{1,40}"
@@ -27,6 +27,8 @@ MEDIEN_MODI = ("alle", "person", "keine")
 BEZUG_ARTEN = ("partner", "stamm", "sonst")
 THUMB_MAX = 64 * 1024
 STAND_MAX = 32 * 1024
+GAESTE_MAX = 128 * 1024   # Gästeliste einer Party
+TEILNAHME = ("registered", "waitlist", "bookmarked")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 
 _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) for rx, kind in (
@@ -67,6 +69,12 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"bezug/({_P}\\|{_P})", "rec"),
     (f"bezug/({_P}\\|{_P})/art", "art"),
     (f"bezug/({_P}\\|{_P})/text", "str60"),
+    # 0.22: Event-Historie (gemeinsam): eine Party je <pf>:<event-id>, Status je eigenem Konto, Gästeliste
+    (f"party/({_K})", "rec"),
+    (f"party/({_K})/(?:name|club|wo|start|ende)", "str400"),
+    (f"party/({_K})/link", "url"),
+    (f"party/({_K})/gaeste", "gaeste"),
+    (f"party/({_K})/konto/{_K}", "teilnahme"),
 )]
 
 
@@ -193,6 +201,31 @@ def check(unit: str, value: Any) -> Any:
         if not isinstance(value, str) or not re.match(f"^{_I}$", value):
             raise F3Error("ID einer eigenen Person (i:…)")
         return value
+    if kind == "teilnahme":
+        if value not in TEILNAHME:
+            raise F3Error(f"teilnahme: {', '.join(TEILNAHME)} oder null")
+        return value
+    if kind == "gaeste":
+        if not isinstance(value, list) or len(value) > 3000 or len(json.dumps(value, separators=(",", ":"))) > GAESTE_MAX:
+            raise F3Error(f"Gästeliste als Liste bis {GAESTE_MAX // 1024} KB")
+        out = []
+        for g in value:
+            if not isinstance(g, dict):
+                raise F3Error("Gast {n?, t, a?, l?}")
+            x: dict[str, Any] = {"t": _str(str(g.get("t") or ""), 40)}
+            if g.get("n"):
+                x["n"] = _str(str(g["n"]), 120)
+            if isinstance(g.get("a"), list):
+                x["a"] = [int(a) for a in g["a"][:2] if isinstance(a, int) and not isinstance(a, bool) and 0 < a < 130]
+            if g.get("l"):
+                lk = _str(str(g["l"]), 400)
+                if not lk.startswith("https://"):
+                    raise F3Error("Link mit https://")
+                x["l"] = lk
+            if g.get("anon"):
+                x["anon"] = True
+            out.append(x)
+        return out
     if kind == "kontoid":
         if not isinstance(value, str) or not re.match(f"^{_K}$", value):
             raise F3Error("Konto-ID (<pf>:…)")
@@ -213,6 +246,8 @@ def max_bytes(unit: str, default: int) -> int:
         return THUMB_MAX + 100
     if unit.startswith("f3/konto/") and "/stand/" in unit:
         return STAND_MAX + 100
+    if unit.startswith("f3/party/") and unit.endswith("/gaeste"):
+        return GAESTE_MAX + 100
     return default
 
 
@@ -249,6 +284,9 @@ def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 m.update(v)
         elif col == "konto" and parts[0] == "stand":
             rec.setdefault("staende", []).append(dict(v, at=int(parts[1])) if isinstance(v, dict) else {"at": int(parts[1])})
+        elif col == "party" and parts[0] == "konto":
+            if v is not None:
+                rec.setdefault("konten", {})[parts[1]] = v
         elif col == "treffen" and parts[0] == "person":
             rec.setdefault("personen", []).append(parts[1])
         elif col == "eintrag" and parts[0] == "medien":

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.6
+// @version      0.13.7
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -584,8 +584,10 @@
       `eintrag/(${I}/${P})/(verlauf/[0-9]{1,16})`,
       `treffen/(${T})`, `treffen/(${T})/(ich|konto|datum|zeit|wo|club|link|notiz)`, `treffen/(${T})/(person/${P})`,
       `bezug/(${P}\\|${P})`, `bezug/(${P}\\|${P})/(art|text)`,
+      // 0.22: Event-Historie (schreibt Home Assistant; dient nur zum Vervollständigen von Treffen)
+      `party/(${K})`, `party/(${K})/(name|club|wo|start|ende|link|gaeste)`, `party/(${K})/(konto/${K})`,
     ].map((f) => new RegExp(`^f3/${f}$`));
-    const COLS = ['ich', 'person', 'konto', 'eintrag', 'treffen', 'bezug'];
+    const COLS = ['ich', 'person', 'konto', 'eintrag', 'treffen', 'bezug', 'party'];
     function parse(unit) {
       for (const rx of FORMEN) {
         const m = rx.exec(unit);
@@ -616,6 +618,7 @@
         } else if (p.col === 'konto' && teile[0] === 'stand') (rec.staende || (rec.staende = [])).push(Object.assign({}, v2 && typeof v2 === 'object' ? v2 : {}, { at: Number(teile[1]) }));
         else if (p.col === 'eintrag' && teile[0] === 'medien') (rec.medien || (rec.medien = {}))[teile[1]] = v2;
         else if (p.col === 'eintrag' && teile[0] === 'verlauf') (rec.verlauf || (rec.verlauf = [])).push({ at: Number(teile[1]), was: v2 });
+        else if (p.col === 'party' && teile[0] === 'konto') { if (v2) (rec.konten || (rec.konten = {}))[teile[1]] = v2; }
         else if (v2 !== null && v2 !== undefined) rec[teile[0]] = v2;
       }
       for (const k of Object.values(out.konto)) k.medien = Object.values(k.medien || {});
@@ -1442,6 +1445,32 @@
       return { pf: /^[a-z]/.test(pf) && pf.length > 1 ? pf : 'web', uid: 'u:' + await SC.sha16(u.href), nick: decodeURIComponent(p.split('/').filter(Boolean).pop() || h), url: u.href };
     }
 
+    // ---------- Event-Historie (f3/party, von Home Assistant geführt) für Treffen ----------
+    const pad2 = (n) => String(n).padStart(2, '0');
+    function partyAlsTreffen(x) {
+      const d = x.start ? new Date(x.start) : null;
+      const ok = d && !isNaN(d);
+      return { wo: x.name || '', club: x.club || x.wo || '', datum: ok ? `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` : '',
+        zeit: ok && (d.getHours() || d.getMinutes()) ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '', link: x.link || '', aus: 'historie', id: x.id };
+    }
+    // vergangene oder laufende Partys der Historie, jüngste zuerst; q filtert nach Name/Club/Ort
+    function historie(q = '', V = F.view()) {
+      const ql = String(q || '').toLowerCase().trim();
+      return Object.values(V.party || {}).filter((x) => x.start && Date.parse(x.start) <= SC.now())
+        .filter((x) => !ql || [x.name, x.club, x.wo].join(' ').toLowerCase().includes(ql))
+        .sort((a, b) => Date.parse(b.start) - Date.parse(a.start)).map(partyAlsTreffen);
+    }
+    // Vorschlag: Party der eigenen Person (eines ihrer Konten stand darauf), Ende höchstens 2 Tage her oder läuft noch
+    function partyVorschlag(ich, V = F.view()) {
+      const eigene = new Set(((V.ich[ich] || {}).konten) || []);
+      const jetzt = SC.now();
+      const l = Object.values(V.party || {}).filter((x) => {
+        const s = Date.parse(x.start || ''), e = Date.parse(x.ende || '') || s + 8 * 3600000;
+        return s && s <= jetzt && jetzt - e <= 2 * 864e5 && Object.keys(x.konten || {}).some((k) => !eigene.size || eigene.has(k));
+      }).sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
+      return l.length ? partyAlsTreffen(l[0]) : null;
+    }
+
     // ---------- Eintragsdialog ----------
     // l = { ich, pf?, kid?, prof?, ps?, p?, neuerStatus? }
     function eintragDialog(l) {
@@ -1477,15 +1506,23 @@
         const linkEl = el('a', { class: 'link', target: '_blank', rel: 'noopener', text: 'Party-Link', style: f.link ? '' : 'display:none' });
         if (f.link) linkEl.href = f.link;
         const z = { id: t.id || null, f, alt: t, weg: false, dom: null };
-        const partyBtn = a && a.partys ? el('button', { class: 'btn klein', text: 'Party wählen …', onclick: async () => {
-          const l2 = await a.partys(f.wo.value);
-          if (!l2 || !l2.length) { toast('Keine passende Party gefunden'); return; }
+        const uebernehmen = (x) => { f.wo.value = x.wo || f.wo.value; f.club.value = x.club || f.club.value; if (x.datum) f.datum.value = x.datum; if (x.zeit) f.zeit.value = x.zeit; if (x.link) { f.link = x.link; linkEl.href = x.link; linkEl.style.display = ''; } };
+        const partyBtn = el('button', { class: 'btn klein', text: 'Party wählen …', onclick: async () => {
+          let l2 = [];
+          try { l2 = (a && a.partys ? await a.partys(f.wo.value) : []) || []; } catch (e) { l2 = []; }
+          const links = new Set(l2.map((x) => x.link).filter(Boolean));
+          l2 = [...l2, ...historie(f.wo.value).filter((x) => !x.link || !links.has(x.link))];
+          if (!l2.length) { toast('Keine passende Party gefunden'); return; }
           const { box: b2, zu: zu2 } = overlay();
-          b2.append(el('h2', { text: 'Party wählen' }), ...l2.slice(0, 30).map((x) => el('div', { class: 'zeile', style: 'grid-template-columns:1fr', html: `<div><b>${esc(x.wo || '')}</b><div class="klein">${esc([x.club, x.datum, x.zeit].filter(Boolean).join(' · '))}</div></div>`,
-            onclick: () => { f.wo.value = x.wo || f.wo.value; f.club.value = x.club || f.club.value; if (x.datum) f.datum.value = x.datum; if (x.zeit) f.zeit.value = x.zeit; if (x.link) { f.link = x.link; linkEl.href = x.link; linkEl.style.display = ''; } zu2(); } })),
+          b2.append(el('h2', { text: 'Party wählen' }), ...l2.slice(0, 40).map((x) => el('div', { class: 'zeile', style: 'grid-template-columns:1fr', html: `<div><b>${esc(x.wo || '')}</b><div class="klein">${esc([x.club, x.datum, x.zeit, x.aus === 'historie' ? 'besucht/gemerkt' : ''].filter(Boolean).join(' · '))}</div></div>`,
+            onclick: () => { uebernehmen(x); zu2(); } })),
           el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu2 })));
-        } }) : '';
-        z.dom = el('div', { class: 'tr' }, el('span', { text: 'was' }), f.wo, el('span', {}, partyBtn, el('button', { class: 'x', title: 'Treffen entfernen', text: '✕', onclick: () => { z.weg = true; z.dom.remove(); } })),
+        } });
+        // halbautomatisch: leeres Treffen → Party der letzten zwei Tage aus der Historie vorschlagen
+        const vs = !t.wo && !t.datum ? partyVorschlag(l.ich) : null;
+        const vorschlag = vs ? el('div', { class: 'reihe', style: 'grid-column:1 / -1' }, el('span', { class: 'klein', text: `Vorschlag: ${vs.wo}${vs.datum ? ' am ' + vs.datum.split('-').reverse().join('.') : ''}${vs.club ? ' · ' + vs.club : ''}` }),
+          el('button', { class: 'btn klein', text: 'Übernehmen', onclick: (ev) => { uebernehmen(vs); ev.target.parentElement.remove(); } })) : '';
+        z.dom = el('div', { class: 'tr' }, vorschlag, el('span', { text: 'was' }), f.wo, el('span', {}, partyBtn, el('button', { class: 'x', title: 'Treffen entfernen', text: '✕', onclick: () => { z.weg = true; z.dom.remove(); } })),
           el('span', { text: 'wo' }), el('div', { style: 'grid-column:2 / -1' }, f.club, linkEl),
           el('span', { text: 'am' }), el('div', { class: 'zeit', style: 'grid-column:2 / -1' }, f.datum, el('span', { text: 'um' }), f.zeit),
           el('div', { class: 'voll' }, el('label', { class: 't', style: 'margin-top:0', text: 'Ficknotiz' }), f.notiz));
@@ -2219,7 +2256,7 @@
       setInterval(tick, alle);
     }
 
-    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -25563,7 +25600,30 @@
     function scKalenderFaellig() {
       const c = G.get('sc_counter', null) || {}, l = G.get('sc_cal', null) || {};
       const geaendert = c.att != null && (c.att !== l.att || c.bm !== l.bm);
-      if (geaendert || now() - (l.at || 0) > 6 * 3600000) scKalender().catch((e) => warn('Events an HA', e));
+      // am Partytag bis zum Ende: alle 30 Minuten (Gästeliste)
+      const party = now() <= (G.get('sc_cal_fenster', 0) || 0) && now() - (l.at || 0) > 30 * 60000;
+      if (geaendert || party || now() - (l.at || 0) > 6 * 3600000) scKalender().catch((e) => warn('Events an HA', e));
+    }
+    // Gästeliste eines Events (Teilnehmer der Event-Gruppe): nur, was die Liste zeigt – Name, Typ, Alter, Link;
+    // verschleierte Teilnehmer nur mit Typ und Alter
+    const GAST_TYP = (g) => { const x = (g || []).slice().sort().join(''); return { m: 'Mann', w: 'Frau', mw: 'Paar', mm: 'Männerpaar', ww: 'Frauenpaar' }[x] || (x ? 'Divers' : ''); };
+    async function evtGaeste(cms) {
+      const out = [];
+      for (let page = 1, guard = 0; guard < 40; guard++) {
+        const d = await apiGet('group/attendee/list', { _version: 2, page, cms_id: String(cms).replace(/^poppen:/, ''), limit: 30 });
+        const l = (d && d.users) || [];
+        for (const u of l) {
+          const n = normUser(u);
+          const roh = Array.isArray(u.gender) ? u.gender.filter(Boolean) : u.gender_string ? (u.gender_string === 'p' ? ['w', 'm'] : [u.gender_string]) : [];
+          const ages = (Array.isArray(u.age) ? u.age : u.age ? [u.age] : []).map(Number).filter((a) => a >= 18 && a <= 120).slice(0, 2);
+          if (n && n.nick) out.push({ n: n.nick, t: GAST_TYP(n.g), a: ages, l: 'https://www.poppen.de' + pathOfName(n.nick) });
+          else out.push({ t: GAST_TYP(roh), a: ages, anon: true });
+        }
+        if (!l.length || !d.next_page || d.next_page === page) break;
+        page = d.next_page;
+        await sleep(600);
+      }
+      return out;
     }
     async function scKalender() {
       const k = scKonto();
@@ -25584,6 +25644,15 @@
           await sleep(700);
         }
       } catch (e) { voll = false; warn('Event-Suche für HA', e); }
+      // 0.13.7: Gästeliste ab dem Partytag bis zum Ende (Ende unbekannt: Beginn + 8 h) – HA führt daraus die Event-Historie
+      const fenster = [];
+      for (const e of eigene) {
+        const s0 = Date.parse(e.start), e0 = Date.parse(e.end || '') || s0 + 8 * 3600000;
+        if (!(s0 - 864e5 <= now() && now() <= e0)) continue;
+        fenster.push(e0);
+        try { e.gaeste = await evtGaeste(e.id); } catch (err) { warn('Gästeliste für HA', err); }
+      }
+      G.set('sc_cal_fenster', fenster.length ? Math.max(...fenster) : 0);
       const c = G.get('sc_counter', null) || {};
       const angemeldet = eigene.filter((e) => e.status !== 'bookmarked').length, gemerkt = eigene.length - angemeldet;
       // passt die Zahl nicht zum Zähler (z. B. vergangene oder private Events), gilt die Übertragung als unvollständig

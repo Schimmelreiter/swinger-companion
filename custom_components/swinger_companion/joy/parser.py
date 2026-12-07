@@ -564,3 +564,24 @@ def parse_consumer_view(data: dict, details: EventDetails | None = None) -> Even
         d.description = text.strip()
     d.extra["graph_status"] = view.get("registrationStatus")
     return d
+
+
+GUEST_TYPE = {"MALE": "Mann", "FEMALE": "Frau", "COUPLE": "Paar", "FEMALE_COUPLE": "Frauenpaar", "MALE_COUPLE": "Männerpaar",
+              "FEMALE_TRANS": "Transfrau", "MALE_TRANS": "Transmann", "NONBINARY": "Nicht-binär"}
+
+
+def guest_from_graph(node: dict) -> dict:
+    """Ein Gast der Gästeliste (GraphQL) → {n?, t, a, l?, anon?}; nur, was die Gästeliste selbst zeigt."""
+    typ = GUEST_TYPE.get(str(node.get("registrationGender") or ""), str(node.get("registrationGender") or "").title())
+    ages = [a for a in (node.get("age"), node.get("agePartner")) if isinstance(a, int) and not isinstance(a, bool) and 18 <= a <= 120]
+    g: dict = {"t": typ, "a": ages}
+    if node.get("__typename") == "RegularEventGuestView" and node.get("guestId"):
+        name = str(node.get("name") or "")
+        g["n"] = name
+        slug = re.sub(r"[^a-z0-9_-]", "", name.lower()) or "x"
+        g["l"] = f"https://www.joyclub.de/profile/{int(node['guestId'])}.{slug}.html"
+    else:
+        g["anon"] = True
+        if node.get("__typename") == "ExternalEventGuestView":
+            g["t"] = (typ + " (extern)").strip()
+    return g

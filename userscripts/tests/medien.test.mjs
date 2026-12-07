@@ -159,3 +159,38 @@ test('Schreibweise: ein Profilbesuch ersetzt einen Nick in gemischter Schreibwei
   });
   assert.deepEqual(r, ['XSolo', 'YSolo'], 'Schreibweise bleibt; Kleinschreibung wird korrigiert');
 });
+
+test('Event-Historie: Einheiten werden angenommen; Party wählen und Vorschlag für leere Treffen', async () => {
+  const r = await page.evaluate(() => {
+    const F = window.__SC.F3, FL = window.__SC.FL;
+    const iso = (h) => new Date(Date.now() + h * 3600000).toISOString();
+    const n = F.empfangen([
+      { unit: 'f3/party/joyclub:111', ts: 1, value: true }, { unit: 'f3/party/joyclub:111/name', ts: 1, value: 'BIG LOVER' },
+      { unit: 'f3/party/joyclub:111/club', ts: 1, value: 'Club A' }, { unit: 'f3/party/joyclub:111/start', ts: 1, value: iso(-20) },
+      { unit: 'f3/party/joyclub:111/ende', ts: 1, value: iso(-14) }, { unit: 'f3/party/joyclub:111/link', ts: 1, value: 'https://www.joyclub.de/event/111.html' },
+      { unit: 'f3/party/joyclub:111/konto/joyclub:1', ts: 1, value: 'registered' },
+      { unit: 'f3/party/joyclub:111/gaeste', ts: 1, value: [{ n: 'Anna', t: 'Frau', a: [40], l: 'https://www.joyclub.de/profile/1.anna.html' }] },
+      { unit: 'f3/party/poppen:7', ts: 1, value: true }, { unit: 'f3/party/poppen:7/name', ts: 1, value: 'Alt' },
+      { unit: 'f3/party/poppen:7/start', ts: 1, value: iso(-24 * 10) }, { unit: 'f3/party/poppen:7/konto/poppen:9', ts: 1, value: 'bookmarked' },
+      { unit: 'f3/party/joyclub:999', ts: 1, value: true }, { unit: 'f3/party/joyclub:999/name', ts: 1, value: 'Zukunft' }, { unit: 'f3/party/joyclub:999/start', ts: 1, value: iso(48) },
+    ]);
+    const v = F.view().party['joyclub:111'];
+    return { n, konten: v.konten, gaeste: v.gaeste.length, hist: FL.historie().map((x) => x.wo), such: FL.historie('club a').map((x) => x.wo),
+      vor: FL.partyVorschlag('i:anna'), link: FL.historie()[0].link };
+  });
+  assert.equal(r.n, 15);
+  assert.deepEqual(r.konten, { 'joyclub:1': 'registered' }); assert.equal(r.gaeste, 1);
+  assert.deepEqual(r.hist, ['BIG LOVER', 'Alt'], 'nur begonnene, jüngste zuerst');
+  assert.deepEqual(r.such, ['BIG LOVER']);
+  assert.equal(r.vor.wo, 'BIG LOVER', 'Ende vor 14 h → Vorschlag'); assert.equal(r.vor.club, 'Club A');
+  assert.equal(r.link, 'https://www.joyclub.de/event/111.html');
+});
+
+test('Event-Historie: kein Vorschlag aus Partys fremder Konten oder älter als zwei Tage', async () => {
+  const r = await page.evaluate(() => {
+    const F = window.__SC.F3, FL = window.__SC.FL;
+    F.empfangen([{ unit: 'f3/party/joyclub:111/konto/joyclub:1', ts: 5, deleted: true }, { unit: 'f3/party/joyclub:111/konto/joyclub:5', ts: 5, value: 'registered' }]);
+    return FL.partyVorschlag('i:anna');
+  });
+  assert.equal(r, null);
+});

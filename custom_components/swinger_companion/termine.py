@@ -44,6 +44,7 @@ class Termin:
     display_title: str = ""
     description: str = ""
     platform: str = "joyclub"
+    gaeste: list | None = None   # 0.22: Gästeliste, wie das Skript sie schickt (poppen.de); JOYclub holt HA selbst
 
     @property
     def rule_key(self) -> str:
@@ -145,7 +146,8 @@ def termin_aus_push(platform: str, raw: dict[str, Any], default_hours: int, abk:
 
     return Termin(event_id=eid, url=url, status=status, title=title, start=start, end=end, end_source=source,
                   location=location, address=str(raw.get("address") or ""), city=city, latitude=num(raw.get("lat")),
-                  longitude=num(raw.get("lon")), display_title=display, description=desc, platform=platform)
+                  longitude=num(raw.get("lon")), display_title=display, description=desc, platform=platform,
+                  gaeste=raw["gaeste"][:3000] if isinstance(raw.get("gaeste"), list) else None)
 
 
 def quellen_fuer(mode: str) -> tuple[bool, bool]:

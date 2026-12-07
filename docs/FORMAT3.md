@@ -174,6 +174,25 @@ Die **Profilnotiz** einer Plattform (JOYclub, poppen.de) wird nicht gespeichert,
 Tampermonkey-Menü „Fickliste exportieren“: alle Einheiten als Datei (`format: swinger-companion-f3`), wahlweise mit
 Passwort (AES-GCM, PBKDF2). „Fickliste importieren“: je Einheit gewinnt der jüngere Stand; übernommene gehen an HA.
 
+### Event-Historie (`party`, ab HA 0.22)
+Gemeinsam für alle eigenen Konten, geschrieben von Home Assistant, in der Seite nirgends angezeigt; sie dient zum
+Vervollständigen von Treffen („Party wählen …“, Vorschlag bei leeren Treffen: Ende höchstens zwei Tage her).
+
+| Einheit | Wert |
+|---|---|
+| `party/<pf>:<event-id>` | `true` |
+| `party/<id>/name`, `club`, `wo`, `start`, `ende` | Text (Beginn/Ende ISO; Ende unbekannt: Beginn + 8 h) |
+| `party/<id>/link` | Link zur Party (`https://…`), bleibt auch nach dem Löschen der Party |
+| `party/<id>/konto/<k>` | eigener Stand des Kontos: `registered` \| `waitlist` \| `bookmarked` |
+| `party/<id>/gaeste` | Gästeliste `[{ n?, t, a, l?, anon? }]` (Name, Typ, Alter, Link zum Profil), höchstens 128 KB |
+
+Ablauf (`partys.py`, alle 10 Minuten): ab 24 h vor Beginn bis zum Ende aus den Terminen der Konten (Push und Pull).
+Verschwindet eine Party vor ihrem Ende aus einem vollständigen Stand eines Kontos, fällt dessen Stand weg; steht nach
+dem Ende kein Konto mehr darauf, wird die Party gelöscht. Gästeliste: JOYclub fragt Home Assistant selbst ab
+(Pull, `GetEventGuestListQuery`, höchstens alle 30 Minuten), poppen.de schickt das Skript mit den Terminen
+(`gaeste`, Teilnehmer der Event-Gruppe). Vor Beginn wird sie ersetzt, zwischen Beginn und Ende nur ergänzt, danach
+nicht mehr geändert.
+
 ### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
 

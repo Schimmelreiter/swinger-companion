@@ -45,6 +45,16 @@ Q_EVENT = """query GetEventConsumerView($eventId: Int!, $ageRestriction: EventAg
                  ... on EventLocationRegistered { name street city zipCode } }
       registrationStatus } ... on BaseError { message } } } }"""
 
+# 0.22: Gästeliste einer Party (wie die Seite sie zeigt; anonyme und externe Gäste ohne Namen)
+Q_GUESTS = """query GetEventGuestListQuery($eventId: Int!, $registrationGenders: [UniversalGender]!, $pagination: PaginationInput!,
+  $ageRestriction: EventAgeRestriction!) { eventAttendeeAdministration { getEventGuestsByRelevance(eventId: $eventId,
+  registrationGenders: $registrationGenders, pagination: $pagination, ageRestriction: $ageRestriction) {
+    __typename ... on GetEventGuestsByRelevanceResponse { guests { edges { node { __typename
+      ... on RegularEventGuestView { guestId name registrationGender age agePartner }
+      ... on AnonymousEventGuestView { registrationGender age agePartner }
+      ... on ExternalEventGuestView { registrationGender age } } }
+      pageInfo { endCursor hasNextPage } totalCount } } ... on BaseError { message } } } }"""
+
 
 class JoyclubError(Exception):
     """JOYclub not reachable or answered unexpectedly."""
@@ -278,6 +288,26 @@ class JoyclubClient:
         if cards is None:
             raise JoyclubError("GetEventsOfUserQuery: no event list in the answer")
         return cards
+
+    async def guests_graph(self, event_id: str) -> list[dict[str, Any]]:
+        """Gästeliste einer Party (alle Seiten): [{n?, t, a, l?, anon?}] wie in der Gästeliste sichtbar."""
+        out: list[dict[str, Any]] = []
+        after: str | None = None
+        for _ in range(50):
+            pagination: dict[str, Any] = {"first": 200, **({"after": after} if after else {})}
+            data = await self.graph("GetEventGuestListQuery", Q_GUESTS, {"eventId": int(event_id), "registrationGenders": [],
+                                                                          "pagination": pagination, "ageRestriction": AGE})
+            g = ((data.get("eventAttendeeAdministration") or {}).get("getEventGuestsByRelevance") or {})
+            if not isinstance(g.get("guests"), dict):
+                raise JoyclubError(f"GetEventGuestListQuery: {g.get('__typename')} {str(g.get('message') or '')[:120]}".strip())
+            for ed in g["guests"].get("edges") or []:
+                if isinstance(ed, dict) and isinstance(ed.get("node"), dict):
+                    out.append(parser.guest_from_graph(ed["node"]))
+            pi = g["guests"].get("pageInfo") or {}
+            if not pi.get("hasNextPage") or not pi.get("endCursor") or pi.get("endCursor") == after:
+                break
+            after = pi["endCursor"]
+        return out
 
     async def event_details_graph(self, card: parser.Card) -> parser.EventDetails:
         """Start, location and coordinates from the iCal file, the rest from the GraphQL interface (no event page)."""
