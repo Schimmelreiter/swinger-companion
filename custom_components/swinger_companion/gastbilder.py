@@ -85,7 +85,9 @@ class GastBilder:
                 await asyncio.sleep(pause)
             try:
                 async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
-                    if r.status == 200 and str(r.headers.get("Content-Type", "")).startswith("image/"):
+                    # 0.23.1: manche Bilder kommen als application/octet-stream – ob es ein Bild ist, entscheidet Pillow
+                    typ = str(r.headers.get("Content-Type", ""))
+                    if r.status == 200 and (typ.startswith("image/") or typ.startswith("application/octet-stream") or not typ):
                         # 0.23.1: ganz lesen – content.read(n) liefert nur, was gerade da ist (abgeschnittene Bilder)
                         raw = bytearray()
                         async for stueck in r.content.iter_chunked(1 << 16):
