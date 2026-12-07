@@ -146,9 +146,35 @@ Deshalb:
 | `art` | `partner` · `stamm` · `sonst` (der frühere Bezug „paar“ entfällt: gemeinsames Konto) |
 | `text` | freier Zusatz, bis 60 Zeichen |
 
-### Nur lokal (kein Abgleich)
-- **Profil-Archiv** (Stände einer Profilseite) und Bilddaten: Zwischenspeicher je Konto-ID im Browser bzw. Medien in
-  Home Assistant; nicht Teil der Fickliste.
+### Ergänzungen (Integration 0.21, Userscript 0.13)
+| Einheit | Wert |
+|---|---|
+| `person/<p>/tel` | `[{ nr, art }]` – mehrere Telefonnummern (bis 10), z. B. `art` „privat“, „WhatsApp“ |
+| `person/<p>/anschrift` | `{ strasse, plz, ort, land }` |
+| `person/<p>/kommentar` | gemeinsamer Kommentar zur Person (die Anmerkung im Eintrag bleibt je eigener Person) |
+| `konto/<k>/stand/<ts>` | **Profil-Archiv:** `{ nick, typ, ort, alter, warum, stufe, bild, seite, daten }`, höchstens 32 KB; `bild`/`seite` = SHA-256 einer Datei (Profilbild, gespeicherte Seite); ein neuer Stand nur, wenn sich die Angaben geändert haben |
+
+Konten ohne Plattform-ID: Telefon `tel:<Ziffern>`, sonst `<pf>:u:<sha16(Link)>`; besucht man das Profil später auf der
+Plattform, zieht das Konto auf `<pf>:<uid>` um (Personen, Medien, Auswahl und Treffen gehen mit).
+
+Die **Profilnotiz** einer Plattform (JOYclub, poppen.de) wird nicht gespeichert, nur auf ihrer Seite angezeigt.
+
+### Dateien (Medien, Archiv)
+- Jede Datei ist durch ihren SHA-256 bestimmt. In Home Assistant liegen alle in einem gemeinsamen Ordner
+  (`<config>/swinger_companion/_f3/`, Verzeichnis `.storage/swinger_companion.f3media`); `/v1/media/<sha>` liefert sie
+  (auch die Bilder der alten Fickliste).
+- Webhook des Userscripts: `f3have` (welche fehlen), `f3put` (Stück einer Datei, `off`/`size`, bis 4 MB; HA prüft
+  den SHA-256 und berechnet `dhash`/`px`), `f3get` (Stück oder Vorschaubild `w`), `f3vid` (Video aus HLS-Stücken,
+  SHA-256 erst am Ende).
+- Im Browser: das Original in der IndexedDB der Seite, auf der es gesammelt wurde; eine kleine Vorschau (≈160 px) im
+  Tampermonkey-Speicher, damit jede Plattform alle Bilder zeigen kann. Ohne Home Assistant holt „Original laden“ die
+  Datei über ein kleines Fenster der Herkunftsseite.
+
+### Sicherung
+Tampermonkey-Menü „Fickliste exportieren“: alle Einheiten als Datei (`format: swinger-companion-f3`), wahlweise mit
+Passwort (AES-GCM, PBKDF2). „Fickliste importieren“: je Einheit gewinnt der jüngere Stand; übernommene gehen an HA.
+
+### Nicht Teil der Fickliste
 - Einstellungen, Ignorier-/Whitelist: wie bisher (`cfg/`, `ign/`, `white/`).
 
 ## 3. Beispiel
@@ -178,6 +204,7 @@ treffen t:x1  ich i:wild  personen [p:s1]  konto joyclub:<AB>   (nur Anna getrof
 
 ## 5. Umzug aus Format 2
 
-Nicht automatisch. Für die eigene Installation sortiert Claude die Daten in Home Assistant um und fragt jeden unklaren
-Fall einzeln (Paarprofil oder dieselbe Person, wer ist der eigentliche Fick, welcher Status). Danach holen die Skripte
-den neuen Bestand aus Home Assistant; die alten Daten (JOYclub-Kopie, Ablage Format 2) bleiben als Sicherung liegen.
+Erledigt (07.12.2026): Claude hat die Daten in Home Assistant umsortiert (Fragen je unklarem Fall) und Archiv und
+Bilder aus den Browsern übernommen. Seit Userscript 0.13 liest und schreibt kein Skript mehr Format 2, und Home
+Assistant nimmt von Skripten keine Fickliste in Format 2 mehr an (HTTP 410). Die alten Daten im Browser bleiben in
+0.13 liegen; eine spätere Version löscht sie.

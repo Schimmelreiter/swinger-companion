@@ -16,16 +16,21 @@ Updates holt Tampermonkey automatisch.
 
 ## Was der Kern macht
 
-- **Ein Speicher für alle Seiten.** Fickliste, Textvorlagen, eigene Konten, Termin-Datei und gemeinsame Einstellungen
-  liegen im Tampermonkey-Speicher des Skripts (`sc_db_<Ablage>`, Format: [docs/FORMAT.md](../docs/FORMAT.md)).
-  Andere Tabs erfahren Änderungen über den Versionszähler `sc_dbv_<Ablage>`.
+- **Eine Fickliste für alle Seiten (0.13, Format 3):** [docs/FORMAT3.md](../docs/FORMAT3.md). `SC.F3` hält die Einheiten
+  im Tampermonkey-Speicher (`sc_f3_units`) und gleicht nur `f3/…` mit Home Assistant ab; `SC.FL` ist die gemeinsame
+  Oberfläche (Statusmenü mit „Bezug zu …“, Eintragsdialog mit Treffen, Konten, Bezügen, Kontakt, Medien und Archiv,
+  „Meine Fickliste“); `SC.M` die Medien (Original in der IndexedDB der Seite, Vorschau im Tampermonkey-Speicher,
+  Home Assistant). Jede Plattform meldet sich mit `SC.FL.plattform(pf, { ich, profil, profilnotiz?, partys?, nachStatus? })`.
+- **Gemeinsame Ablage** für Textvorlagen, eigene Konten, Termin-Datei (`sc_db_<Ablage>`, Format:
+  [docs/FORMAT.md](../docs/FORMAT.md)); andere Tabs erfahren Änderungen über `sc_dbv_<Ablage>`.
+- **Gastgeber (JOY+):** `window.__scHost = { name, massenScans: false, einstellungen: { <pf>: { label, oeffnen() } } }`
+  vor dem Start blendet Massen-Scans aus und ersetzt die Links zu den Einstellungen.
 - **Globale Regeln:** eine Einstellung für alle Plattformen (Gruppen, Altersgrenzen je Quelle, Paare, Bezeichnungen,
   Moppel-Liebhaber, AWO-Faktor, Automatik). JOYclub kann wegen der 1000er-Grenze eigene Grenzen haben.
 - **Home Assistant:** Fickliste, Einstellungen, interne Ignorierliste und Ausnahmen über `sync_v1`
   ([docs/SYNC.md](../docs/SYNC.md)).
 - **Gemeinsame Bausteine (0.10.0):** Grafiken (`SC.Gfx`), Einstufung (`SC.Regeln.einstufen`), Whitelist je Plattform
-  (`SC.Regeln.aufWhitelist`: Einträge ohne `pf` gelten überall), Fickliste-Status ändern (`SC.Fick.aendern`),
-  Warteschlangen (`SC.Warteliste`) und Besitzprüfung der Ablage (`SC.ablageGehoertMir`).
+  (`SC.Regeln.aufWhitelist`: Einträge ohne `pf` gelten überall), Warteschlangen (`SC.Warteliste`) und Besitzprüfung der Ablage (`SC.ablageGehoertMir`).
 - **Schalter je Seite:** Tampermonkey-Menü „Swinger Companion: <Seite> ausschalten / einschalten“.
 - **Aufräumen (0.9.0, einmalig):** löscht Schlüssel alter Stände. Daten, deren Übernahme nicht belegt ist, bleiben
   stehen; dann gibt es den Menüpunkt „Swinger Companion: Altdaten sichern und löschen“.

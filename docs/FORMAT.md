@@ -1,5 +1,8 @@
 # Gemeinsame Ablage – Formatdefinition
 
+> **Fickliste:** seit Userscript 0.13 nur noch Format 3 ([FORMAT3.md](FORMAT3.md)). Die Abschnitte zur Fickliste
+> (Ablagen `fick`, `arch`) beschreiben den alten Stand; Textvorlagen, `ich` und `meta` gelten weiter.
+
 Diese Ablage teilen sich alle Seitenmodule des Swinger Companion (JOYclub, poppen.de, xHamster, eroNity). Sie liegt
 im Tampermonkey-Speicher des Skripts, je Ablage ein Wert `sc_db_<Ablage>` (`{ Schlüssel: Eintrag }`). Keine der
 Plattform-Seiten kann sie lesen. Bis 0.5 lag sie als IndexedDB `opa-gemeinsam` hinter dem unsichtbaren

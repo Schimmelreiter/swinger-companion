@@ -158,7 +158,9 @@ Personen (gleich, welche `person_id` die Anfrage nennt) und kommen bei `GET /v1/
 Person mit. Ein Datensatz entsteht mit `f3/<sammlung>/<id>` = `true` und wird mit einer Löschmarke darauf gelöscht;
 ältere Änderungen seiner Elemente lehnt HA danach ab. Jedes Element hat seinen eigenen `ts`. `GET /v1/f3` liefert den
 ganzen Bestand als Datensätze mit `_ts`/`_by` je Element und `seq` (danach weiter über `/v1/sync`). Das Userscript
-bekommt `f3/` bei seinem Abgleich ebenfalls.
+bekommt `f3/` bei seinem Abgleich ebenfalls; seit 0.21 schickt es `prefixes: ["f3/"]` und bekommt dann nur diese.
+Die Fickliste im Format 2 (`fick/…`, Webhook ohne `kind`, `pic`, `vidpart`) nimmt HA von Skripten seit 0.21 nicht
+mehr an (HTTP 410); JOY+ liest sie noch, bis es auf Format 3 umgestellt ist.
 
 **Medien aus JOY+.** `POST /v1/sync/announce` mit `{person_id|account, items: [{unit: "fick/<id>/media/<sha256>", ts,
 bytes, sha256, mime}]}` → je Eintrag `have: "same"` oder `have: "older", send: true, upload: "<adresse>"`. Hochladen mit
