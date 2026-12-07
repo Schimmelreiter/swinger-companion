@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.0
+// @version      0.13.1
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -898,13 +898,16 @@
           const l = await lokal(sha);
           if (!l || !l.blob) continue;   // liegt auf einer anderen Seite: dort wird es hochgeladen
           const buf = new Uint8Array(await l.blob.arrayBuffer());
+          let abgelehnt = '';
           for (let off = 0; off < buf.length;) {
             const part = buf.subarray(off, off + PART);
-            const r = await SC.haFrage(adr, { kind: 'f3put', sha, mime: l.type || l.blob.type, size: buf.length, off, data: SC.b64(part) });
-            if (!r || !r.ok) throw new Error((r && r.error) || 'Hochladen abgelehnt');
+            const r = await SC.haFrage(adr, { kind: 'f3put', sha, mime: String(l.type || l.blob.type).split(';')[0], size: buf.length, off, data: SC.b64(part) });
+            if (!r) throw new Error('Home Assistant antwortet nicht');
+            if (!r.ok) { abgelehnt = r.error || 'abgelehnt'; break; }   // z. B. Dateityp: nicht die ganze Warteschlange aufhalten
             if (r.done) break;
             off = r.next;
           }
+          if (abgelehnt) console.warn('[Swinger Companion] Datei nicht hochgeladen', sha.slice(0, 12), abgelehnt);
           up = up.filter((x) => x !== sha); n++;
           SC.gs(K_UP, up);
         }
@@ -975,7 +978,109 @@
       setTimeout(() => window.close(), 300);
     }
     if (window.top === window && /#sc-medium=/.test(location.hash)) setTimeout(() => alsHerkunft().catch(() => {}), 500);
-    return Object.freeze({ sammeln, aufnehmen, holen, hochladen, vorschauUrl, originalUrl, lokal, bildInfo, shaVon });
+
+    // ---------- Videos: Adressen sind dynamisch – die Datei kommt nach HA (und als Kopie in die Seite) ----------
+    // HLS in Stücken an HA (f3vid, das MP4 setzt HA zusammen; SHA erst am Ende); teile(onPart(bytes, i, last, mime))
+    const VPART = 5 << 20;
+    async function videoHls(teile) {
+      const adr = SC.haUrl();
+      if (!SC.haAdresse(adr)) throw new Error('ohne Home Assistant');
+      const up = 'v' + SC.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      let ergebnis = null;
+      let n = 0;
+      await teile(async (bytes, i, last, mime) => {
+        // HA nimmt höchstens 6 MB je Stück: große HLS-Stücke weiter teilen
+        for (let off = 0; off < bytes.length; off += VPART) {
+          const ende = !!last && off + VPART >= bytes.length;
+          const r = await SC.haFrage(adr, { kind: 'f3vid', up, i: n++, last: ende, mime: mime === 'video/mp4' ? 'video/mp4' : 'video/mp2t', data: SC.b64(bytes.subarray(off, off + VPART)) });
+          if (!r || !r.ok) throw new Error((r && r.error) || 'Video abgelehnt');
+          if (ende) ergebnis = r;
+        }
+      });
+      if (!ergebnis || !ergebnis.sha) throw new Error('Video unvollständig');
+      return ergebnis.sha;
+    }
+    // Medium eines Kontos um den SHA-256 seiner Datei ergänzen (alle anderen Angaben bleiben)
+    function mediumDatei(kid, k, sha, extra = {}) {
+      const m = ((F.view().konto[kid] || {}).medien || []).find((x) => x.k === k);
+      if (!m) return;
+      const { k: _k, personen: _p, ...v } = m;
+      F.aendern([{ unit: `f3/konto/${kid}/medium/${k}`, value: Object.assign(v, extra, { sha }) }], `script ${SC.VER} video`);
+    }
+    // Wächter je Plattform: Videos der Fickliste ohne Datei der Reihe nach laden (nur oberstes Fenster, ein Tab je Plattform)
+    //  laden(konto, medium) → { blob } (fertige Datei, z. B. MP4) | { teile } (HLS in Stücken) | null (nicht möglich)
+    function videoWaechter(pf, laden, { alle = 120000 } = {}) {
+      if (window.top !== window) return;
+      const K_TRY = 'sc_m_vid_' + pf, K_LOCK = 'sc_m_vid_lock_' + pf;
+      let busy = false;
+      const tick = async () => {
+        if (busy || !SC.haAdresse(SC.haUrl())) return;
+        const l = SC.gm(K_LOCK, null);
+        if (l && l.tab !== SC.TAB_ID && SC.now() - l.at < 10 * 60000) return;
+        const tries = SC.gm(K_TRY, {}) || {};
+        const V = F.view();
+        let ziel = null;
+        for (const k of Object.values(V.konto)) {
+          if (k.pf !== pf || k.tot) continue;
+          for (const m of k.medien || []) if (m.art === 'video' && !m.sha && SC.now() - (tries[k.id + '|' + m.k] || 0) > 6 * 3600000) { ziel = { k, m }; break; }
+          if (ziel) break;
+        }
+        if (!ziel) return;
+        busy = true; SC.gs(K_LOCK, { tab: SC.TAB_ID, at: SC.now() });
+        tries[ziel.k.id + '|' + ziel.m.k] = SC.now(); SC.gs(K_TRY, tries);
+        try {
+          const q = await laden(ziel.k, ziel.m);
+          if (!q) return;
+          let sha;
+          if (q.blob) { sha = (await aufnehmen(q.blob)).sha; await hochladen(); }
+          else if (q.teile) sha = await videoHls(q.teile);
+          if (sha) mediumDatei(ziel.k.id, ziel.m.k, sha);
+        } catch (e) { console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); }
+        finally { busy = false; SC.gs(K_LOCK, null); }
+      };
+      setTimeout(tick, 30000);
+      setInterval(tick, alle);
+    }
+    // HLS-Video (beste Qualität) in Stücken laden: MPEG-TS oder fMP4 (Init-Stück zuerst)
+    async function hlsTeile(src, onPart, headers = {}) {
+      const get = (u, type) => new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url: u, responseType: type, timeout: 120000, headers,
+        onload: (x) => (x.status >= 200 && x.status < 300 ? resolve(x.response) : reject(new Error('Video: HTTP ' + x.status))),
+        onerror: () => reject(new Error('Video nicht erreichbar')), ontimeout: () => reject(new Error('Video: Zeitüberschreitung')) }));
+      const master = String(await get(src, 'text'));
+      const lines = master.split(/\r?\n/);
+      let best = '', bw = -1;
+      for (let i = 0; i < lines.length; i++) { const m = /BANDWIDTH=(\d+)/.exec(lines[i]); if (m && +m[1] > bw && lines[i + 1]) { bw = +m[1]; best = lines[i + 1].trim(); } }
+      const pl = best ? new URL(best, src).href : src;
+      const list = best ? String(await get(pl, 'text')) : master;
+      if (/#EXT-X-KEY:METHOD=(?!NONE)/.test(list)) throw new Error('Video ist verschlüsselt');
+      const segs = list.split(/\r?\n/).filter((x) => x && !x.startsWith('#')).map((x) => new URL(x.trim(), pl).href);
+      if (!segs.length) throw new Error('Video ohne Inhalt');
+      const init = /#EXT-X-MAP:[^\n]*URI="([^"]+)"/.exec(list);
+      const mime = init || /\.(m4s|mp4)(\?|$)/i.test(segs[0]) ? 'video/mp4' : 'video/mp2t';
+      if (init) segs.unshift(new URL(init[1], pl).href);
+      for (let i = 0; i < segs.length; i++) await onPart(new Uint8Array(await get(segs[i], 'arraybuffer')), i, i === segs.length - 1, mime);
+      return mime;
+    }
+    // fertige MP4-Datei in Stücken (Range-Anfragen) laden – die Adresse ist meist nur kurz gültig
+    async function mp4Teile(url, onPart, headers = {}) {
+      const get = (von) => new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url, responseType: 'arraybuffer', timeout: 180000,
+        headers: Object.assign({ Range: `bytes=${von}-${von + VPART - 1}` }, headers),
+        onload: (x) => (x.status === 206 || x.status === 200 ? resolve(x) : reject(new Error('Video: HTTP ' + x.status))),
+        onerror: () => reject(new Error('Video nicht erreichbar')), ontimeout: () => reject(new Error('Video: Zeitüberschreitung')) }));
+      let von = 0, i = 0, gesamt = Infinity;
+      while (von < gesamt) {
+        const x = await get(von);
+        const b = new Uint8Array(x.response || new ArrayBuffer(0));
+        if (x.status === 200) { await onPart(b, i, true, 'video/mp4'); return; }   // Server ignoriert Range: ganze Datei
+        const m = /\/(\d+)\s*$/im.exec(/content-range:[^\n]*/i.exec(x.responseHeaders || '') || '');
+        if (m) gesamt = +m[1];
+        if (!b.length) throw new Error('Video leer');
+        von += b.length;
+        await onPart(b, i++, von >= gesamt, 'video/mp4');
+        if (!Number.isFinite(gesamt)) throw new Error('Video: Größe unbekannt');
+      }
+    }
+    return Object.freeze({ sammeln, aufnehmen, holen, hochladen, vorschauUrl, originalUrl, lokal, bildInfo, shaVon, videoHls, videoWaechter, hlsTeile, mp4Teile, mediumDatei });
   })();
 
   // =====================================================================
@@ -1605,7 +1710,7 @@
           s2.addEventListener('toggle', async () => {
             if (!s2.open || inhalt.childNodes.length) return;
             if (st.bild) SC.M.vorschauUrl(st.bild).then((u) => { if (u) inhalt.prepend(el('img', { src: u, style: 'max-width:160px;border-radius:6px;display:block;margin-bottom:6px' })); });
-            if (st.seite) inhalt.append(el('button', { class: 'btn klein', text: 'Gespeicherte Seite öffnen', onclick: async () => { const u = await SC.M.originalUrl(st.seite, k.pf); if (u) window.open(u, '_blank'); else toast('Seite nicht verfügbar'); } }));
+            if (st.seite) inhalt.append(el('button', { class: 'btn klein', text: 'Archivkopie der Seite öffnen', onclick: async () => { if (!(await archivOeffnen(st.seite, k.pf))) toast('Archivkopie nicht verfügbar'); } }));
             inhalt.append(el('pre', { style: 'white-space:pre-wrap;margin:6px 0 0;font:12px system-ui', text: archivText(st.daten) }));
           });
           d.append(s2);
@@ -1754,17 +1859,106 @@
       // 2. nur Konten, die schon in der Fickliste stehen (fremde Profile werden nicht gesammelt)
       if (!V.konto[kid] && !alt) return 0;
       ch.push(...kontoAenderungen(kid, prof, V));
-      // 3. Archiv: neuer Stand, wenn sich die Angaben geändert haben
-      if (daten && typeof daten === 'object') {
-        const k = V.konto[kid] || {}, letzt = (k.staende || []).slice(-1)[0];
-        const vergl = (x) => JSON.stringify(Object.assign({}, x, { at: 0, warum: 0, bild: 0, seite: 0 }));
-        const neu = Object.assign({ nick: prof.nick, warum: 'Profilaufruf' }, daten);
-        if (!letzt || vergl(letzt) !== vergl(neu)) {
-          const v = JSON.stringify(neu).length > 30000 ? Object.assign({}, neu, { daten: undefined }) : neu;
-          ch.push({ unit: U('konto', kid, 'stand', String(SC.now())), value: JSON.parse(JSON.stringify(v)) });
-        }
-      }
+      // 3. Archiv: neuer Stand (mit Kopie der Seite), wenn sich die Angaben geändert haben
+      if (daten && typeof daten === 'object') ch.push(...standAblegen(pf, kid, Object.assign({ nick: prof.nick, warum: 'Profilaufruf' }, daten), { doc: document, url: location.href.split('#')[0] }, V));
       return ch.length ? F.aendern(ch, quelle(pf)) : 0;
+    }
+
+    // ---------- Archivkopie einer Profilseite (sieht nach dem Löschen aus wie vorher) ----------
+    // HTML ohne Skripte und ohne eigene Knöpfe, Stylesheets eingebettet, Bilder als eigene Dateien (sc-medium:<sha>)
+    async function seitenKopie(doc, url, nick = '') {
+      const basis = url || doc.URL || location.href;
+      const d = doc.documentElement.cloneNode(true);
+      const abs = (u) => { try { return new URL(u, basis).href; } catch (e) { return ''; } };
+      const bestes = (set) => String(set || '').split(',').map((x) => x.trim().split(/\s+/)).filter((x) => x[0]).map((x) => [x[0], parseFloat(x[1]) || 1]).sort((a, b) => b[1] - a[1])[0];
+      // Bildquelle je <img> (bei der lebenden Seite das tatsächlich geladene Bild)
+      const oi = [...doc.querySelectorAll('img')], ci = [...d.querySelectorAll('img')];
+      ci.forEach((im, i) => {
+        const o = oi[i] || im;
+        const pic = im.parentElement && im.parentElement.tagName === 'PICTURE' ? im.parentElement : null;
+        const ss = pic && pic.querySelector('source') ? (pic.querySelector('source').getAttribute('srcset') || pic.querySelector('source').getAttribute('data-srcset')) : '';
+        const u = (o.currentSrc && !/^data:/.test(o.currentSrc) ? o.currentSrc : '') || (bestes(ss) || [])[0] || (bestes(im.getAttribute('srcset') || im.getAttribute('data-srcset')) || [])[0] || im.getAttribute('data-src') || im.getAttribute('src') || '';
+        im.setAttribute('data-sc-src', abs(u));
+        if (pic) for (const so of pic.querySelectorAll('source')) so.remove();
+        im.removeAttribute('srcset'); im.removeAttribute('data-srcset'); im.removeAttribute('loading');
+      });
+      for (const x of d.querySelectorAll('script, noscript, iframe, object, embed, template, base, link[rel="preload"], link[rel="modulepreload"], link[rel="prefetch"], link[rel="preconnect"], link[rel="dns-prefetch"], #sc-fl-host, [id^="sc-"], [id^="vaf-"], [id^="xhsc-"], [id^="jaf-"], [class^="jaf-"], [class*=" jaf-"], [id^="ern-"], [class^="ern-"], [class*=" ern-"], [class^="xhsc-"], [class*=" xhsc-"], [class^="vaf-"], [class*=" vaf-"]')) x.remove();
+      for (const x of d.querySelectorAll('*')) for (const a of [...x.attributes]) if (/^on/i.test(a.name)) x.removeAttribute(a.name);
+      for (const a of d.querySelectorAll('a[href]')) a.setAttribute('href', abs(a.getAttribute('href')));
+      // Stylesheets einbetten (höchstens 4 MB)
+      let css = 0;
+      for (const l of d.querySelectorAll('link[rel~="stylesheet"][href]')) {
+        const href = abs(l.getAttribute('href'));
+        try {
+          const t = await (await SC.M.holen(href)).text();
+          if (css + t.length > 4e6) continue;
+          css += t.length;
+          const st = doc.createElement('style');
+          st.textContent = `/* ${href} */\n` + t.replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/)([^'")]+)\1\s*\)/g, (_, q, u) => `url(${q}${new URL(u, href).href}${q})`);
+          l.replaceWith(st);
+        } catch (e) { l.setAttribute('href', href); }
+      }
+      // Bilder als Dateien (je Kopie höchstens 120, Symbole < 2 KB bleiben Adressen)
+      const schon = new Map();
+      let n = 0;
+      for (const im of d.querySelectorAll('img[data-sc-src]')) {
+        const u = im.getAttribute('data-sc-src');
+        im.removeAttribute('data-sc-src');
+        if (!/^https:\/\//.test(u)) { if (u) im.setAttribute('src', u); continue; }
+        let sha = schon.get(u);
+        if (sha === undefined && n < 120) {
+          n++; sha = '';
+          try { const b = await SC.M.holen(u); if (/^image\/(jpeg|png|webp|gif|avif)/.test(b.type) && b.size >= 2048) sha = (await SC.M.aufnehmen(b)).sha; } catch (e) { /* bleibt Adresse */ }
+          schon.set(u, sha);
+        }
+        im.setAttribute('src', sha ? 'sc-medium:' + sha : u);
+      }
+      const head = d.querySelector('head') || d.insertBefore(doc.createElement('head'), d.firstChild);
+      const meta = doc.createElement('meta'); meta.setAttribute('charset', 'utf-8');
+      const base = doc.createElement('base'); base.setAttribute('href', basis); base.setAttribute('target', '_blank');
+      head.prepend(meta, base);
+      const body = d.querySelector('body');
+      if (body) {
+        const b = doc.createElement('div');
+        b.setAttribute('style', 'position:sticky;top:0;z-index:2147483647;background:#5a1414;color:#fff;font:13px system-ui,sans-serif;padding:6px 12px;text-align:center');
+        b.textContent = `Archivkopie${nick ? ' von ' + nick : ''} · ${new Date().toLocaleString('de-DE')} · ${basis}`;
+        body.prepend(b);
+      }
+      const blob = new Blob(['<!doctype html>\n' + d.outerHTML], { type: 'text/html' });
+      return (await SC.M.aufnehmen(blob)).sha;
+    }
+    // gespeicherte Archivkopie öffnen: Bilder aus der eigenen Ablage bzw. HA einsetzen
+    async function archivOeffnen(sha, pf) {
+      const u = await SC.M.originalUrl(sha, pf);
+      if (!u) return false;
+      let html = await (await fetch(u)).text();
+      URL.revokeObjectURL(u);
+      for (const s2 of new Set(html.match(/sc-medium:[0-9a-f]{64}/g) || [])) {
+        const o = await SC.M.originalUrl(s2.slice(10), pf);
+        html = html.split(s2).join(o || 'data:,');
+      }
+      const w = window.open(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '_blank');
+      return !!w;
+    }
+    // Stand im Archiv ablegen, wenn sich die Angaben geändert haben → Änderungsliste (Kopie und Bild folgen nachträglich)
+    //  neu = { nick, typ, ort, alter, warum, bildUrl?, daten }, opt = { doc, url } für die Archivkopie der Seite
+    const standVergl = (x) => JSON.stringify(Object.assign({}, x, { at: 0, warum: 0, bild: 0, seite: 0, bildUrl: 0 }));
+    function standAblegen(pf, kid, neu, { doc = null, url = '' } = {}, V = F.view()) {
+      const k = V.konto[kid] || {}, letzt = (k.staende || []).slice(-1)[0];
+      const bildUrl = /^https:\/\//.test(neu.bildUrl || '') ? neu.bildUrl : '';
+      const n2 = Object.assign({}, neu); delete n2.bildUrl;
+      if (letzt && standVergl(letzt) === standVergl(n2)) return [];
+      const v = JSON.parse(JSON.stringify(JSON.stringify(n2).length > 30000 ? Object.assign({}, n2, { daten: undefined }) : n2));
+      const unit = U('konto', kid, 'stand', String(SC.now()));
+      if (doc || bildUrl) {
+        setTimeout(async () => {
+          const extra = {};
+          if (bildUrl) { try { extra.bild = (await SC.M.aufnehmen(await SC.M.holen(bildUrl))).sha; } catch (e) { /* ohne Bild */ } }
+          if (doc) { try { extra.seite = await seitenKopie(doc, url, n2.nick); } catch (e) { console.warn('[Swinger Companion] Archivkopie', e); } }
+          if (Object.keys(extra).length) F.aendern([{ unit, value: Object.assign({}, v, extra) }], quelle(pf));
+        }, 0);
+      }
+      return [{ unit, value: v }];
     }
 
     // Profil gelöscht/gesperrt: Konto der Fickliste als tot markieren (true, wenn es eins war)
@@ -1807,7 +2001,44 @@
         } })));
     }
 
-    return Object.freeze({ exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    // ---------- Lebendprüfung je Plattform: Konten der Fickliste nacheinander, je Konto höchstens 1× am Tag ----------
+    //  pruefen(konto) → 'ok' | 'dead' | '' (unklar) oder { st: 'ok', daten, doc?, url? } – daten/doc ergeben einen Archivstand
+    //  darf() → false = gerade nicht (z. B. sichtbar angemeldet)
+    //  danach(konto, ergebnis) optional (z. B. JOYclub: fehlende Albumbilder holen)
+    function lebendWaechter(pf, { pruefen, darf = () => true, danach = null, alle = 60000, tag = 864e5 }) {
+      if (window.top !== window) return;
+      const K_CHK = 'sc_live_' + pf, K_LOCK = 'sc_live_lock_' + pf;
+      let busy = false;
+      const tick = async () => {
+        if (busy || !darf()) return;
+        const l = SC.gm(K_LOCK, null);
+        if (l && l.tab !== SC.TAB_ID && SC.now() - l.at < 5 * 60000) return;
+        const chk = SC.gm(K_CHK, {}) || {};
+        const mit = new Set(Object.values(F.view().eintrag).filter((e) => e.status).map((e) => e.id.split('/')[1]));
+        const k0 = Object.values(F.view().konto).filter((x) => x.id.startsWith(pf + ':') && !/^(u|n):/.test(x.id.slice(pf.length + 1)) && (x.personen || []).some((p) => mit.has(p)))
+          .filter((x) => SC.now() - (chk[x.id] || 0) > tag).sort((a, b) => (chk[a.id] || 0) - (chk[b.id] || 0))[0];
+        if (!k0) return;
+        const k = Object.assign({ uid: k0.id.slice(pf.length + 1) }, k0);
+        busy = true; SC.gs(K_LOCK, { tab: SC.TAB_ID, at: SC.now() });
+        chk[k.id] = SC.now(); SC.gs(K_CHK, chk);
+        try {
+          const r = await pruefen(k);
+          const st = r && typeof r === 'object' ? r.st : r;
+          if (st === 'ok' && r && typeof r === 'object' && r.daten) {
+            const ch = standAblegen(pf, k.id, Object.assign({ nick: k.nick, warum: 'Lebendprüfung' }, r.daten), { doc: r.doc || null, url: r.url || '' });
+            if (ch.length) F.aendern(ch, quelle(pf));
+          }
+          if (st === 'dead' && !k.tot) { F.aendern([{ unit: U('konto', k.id, 'tot'), value: SC.now() }], quelle(pf)); vermerk(pf, k.uid || k.id.slice(pf.length + 1), `Profil ${k.nick || ''} gelöscht oder gesperrt (Lebendprüfung)`); }
+          else if (st === 'ok' && k.tot) F.aendern([{ unit: U('konto', k.id, 'tot'), value: null }], quelle(pf));
+          if (danach && st === 'ok') await danach(k);
+        } catch (e) { console.warn('[Swinger Companion] Lebendprüfung', pf, k.nick, e.message || e); }
+        finally { busy = false; SC.gs(K_LOCK, null); }
+      };
+      setTimeout(tick, 45000);
+      setInterval(tick, alle);
+    }
+
+    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -8278,6 +8509,7 @@
         if (n.startsWith('jaf-bg-evst-')) return evStornoFrame();
         if (n.startsWith('jaf-bg-ms')) return msFrame();
         if (n.startsWith('jaf-bg-mj-')) return mjFrame();
+        if (n.startsWith('jaf-bg-alb-')) return albFrame();
         if (n === 'jaf-bg-reg') return regFrame();
         if (n === 'jaf-bg-grp') return grpFrame();
       }
@@ -12870,10 +13102,115 @@
         flVisitDone = key;
         setTimeout(() => {
           try {
-            const d = flCollect();
-            SC.FL.profilBesucht('joyclub', { nick: d.nick, typ: d.type, ort: d.place, alter: d.ages, daten: { tagline: d.tagline, sed: d.sed, secs: d.secs, bs: d.bs, prefs: d.prefs, imgUrl: d.imgUrl } });
+            SC.FL.profilBesucht('joyclub', joyArchiv(document));
           } catch (e) { console.warn('[Swinger Companion] JOYclub: Archiv', e); }
         }, 2500);
+      }
+
+      // Angaben einer Profilseite für das Archiv (auch aus einer geladenen Seite)
+      function joyArchiv(doc) {
+        const d = flCollect(doc);
+        if (doc !== document) {
+          const lab = [...doc.querySelectorAll('[aria-label^="Profil von "]')].map((e) => e.getAttribute('aria-label'))[0] || '';
+          const t = doc.querySelector('.profile-base-info__line-2 > span');
+          d.nick = lab ? lab.replace(/^Profil von /, '').split(',')[0].trim() : d.nick;
+          d.type = (t && t.textContent.trim()) || (lab.split(',')[1] || '').trim();
+          const a = [...doc.querySelectorAll('.profile-base-info__line-2 span')].map((e) => e.textContent || '').find((x) => /jahre/i.test(x));
+          d.ages = a ? (a.match(/\d{2,3}/g) || []).map(Number).filter((n) => n >= 18 && n <= 120).slice(0, 2) : [];
+        }
+        const kopf = ((doc.querySelector('.profile-base-info') || {}).textContent || '').replace(/\s+/g, ' ').trim();
+        const zahlen = [...doc.querySelectorAll('.profile-statistics, [class*="profile-counter"], [class*="profile-stat"]')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 20);
+        const gruppen = [...doc.querySelectorAll('a[href*="/gruppe/"], a[href*="/group/"]')].map((a) => a.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 80);
+        return { nick: d.nick, typ: d.type, ort: d.place, alter: d.ages, bildUrl: d.imgUrl,
+          daten: { tagline: d.tagline, kopf, sed: d.sed, secs: d.secs, bs: d.bs, prefs: d.prefs, zahlen, gruppen } };
+      }
+      // ---- Lebendprüfung und Wächter (nur unsichtbar angemeldet: Profilaufrufe wären sonst Besuche) ----
+      function flClassifyDoc(r, pid) {
+        const html = r.html || '';
+        let finalPath = ''; try { finalPath = new URL(r.url).pathname; } catch (e) { /* egal */ }
+        if (r.status === 404 || r.status === 410) return 'dead';
+        if (r.doc && parseProfileDoc(r.doc)) return /deaktiviert|pausiert/i.test(((r.doc.querySelector('.profile-base-info, header') || {}).textContent || '')) ? 'deact' : 'ok';
+        if (/(vorübergehend\s+)?deaktiviert|pausiert/i.test(html)) return 'deact';
+        if (finalPath && !new RegExp(`/(profile|my)/${pid}\\.`).test(finalPath)) return 'dead';
+        if (/nicht gefunden|existiert nicht|gelöscht/i.test(html)) return 'dead';
+        return '';
+      }
+      const FW_Q = `query scFickAlbums($id: ID!) { profileAlbum { listByUserId(id: $id) { __typename ... on ProfileAlbumListByUserIdSuccess {
+        mainAlbum { userImageIdList }
+        regularAlbumResultList { __typename ... on ProfilePublicRegularAlbum { id title userImageIdList } ... on ProfilePrivateRegularAlbum { id title userImageIdList } } } } } }`;
+      async function fwAlben(uid) {
+        const r = await api2('POST', '/graph/', { operationName: 'scFickAlbums', query: FW_Q, variables: { id: String(uid) } });
+        const l = r && r.data && r.data.profileAlbum && r.data.profileAlbum.listByUserId;
+        if (!l || !/Success$/.test(l.__typename || '')) throw new Error('Alben nicht lesbar' + (l && l.__typename ? ' (' + l.__typename + ')' : ''));
+        const out = [{ id: '', title: '', ids: ((l.mainAlbum && l.mainAlbum.userImageIdList) || []).map(String) }];
+        for (const a of l.regularAlbumResultList || []) if (a && a.id) out.push({ id: String(a.id), title: String(a.title || ''), ids: (a.userImageIdList || []).map(String) });
+        return out;
+      }
+      // im Frame: Album-Seite fertig laden (nachscrollen, bis die Anzahl steht), dann die Bilder übernehmen
+      async function albFrame() {
+        let last = -1, same = 0;
+        for (let i = 0; i < 45 && same < 3; i++) {
+          await sleep(1000);
+          try { window.scrollTo(0, document.body.scrollHeight); } catch (e) { /* egal */ }
+          const m = document.querySelector('main.profile-container') || document.querySelector('main');
+          const n = m ? m.querySelectorAll('a[href*="media_id_"]').length : 0;
+          if (n && n === last) same++; else same = 0;
+          last = n;
+        }
+        let added = 0;
+        try {
+          const V = SC.F3.view();
+          for (const [uid, items] of flPagePics()) if (V.konto['joyclub:' + uid]) added += await SC.M.sammeln('joyclub', 'joyclub:' + uid, items, { max: 400 });
+        } catch (e) { bgPost({ error: String((e && e.message) || e) }); return; }
+        bgPost({ ok: true, found: Math.max(0, last), added });
+      }
+      // Wächter: fehlende Albumbilder eines lebenden Kontos (höchstens 4 Alben je Durchgang)
+      async function flAlbenHolen(k) {
+        const alben = await fwAlben(k.uid);
+        const have = new Set((k.medien || []).map((m) => m.k));
+        const offen = alben.filter((a) => a.ids.some((id) => !have.has(flPicKey('joyclub', id))));
+        const slug = (String(k.url || '').match(/\/profile\/\d+\.([^/?#]+)\.html/) || [])[1] || String(k.nick || '').toLowerCase();
+        for (const a of offen.slice(0, 4)) {
+          try { await bgFrameG(`${location.origin}/profile/fotoalbum/${k.uid}${a.id ? '-' + a.id : ''}.${slug}.html`, 'jaf-bg-alb-' + Date.now().toString(36), null, 120000); }
+          catch (e) { if (e && e.gate) break; console.warn('[Swinger Companion] JOYclub: Album', e.message || e); }
+          await sleep(4000 + Math.random() * 4000);
+        }
+      }
+      if (!IN_FRAME) {
+        SC.FL.lebendWaechter('joyclub', {
+          darf: () => visibilityFromDoc(document) !== 1 && !scanActive(),
+          pruefen: async (k) => {
+            const r = await jfetch(location.origin + `/profile/${k.uid}.html`);
+            const st = flClassifyDoc(r, k.uid);
+            if (st === 'ok' && r.doc) { try { return { st, doc: r.doc, url: r.url, daten: joyArchiv(r.doc) }; } catch (e) { return st; } }
+            return st === 'deact' ? '' : st;
+          },
+          danach: (k) => flAlbenHolen(k),
+        });
+        // Videos der Fickliste: Adressen sind nur kurz gültig – die Datei kommt nach HA
+        SC.M.videoWaechter('joyclub', async (k, m) => (m.vid ? { teile: (on) => flVideoParts(m.vid, k.id.split(':')[1], on) } : null));
+      }
+      // Ein JOYclub-Video in Stücken (HLS, beste Qualität)
+      async function flVideoParts(vid, vuid, onPart) {
+        let ck = (unsafeWindow.joy && unsafeWindow.joy.my && unsafeWindow.joy.my.cache_killer) || '';
+        const ckIn = (html) => { const m = /data-cache-killer="([0-9a-f]{20,64})"/.exec(html || ''); return m ? m[1] : ''; };
+        if (!ck) ck = ckIn(document.documentElement.outerHTML) || ckIn(await (await fetch(location.origin + '/', { credentials: 'include' })).text());
+        const body = 'cache_killer=' + encodeURIComponent(ck) + '&data=' + encodeURIComponent(JSON.stringify({ media_id_list: [Number(vid)], media_set_id: 0, media_source: 4, media_user_id: Number(vuid) }));
+        const r = await fetch(location.origin + '/video/lightbox/data', { method: 'POST', credentials: 'include', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } });
+        if (!r.ok) throw new Error('Video-Angaben: HTTP ' + r.status);
+        const it = ((await r.json()).content || {}).lightbox_data_list || {};
+        const html = (it[vid] || Object.values(it)[0] || {}).media_html || '';
+        const box = new DOMParser().parseFromString(html, 'text/html');
+        const v = box.querySelector('[data-video]');
+        if (!v) throw new Error('kein Video gefunden');
+        const src = JSON.parse(v.getAttribute('data-video') || '{}').video_source;
+        // Zugang zu uservideo.joyclub.de: signierte Cookies holen und setzen (wie der Player)
+        const cfg = JSON.parse(v.getAttribute('data-cookie-config') || 'null');
+        if (cfg && cfg.payload_json) {
+          const c = ((await (await fetch(location.origin + '/aws/aws_signed_cookies?mode=' + encodeURIComponent(cfg.modus || 'user') + '&payload=' + encodeURIComponent(cfg.payload_json), { credentials: 'include' })).json()) || {}).content || {};
+          for (const [kk, vv] of Object.entries(c.cookie_list || {})) document.cookie = `${kk}=${vv}; domain=${c.domain}; path=${c.path || '/'}${c.expires ? '; expires=' + c.expires : ''}; secure`;
+        }
+        return SC.M.hlsTeile(src, onPart);
       }
 
       // ---- ClubMail: gelöschte Konten erkennen (Konto der Fickliste als gelöscht vermerken), JOY-Team-Löschmeldungen ----
@@ -20273,6 +20610,66 @@
         });
       },
     });
+    // ---- Lebendprüfung und Gedächtnis: über user/info (ohne sichtbaren Besuch), je Konto höchstens 1× am Tag ----
+    // flüchtige Angaben (online, zuletzt da, Zähler, Sitzungen) bleiben draußen, sonst entstünde jeden Tag ein neuer Stand
+    function popStandDaten(x, tiefe = 0) {
+      if (x == null || tiefe > 6) return undefined;
+      if (Array.isArray(x)) return x.slice(0, 100).map((y) => popStandDaten(y, tiefe + 1)).filter((y) => y !== undefined);
+      if (typeof x !== 'object') return typeof x === 'string' ? x.slice(0, 4000) : x;
+      const o = {};
+      for (const [k, v] of Object.entries(x)) {
+        if (/online|last|login|visit|seen|count|session|token|footprint|hide|sid$|^is_?typing|unread|badge|activity|timestamp|expires|signature/i.test(k)) continue;
+        const w = popStandDaten(v, tiefe + 1);
+        if (w !== undefined && !(typeof w === 'object' && w && !Object.keys(w).length)) o[k] = w;
+      }
+      return o;
+    }
+    if (ON_POPPEN) {
+      SC.FL.lebendWaechter('poppen', {
+        darf: () => isOn() && !scanActive(),
+        pruefen: async (k) => {
+          if (!k.nick) return '';
+          let d;
+          try { d = await Footprint.userInfo(k.nick); }
+          catch (e) { return e && (e.status === 404 || /not.?found|nicht gefunden|gelöscht|deleted|existiert nicht/i.test(String(e.message))) ? 'dead' : ''; }
+          if (!d || !(d.userInfo || d.user_trait)) return 'dead';
+          let daten = popStandDaten(d) || {};
+          if (JSON.stringify(daten).length > 24000) daten = popStandDaten(d.userInfo || d) || {};
+          const ui = d.userInfo || {};
+          const av = String(ui.avatar || ui.image || ui.profile_image || (ui.avatar_urls && Object.values(ui.avatar_urls)[0]) || '');
+          return { st: 'ok', daten: { typ: popProfilTyp(ui), bildUrl: /^https:\/\//.test(av) ? av.replace(/_\d+_sq(?=\.[a-z]+)/, '') : '', daten: { api: daten } } };
+        },
+      });
+      // Videos der Fickliste: source_url ist nur kurz gültig – frisch holen und die Datei nach HA schicken
+      SC.M.videoWaechter('poppen', async (k, m) => {
+        if (!m.vid || !k.nick) return null;
+        for (let page = 1; page <= 10; page++) {
+          const g = await apiGet('video/user/preview-list', { _version: 2, nickname: String(k.nick).toLowerCase(), page, limit: 50 });
+          const it = ((g && g.items) || []).find((x) => String(x.media_id) === m.vid);
+          if (it) {
+            const src = (it.media_data || {}).source_url || '';
+            if (!/^https:\/\//.test(src)) return null;
+            return { teile: (on) => (/\.m3u8(\?|$)/i.test(src) ? SC.M.hlsTeile(src, on) : SC.M.mp4Teile(src, on)) };
+          }
+          if (!g || !g.next_page) break;
+        }
+        return null;
+      });
+      // Videoliste eines Profils (die Seite fragt sie selbst ab): Videos als Medien des Kontos vormerken
+      onApi(/^video\/user\/preview-list$/, (d, info) => {
+        const nick = String((info.query && info.query.nickname) || (info.body && info.body.nickname) || '').trim();
+        if (!nick) return;
+        const k = Object.values(SC.F3.view().konto).find((x) => x.pf === 'poppen' && x.nick && norm(x.nick) === norm(nick));
+        if (!k) return;
+        const items = ((d && (d.items || d.list)) || []).filter((it) => it && it.media_type === 'video' && it.media_id);
+        SC.M.sammeln('poppen', k.id, items.map((it) => ({ k: 'poppen-v' + String(it.media_id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60), art: 'video', vid: String(it.media_id) })), { max: 200 })
+          .catch((e) => warn('Fickliste: Videos', e));
+      });
+    }
+    function popProfilTyp(ui) {
+      const t = String(ui.gender_label || ui.gender || ui.type || ui.profile_type || '');
+      return (/(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)/i.exec(t) || [])[1] || t.slice(0, 40);
+    }
     let profBusy = false;
     async function profilePage() {
       const slug = profileNick();
@@ -20294,7 +20691,11 @@
           setTimeout(async () => {
             const f = detailsFrom();
             await applyFacts({ uid, nick: pi.nick }, f);
-            try { SC.FL.profilBesucht('poppen', { nick: pi.nick, typ: popProfil.typ, alter: agesFromText(pi.desc), daten: { details: f } }); } catch (e) { warn('Fickliste: Profil', e); }
+            try {
+              const texte = [...document.querySelectorAll('main p, main [class*="text"], main [class*="description"], main [class*="about"]')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 20);
+              SC.FL.profilBesucht('poppen', { nick: pi.nick, typ: popProfil.typ, alter: agesFromText(pi.desc), bildUrl: pi.avatar ? new URL(String(pi.avatar).replace(/_\d+_sq(?=\.[a-z]+)/, ''), location.href).href : '',
+                daten: { kopf: pi.desc || '', details: f, texte: [...new Set(texte)].slice(0, 40).map((x) => x.slice(0, 3000)) } });
+            } catch (e) { warn('Fickliste: Profil', e); }
             if (pi.avatar && SC.F3.view().konto['poppen:' + uid]) {
               const name = (String(pi.avatar).split('?')[0].split('/').pop() || '').replace(/_\d+_sq(?=\.)/, '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
               const gross = String(pi.avatar).replace(/_\d+_sq(?=\.[a-z]+)/, '');
@@ -26490,12 +26891,11 @@
       } finally { pinfoBusy = false; }
     }
     // Profilseite: Steckbrief aus dem HTML („I am: Name, 51 years old, male, heterosexual“)
-    function profilePerson() {
-      const ini = initials() || {};
+    function profilePerson(ini = initials() || {}, doc = document) {
       const dm = ini.displayUserModel;
       if (!dm || !dm.id) return null;
       const info = {};
-      for (const r of document.querySelectorAll('.info-row')) {
+      for (const r of doc.querySelectorAll('.info-row')) {
         const l = r.querySelector('.label'), v = r.querySelector('.value');
         if (l && v) info[l.textContent.replace(/:\s*$/, '').trim()] = v.textContent.replace(/\s+/g, ' ').trim();
       }
@@ -26581,14 +26981,43 @@
       ], { max: 200 });
       recEvent('Medien eingesammelt', { info: `${p.nick}: ${n} neu (${pics.length} Bilder, ${shorts.length} Shorts, ${vids.length} Videos)` });
     }
-    function archData(p) {
-      const ini = initials() || {};
+    function archData(p, ini = initials() || {}, doc = document) {
       const dm = ini.displayUserModel || {};
-      const details = [...document.querySelectorAll('.user-details .details-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
-      const about = ((ini.profileEditableAboutMe || {}).about) || ((document.querySelector('.about-me-block-container') || {}).textContent || '').replace(/\s+/g, ' ').trim();
+      const details = [...doc.querySelectorAll('.user-details .details-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const about = ((ini.profileEditableAboutMe || {}).about) || ((doc.querySelector('.about-me-block-container') || {}).textContent || '').replace(/\s+/g, ' ').trim();
       const interests = (((ini.interests || {}).interestsList) || []).map((x) => (x && (x.name || x.title || x.label)) || x).filter((x) => typeof x === 'string');
-      return { nick: p.nick, typ: p.gender || '', ort: p.city || '', alter: p.age != null ? [p.age] : undefined,
-        daten: { info: p.info || {}, about: String(about || '').slice(0, 8000), interests, website: (p.info && p.info.Website) || '', details, counters: ini.counters || null, personal: dm.personalInfo || null } };
+      const zahlen = Object.fromEntries(Object.entries(ini.counters || {}).filter(([k]) => /galler|video|short|photo|friend/i.test(k)));
+      return { nick: p.nick, typ: p.gender || '', ort: p.city || '', alter: p.age != null ? [p.age] : undefined, bildUrl: dm.thumbURL || p.thumb || '',
+        daten: { info: p.info || {}, about: String(about || '').slice(0, 8000), interests, website: (p.info && p.info.Website) || '', details, zahlen, personal: dm.personalInfo || null } };
+    }
+    // ---- Lebendprüfung und Gedächtnis: Profilseite im Hintergrund laden (je Konto höchstens 1× am Tag) ----
+    if (window.top === window) {
+      SC.FL.lebendWaechter('xhamster', {
+        pruefen: async (k) => {
+          const url = /^https:\/\/xhamster\.com\//.test(k.url || '') ? k.url : `https://xhamster.com/users/profiles/${encodeURIComponent(String(k.nick || '').toLowerCase())}`;
+          let html;
+          try { html = await getHtml(url); } catch (e) { return /: (404|410)$/.test(e.message) ? 'dead' : ''; }
+          const ini = initialsOf(html);
+          const dm = ini && ini.displayUserModel;
+          if (!dm || !dm.id) return '';
+          if (String(dm.id) !== String(k.uid)) return 'dead';
+          if (dm.retired) return 'dead';
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const p = profilePerson(ini, doc);
+          return { st: 'ok', doc, url, daten: archData(p, ini, doc) };
+        },
+      });
+      // Videos und Short Videos der Fickliste: Adresse aus der Videoseite (nur kurz gültig), Datei nach HA
+      SC.M.videoWaechter('xhamster', async (k, m) => {
+        if (!/^https:\/\/xhamster\.com\//.test(m.src || '')) return null;
+        const html = (await getHtml(m.src)).replace(/\\\//g, '/');
+        const mp4 = /https:\/\/video\d*\.xhcdn\.com\/key=[^"'\s\\]+?\.mp4[^"'\s\\]*/.exec(html);
+        const hls = /https:\/\/video[\w-]*\.xhcdn\.com\/[^"'\s\\]+?\.m3u8[^"'\s\\]*/.exec(html);
+        const ref = { Referer: 'https://xhamster.com/' };
+        if (hls) return { teile: (on) => SC.M.hlsTeile(hls[0].replace(/&amp;/g, '&'), on, ref) };
+        if (mp4) return { teile: (on) => SC.M.mp4Teile(mp4[0].replace(/&amp;/g, '&'), on, ref) };
+        return null;
+      });
     }
 
     // =====================================================================
@@ -29912,15 +30341,80 @@
       },
     });
     // Angaben des Profils für das Archiv
-    function ernArchiv(n) {
-      const info = profilLesen() || {};
-      const texte = {};
-      for (const b of document.querySelectorAll('.content_box .h5box, .content_box .UniversialBox_text')) {
+    function ernArchiv(n, doc = document) {
+      const texte = {}, angaben = {};
+      for (const b of doc.querySelectorAll('.content_box .h5box, .content_box .UniversialBox_text')) {
         const h = (b.querySelector('h5, b') || {}).textContent;
         const t = (b.textContent || '').replace(/\s+/g, ' ').trim();
         if (t) texte[(h || 'Text').trim().slice(0, 40) + (texte[(h || 'Text').trim().slice(0, 40)] ? ' ' + Object.keys(texte).length : '')] = t.slice(0, 2000);
       }
-      return { nick: n, typ: info.typ || '', ort: info.ort || '', alter: String(info.alter || '').split('/').map(Number).filter(Boolean), daten: { texte } };
+      for (const l of doc.querySelectorAll('.content_box .labelfont')) {
+        const k = l.textContent.replace(/:\s*$/, '').trim(), v = l.nextElementSibling ? l.nextElementSibling.textContent.replace(/\s+/g, ' ').trim() : '';
+        if (k && v && !/online|zuletzt|letzte|besuch/i.test(k)) angaben[k.slice(0, 60)] = v.slice(0, 1000);
+      }
+      const pb = ernProfilbild(doc);
+      return { nick: n, typ: typCode(angaben.Geschlecht || '') || '', ort: angaben.Wohnort || angaben.Ort || '', alter: (String(angaben.Alter || '').match(/\d{2}/g) || []).map(Number),
+        bildUrl: pb ? pb.gross : '', daten: { angaben, texte } };
+    }
+    // Profilbild einer Profilseite: { gross, name }
+    function ernProfilbild(doc) {
+      const im = doc.querySelector('.content_box img.modalbox_trigger');
+      const gross = im && (im.getAttribute('href') || im.getAttribute('src'));
+      const name = gross && (/\/([^/?#]+)\.(?:jpe?g|png|webp)/i.exec(gross) || [])[1];
+      return name && /\/content\/amateur\//.test(gross) ? { gross: new URL(gross, location.origin).href, name } : null;
+    }
+    // ---- Lebendprüfung, Gedächtnis und Medien der Fickliste (je Konto höchstens 1× am Tag, im Hintergrund) ----
+    const ernDoc = async (u) => {
+      const r = await fetch(new URL(u, location.origin).href, { credentials: 'same-origin' });
+      return { status: r.status, url: r.url, doc: new DOMParser().parseFromString(await r.text(), 'text/html') };
+    };
+    const ernGehoert = (d, nick) => [...d.querySelectorAll('.content_box h1 a[href^="profil.php?n="]')].some((a) => nk(a.textContent) === nk(nick));
+    async function ernMedien(k) {
+      const nick = k.nick || k.uid, items = [];
+      const gids = new Set();
+      const sammle = (d) => d.querySelectorAll('.content_box a[href*="gallery.php?id="]').forEach((a) => { const m = /gallery\.php\?id=(\d+)/.exec(a.getAttribute('href')); if (m) gids.add(m[1]); });
+      const erste = (await ernDoc('amateurpics.php?n=' + encodeURIComponent(nick))).doc;
+      sammle(erste);
+      for (const u of [...new Set([...erste.querySelectorAll('.content_box a[href*="amateurpics.php"][href*="start="]')].map((a) => a.getAttribute('href')))].slice(0, 30)) { await SC.sleep(1200 + Math.random() * 1500); sammle((await ernDoc(u)).doc); }
+      const have = new Set((k.medien || []).map((m) => m.k));
+      for (const gid of gids) {
+        if ([...have].some((x) => x.startsWith('eronity-' + gid + '-'))) continue;
+        await SC.sleep(1200 + Math.random() * 1500);
+        const d = (await ernDoc('gallery.php?id=' + gid)).doc;
+        if (!ernGehoert(d, nick)) continue;
+        [...d.querySelectorAll('.content_box img.thumbnailingallery')].forEach((im, i) => {
+          const src = im.getAttribute('src') || '';
+          if (/\/content\/galleries\/|pic\.php\?pic=/.test(src)) items.push({ k: 'eronity-' + gid + '-' + (i + 1), src: new URL(src, location.origin).href });
+        });
+      }
+      const vs = (await ernDoc('uservideos.php?n=' + encodeURIComponent(nick))).doc;
+      for (const vid of [...new Set([...vs.querySelectorAll('.content_box a[href*="video.php?id="]')].map((a) => (/[?&]id=(\d+)/.exec(a.getAttribute('href')) || [])[1]).filter(Boolean))]) {
+        if (!have.has('eronity-v' + vid)) items.push({ k: 'eronity-v' + vid, art: 'video', vid, src: new URL('video.php?id=' + vid, location.origin).href });
+      }
+      if (items.length) await SC.M.sammeln('eronity', k.id, items, { max: 300 });
+    }
+    if (window.top === window) {
+      SC.FL.lebendWaechter('eronity', {
+        darf: () => !!ichNick(),
+        pruefen: async (k) => {
+          const nick = k.nick || k.uid;
+          const r = await ernDoc('profil.php?n=' + encodeURIComponent(nick));
+          if (r.status === 404 || r.status === 410) return 'dead';
+          if (ernGehoert(r.doc, nick) || ernProfilbild(r.doc) || r.doc.querySelector('.content_box .labelfont')) return { st: 'ok', doc: r.doc, url: r.url, daten: ernArchiv(nick, r.doc) };
+          const t = (r.doc.body && r.doc.body.textContent) || '';
+          return /existiert nicht|nicht gefunden|gelöscht|gesperrt|nicht mehr verfügbar|unbekannt/i.test(t) ? 'dead' : '';
+        },
+        danach: (k) => ernMedien(k),
+      });
+      // Videos: die MP4-Adresse trägt eine Zeit – frisch aus der Videoseite holen, Datei nach HA
+      SC.M.videoWaechter('eronity', async (k, m) => {
+        if (!m.vid) return null;
+        const d = (await ernDoc('video.php?id=' + m.vid)).doc;
+        const q = d.querySelector('video source[src*=".mp4"], video[src*=".mp4"]');
+        if (!q) return null;
+        const src = new URL(q.getAttribute('src'), location.origin).href;
+        return { teile: (on) => SC.M.mp4Teile(src, on) };
+      });
     }
 
     // ---- Seite: Opa-Schutz-Einstellungen mit Leben (gemeinsame Regeln)

@@ -152,7 +152,7 @@ Deshalb:
 | `person/<p>/tel` | `[{ nr, art }]` – mehrere Telefonnummern (bis 10), z. B. `art` „privat“, „WhatsApp“ |
 | `person/<p>/anschrift` | `{ strasse, plz, ort, land }` |
 | `person/<p>/kommentar` | gemeinsamer Kommentar zur Person (die Anmerkung im Eintrag bleibt je eigener Person) |
-| `konto/<k>/stand/<ts>` | **Profil-Archiv:** `{ nick, typ, ort, alter, warum, stufe, bild, seite, daten }`, höchstens 32 KB; `bild`/`seite` = SHA-256 einer Datei (Profilbild, gespeicherte Seite); ein neuer Stand nur, wenn sich die Angaben geändert haben |
+| `konto/<k>/stand/<ts>` | **Profil-Archiv:** `{ nick, typ, ort, alter, warum, stufe, bild, seite, daten }`, höchstens 32 KB; `bild`/`seite` = SHA-256 einer Datei (Profilbild, gespeicherte Seite); ein neuer Stand nur, wenn sich die Angaben geändert haben (`warum`: Profilaufruf oder Lebendprüfung). `seite` ist eine Archivkopie (`text/html`, ohne Skripte, Stylesheets eingebettet), ihre Bilder stehen als `sc-medium:<sha>` darin und sind eigene Dateien |
 
 Konten ohne Plattform-ID: Telefon `tel:<Ziffern>`, sonst `<pf>:u:<sha16(Link)>`; besucht man das Profil später auf der
 Plattform, zieht das Konto auf `<pf>:<uid>` um (Personen, Medien, Auswahl und Treffen gehen mit).

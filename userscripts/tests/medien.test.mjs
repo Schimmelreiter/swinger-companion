@@ -61,3 +61,37 @@ test('Gastgeber JOY+: Massen-Scans aus, eigene Einstellungs-Links', async () => 
   assert.deepEqual(r, [false, 'JOY+-Einstellungen', 1, 'poppen+-Einstellungen']);
   await b2.ctx.close();
 });
+
+test('Archivkopie: ohne Skripte und eigene Knöpfe, mit Basisadresse und Hinweis; Bilder ohne Datei behalten ihre Adresse', async () => {
+  const r = await page.evaluate(async () => {
+    const html = `<html><head><title>T</title><script>alert(1)</script><link rel="stylesheet" href="/s.css"></head><body onload="x()">
+      <div id="sc-fl-host">X</div><div class="a jaf-fl-wrap">J</div><div class="pattern-box">bleibt</div>
+      <a href="/profile/1.html">P</a><picture><source srcset="/b1.webp 1x, /b2.webp 2x"><img src="/k.jpg" loading="lazy"></picture><p>Hallo</p></body></html>`;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const sha = await window.__SC.FL.seitenKopie(doc, 'https://xhamster.com/users/anna', 'Anna');
+    const l = await window.__SC.M.lokal(sha);
+    return { sha, type: l.type, text: await l.blob.text() };
+  });
+  assert.match(r.sha, /^[0-9a-f]{64}$/); assert.equal(r.type, 'text/html');
+  assert.doesNotMatch(r.text, /<script|alert\(|onload=|sc-fl-host|jaf-fl-wrap/);
+  assert.match(r.text, /<base href="https:\/\/xhamster\.com\/users\/anna" target="_blank">/);
+  assert.match(r.text, /Archivkopie von Anna/); assert.match(r.text, /pattern-box/);
+  assert.match(r.text, /href="https:\/\/xhamster\.com\/profile\/1\.html"/);
+  assert.match(r.text, /<img src="https:\/\/xhamster\.com\/b2\.webp">/, 'größtes Bild aus srcset, ohne <source>');
+  assert.match(r.text, /href="https:\/\/xhamster\.com\/s\.css"/, 'Stylesheet nicht ladbar: absolute Adresse');
+});
+
+test('Archivstand nur bei Änderung; flüchtige Felder (warum, Bild) zählen nicht', async () => {
+  const r = await page.evaluate(() => {
+    const FL = window.__SC.FL, F = window.__SC.F3;
+    const kid = 'xhamster:20';
+    const a = FL.standAblegen('xhamster', kid, { nick: 'Xsolo', warum: 'Profilaufruf', ort: 'Aachen', daten: { about: 'eins' } });
+    F.aendern(a, 'Test');
+    const b = FL.standAblegen('xhamster', kid, { nick: 'Xsolo', warum: 'Lebendprüfung', ort: 'Aachen', bildUrl: 'https://xhamster.com/x.jpg', daten: { about: 'eins' } });
+    const c = FL.standAblegen('xhamster', kid, { nick: 'Xsolo', warum: 'Lebendprüfung', ort: 'Aachen', daten: { about: 'zwei' } });
+    return { a: a.map((x) => x.unit.replace(/\d+$/, 'T')), av: a[0].value, b: b.length, c: c.length };
+  });
+  assert.deepEqual(r.a, ['f3/konto/xhamster:20/stand/T']);
+  assert.equal(r.av.warum, 'Profilaufruf'); assert.equal(r.av.bildUrl, undefined);
+  assert.equal(r.b, 0); assert.equal(r.c, 1);
+});

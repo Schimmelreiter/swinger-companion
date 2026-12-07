@@ -1,6 +1,18 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.13.1 (07.12.2026)
+- Lebendprüfung und Ficklisten-Wächter wieder da, jetzt auf allen Plattformen: die Konten der Fickliste werden im
+  Hintergrund nacheinander geprüft (je Konto höchstens 1× am Tag; JOYclub nur unsichtbar angemeldet, poppen.de über
+  user/info ohne sichtbaren Besuch); gelöscht → als gelöscht vermerkt, wieder da → zurückgenommen.
+  JOYclub holt dabei wie früher fehlende Albumbilder, eroNity Galerien und Videos
+- Gedächtnis der Fickliste: bei jeder Änderung eines Profils (Aufruf oder Lebendprüfung) ein Archivstand mit möglichst
+  allen Angaben, Profilbild und einer Archivkopie der Seite (ohne Skripte, Stylesheets eingebettet, Bilder als eigene
+  Dateien) – so lässt sich ein gelöschtes Profil anzeigen, wie es vorher aussah („Archivkopie der Seite öffnen“)
+- Videos werden wieder als Dateien an Home Assistant geschickt (die Adressen sind nur kurz gültig): JOYclub (HLS),
+  xHamster (Videos und Shorts), poppen.de und eroNity (MP4 in Stücken); danach trägt das Medium den SHA-256 der Datei
+- Hochladen: eine von Home Assistant abgelehnte Datei hält die Warteschlange nicht mehr auf
+
 0.13.0 (07.12.2026)
 - Fickliste neu: eine gemeinsame Fickliste für alle Plattformen im Format 3 (docs/FORMAT3.md), je eigener Person,
   abgeglichen über Home Assistant. Format 2 wird weder gelesen noch geschrieben noch mit Home Assistant abgeglichen
@@ -17,7 +29,7 @@ Neueste Version oben.
 - Tampermonkey-Menü: Fickliste öffnen, exportieren (wahlweise verschlüsselt), importieren
 - Links zu den Einstellungen heißen „<Plattform>+-Einstellungen“
 - Entfallen: Gruppen/Durchsicht, „Status bei Bezügen“, Zusammenführen, Import fremder Ficklisten, Fickliste in den
-  Plattform-Sicherungen, Ficklisten-Wächter
+  Plattform-Sicherungen
 
 0.12.4 (07.12.2026)
 - Dialog „Fickliste: Status bei Bezügen“: nichts mehr vorbelegt. Ob bei einem Paar der eine oder der andere Eintrag
