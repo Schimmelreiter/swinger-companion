@@ -1694,7 +1694,78 @@
       const ab = F.beiAenderung(() => { if (box.isConnected) malen(); else ab(); });
     }
 
-    return Object.freeze({ ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale });
+    // ---------- für die Regeln der Plattformen ----------
+    // Kennungen der Konten einer Plattform, deren Personen in irgendeiner Fickliste stehen (Opa-Schutz: nie sperren)
+    let uidCache = null, uidV = null;
+    function uidsMitStatus(pf) {
+      const V = F.view();
+      if (uidV !== V) {
+        uidCache = {};
+        const mit = new Set(Object.values(V.eintrag).filter((e) => e.status).map((e) => e.id.split('/')[1]));
+        for (const k of Object.values(V.konto)) if ((k.personen || []).some((x) => mit.has(x))) (uidCache[k.id.split(':')[0]] || (uidCache[k.id.split(':')[0]] = new Set())).add(k.uid || k.id.slice(k.id.indexOf(':') + 1));
+        uidV = V;
+      }
+      return uidCache[pf] || new Set();
+    }
+    // Status je eigener Person für ein Konto einer Plattform (Abzeichen in Listen): { ich: status }
+    function statusVon(pf, uid) {
+      const V = F.view(), k = V.konto[kontoId(pf, uid)];
+      if (!k) return {};
+      const out = {};
+      for (const e of Object.values(V.eintrag)) {
+        const [ich, p] = e.id.split('/');
+        if (e.status && (k.personen || []).includes(p) && !out[ich]) out[ich] = e.status;
+      }
+      return out;
+    }
+
+    // ---------- Besuch eines Profils: Angaben nachtragen, Konto ohne Plattform-ID umziehen, Archiv ----------
+    // daten (optional): Angaben des Profils für das Archiv (nick, typ, ort, alter, texte …); ein Stand nur bei Änderung
+    function profilBesucht(pf, daten = null) {
+      const a = PF[pf], prof = a && a.profil && a.profil();
+      if (!prof || !prof.uid) return 0;
+      const V = F.view(), kid = kontoId(pf, prof.uid), ch = [];
+      // 1. Konto, das über einen Link angelegt wurde (<pf>:u:…), auf die richtige Kennung umziehen
+      const norm = (u) => String(u || '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+      const alt = Object.values(V.konto).find((k) => k.id !== kid && k.id.startsWith(pf + ':u:') && ((k.url && prof.url && norm(k.url) === norm(prof.url)) || (k.nick && prof.nick && k.nick.toLowerCase() === String(prof.nick).toLowerCase())));
+      if (alt) {
+        if (!V.konto[kid]) ch.push({ unit: U('konto', kid), value: true });
+        for (const p of alt.personen || []) ch.push({ unit: U('konto', kid, 'person', p), value: true });
+        for (const m of alt.medien || []) {
+          const { k, personen, ...rest } = m;
+          ch.push({ unit: U('konto', kid, 'medium', k), value: rest });
+          if (personen !== undefined) ch.push({ unit: U('konto', kid, 'medium', k, 'personen'), value: personen });
+        }
+        for (const e of Object.values(V.eintrag)) if (e.medien && e.medien[alt.id]) ch.push({ unit: U('eintrag', e.id, 'medien', kid), value: e.medien[alt.id] }, { unit: U('eintrag', e.id, 'medien', alt.id), deleted: true });
+        for (const t of Object.values(V.treffen)) if (t.konto === alt.id) ch.push({ unit: U('treffen', t.id, 'konto'), value: kid });
+        ch.push({ unit: U('konto', alt.id), deleted: true });
+      }
+      // 2. nur Konten, die schon in der Fickliste stehen (fremde Profile werden nicht gesammelt)
+      if (!V.konto[kid] && !alt) return 0;
+      ch.push(...kontoAenderungen(kid, prof, V));
+      // 3. Archiv: neuer Stand, wenn sich die Angaben geändert haben
+      if (daten && typeof daten === 'object') {
+        const k = V.konto[kid] || {}, letzt = (k.staende || []).slice(-1)[0];
+        const vergl = (x) => JSON.stringify(Object.assign({}, x, { at: 0, warum: 0, bild: 0, seite: 0 }));
+        const neu = Object.assign({ nick: prof.nick, warum: 'Profilaufruf' }, daten);
+        if (!letzt || vergl(letzt) !== vergl(neu)) {
+          const v = JSON.stringify(neu).length > 30000 ? Object.assign({}, neu, { daten: undefined }) : neu;
+          ch.push({ unit: U('konto', kid, 'stand', String(SC.now())), value: JSON.parse(JSON.stringify(v)) });
+        }
+      }
+      return ch.length ? F.aendern(ch, quelle(pf)) : 0;
+    }
+
+    // Profil gelöscht/gesperrt: Konto der Fickliste als tot markieren (true, wenn es eins war)
+    function kontoTot(pf, prof) {
+      const V = F.view(), kid = kontoId(pf, prof.id || prof.uid || prof.nick);
+      const k = V.konto[kid] || Object.values(V.konto).find((x) => x.id.startsWith(pf + ':') && prof.nick && x.nick && x.nick.toLowerCase() === String(prof.nick).toLowerCase());
+      if (!k || k.tot) return false;
+      F.aendern([{ unit: U('konto', k.id, 'tot'), value: SC.now() }], quelle(pf));
+      return true;
+    }
+
+    return Object.freeze({ kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -31305,7 +31376,7 @@
     }
     // xHamster-Geschlecht → Gruppe der poppen-Regeln (Paare aus Mann und Frau; übrige Paar- und Trans-Angaben bleiben ohne Gruppe)
     const groupOfGender = (g) => (g === 'male' ? 'm' : g === 'female' ? 'w' : g === 'couple' ? 'p' : null);
-    const fickXhIds = () => new Set(gm('xh_fick_ids', []) || []);
+    const fickXhIds = () => SC.FL.uidsMitStatus('xhamster');   // 0.13: Fickliste Format 3
     function whiteOf(p, s = rules()) {
       const n = norm(p.nick);
       { const w = R.aufWhitelist(p.nick, 'xhamster', s); if (w) return w; }      // 0.10.0: je Plattform (Kern)
@@ -31412,127 +31483,35 @@
     // =====================================================================
     // Gemeinsame Fickliste (ab 0.2.0)
     // =====================================================================
-    const FSTAT = SC.Gfx.FICK_STATUS;
-    const FCOL = { want: '#ffb74d', done: '#43a047', no: '#9e9e9e', never: '#e53935' };
-    let fickCache = null, fickAt = 0;
-    async function fickAll(force = false) {
-      if (!force && fickCache && now() - fickAt < 60000) return fickCache;
-      const l = await SH.call('all', { s: 'fick' }, 20000);
-      fickCache = (l || []).filter((x) => x && !x.deleted); fickAt = now();
-      const ids = new Set();
-      for (const r of fickCache) for (const pr of [r.main, ...(r.profiles || [])]) if (pr && pr.pf === 'xhamster' && pr.uid && !pr.dead) ids.add(String(pr.uid));
-      gs('xh_fick_ids', [...ids]); gs('xh_fick_n', fickCache.length); rulesCache = null;
-      return fickCache;
-    }
-    const isXh = (pr, p) => !!pr && pr.pf === 'xhamster' && ((pr.uid && String(pr.uid) === p.id) || (pr.url && p.url && urlKey(pr.url) === urlKey(p.url)) || (!pr.uid && !pr.url && pr.nick && norm(pr.nick) === norm(p.nick)));
-    function fickFind(list, p) { return list.find((r) => isXh(r.main, p) || (r.profiles || []).some((x) => isXh(x, p) && !x.dead && !x.deleted && !x.gone)) || null; }
-    const fickBy = () => ({ pf: 'xhamster', ver: VER, acc: (me() || {}).nick || '' });
-    async function fickPut(v, expect) {
-      const r = await SH.call('put', { s: 'fick', v, expect, by: fickBy() }, 20000);
-      fickCache = null;
-      return r;
-    }
-    // Status setzen (status null = ohne Status); legt die Person bei Bedarf neu an (Hauptprofil xHamster)
-    async function fickSetStatus(p, status) {
-      const r = await SC.Fick.aendern({
-        seite: 'xHamster', alle: () => fickAll(true), finden: (list) => fickFind(list, p), schreiben: fickPut,
-        was: status ? 'Status „' + FSTAT[status] + '“' : 'Status entfernt',
-        neu: (at) => (status ? { id: 'xh:' + p.id, main: { pf: 'xhamster', uid: p.id, nick: p.nick, url: p.url || profileUrl(p.nick) }, profiles: [], status, statusAt: at, created: at, history: [] } : null),
-        anpassen: (v, cur, at) => {
-          v.status = status; v.statusAt = at;
-          const prof = (v.profiles || []).find((x) => isXh(x, p));
-          if (prof && prof.status !== undefined && !prof.sync) { prof.status = status; prof.statusAt = at; }
-          // 0.7.9: jedes passende xHamster-Profil bekommt Kennung und Nick, nicht nur das zuerst angelegte
-          for (const x of [v.main, ...(v.profiles || [])]) if (x && x.pf === 'xhamster' && isXh(x, p) && p.id) Object.assign(x, { uid: p.id, nick: p.nick, url: p.url || x.url });
-        },
-      });
-      if (r && r.v) fickThumb(r.v, p).catch(() => {});
-      return r;
-    }
-    // 0.7.9: löschen darf xHamster nur Personen, die ausschließlich xHamster-Profile haben (egal, welches zuerst kam)
-    const nurXh = (r) => [r.main, ...(r.profiles || [])].filter(Boolean).every((x) => x.pf === 'xhamster');
-    async function fickDelete(p, alles = false) {
-      const list = await fickAll(true);
-      const cur = fickFind(list, p);
-      if (!cur) return;
-      if (!alles && !nurXh(cur)) throw new Error('Die Person hat weitere Profile – dort löschen oder nur den Status entfernen.');
-      await SH.call('del', { s: 'fick', k: cur.id, expect: cur.rev || 0, by: fickBy() }, 20000);
-      fickCache = null;
-    }
-    // „Fickstatus zurücksetzen“ (0.8.21, wie JOYclub): 'reset' | 'delete' | null
-    function flResetFrage(nick, label) {
-      return new Promise((resolve) => {
-        const hg = document.createElement('div');
-        hg.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
-        const box = document.createElement('div');
-        box.style.cssText = 'background:#25272b;color:#e4e4e7;border:1px solid #3a3d43;border-radius:10px;padding:18px 20px;width:min(520px,92vw);font:14px/1.45 system-ui,sans-serif';
-        const zu = (v) => { hg.remove(); document.removeEventListener('keydown', esc); resolve(v); };
-        const esc = (e) => { if (e.key === 'Escape') zu(null); };
-        const p = (t, b) => { const x = document.createElement(b ? 'b' : 'p'); x.textContent = t; x.style.cssText = b ? 'display:block;font-size:16px;margin-bottom:8px' : 'margin:6px 0'; return x; };
-        box.append(p('Fickstatus zurücksetzen', true), p(`${nick || 'Dieses Profil'}: Status „${label}“.`),
-          p('„Zurücksetzen“ entfernt nur den Status – Treffen, Notizen und Bilder bleiben.'),
-          p('„Zurücksetzen und Daten löschen“ entfernt alles zu dieser Person aus der Fickliste (auch Bilder), auf allen Seiten.'));
-        const fuss = document.createElement('div');
-        fuss.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px';
-        for (const [t, v, farbe] of [['Zurücksetzen', 'reset', '#3a3d44'], ['Zurücksetzen und Daten löschen', 'delete', '#c71b1b'], ['Abbrechen', null, '#3a3d44']]) {
-          const b = document.createElement('button');
-          b.type = 'button'; b.textContent = t;
-          b.style.cssText = `background:${farbe};color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font:inherit`;
-          b.addEventListener('click', () => zu(v));
-          fuss.append(b);
-          if (v === null) setTimeout(() => b.focus(), 0);
-        }
-        box.append(fuss); hg.append(box);
-        hg.addEventListener('click', (e) => { if (e.target === hg) zu(null); });
-        document.addEventListener('keydown', esc);
-        document.body.append(hg);
-      });
-    }
-    // Vorschaubild (höchstens 150 px) – 0.7.9: wenn die Person noch keins hat oder xHamster nach Vorrang ihr erstes Profil ist
-    function gmBlob(url) {
-      return new Promise((res, rej) => GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 30000, onload: (r) => (r.status === 200 && r.response ? res(r.response) : rej(new Error('Bild ' + r.status))), onerror: () => rej(new Error('Bild nicht ladbar')), ontimeout: () => rej(new Error('Zeitüberschreitung')) }));
-    }
-    async function thumbData(url) {
-      const bm = await createImageBitmap(await gmBlob(url));
-      const s = Math.min(1, 150 / Math.max(bm.width, bm.height));
-      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bm.width * s)); c.height = Math.max(1, Math.round(bm.height * s));
-      c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.82);
-    }
-    async function fickThumb(rec, p) {
-      const profs = rec ? [rec.main, ...(rec.profiles || [])] : [];
-      if (!rec || !p.thumb || !profs.some((x) => x && x.pf === 'xhamster' && isXh(x, p))) return;
-      if (rec.thumb && SC.vorrangPf(profs) !== 'xhamster') return;
-      if (rec.thumb && now() - (gm('xh_thumb_' + rec.id, 0) || 0) < 7 * 86400000) return;
-      const t = await thumbData(p.thumb);
-      gs('xh_thumb_' + rec.id, now());
-      if (t === rec.thumb) return;
-      const v = clone(rec); v.thumb = t;
-      await fickPut(v, rec.rev || 0);
-    }
-    // Bilder aus geöffneten Galerien einer Person der Fickliste übernehmen (pics[])
-    async function fickGalleryPics() {
-      const g = (initials() || {}).galleryPage;
-      if (!g || !Array.isArray(g.photoItems) || !g.photoItems.length) return;
-      const a = ((g.infoProps || {}).authorInfoProps) || {};
-      if (!a.authorLink) return;
-      const p = { id: '', nick: a.authorName || '', url: a.authorLink };
-      const list = await fickAll();
-      const cur = fickFind(list, p);
-      if (!cur) return;
-      const have = new Set((cur.pics || []).map((x) => x.k));
-      const add = g.photoItems.filter((x) => x && x.id && x.imgSrc && !x.isBlurredMedia && !have.has('xhamster-' + x.id)).map((x) => ({ k: 'xhamster-' + x.id, src: x.imgSrc, pf: 'xhamster', at: now() }));
-      if (!add.length) return;
-      const v = clone(cur); v.pics = (v.pics || []).concat(add);   // nie entfernen (FORMAT.md)
-      const r = await fickPut(v, cur.rev || 0);
-      if (r && r.ok) uiToast(`${add.length} Bilder in die Fickliste übernommen (${esc(p.nick)})`);
-    }
-    // eigenes Profil in „ich“ eintragen (einmal am Tag)
-    async function ichPut() {
-      const m = me();
-      if (!m || !m.id || now() - (gm('xh_ich_at', 0) || 0) < 86400000) return;
-      await SH.call('put', { s: 'ich', v: { id: 'xhamster:' + m.id, pf: 'xhamster', uid: m.id, nick: m.nick, url: profileUrl(m.nick), at: now() } }, 20000);
-      gs('xh_ich_at', now());
+    function edCss() {
+      if (document.getElementById('xhsc-ed-css')) return;
+      const st = document.createElement('style');
+      st.id = 'xhsc-ed-css';
+      st.textContent = `
+        .xhsc-ov{position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:40px 12px}
+        .xhsc-ed{background:#1f2125;color:#e8e8e8;border:1px solid #3a3d43;border-radius:12px;width:min(880px,100%);box-shadow:0 12px 40px rgba(0,0,0,.6);font:14px/1.45 system-ui,sans-serif}
+        .xhsc-ed h3{margin:0;font-size:18px;font-weight:600;display:flex;align-items:center;gap:10px}
+        .xhsc-ed .hd{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #33363c}
+        .xhsc-ed .bd{padding:6px 18px 12px}
+        .xhsc-ed .ft{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid #33363c}
+        .xhsc-ed fieldset{border:0;border-top:1px solid #33363c;margin:10px 0 0;padding:10px 0 0}
+        .xhsc-ed legend{font-weight:600;padding:0 6px 0 0;color:#fff}
+        .xhsc-ed input[type=text],.xhsc-ed input[type=url],.xhsc-ed input[type=date],.xhsc-ed input[type=time],.xhsc-ed select,.xhsc-ed textarea{background:#2a2d32;color:#eee;border:1px solid #444850;border-radius:6px;padding:5px 7px;font:inherit;box-sizing:border-box;min-width:0}
+        .xhsc-ed textarea{width:100%;min-height:110px;resize:vertical}
+        .xhsc-ed .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+        .xhsc-ed .grid2{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;align-items:center}
+        .xhsc-ed .muted{opacity:.6;font-size:12.5px}
+        .xhsc-ed .x{background:none;border:0;color:#ff7875;cursor:pointer;font-size:16px;padding:0 4px}
+        .xhsc-ed .lnk{background:none;border:0;color:#9ec5ff;cursor:pointer;padding:0;font:inherit}
+        .xhsc-ed .btn{border:0;border-radius:8px;padding:7px 16px;cursor:pointer;font:600 14px system-ui,sans-serif;color:#fff;background:#4a4d55}
+        .xhsc-ed .btn.pri{background:#e34449}.xhsc-ed .btn.del{background:transparent;color:#ff7875;margin-right:auto}
+        .xhsc-ed .meet{border:1px solid #33363c;border-radius:8px;padding:6px 8px;margin:6px 0}
+        .xhsc-ed .hist{max-height:180px;overflow:auto;font-size:12.5px;opacity:.85}
+        .xhsc-fl-block .xhsc-flb-edit{float:right;margin-top:6px;font-size:13px;cursor:pointer;color:#9ec5ff}
+        .xhsc-fl-block .content-container{font-size:13px;line-height:1.5}
+        .xhsc-fl-block .sub{font-weight:600;margin:8px 0 2px}
+        .xhsc-fl-userinfo{border-top:1px solid rgba(128,128,128,.3);margin-top:8px;padding-top:8px;font-size:13px;line-height:1.5}`;
+      (document.head || document.documentElement).appendChild(st);
     }
     function uiToast(html) {
       if (!document.body) return;
@@ -31734,101 +31713,48 @@
       if (cl.white === 'ich') return;
       flStateLine(p);
     }
-    // 0.4.0: Stand der Fickliste unter dem Steckbrief (links), Block „Fickliste“ rechts oben, Profil-Archiv
-    async function flStateLine(p, cur) {
-      if (cur === undefined) { try { cur = fickFind(await fickAll(), p); } catch (e) { return; } }
-      flUserInfo(p, cur);
-      flProfileBlock(p, cur);
-      archSnap(p, cur).catch(() => {});
-      flMarkGone(p, cur).catch(() => {});
-      fickFillUid(p, cur).catch(() => {});
+    // 0.13: Profil der Fickliste besucht – Angaben und Archiv (Format 3, SC.FL.profilBesucht)
+    function flStateLine(p) {
+      try { SC.FL.profilBesucht('xhamster', archData(p)); } catch (e) { console.warn('[Swinger Companion] xHamster: Profil der Fickliste', e); }
     }
-    // 0.7.9: ein auf einer anderen Seite zugefügtes xHamster-Profil bekommt beim Besuch Kennung und Nick (einmal)
-    async function fickFillUid(p, cur) {
-      if (!cur || !p || !p.id) return;
-      const miss = (x) => x && x.pf === 'xhamster' && isXh(x, p) && (String(x.uid || '') !== String(p.id) || (!x.nick && p.nick));
-      if (![cur.main, ...(cur.profiles || [])].some(miss)) return;
-      const v = clone(cur);
-      for (const x of [v.main, ...(v.profiles || [])]) if (miss(x)) Object.assign(x, { uid: String(p.id), nick: p.nick || x.nick, url: x.url || p.url || profileUrl(p.nick) });
-      await fickPut(v, cur.rev || 0);
+    function archData(p) {
+      const ini = initials() || {};
+      const dm = ini.displayUserModel || {};
+      const details = [...document.querySelectorAll('.user-details .details-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const about = ((ini.profileEditableAboutMe || {}).about) || ((document.querySelector('.about-me-block-container') || {}).textContent || '').replace(/\s+/g, ' ').trim();
+      const interests = (((ini.interests || {}).interestsList) || []).map((x) => (x && (x.name || x.title || x.label)) || x).filter((x) => typeof x === 'string');
+      return { nick: p.nick, typ: p.gender || '', ort: p.city || '', alter: p.age != null ? [p.age] : undefined,
+        daten: { info: p.info || {}, about: String(about || '').slice(0, 8000), interests, website: (p.info && p.info.Website) || '', details, counters: ini.counters || null, personal: dm.personalInfo || null } };
     }
 
     // =====================================================================
-    // Fickliste-Knopf in der Knopfleiste fremder Profile (ab 0.2.4), hinter „Friend/Unfriend“, mit den Symbolen
-    // des JOYclub-Skripts: Will ich (Umriss gefüllt), Gefickt (rot), Nie wieder!, Nein, danke! (durchgestrichen)
+    // Fickliste (0.13: gemeinsame Fickliste im Kern, SC.FL) – Knopf in der Knopfleiste fremder Profile
     // =====================================================================
-    const FL_D = SC.Gfx.FL_D;
-    const FL_RED = '#e01b1b';
-    // gemeinsamer Status ↔ Symbol
-    const FL_KIND = { want: 'will', done: 'gef', never: 'nie', no: 'nein' };
-    const FL_ORDER = ['want', 'done', 'never', 'no'];
-    const FL_MENU = { want: 'Will ich ficken', done: 'Gefickt', never: 'Nie wieder!', no: 'Nein, danke!' };
-    function flIcon(kind, opt = {}) {
-      const size = opt.size || 20;
-      const st = `width:${size}px;height:${size}px;flex:none;vertical-align:middle;`;
-      if (kind === 'trash') return `<svg viewBox="0 0 24 24" style="${st}" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm4 2v9h1.6v-9H10zm3.4 0v9H15v-9h-1.6z"/></svg>`;
-      const fill = `<path fill="currentColor" d="${FL_D}"/>`;
-      const line = `<path fill="none" stroke="currentColor" stroke-width="${kind === 'nein' ? 12 : 9}" stroke-linejoin="round" d="${FL_D}"/>`;
-      const col = opt.color || (kind === 'gef' && opt.redGef ? FL_RED : 'currentColor');
-      if (kind === 'nein' || kind === 'nie') {
-        return `<svg viewBox="-48 -71.5 352 352" style="${st}color:${col}" aria-hidden="true"><g transform="translate(128 104.5) scale(.78) translate(-128 -104.5)">${kind === 'nein' ? line : fill}</g>` +
-          `<circle cx="128" cy="104.5" r="158" fill="none" stroke="${FL_RED}" stroke-width="22"/><line x1="16.3" y1="216.2" x2="239.7" y2="-7.2" stroke="${FL_RED}" stroke-width="22" stroke-linecap="round"/></svg>`;
-      }
-      return `<svg viewBox="${kind ? '-4 -4 264 217' : '-8 -8 272 225'}" style="${st}color:${col}" aria-hidden="true">${kind ? fill : line}</svg>`;
-    }
-    let flBtnCur = null;
-    function flBtnRender(wrap, cur) {
-      const stt = cur && cur.status;
+    const xhProfilSeite = () => /^\/users\/(profiles\/)?[^/]+\/?$/.test(location.pathname);
+    SC.FL.plattform('xhamster', {
+      name: 'xHamster',
+      ich: () => { const m = me(); return m ? { uid: m.id, nick: m.nick } : null; },
+      profil: () => {
+        if (!xhProfilSeite()) return null;
+        const p = profilePerson(), m = me();
+        if (!p || (m && m.id === p.id)) return null;
+        return { uid: p.id, nick: p.nick, url: p.url, typ: p.gender || '', tot: p.retired };
+      },
+    });
+    function flBtnRender(wrap) {
+      const l = SC.FL.lage('xhamster');
+      const stt = (l && l.st) || '';
       const b = wrap.querySelector('button');
-      const k = stt ? FL_KIND[stt] : '';
-      if (b.getAttribute('data-k') !== (k || '-')) { b.setAttribute('data-k', k || '-'); b.querySelector('.xhsc-fl-ico').innerHTML = flIcon(k, { size: 20 }); }
+      if (b.getAttribute('data-k') !== (stt || '-')) { b.setAttribute('data-k', stt || '-'); b.querySelector('.xhsc-fl-ico').innerHTML = SC.FL.statusIcon(stt, { size: 20, shadow: false }); }
       b.style.background = stt === 'done' ? '#c71b1b' : '';
       b.style.color = stt === 'done' ? '#fff' : '';
-      wrap.setAttribute('data-tooltip', stt ? 'Fickliste: ' + FSTAT[stt] : 'Fickliste');
+      wrap.setAttribute('data-tooltip', stt ? 'Fickliste: ' + SC.FL.ST[stt].label : 'Fickliste');
       b.title = wrap.getAttribute('data-tooltip');
     }
-    function flMenu(anchor, p, cur) {
-      const old = document.getElementById('xhsc-fl-dd');
-      if (old) { old.remove(); return; }
-      const r = anchor.getBoundingClientRect();
-      const dd = document.createElement('div');
-      dd.id = 'xhsc-fl-dd';
-      dd.style.cssText = `position:fixed;z-index:2147483646;left:${Math.max(8, r.left - 80)}px;top:${r.bottom + 6}px;background:#25272b;border:1px solid #3a3d43;border-radius:10px;padding:6px 0;min-width:240px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:14px system-ui,sans-serif;color:#fff`;
-      const stt = cur && cur.status;
-      const rows = FL_ORDER.filter((k) => k !== stt).map((k) => ({ k, html: flIcon(FL_KIND[k], { size: 20, redGef: true }), text: FL_MENU[k] }));
-      if (stt) rows.push({ k: 'reset', html: flIcon('trash', { size: 20 }), text: 'Fickstatus zurücksetzen' });
-      if (cur && !stt && nurXh(cur)) rows.push({ k: 'del', html: flIcon('trash', { size: 20 }), text: 'Aus der Fickliste löschen' });
-      for (const e of rows) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:9px 16px;cursor:pointer';
-        row.innerHTML = `${e.html}<span>${esc(e.text)}</span>`;
-        row.addEventListener('mouseenter', () => { row.style.background = '#33363c'; });
-        row.addEventListener('mouseleave', () => { row.style.background = ''; });
-        row.addEventListener('click', async (ev) => {
-          ev.stopPropagation(); dd.remove();
-          try {
-            if (e.k === 'del') { if (!confirm(`${p.nick} aus der Fickliste löschen?`)) return; await fickDelete(p); }
-            else if (e.k === 'reset') {
-              // 0.8.21: wie bei JOYclub – nur den Status oder alles zu dieser Person
-              const v = await flResetFrage(p.nick, FL_MENU[stt] || stt);
-              if (v === 'delete') await fickDelete(p, true);
-              else if (v === 'reset') await fickSetStatus(p, null);
-            } else await fickSetStatus(p, e.k);
-          } catch (er) { uiToast(esc(er.message)); }
-          flButton(true);
-        });
-        dd.appendChild(row);
-      }
-      document.body.appendChild(dd);
-      setTimeout(() => document.addEventListener('click', function off(ev) { if (!dd.contains(ev.target)) { dd.remove(); document.removeEventListener('click', off, true); } }, true), 0);
-    }
-    async function flButton(refresh = false) {
-      if (!/^\/users\/(profiles\/)?[^/]+\/?$/.test(location.pathname)) return;
+    function flButton() {
+      if (!xhProfilSeite() || !SC.FL.lage('xhamster')) return;
       const ctr = document.querySelector('[data-role="controls-container"]');
       if (!ctr) return;
-      const p = profilePerson();
-      const m = me();
-      if (!p || (m && m.id === p.id)) return;
       let wrap = ctr.querySelector('.xhsc-fl-btn');
       if (!wrap) {
         const grow = ctr.querySelector('button[class*="growButton-"]');
@@ -31841,663 +31767,28 @@
         const cls = String(proto.className).replace(/\S*(growButton|disabled|active)\S*/g, '').replace(/\S*primary-\S*/g, (x) => x.replace('primary-', 'secondary-'));
         wrap.innerHTML = `<button type="button" class="${esc(cls)}"><span class="xhsc-fl-ico" style="display:inline-flex;align-items:center"></span></button>`;
         inv.after(wrap);
-        wrap.querySelector('button').addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); flMenu(wrap.querySelector('button'), p, flBtnCur); });
-        flBtnRender(wrap, null);
-        refresh = true;
+        wrap.querySelector('button').addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); SC.FL.menu(wrap.querySelector('button'), 'xhamster'); });
       }
-      if (!refresh) return;
-      try { flBtnCur = fickFind(await fickAll(refresh), p); } catch (e) { flBtnCur = null; wrap.setAttribute('data-tooltip', 'Fickliste nicht erreichbar'); return; }
-      flBtnRender(wrap, flBtnCur);
-      flStateLine(p, flBtnCur);
+      flBtnRender(wrap);
     }
-
-    // =====================================================================
-    // Fickliste: Übersicht (ab 0.2.2) – Reiter hinter „Friends“ im eigenen Profil und Eintrag im Nutzer-Menü
-    // =====================================================================
-    const FL_HASH = '#xhsc-fickliste';
-    const flUrl = () => location.origin + '/my/friends' + FL_HASH;
-    const PF_NAME = { poppen: 'poppen', joyclub: 'JOYclub', xhamster: 'xHamster', telegram: 'Telegram', whatsapp: 'WhatsApp', signal: 'Signal', threema: 'Threema', other: 'Sonstige' };
-    function profUrl(pr) {
-      if (!pr) return '';
-      if (pr.url) return pr.url;
-      if (pr.pf === 'poppen' && pr.nick) return 'https://www.poppen.de/p/' + encodeURIComponent(pr.nick);
-      if (pr.pf === 'xhamster' && pr.nick) return profileUrl(pr.nick);
-      return '';
-    }
-    const flName = (r) => String(r.alias || (r.main && (r.main.nick || r.main.name)) || (r.ext && r.ext.name) || r.id);
-    // Ein Fick je Zeile: links Bild, Name, Status und Profile (wie ein Eintrag in „Friends“), rechts Treffen und Anmerkung
-    const deDate = (d) => String(d || '').split('-').reverse().join('.');
-    function flItemHtml(r) {
-      const nick = (r.main && (r.main.nick || r.main.name)) || (r.ext && r.ext.name) || '';
-      const name = r.alias && nick && norm(r.alias) !== norm(nick) ? `${esc(r.alias)} <span style="opacity:.6">(${esc(nick)})</span>` : esc(flName(r));
-      // 0.7.8: Namenslink – xHamster-Profil, wenn es eins gibt, sonst nach Vorrang (SC.namensLink)
-      const mainUrl = SC.namensLink([r.main, ...(r.profiles || [])].filter(Boolean).map((x) => Object.assign({}, x, { url: profUrl(x) })), 'xhamster') || profUrl(r.main);
-      const img = r.thumb && /^data:image\//.test(r.thumb) ? `<img class="xh-avatar normal" src="${esc(r.thumb)}" alt="" style="width:80px;height:80px;object-fit:cover">`
-        : `<div class="xh-avatar normal" style="width:80px;height:80px;background:#3a3d44;display:flex;align-items:center;justify-content:center;font:600 30px system-ui;color:#bbb">${esc(flName(r).slice(0, 1).toUpperCase())}</div>`;
-      const profs = [r.main, ...(r.profiles || [])].filter((p) => p && p.pf && !p.dead && !p.deleted && !p.gone);
-      const links = profs.map((p) => {
-        const u = profUrl(p);
-        const lab = esc(p.pf === 'other' ? (p.pfName || 'Sonstige') : (PF_NAME[p.pf] || p.pf)) + (p !== r.main && (p.name || p.nick) && norm(p.name || p.nick) !== norm(nick) ? ': ' + esc(p.name || p.nick) : '');
-        return u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${lab}</a>` : `<span>${lab}${p.text ? ': ' + esc(p.text) : ''}</span>`;
-      }).map((x) => `<div>${x}</div>`).join('');
-      const st = r.status ? `<b style="color:${FCOL[r.status] || 'inherit'}">${esc(FSTAT[r.status] || r.status)}</b>` : '<span style="opacity:.6">ohne Status</span>';
-      const meets = (r.meets || []).filter((m) => m && (m.date || m.club || m.where)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-      const meetHtml = meets.length ? `<div style="font-weight:600;margin-bottom:2px">Treffen (${meets.length})</div>` + meets.slice(0, 8).map((m) => {
-        const bits = [m.date ? deDate(m.date) + (m.time ? ' ' + esc(m.time) : '') : '', esc(m.club || ''), esc(m.where || '')].filter(Boolean).join(' · ');
-        const l = m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">Link</a>` : '';
-        return `<div>${bits || '–'}${l}${m.note ? `<div style="opacity:.7;font-size:12px">${esc(String(m.note).slice(0, 200))}</div>` : ''}</div>`;
-      }).join('') + (meets.length > 8 ? `<div style="opacity:.6">… und ${meets.length - 8} weitere</div>` : '') : '';
-      const notes = String(r.notes || '').trim();
-      const noteHtml = notes ? `<div style="font-weight:600;margin:6px 0 2px">Anmerkung</div><div class="xhsc-fl-note" style="white-space:pre-wrap;max-height:7.5em;overflow:hidden;cursor:pointer" title="Klicken: ganz anzeigen">${esc(notes)}</div>` : '';
-      const vidHtml = flMediaHtml(r, false);
-      const xp = [r.main, ...(r.profiles || [])].find((p) => p && p.pf === 'xhamster' && p.uid);
-      const arch = xp ? archList(xp.uid) : [];
-      const gone = arch.find((s) => s.gone);
-      const right = (meetHtml || noteHtml ? meetHtml + noteHtml : '<span style="opacity:.5">Keine Treffen, keine Anmerkung.</span>') + vidHtml;
-      return `<div class="item friend xhsc-fl-item" style="float:none;width:auto;display:flex;gap:16px;align-items:flex-start;padding:10px 0;border-bottom:1px solid rgba(128,128,128,.25)">
-        <div style="display:flex;gap:12px;flex:0 0 340px;min-width:0"><div class="image-container avatar-container normal">${mainUrl ? `<a href="${esc(mainUrl)}" target="_blank" rel="noopener">${img}</a>` : img}</div>
-        <div class="info" style="min-width:0;overflow-wrap:anywhere"><div class="info-line">${mainUrl ? `<a href="${esc(mainUrl)}" target="_blank" rel="noopener">${name}</a>` : name}</div><div>${st}${gone ? ` · <span style="color:#ff7875">xHamster-Profil gelöscht</span>` : ''}</div><div style="font-size:12px;opacity:.85;line-height:1.4;margin-top:2px">${links}</div>
-        <div style="margin-top:4px;font-size:12.5px"><button type="button" class="xhsc-fl-ed" data-id="${esc(r.id)}" style="background:none;border:0;padding:0;color:#9ec5ff;cursor:pointer;font:inherit">Bearbeiten</button>${arch.length ? ` · <button type="button" class="xhsc-fl-ar" data-uid="${esc(xp.uid)}" data-name="${esc(flName(r))}" style="background:none;border:0;padding:0;color:#9ec5ff;cursor:pointer;font:inherit">Archiv (${arch.length})</button>` : ''}</div></div></div>
-        <div style="flex:1 1 auto;min-width:0;font-size:13px;line-height:1.45">${right}</div></div>`;
-    }
-    // Liste mit Filter und Suche in einen Behälter zeichnen
-    async function flRender(box) {
-      box.innerHTML = '<span style="opacity:.6">Lade die Fickliste …</span>';
-      let list = [];
-      try { list = (await fickAll(true)).filter((r) => !SC.Person.nurBezug(r)); } catch (e) { box.innerHTML = `<span style="color:#e53935">Fickliste nicht erreichbar: ${esc(e.message)}</span>`; return; }
-      box.innerHTML = `<div data-f style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px"></div>
-        <button type="button" data-add style="float:right;border:0;border-radius:6px;padding:5px 12px;cursor:pointer;color:#fff;background:#e34449;font:600 13px system-ui,sans-serif">+ Person hinzufügen</button>
-        <input data-q type="search" placeholder="Name suchen …" style="width:100%;max-width:360px;box-sizing:border-box;border:1px solid rgba(128,128,128,.5);border-radius:6px;padding:6px 8px;margin-bottom:6px;background:transparent;color:inherit">
-        <div data-l class="mixed-list"></div>`;
-      let flt = gm('xh_fl_filter', 'all');
-      const f = box.querySelector('[data-f]'), q = box.querySelector('[data-q]'), l = box.querySelector('[data-l]');
-      const draw = () => {
-        const cnt = (k) => (k === 'all' ? list.length : k === 'none' ? list.filter((r) => !r.status).length : list.filter((r) => r.status === k).length);
-        f.innerHTML = '';
-        for (const [k, v] of [['all', 'Alle'], ...Object.entries(FSTAT), ['none', 'ohne Status']]) {
-          const b = document.createElement('button'); b.type = 'button';
-          b.textContent = `${v} (${cnt(k)})`;
-          b.style.cssText = `border:0;border-radius:6px;padding:3px 10px;cursor:pointer;color:#fff;background:${k === flt ? (FCOL[k] || '#1565c0') : '#5a5d64'}`;
-          b.onclick = () => { flt = k; gs('xh_fl_filter', k); draw(); };
-          f.appendChild(b);
-        }
-        const t = norm(q.value);
-        const rows = list.filter((r) => (flt === 'all' || (flt === 'none' ? !r.status : r.status === flt)) && (!t || norm(flName(r)).includes(t) || [r.main, ...(r.profiles || [])].some((p) => p && norm(p.nick || p.name).includes(t))))
-          .sort((a, b) => flName(a).localeCompare(flName(b), 'de', { sensitivity: 'base' }));
-        l.innerHTML = rows.length ? rows.map(flItemHtml).join('') : '<span style="opacity:.6">Keine Einträge.</span>';
-        for (const n of l.querySelectorAll('.xhsc-fl-note')) n.onclick = () => { n.style.maxHeight = n.style.maxHeight ? '' : '7.5em'; };
-        flMediaBind(l);
-        for (const b of l.querySelectorAll('.xhsc-fl-ed')) b.onclick = () => { const r = list.find((x) => x.id === b.dataset.id); if (r) flEdit(r, null, reload); };
-        for (const b of l.querySelectorAll('.xhsc-fl-ar')) b.onclick = () => archShow(b.dataset.uid, b.dataset.name);
-      };
-      const reload = async () => { try { list = (await fickAll(true)).filter((r) => !SC.Person.nurBezug(r)); } catch (e) { /* alter Stand */ } draw(); };
-      box.querySelector('[data-add]').onclick = () => flAddPerson(reload);
-      q.oninput = draw;
-      draw();
-    }
-    // In „Friends“ (/my/friends): an Stelle der Freundesliste, Eintrag „Fickliste“ in der Seitenleiste aktiv
-    function flPage() {
-      const col = document.querySelector('.user-content-section .content-column');
-      const side = document.querySelector('ul.friends-side-switcher');
-      if (!col || !side) return false;
-      if (col.querySelector('.xhsc-fl-list')) return true;
-      const hidden = [];
-      for (const el of col.children) if (!el.classList.contains('xh-helper-hidden')) { el.classList.add('xh-helper-hidden'); hidden.push(el); }
-      const act = [...side.querySelectorAll(':scope > li.active')];
-      act.forEach((li) => li.classList.remove('active'));
-      const mine = side.querySelector('.xhsc-fl-side');
-      if (mine) mine.classList.add('active');
-      // 0.3.1: auch oben bei den Reitern „Fickliste“ statt „Friends“ markieren
-      const TAB_ON = ['active', 'current-tab'];
-      const tabs = [...document.querySelectorAll('.xh-tabset a.friends')].filter((a) => TAB_ON.some((c) => a.classList.contains(c)));
-      const flTabs = [...document.querySelectorAll('.xh-tabset .xhsc-fl-tab')];
-      tabs.forEach((a) => TAB_ON.forEach((c) => a.classList.remove(c)));
-      flTabs.forEach((a) => TAB_ON.forEach((c) => a.classList.add(c)));
-      for (const ul of document.querySelectorAll('ul.friends-additional-switchers')) if (!ul.classList.contains('xh-helper-hidden')) { ul.classList.add('xh-helper-hidden'); hidden.push(ul); }
-      const box = document.createElement('div');
-      box.className = 'friends-list xhsc-fl-list';
-      col.prepend(box);
-      // anderen Eintrag der Seitenleiste gewählt → Fickliste weg, Seite wie vorher
-      const leave = () => {
-        box.remove(); hidden.forEach((el) => el.classList.remove('xh-helper-hidden'));
-        if (mine) mine.classList.remove('active');
-        flTabs.forEach((a) => TAB_ON.forEach((c) => a.classList.remove(c)));
-        tabs.forEach((a) => TAB_ON.forEach((c) => a.classList.add(c)));
-        if (location.hash === FL_HASH) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* egal */ }
-      };
-      for (const li of side.querySelectorAll(':scope > li:not(.xhsc-fl-side)')) li.addEventListener('click', () => { if (box.isConnected) { leave(); if (!li.classList.contains('active') && act.includes(li)) li.classList.add('active'); } }, { once: true });
-      flRender(box);
-      return true;
-    }
-    // Übersicht öffnen: in „Friends“ an Ort und Stelle, sonst dorthin wechseln
-    // 0.8.0: Lebendprüfung (wie JOYclub): xHamster-Profile der Fickliste, je Profil höchstens 1× am Tag (xHamster hat keine Besucherliste)
-    let xLiveBusy = false;
-    async function xhLiveCheck(max = 20) {
-      if (xLiveBusy || window.top !== window) return 0;
-      xLiveBusy = true; let n = 0;
-      try {
-        const chk = gm('xh_live_chk', {}) || {};
-        const list = await fickAll(true);
-        for (const r of list) {
-          if (n >= max) break;
-          for (const pr of [r.main, ...(r.profiles || [])]) {
-            if (!pr || pr.pf !== 'xhamster' || !(pr.url || pr.nick)) continue;
-            const key = String(pr.uid || pr.nick);
-            if (now() - (chk[key] || 0) < 86400000) continue;
-            chk[key] = now();
-            const url = pr.url || `https://xhamster.com/users/${encodeURIComponent(String(pr.nick).toLowerCase())}`;
-            let st = 0; try { st = (await W.fetch(url, { credentials: 'include', method: 'GET' })).status; } catch (e) { st = 0; }
-            const dead = st === 404 || st === 410;
-            if (dead !== !!pr.dead && st) {
-              if (dead) { pr.dead = true; pr.deadAt = now(); } else { delete pr.dead; delete pr.deleted; delete pr.gone; }
-              try { await fickPut(r, r.rev); n++; } catch (e) { /* nächstes Mal */ }
-            }
-            await sleep(1000 + Math.random() * 1500);
-          }
-        }
-        gs('xh_live_chk', chk);
-      } finally { xLiveBusy = false; }
-      return n;
-    }
-    function flOpen() {
-      setTimeout(() => xhLiveCheck().then((n) => { if (n) uiToast(`Lebendprüfung: ${n} Profile geändert`); }).catch(() => {}), 3000);
-      if (/^\/my\/friends\/?$/.test(location.pathname) && flPage()) { if (location.hash !== FL_HASH) try { history.replaceState(null, '', location.pathname + location.search + FL_HASH); } catch (e) { /* egal */ } return; }
-      location.assign(flUrl());
-    }
-    // Reiter „Fickliste“ hinter „Friends“ (nur im eigenen Profil, dort zeigt „Friends“ auf /my/friends)
+    SC.F3.beiAenderung(() => { const w = document.querySelector('.xhsc-fl-btn'); if (w) flBtnRender(w); });
+    const flOpen = () => SC.FL.liste('xhamster');
     function flTab() {
-      const n = gm('xh_fick_n', null);
-      for (const ts of document.querySelectorAll('.xh-tabset')) {
-        const have = ts.querySelector('.xhsc-fl-tab .value');
-        if (have) { if (n != null && have.textContent !== String(n)) have.textContent = String(n); continue; }
-        // 0.3.1: auf /my/friends selbst hat „Friends“ keinen Link (gewählter Reiter)
-        const fr = [...ts.querySelectorAll('a.friends')].find((a) => /\/my\/friends\/?$/.test(a.getAttribute('href') || '') || (!a.getAttribute('href') && /^\/my\/friends\/?$/.test(location.pathname)));
-        if (!fr) continue;
-        const a = document.createElement('a');
-        a.className = 'followable xhsc-fl-tab';
-        a.href = flUrl();
-        a.innerHTML = 'Fickliste<span class="value"></span>';
-        if (n != null) a.querySelector('.value').textContent = String(n);
-        a.addEventListener('click', (e) => { e.preventDefault(); flOpen(); });
-        fr.after(a);
-      }
-      // Seitenleiste auf /my/friends (Friend requests, Friends, Subscriptions …): zwischen „Friends“ und „Subscriptions“
-      for (const ul of document.querySelectorAll('ul.friends-side-switcher')) {
-        const have = ul.querySelector('.xhsc-fl-side .value');
-        if (have) { if (n != null && have.textContent !== String(n)) have.textContent = String(n); continue; }
-        const fr = ul.querySelector('li.friends');
-        if (!fr) continue;
-        const li = document.createElement('li');
-        li.className = 'xhsc-fl-side';
-        li.innerHTML = `<a href="${esc(flUrl())}"><span class="label">Fickliste</span> <span class="value">${n != null ? n : ''}</span></a>`;
-        li.querySelector('a').addEventListener('click', (e) => { e.preventDefault(); flOpen(); });
-        fr.after(li);
-      }
-    }
-    function flCheckHash() { if (location.hash === FL_HASH && /^\/my\/friends\/?$/.test(location.pathname)) flPage(); }
-
-
-    // =====================================================================
-    // Fickliste bearbeiten (ab 0.4.0): Dialog im xHamster-Stil mit allem, was poppen- und JOYclub-Skript können –
-    // Status, eigener Name, „Auch als …“ (Konten derselben Person: gelöscht, Hauptprofil; 0.11: kein Status je Konto),
-    // Treffen (auch mit Link zu einer JOYclub- oder poppen-Party), Anmerkung, Externe ohne Profil, Medien, Verlauf.
-    // Geschrieben wird nur, was sich im Dialog geändert hat; bei gleichzeitiger Änderung auf den neuen Stand gemischt.
-    // =====================================================================
-    const PF_CODES = ['poppen', 'joyclub', 'xhamster', 'eronity', 'spicymatch', 'kaufmich', 'fetish', 'gays', 'telegram', 'whatsapp', 'threema', 'signal', 'other'];
-    const PF_LABEL = Object.assign({ eronity: 'Eronity', spicymatch: 'SpicyMatch', kaufmich: 'Kaufmich', fetish: 'Fetisch.de', gays: 'Gays' }, PF_NAME);
-    const PF_HOST = [[/(^|\.)poppen\.de$/, 'poppen'], [/(^|\.)joyclub\.(de|com)$/, 'joyclub'], [/(^|\.)xhamster\.(com|desi|one)$/, 'xhamster'], [/(^|\.)eronity\./, 'eronity'], [/(^|\.)spicymatch\./, 'spicymatch'],
-      [/(^|\.)kaufmich\./, 'kaufmich'], [/(^|\.)fetisch\./, 'fetish'], [/(^|\.)gays\./, 'gays'], [/(^|\.)(t\.me|telegram\.(me|org))$/, 'telegram'], [/(^|\.)(wa\.me|whatsapp\.com)$/, 'whatsapp'], [/(^|\.)threema\./, 'threema'], [/(^|\.)signal\.(me|org)$/, 'signal']];
-    function pfOfUrl(u) {
-      let h = '';
-      try { h = new URL(String(u || '')).hostname.toLowerCase(); } catch (e) { return ''; }
-      for (const [re, pf] of PF_HOST) if (re.test(h)) return pf;
-      return 'other';
-    }
-    const rid = (p) => p + Math.random().toString(36).slice(2, 10) + now().toString(36).slice(-4);
-    const isDead = (pr) => !!(pr && (pr.dead || pr.deleted || pr.gone));
-    // Eintrag mit Versionsprüfung ändern: fn(v) ändert eine Kopie des aktuellen Stands; bei Konflikt neu lesen und noch einmal
-    async function fickPatch(id, fn, what) {
-      for (let i = 0; i < 4; i++) {
-        const cur = id ? (await SH.call('all', { s: 'fick' }, 20000) || []).find((r) => r && r.id === id) : null;
-        if (id && (!cur || cur.deleted)) throw new Error('Der Eintrag wurde inzwischen gelöscht.');
-        const v = cur ? clone(cur) : {};
-        if (fn(v) === false) return { ok: true, v: cur };
-        if (what) v.history = (v.history || []).concat([{ at: now(), what: what + ' (xHamster)' }]).slice(-200);
-        const r = await fickPut(v, cur ? (cur.rev || 0) : null);
-        if (r && r.ok) return r;
-      }
-      throw new Error('Fickliste: gleichzeitig geändert, bitte noch einmal');
-    }
-    async function fickRemove(rec) {
-      const r = await SH.call('del', { s: 'fick', k: rec.id, expect: rec.rev || 0, by: fickBy() }, 20000);
-      fickCache = null;
-      if (!r || !r.ok) throw new Error('Der Eintrag wurde inzwischen geändert – bitte neu öffnen.');
-    }
-    function edCss() {
-      if (document.getElementById('xhsc-ed-css')) return;
-      const st = document.createElement('style');
-      st.id = 'xhsc-ed-css';
-      st.textContent = `
-        .xhsc-ov{position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:40px 12px}
-        .xhsc-ed{background:#1f2125;color:#e8e8e8;border:1px solid #3a3d43;border-radius:12px;width:min(880px,100%);box-shadow:0 12px 40px rgba(0,0,0,.6);font:14px/1.45 system-ui,sans-serif}
-        .xhsc-ed h3{margin:0;font-size:18px;font-weight:600;display:flex;align-items:center;gap:10px}
-        .xhsc-ed .hd{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #33363c}
-        .xhsc-ed .bd{padding:6px 18px 12px}
-        .xhsc-ed .ft{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid #33363c}
-        .xhsc-ed fieldset{border:0;border-top:1px solid #33363c;margin:10px 0 0;padding:10px 0 0}
-        .xhsc-ed legend{font-weight:600;padding:0 6px 0 0;color:#fff}
-        .xhsc-ed input[type=text],.xhsc-ed input[type=url],.xhsc-ed input[type=date],.xhsc-ed input[type=time],.xhsc-ed select,.xhsc-ed textarea{background:#2a2d32;color:#eee;border:1px solid #444850;border-radius:6px;padding:5px 7px;font:inherit;box-sizing:border-box;min-width:0}
-        .xhsc-ed textarea{width:100%;min-height:110px;resize:vertical}
-        .xhsc-ed .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
-        .xhsc-ed .grid2{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;align-items:center}
-        .xhsc-ed .muted{opacity:.6;font-size:12.5px}
-        .xhsc-ed .x{background:none;border:0;color:#ff7875;cursor:pointer;font-size:16px;padding:0 4px}
-        .xhsc-ed .lnk{background:none;border:0;color:#9ec5ff;cursor:pointer;padding:0;font:inherit}
-        .xhsc-ed .btn{border:0;border-radius:8px;padding:7px 16px;cursor:pointer;font:600 14px system-ui,sans-serif;color:#fff;background:#4a4d55}
-        .xhsc-ed .btn.pri{background:#e34449}.xhsc-ed .btn.del{background:transparent;color:#ff7875;margin-right:auto}
-        .xhsc-ed .meet{border:1px solid #33363c;border-radius:8px;padding:6px 8px;margin:6px 0}
-        .xhsc-ed .hist{max-height:180px;overflow:auto;font-size:12.5px;opacity:.85}
-        .xhsc-fl-block .xhsc-flb-edit{float:right;margin-top:6px;font-size:13px;cursor:pointer;color:#9ec5ff}
-        .xhsc-fl-block .content-container{font-size:13px;line-height:1.5}
-        .xhsc-fl-block .sub{font-weight:600;margin:8px 0 2px}
-        .xhsc-fl-userinfo{border-top:1px solid rgba(128,128,128,.3);margin-top:8px;padding-top:8px;font-size:13px;line-height:1.5}`;
-      (document.head || document.documentElement).appendChild(st);
-    }
-    const optList = (pairs, sel) => pairs.map(([v, t]) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('');
-    const ST_OPTS = [['', 'ohne Status'], ...FL_ORDER.map((k) => [k, FSTAT[k]])];
-    // Bild aus Datei auf höchstens 150 px verkleinern (Externe)
-    async function fileThumb(file) {
-      const bm = await createImageBitmap(file);
-      const s = Math.min(1, 150 / Math.max(bm.width, bm.height));
-      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bm.width * s)); c.height = Math.max(1, Math.round(bm.height * s));
-      c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.85);
-    }
-    // Dialog: rec = vorhandener Eintrag, sonst seed = neuer Eintrag (z. B. { main } oder { ext })
-    async function flEdit(rec, seed, onDone) {
-      edCss();
-      const orig = rec ? clone(rec) : Object.assign({ profiles: [], meets: [] }, seed || {});
-      const d = clone(orig);
-      d.profiles = (d.profiles || []).map((x) => Object.assign({}, x));
-      d.meets = (d.meets || []).map((x) => Object.assign({}, x));
-      const profs = [d.main, ...d.profiles].filter(Boolean);
-      let mainIdx = d.main ? 0 : -1;
-      const ov = document.createElement('div');
-      ov.className = 'xhsc-ov';
-      ov.innerHTML = `<div class="xhsc-ed" role="dialog" aria-modal="true"><div class="hd"><h3>${flIcon('gef', { size: 22 })}<span data-t></span></h3><button type="button" class="x" data-a="close" title="Schließen" style="color:#bbb;font-size:22px">×</button></div><div class="bd"></div><div class="ft"></div></div>`;
-      const bd = ov.querySelector('.bd'), ft = ov.querySelector('.ft');
-      ov.querySelector('[data-t]').textContent = rec ? 'Fickliste: ' + flName(rec) : 'Neu in der Fickliste';
-      const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); };
-      const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-      document.addEventListener('keydown', onKey, true);
-      ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
-      ov.querySelector('[data-a=close]').onclick = close;
-      const ext = d.ext ? Object.assign({}, d.ext) : null;
-      function profRow(pr, i) {
-        return `<div class="row" data-pi="${i}">
-          <label title="${i === mainIdx ? 'Hauptprofil: hier wurde die Person zuerst angelegt' : 'zum Hauptprofil machen'}" style="min-width:96px;cursor:pointer;${i === mainIdx ? 'font-weight:700' : 'opacity:.7'}"><input type="radio" name="xhsc-main" value="${i}" ${i === mainIdx ? 'checked' : ''} style="appearance:auto;-webkit-appearance:radio;width:15px;height:15px;accent-color:#e34449"> ${i === mainIdx ? 'Hauptprofil' : 'als Haupt'}</label>
-          <select data-k="pf" style="width:120px">${optList(PF_CODES.map((c) => [c, PF_LABEL[c] || c]), pr.pf || 'other')}</select>
-          <input type="text" data-k="link" placeholder="Link oder Benutzername" value="${esc(pr.url || pr.text || '')}" style="flex:2 1 220px">
-          <input type="text" data-k="name" placeholder="Name" value="${esc(pr.name || pr.nick || '')}" style="flex:1 1 120px">
-          <label title="Profil gibt es nicht mehr"><input type="checkbox" data-k="dead" ${isDead(pr) ? 'checked' : ''}> gelöscht</label>
-          ${i === mainIdx ? '' : '<button type="button" class="x" data-a="prm" title="Entfernen">✕</button>'}</div>`;
-      }
-      function meetRow(m, i) {
-        return `<div class="meet" data-mi="${i}"><div class="row">
-          <input type="date" data-k="date" value="${esc(m.date || '')}"><input type="time" data-k="time" value="${esc(m.time || '')}">
-          <input type="text" data-k="club" placeholder="Wo (Club, Ort)" value="${esc(m.club || '')}" style="flex:1 1 160px">
-          <input type="text" data-k="where" placeholder="Was (Party, Anlass)" value="${esc(m.where || '')}" style="flex:1 1 160px">
-          <button type="button" class="x" data-a="mrm" title="Treffen löschen">✕</button></div>
-          <div class="row"><input type="url" data-k="link" placeholder="Link (z. B. Party auf JOYclub oder poppen.de)" value="${esc(m.link || '')}" style="flex:2 1 260px">
-          <input type="text" data-k="note" placeholder="Notiz" value="${esc(m.note || '')}" style="flex:2 1 200px">
-          <span class="muted" data-pfl>${m.link ? esc(PF_LABEL[m.pf || pfOfUrl(m.link)] || '') : ''}</span>${m.imported ? `<span class="muted">aus der Liste von ${esc(m.imported)}</span>` : ''}</div></div>`;
-      }
-      function read() {
-        // Eingaben → d (vor jedem Neuzeichnen und beim Speichern)
-        d.alias = bd.querySelector('[data-k=alias]').value.trim().slice(0, 60);
-        d.status = bd.querySelector('[data-k=status]').value || null;
-        for (const row of bd.querySelectorAll('[data-pi]')) {
-          const pr = profs[+row.dataset.pi];
-          const q = (k) => row.querySelector(`[data-k=${k}]`);
-          pr.pf = q('pf').value;
-          const link = q('link').value.trim();
-          if (/^https?:\/\//i.test(link)) { pr.url = link; delete pr.text; } else if (link) { pr.text = link; delete pr.url; } else { delete pr.url; delete pr.text; }
-          if (pr.pf === 'xhamster' && pr.url) { const n = nickOfUrl(pr.url); if (n && !pr.nick) pr.nick = n; }
-          const nm = q('name').value.trim();
-          // Hauptprofile und poppen/xHamster führen „nick“, weitere Profile „name“ (FORMAT.md)
-          if (pr.nick != null || pr.pf === 'poppen' || pr.pf === 'xhamster') { if (nm) pr.nick = nm; } else if (nm) pr.name = nm; else delete pr.name;
-          if (q('dead').checked) pr.dead = true; else { delete pr.dead; delete pr.deleted; delete pr.gone; }
+      const n = SC.FL.ichAktiv('xhamster') ? SC.F3.fickliste(SC.FL.ichAktiv('xhamster')).length : null;
+      const tabs = document.querySelector('.xh-tabset');
+      if (tabs && /^\/my\/friends\/?$/.test(location.pathname) && !tabs.querySelector('.xhsc-fl-tab')) {
+        const proto = tabs.querySelector('a');
+        if (proto) {
+          const a = proto.cloneNode(false);
+          a.className = proto.className.replace(/\S*active\S*/g, '') + ' xhsc-fl-tab';
+          a.href = '#xhsc-fickliste';
+          a.textContent = n != null ? `Fickliste (${n})` : 'Fickliste';
+          a.addEventListener('click', (e) => { e.preventDefault(); flOpen(); });
+          tabs.appendChild(a);
         }
-        const mr = bd.querySelector('input[name=xhsc-main]:checked');
-        if (mr) mainIdx = +mr.value;
-        for (const row of bd.querySelectorAll('[data-mi]')) {
-          const m = d.meets[+row.dataset.mi];
-          for (const k of ['date', 'time', 'club', 'where', 'link', 'note']) { const v = row.querySelector(`[data-k=${k}]`).value.trim(); if (v) m[k] = v; else delete m[k]; }
-          if (m.link) m.pf = pfOfUrl(m.link); else delete m.pf;
-        }
-        d.notes = bd.querySelector('[data-k=notes]').value.slice(0, 8000);
-        if (ext) for (const k of ['name', 'typ', 'city', 'short']) { const el = bd.querySelector(`[data-x=${k}]`); if (el) ext[k] = el.value.trim(); }
       }
-      function draw() {
-        const meets = d.meets.map((m, i) => [m, i]).sort((a, b) => String(b[0].date || '9').localeCompare(String(a[0].date || '9')));
-        const hist = (d.history || []).slice(-40).reverse();
-        bd.innerHTML = `
-          <div class="grid2" style="margin-top:8px">
-            <label>Status</label><select data-k="status" style="max-width:220px">${optList(ST_OPTS, d.status || '')}</select>
-            <label>Eigener Name</label><input type="text" data-k="alias" maxlength="60" value="${esc(d.alias || '')}" placeholder="z. B. Vorname – Home Assistant zeigt „Name (Nick)“">
-          </div>
-          ${ext ? `<fieldset><legend>Person ohne Profil (Extern)</legend><div class="grid2">
-            <label>Name</label><input type="text" data-x="name" value="${esc(ext.name || '')}">
-            <label>Typ</label><input type="text" data-x="typ" value="${esc(ext.typ || '')}" placeholder="z. B. Frau, Paar, Mann">
-            <label>Ort</label><input type="text" data-x="city" value="${esc(ext.city || '')}">
-            <label>Kurz</label><input type="text" data-x="short" value="${esc(ext.short || '')}" placeholder="kurze Beschreibung">
-            <label>Bild</label><div class="row" style="margin:0">${ext.img ? `<img src="${esc(ext.img)}" alt="" style="width:60px;height:60px;object-fit:cover;border-radius:6px">` : ''}<input type="file" accept="image/*" data-x="img"></div>
-          </div></fieldset>` : ''}
-          <fieldset><legend title="Weitere Konten derselben Person – sie hat immer einen Status">Auch als … (dieselbe Person)</legend>${profs.map(profRow).join('') || '<div class="muted">Noch kein Profil.</div>'}
-            <div class="row"><button type="button" class="lnk" data-a="padd">+ Profil hinzufügen</button></div></fieldset>
-          ${rec ? '<fieldset data-bz><legend title="Andere Personen: Partner, Paarprofil, Stammstecher … (eigener Eintrag, eigener Status)">Bezug zu …</legend></fieldset>' : ''}
-          <fieldset><legend>Treffen (${d.meets.length})</legend>${meets.map(([m, i]) => meetRow(m, i)).join('') || '<div class="muted">Noch keine Treffen.</div>'}
-            <div class="row"><button type="button" class="lnk" data-a="madd">+ Treffen eintragen</button></div></fieldset>
-          <fieldset><legend>Anmerkung</legend><textarea data-k="notes" maxlength="8000">${esc(d.notes || '')}</textarea><div class="muted" data-nc></div></fieldset>
-          ${rec ? flMediaHtml(rec, true) : ''}
-          ${hist.length ? `<fieldset><legend>Verlauf</legend><div class="hist">${hist.map((h) => `<div>${esc(new Date(h.at).toLocaleString())} – ${esc(h.what)}</div>`).join('')}</div></fieldset>` : ''}`;
-        const nc = bd.querySelector('[data-nc]'), ta = bd.querySelector('[data-k=notes]');
-        // 0.11: Bezug zu anderen Personen (Kern-Baustein; schreibt sofort, unabhängig vom Speichern des Dialogs)
-        const bzf = bd.querySelector('[data-bz]');
-        if (bzf) SC.Person.bereich(rec.id, 'xhamster').then((b) => { b.style.marginTop = '0'; bzf.append(b); }).catch(() => {});
-        const cnt = () => { nc.textContent = `${ta.value.length} / 8000 Zeichen`; };
-        ta.oninput = cnt; cnt();
-        bd.querySelector('[data-a=padd]').onclick = () => { read(); profs.push({ pf: 'other' }); if (mainIdx < 0 && !ext) mainIdx = profs.length - 1; draw(); };
-        bd.querySelector('[data-a=madd]').onclick = () => { read(); d.meets.push({ id: rid('m'), date: new Date().toISOString().slice(0, 10), at: now() }); draw(); const m = bd.querySelector(`[data-mi="${d.meets.length - 1}"] [data-k=club]`); if (m) m.focus(); };
-        for (const r of bd.querySelectorAll('input[name=xhsc-main]')) r.onchange = () => { read(); draw(); };
-        for (const b of bd.querySelectorAll('[data-a=prm]')) b.onclick = () => { read(); const i = +b.closest('[data-pi]').dataset.pi; profs.splice(i, 1); if (mainIdx > i) mainIdx--; draw(); };
-        for (const b of bd.querySelectorAll('[data-a=mrm]')) b.onclick = () => { read(); d.meets.splice(+b.closest('[data-mi]').dataset.mi, 1); draw(); };
-        for (const i of bd.querySelectorAll('[data-mi] [data-k=link]')) i.oninput = () => { const s = i.closest('[data-mi]').querySelector('[data-pfl]'); s.textContent = i.value.trim() ? (PF_LABEL[pfOfUrl(i.value.trim())] || '') : ''; };
-        const fi = bd.querySelector('[data-x=img]');
-        if (fi) fi.onchange = async () => { const f = fi.files && fi.files[0]; if (!f) return; try { read(); ext.img = await fileThumb(f); draw(); } catch (e) { uiToast('Bild nicht lesbar'); } };
-        flMediaBind(bd);
-      }
-      draw();
-      ft.innerHTML = `${rec ? '<button type="button" class="btn del" data-a="del">Aus der Fickliste löschen</button>' : ''}<button type="button" class="btn" data-a="cancel">Abbrechen</button><button type="button" class="btn pri" data-a="save">Speichern</button>`;
-      ft.querySelector('[data-a=cancel]').onclick = close;
-      if (rec) ft.querySelector('[data-a=del]').onclick = async () => {
-        const others = [rec.main, ...(rec.profiles || [])].filter((x) => x && x.pf && x.pf !== 'xhamster').length;
-        if (!confirm(`${flName(rec)} aus der Fickliste löschen?${others ? '\n\nDie Person steht dann auch in den Skripten der anderen Seiten nicht mehr in der Fickliste.' : ''}\n\nTreffen und Anmerkung gehen dabei verloren.`)) return;
-        try { await fickRemove(rec); close(); uiToast(`${esc(flName(rec))} aus der Fickliste gelöscht.`); if (onDone) onDone(null); } catch (e) { uiToast(esc(e.message)); }
-      };
-      ft.querySelector('[data-a=save]').onclick = async (ev) => {
-        read();
-        const all = profs.filter((p) => p && (p.url || p.text || p.nick || p.name || p.uid));
-        const main = mainIdx >= 0 ? profs[mainIdx] : null;
-        if (!ext && !main) { uiToast('Bitte ein Hauptprofil angeben.'); return; }
-        if (main && !all.includes(main)) { uiToast('Das Hauptprofil braucht einen Link oder Namen.'); return; }
-        const newMain = main || null;
-        const newProfiles = all.filter((p) => p !== newMain);
-        const at = now();
-        // nur Geänderte schreiben (Vergleich mit dem Stand beim Öffnen)
-        const ch = {};
-        const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
-        if (!same(d.status || null, orig.status || null)) ch.status = d.status || null;
-        if (!same(d.alias || '', orig.alias || '')) ch.alias = d.alias || '';
-        if (!same(newMain, orig.main || null)) ch.main = newMain;
-        if (!same(newProfiles, orig.profiles || [])) ch.profiles = newProfiles;
-        if (!same(d.meets, orig.meets || [])) ch.meets = d.meets;
-        if (!same(d.notes || '', orig.notes || '')) ch.notes = d.notes || '';
-        if (ext && !same(ext, orig.ext || null)) ch.ext = ext;
-        if (rec && !Object.keys(ch).length) { close(); return; }
-        const what = [];
-        if ('status' in ch) what.push(ch.status ? `Status „${FSTAT[ch.status]}“` : 'Status entfernt');
-        if ('alias' in ch) what.push('eigener Name');
-        if ('main' in ch || 'profiles' in ch) what.push('Profile');
-        if ('meets' in ch) what.push('Treffen');
-        if ('notes' in ch) what.push('Anmerkung');
-        if ('ext' in ch) what.push('Angaben zur Person');
-        ev.target.disabled = true;
-        try {
-          const r = await fickPatch(rec ? rec.id : null, (v) => {
-            if (!rec) {
-              const xm = newMain && newMain.pf === 'xhamster' && newMain.uid;
-              Object.assign(v, { id: xm ? 'xh:' + newMain.uid : 'x:' + rid(''), created: at, profiles: [], meets: [] });
-            }
-            if ('main' in ch) { if (ch.main) v.main = ch.main; else delete v.main; }
-            if ('profiles' in ch) v.profiles = ch.profiles;
-            if ('status' in ch) { v.status = ch.status; v.statusAt = at; }
-            if ('alias' in ch) { if (ch.alias) v.alias = ch.alias; else delete v.alias; v.aliasAt = at; }
-            if ('meets' in ch) v.meets = ch.meets;
-            if ('notes' in ch) { v.notes = ch.notes; v.notesAt = at; v.notesBy = { pf: 'xhamster', acc: (me() || {}).nick || '' }; }
-            if ('ext' in ch) { v.ext = ch.ext; if (!v.main && ch.ext.img) v.thumb = ch.ext.img; }
-            return true;
-          }, rec ? what.join(', ') + ' geändert' : 'angelegt');
-          close();
-          uiToast(rec ? 'Fickliste gespeichert.' : 'In die Fickliste eingetragen.');
-          if (onDone) onDone(r && r.v);
-        } catch (e) { ev.target.disabled = false; uiToast(esc(e.message)); }
-      };
-      document.body.appendChild(ov);
-      const first = bd.querySelector('select, input'); if (first) first.focus();
     }
-    // „Person hinzufügen“ in der Übersicht: xHamster-Profil (Link) oder Person ohne Profil
-    async function flAddPerson(onDone) {
-      const s = prompt('Wen eintragen?\n\n• Link zu einem xHamster-Profil einfügen\n• oder einen Namen für eine Person ohne Profil (Extern)\n\nAndere Profile (JOYclub, poppen …) danach unter „Auch auf …“ ergänzen.');
-      if (!s || !s.trim()) return;
-      const t = s.trim();
-      if (/^https?:\/\//i.test(t)) {
-        if (pfOfUrl(t) !== 'xhamster') { uiToast('Hier bitte einen xHamster-Link – andere Seiten über ihr Skript eintragen oder danach unter „Auch auf …“.'); return; }
-        const nick = nickOfUrl(t);
-        if (!nick) { uiToast('Das ist kein Link zu einem Profil.'); return; }
-        let ini = null;
-        try { ini = initialsOf(await getHtml(profileUrl(nick))); } catch (e) { /* unten */ }
-        const dm = ini && ini.displayUserModel;
-        if (!dm || !dm.id) { uiToast('Profil nicht gefunden.'); return; }
-        const p = { id: String(dm.id), nick: dm.name || nick, url: dm.pageURL || profileUrl(nick) };
-        const cur = fickFind(await fickAll(true), p);
-        if (cur) { flEdit(cur, null, onDone); return; }
-        flEdit(null, { main: { pf: 'xhamster', uid: p.id, nick: p.nick, url: p.url } }, onDone);
-        return;
-      }
-      flEdit(null, { ext: { name: t.slice(0, 80) } }, onDone);
-    }
-
-    // ---------- Medien einer Person (Videos und Short Videos mit Schalter) ----------
-    function shortOn(mrec, sid) { const v = (mrec.son || {})[sid]; return v !== false; }
-    function flMediaRows(r, list, kind) {
-      const m = media()[r.id] || {};
-      const vurl = gm(VURL_K, {}) || {}, done = new Set(gm(DONE_K, []) || []);
-      return list.map((v) => {
-        const k = (kind === 's' ? 'xhamster-s' : 'xhamster-v') + v.id;
-        const on = kind === 's' ? shortOn(m, v.id) : videoOn(m, v.id);
-        const st = done.has(k) ? 'in Home Assistant' : !on ? '' : kind === 's' ? 'wird geschickt' : (vurl[v.id] && now() - vurl[v.id].at < 2.5 * 3600000 ? 'wird geschickt' : 'wird beim nächsten Öffnen des Videos geschickt');
-        const id = `xhsc-${kind}-${esc(r.id)}-${esc(v.id)}`.replace(/[^\w-]/g, '_');
-        return `<div style="display:flex;gap:8px;align-items:center;margin:4px 0">
-          <input type="checkbox" class="switcher" id="${id}" data-rec="${esc(r.id)}" data-${kind === 's' ? 'sid' : 'vid'}="${esc(v.id)}" ${on ? 'checked' : ''}><label for="${id}" class="switcher-visible"></label>
-          ${v.thumb ? `<img src="${esc(v.thumb)}" alt="" style="width:${kind === 's' ? 36 : 64}px;height:${kind === 's' ? 64 : 36}px;object-fit:cover;border-radius:4px">` : ''}
-          <a href="${esc(v.url)}" target="_blank" rel="noopener" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(v.title || v.id)}</a>
-          <span style="opacity:.6;font-size:12px;white-space:nowrap">${esc(st)}</span></div>`;
-      }).join('');
-    }
-    // Abschnitt „Bilder · Short Videos (n) · Videos (n)“; asField = im Dialog als fieldset
-    function flMediaHtml(r, asField) {
-      const m = media()[r.id];
-      if (!m) return '';
-      const sh = m.shorts || [], vi = m.videos || [];
-      const parts = [];
-      if (m.nPics) parts.push(`<div>${m.nPics} Bilder</div>`);
-      if (sh.length) parts.push(`<details style="margin-top:4px"><summary style="cursor:pointer;font-weight:600">Short Videos (${sh.length})</summary>${flMediaRows(r, sh, 's')}</details>`);
-      else if (m.nShorts) parts.push(`<div>${m.nShorts} Short Videos</div>`);
-      if (vi.length) parts.push(`<details style="margin-top:4px"><summary style="cursor:pointer;font-weight:600">Videos (${vi.length})${vi.length > VIDEO_AUTO_MAX ? ' <span style="font-weight:400;opacity:.6">– mehr als 5: einzeln einschalten</span>' : ''}</summary>${flMediaRows(r, vi, 'v')}</details>`);
-      if (!parts.length) return '';
-      return asField ? `<fieldset><legend>Bilder und Videos (Home Assistant)</legend>${parts.join('')}</fieldset>` : `<div style="margin-top:6px">${parts.join('')}</div>`;
-    }
-    function flMediaBind(root) {
-      for (const c of root.querySelectorAll('input[data-vid]')) c.onchange = async () => { await videoToggle(c.dataset.rec, c.dataset.vid, !!c.checked); if (c.checked) mediaUpload().catch(() => {}); };
-      for (const c of root.querySelectorAll('input[data-sid]')) c.onchange = async () => { await shortToggle(c.dataset.rec, c.dataset.sid, !!c.checked); if (c.checked) mediaUpload().catch(() => {}); };
-    }
-    async function shortToggle(recId, sid, on) {
-      const ms = media();
-      const m = ms[recId];
-      if (!m) return;
-      m.son = Object.assign({}, m.son || {}, { [sid]: !!on });
-      gs(MEDIA_K, ms);
-      const v = (m.shorts || []).find((x) => x.id === sid) || { id: sid, url: '' };
-      if (on) await picsMerge(recId, [{ k: 'xhamster-s' + sid, src: '', pf: 'xhamster', at: now(), v: 1, vid: sid, page: v.url, short: 1 }], [], ['xhamster-s' + sid]);
-      else await picsMerge(recId, [], ['xhamster-s' + sid]);
-    }
-
-    // ---------- Profilseite: Stand unter dem Steckbrief (links) und Block „Fickliste“ (rechts, ganz oben) ----------
-    function flUserInfo(p, cur) {
-      const ud = document.querySelector('.user-details');
-      let box = document.querySelector('.xhsc-fl-userinfo');
-      if (!ud) return;
-      if (!box) { edCss(); box = document.createElement('div'); box.className = 'xhsc-fl-userinfo'; ud.after(box); }
-      const k = cur && cur.status ? FL_KIND[cur.status] : '';
-      const mainOther = cur && cur.main && !isXh(cur.main, p) ? cur.main : null;
-      const html = cur
-        ? `<div style="display:flex;align-items:center;gap:8px">${flIcon(k, { size: 18, redGef: true })}<span>Auf der Fickliste: <b style="color:${FCOL[cur.status] || 'inherit'}">${esc(FSTAT[cur.status] || 'ohne Status')}</b></span></div>` +
-          (mainOther ? `<div style="opacity:.75">Hauptprofil: ${esc(PF_LABEL[mainOther.pf] || mainOther.pf)}${mainOther.nick || mainOther.name ? ' – ' + esc(mainOther.nick || mainOther.name) : ''}</div>` : '') +
-          (cur.alias ? `<div style="opacity:.75">Eigener Name: ${esc(cur.alias)}</div>` : '')
-        : '';
-      if (box.innerHTML !== html) box.innerHTML = html;
-      box.style.display = html ? '' : 'none';
-    }
-    function flProfileBlock(p, cur) {
-      const rc = document.querySelector('.right-column');
-      let bl = document.querySelector('.xhsc-fl-block');
-      if (!cur) { if (bl) bl.remove(); return; }
-      if (!rc) return;
-      edCss();
-      if (!bl) { bl = document.createElement('div'); bl.className = 'column-block xhsc-fl-block'; rc.prepend(bl); }
-      const others = [cur.main, ...(cur.profiles || [])].filter((x) => x && x.pf && !isXh(x, p));
-      const meets = (cur.meets || []).filter((m) => m && (m.date || m.club || m.where)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-      const meetLine = (m) => {
-        const bits = [m.date ? deDate(m.date) + (m.time ? ' ' + esc(m.time) : '') : '', esc(m.club || ''), esc(m.where || '')].filter(Boolean).join(' · ');
-        return `<div>${bits || '–'}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">${esc(PF_LABEL[m.pf || pfOfUrl(m.link)] || 'Link')}</a>` : ''}${m.note ? `<div style="opacity:.7;font-size:12px">${esc(String(m.note).slice(0, 300))}</div>` : ''}</div>`;
-      };
-      const notes = String(cur.notes || '').trim();
-      const arch = archList(p.id);
-      const html = `<div class="heading-container"><h4 class="heading pull-left" style="display:flex;align-items:center;gap:8px">${flIcon(cur.status ? FL_KIND[cur.status] : '', { size: 20, redGef: true })}Fickliste</h4><span class="xhsc-flb-edit" data-a="edit">Bearbeiten</span></div>
-        <div class="content-container" style="clear:both">
-          <div><b style="color:${FCOL[cur.status] || 'inherit'}">${esc(FSTAT[cur.status] || 'ohne Status')}</b>${cur.alias ? ` · ${esc(cur.alias)}` : ''}</div>
-          ${others.length ? `<div class="sub" title="Weitere Konten derselben Person">Auch als</div>${others.map((x) => { const u = profUrl(x); const lab = esc(x.pf === 'other' ? (x.pfName || 'Sonstige') : (PF_LABEL[x.pf] || x.pf)) + (x.nick || x.name ? ': ' + esc(x.nick || x.name) : x.text ? ': ' + esc(x.text) : ''); return `<div${isDead(x) ? ' style="opacity:.5;text-decoration:line-through"' : ''}>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${lab}</a>` : lab}</div>`; }).join('')}` : ''}
-          <div data-bz></div>
-          ${meets.length ? `<div class="sub">Treffen (${meets.length})</div>${meets.slice(0, 5).map(meetLine).join('')}${meets.length > 5 ? `<details><summary style="cursor:pointer;opacity:.8">alle ${meets.length} anzeigen</summary>${meets.slice(5).map(meetLine).join('')}</details>` : ''}` : ''}
-          ${notes ? `<div class="sub">Anmerkung</div><div class="xhsc-fl-note" style="white-space:pre-wrap;max-height:7.5em;overflow:hidden;cursor:pointer" title="Klicken: ganz anzeigen">${esc(notes)}</div>` : ''}
-          ${flMediaHtml(cur, false)}
-          ${arch.length ? `<div class="sub">Profil-Archiv</div><span class="xhsc-flb-edit" style="float:none" data-a="arch">${arch.length} gespeicherte Stände ansehen</span>` : ''}
-        </div>`;
-      const sig = String(cur.rev || 0) + '|' + JSON.stringify(media()[cur.id] || {}).length + '|' + arch.length + '|' + (gm(DONE_K, []) || []).length;
-      if (bl.dataset.sig === sig) return;
-      bl.dataset.sig = sig;
-      bl.innerHTML = html;
-      bl.querySelector('[data-a=edit]').onclick = () => flEdit(cur, null, () => flButton(true));
-      const an = bl.querySelector('[data-a=arch]'); if (an) an.onclick = () => archShow(p.id, flName(cur));
-      // 0.11: Bezug zu anderen Personen (Kern-Baustein)
-      const bzp = bl.querySelector('[data-bz]'); if (bzp) SC.Person.bereich(cur.id, 'xhamster', { fertig: () => { bl.dataset.sig = ''; } }).then((b) => bzp.replaceWith(b)).catch(() => {});
-      const n = bl.querySelector('.xhsc-fl-note'); if (n) n.onclick = () => { n.style.maxHeight = n.style.maxHeight ? '' : '7.5em'; };
-      flMediaBind(bl);
-    }
-
-    // ---------- Profil-Archiv (ab 0.4.0): alle Angaben eines Profils der Fickliste, auch nach dem Löschen ----------
-    // GM xh_arch: { <xHamster-ID>: [{ at, h, nick, url, img, gone, data: { … } }, …] } – neuer Stand nur bei Änderung
-    const ARCH_K = 'xh_arch', ARCH_MAX = 15;
-    const archAll = () => gm(ARCH_K, {}) || {};
-    const archList = (id) => (archAll()[String(id)] || []);
-    function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
-    function archData(p) {
-      const ini = initials() || {};
-      const dm = ini.displayUserModel || {};
-      const details = [...document.querySelectorAll('.user-details .details-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
-      const about = ((ini.profileEditableAboutMe || {}).about) || ((document.querySelector('.about-me-block-container') || {}).textContent || '').replace(/\s+/g, ' ').trim();
-      const interests = (((ini.interests || {}).interestsList) || []).map((x) => (x && (x.name || x.title || x.label)) || x).filter((x) => typeof x === 'string');
-      const m = Object.values(media()).find((x) => String(x.uid) === p.id) || {};
-      return {
-        id: p.id, nick: p.nick, url: p.url, retired: !!p.retired, info: p.info || {}, personal: dm.personalInfo || null, about: String(about || '').slice(0, 8000), interests,
-        website: (p.info && p.info.Website) || '', details, counters: ini.counters || null, added: ini.userAddTime || null,
-        galleries: m.nPics != null ? m.nPics : null, shorts: (m.shorts || []).map((v) => ({ id: v.id, title: v.title, url: v.url })), videos: (m.videos || []).map((v) => ({ id: v.id, title: v.title, url: v.url })),
-      };
-    }
-    let archBusy = false;
-    async function archSnap(p, cur) {
-      if (archBusy || !p || !cur || !p.id) return;
-      archBusy = true;
-      try {
-        const all = archAll();
-        const list = all[p.id] || [];
-        const last = list[list.length - 1];
-        if (p.retired) {
-          // gelöschtes Profil: nur den Zeitpunkt merken, Angaben bleiben die alten
-          if (last && !last.gone) { last.gone = now(); all[p.id] = list; gs(ARCH_K, all); }
-          return;
-        }
-        const data = archData(p);
-        const h = hashStr(JSON.stringify(Object.assign({}, data, { details: data.details.filter((x) => !/online|last seen|views|subscribers/i.test(x)), counters: null })));
-        if (last && last.h === h && now() - last.at < 30 * 86400000) return;
-        let img = last && last.img;
-        if (p.thumb && (!img || !last || last.h !== h)) { try { img = await thumbData(p.thumb); } catch (e) { /* ohne Bild */ } }
-        if (last && last.h === h) { last.at = now(); last.img = img || last.img; } else list.push({ at: now(), h, nick: p.nick, url: p.url, img: img || '', data });
-        if (last && last.gone && !p.retired) delete last.gone;
-        all[p.id] = list.slice(-ARCH_MAX);
-        gs(ARCH_K, all);
-      } finally { archBusy = false; }
-    }
-    function archHtml(s) {
-      const d = s.data || {};
-      const rows = Object.entries(d.info || {}).map(([k, v]) => `<div><span class="muted">${esc(k)}:</span> ${esc(v)}</div>`).join('');
-      return `<div style="display:flex;gap:12px;align-items:flex-start">${s.img ? `<img src="${esc(s.img)}" alt="" style="width:90px;height:90px;object-fit:cover;border-radius:8px">` : ''}
-        <div style="min-width:0"><div><b>${esc(s.nick)}</b> <span class="muted">#${esc(d.id)}</span></div>${rows}
-        ${(d.details || []).length ? `<div class="muted" style="margin-top:4px">${d.details.map(esc).join(' · ')}</div>` : ''}
-        ${d.website ? `<div>Website: ${esc(d.website)}</div>` : ''}${(d.interests || []).length ? `<div>Interessen: ${d.interests.map(esc).join(', ')}</div>` : ''}
-        ${d.about ? `<div style="white-space:pre-wrap;margin-top:6px">${esc(d.about)}</div>` : ''}
-        ${d.galleries != null ? `<div class="muted" style="margin-top:4px">${d.galleries} Bilder · ${(d.shorts || []).length} Short Videos · ${(d.videos || []).length} Videos</div>` : ''}
-        ${(d.videos || []).length ? `<details><summary style="cursor:pointer">Videos</summary>${d.videos.map((v) => `<div>${esc(v.title || v.id)}</div>`).join('')}</details>` : ''}</div></div>`;
-    }
-    function archShow(id, name) {
-      edCss();
-      const list = archList(id).slice().reverse();
-      if (!list.length) { uiToast('Kein gespeicherter Stand.'); return; }
-      const ov = document.createElement('div');
-      ov.className = 'xhsc-ov';
-      const gone = list.find((s) => s.gone);
-      ov.innerHTML = `<div class="xhsc-ed"><div class="hd"><h3>Profil-Archiv: ${esc(name || list[0].nick)}</h3><button type="button" class="x" style="color:#bbb;font-size:22px">×</button></div><div class="bd">
-        ${gone ? `<p style="color:#ff7875;margin:10px 0">Profil gelöscht seit ${esc(new Date(gone.gone).toLocaleDateString())}</p>` : ''}
-        <fieldset style="border-top:0"><legend>Stand vom ${esc(new Date(list[0].at).toLocaleString())}</legend>${archHtml(list[0])}</fieldset>
-        ${list.slice(1).map((s) => `<details style="margin-top:8px"><summary style="cursor:pointer">Stand vom ${esc(new Date(s.at).toLocaleString())}</summary><div style="margin-top:6px">${archHtml(s)}</div></details>`).join('')}</div></div>`;
-      const close = () => ov.remove();
-      ov.querySelector('.x').onclick = close;
-      ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
-      document.body.appendChild(ov);
-    }
-    // gelöschtes Profil der Fickliste: im Eintrag als gelöscht markieren (nur weitere Profile; das Hauptprofil bleibt, wie es ist)
-    async function flMarkGone(p, cur) {
-      if (!p.retired || !cur) return;
-      const pr = (cur.profiles || []).find((x) => isXh(x, p));
-      if (!pr || isDead(pr)) return;
-      await fickPatch(cur.id, (v) => { const x = (v.profiles || []).find((y) => isXh(y, p)); if (!x || isDead(x)) return false; x.dead = true; return true; }, 'xHamster-Profil gelöscht');
-    }
-
-    // ---------- eigenes Profil: Kasten mit Zählern und den letzten Treffen ----------
-    async function flOwnBox() {
-      const m = me();
-      const ini = initials() || {};
-      const dm = ini.displayUserModel;
-      if (!m || !dm || String(dm.id) !== String(m.id) || document.querySelector('.xhsc-fl-own')) return;
-      const rc = document.querySelector('.right-column');
-      if (!rc) return;
-      let list = [];
-      try { list = await fickAll(); } catch (e) { return; }
-      if (document.querySelector('.xhsc-fl-own')) return;
-      edCss();
-      const cnt = (k) => list.filter((r) => r.status === k).length;
-      const meets = [];
-      for (const r of list) for (const x of r.meets || []) if (x && x.date) meets.push([x, r]);
-      meets.sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
-      const bl = document.createElement('div');
-      bl.className = 'column-block xhsc-fl-block xhsc-fl-own';
-      bl.innerHTML = `<div class="heading-container"><h4 class="heading pull-left" style="display:flex;align-items:center;gap:8px">${flIcon('gef', { size: 20, redGef: true })}Meine Fickliste</h4><span class="xhsc-flb-edit" data-a="open">Öffnen</span></div>
-        <div class="content-container" style="clear:both"><div>${list.length} Einträge · ${FL_ORDER.map((k) => `<span style="color:${FCOL[k]}">${esc(FSTAT[k])} ${cnt(k)}</span>`).join(' · ')}</div>
-        ${meets.length ? `<div class="sub">Letzte Treffen</div>${meets.slice(0, 5).map(([x, r]) => `<div>${esc(deDate(x.date))} · ${esc(flName(r))}${x.club ? ' · ' + esc(x.club) : ''}</div>`).join('')}` : ''}</div>`;
-      bl.querySelector('[data-a=open]').onclick = flOpen;
-      rc.prepend(bl);
-    }
+    function flCheckHash() { if (location.hash === '#xhsc-fickliste') flOpen(); }
 
     // =====================================================================
     // Kopfzeile (ab 0.2.5): Werbe-Links „Live Sex“, „Nude Chat“, „Premium Videos“ ausblenden; bei „Benutzer ist
@@ -32737,7 +32028,6 @@
       const sw = (id, on) => `<input type="checkbox" class="switcher" id="${id}" ${on ? 'checked' : ''}><label for="${id}" class="switcher-visible"></label>`;
       const lastTxt = last ? `${last.mode === 'dry' ? 'Probelauf' : 'Blockieren'} am ${esc(new Date(last.at).toLocaleString('de-DE'))}: ${esc(last.why)} · ${last.seen} gesehen · ${last.hits} Treffer · ${last.done} blockiert${last.fail ? ` · ${last.fail} Fehler` : ''}` : '<span style="opacity:.6">noch keiner</span>';
       const ha = haParse(SC.haUrl());
-      const ms = mediaStats();
       return `<style>${SET_CSS}${SLIDER_CSS}</style>
         <section><h3>Altersgrenzen</h3>
         ${['m', 'w', 'p'].map((gk) => grpHtml(gk, s)).join('')}</section>
@@ -32775,7 +32065,6 @@
         <section><h3>Home Assistant</h3><div class="xs-grid">
         ${setRow('Adresse', `${ha ? '<span>eingetragen</span> ' : '<span class="xs-warn">nicht eingetragen</span> '}<input class="xs-in" data-k="ha" type="password" autocomplete="off" placeholder="neue Adresse einfügen" style="max-width:360px;margin-top:6px">`, 'aus Home Assistant: Swinger Companion › Konfigurieren (gleiche Adresse wie beim JOYclub-Skript)')}
         ${setRow('Stand der Meldungen', SC.haStatus('xhamster', ['msg', 'fick']).map((x) => `${x.kind === 'fick' ? 'Fickliste' : 'Zähler'}: <span class="${x.art === 'err' ? 'xs-warn' : ''}">${esc(x.text)}</span>`).join('<br>'), 'zuletzt von Home Assistant angenommen (0.8.10)')}
-        ${setRow('Bilder und Videos der Fickliste', `${ms.pics} Bilder · ${ms.shorts} Short Videos · ${ms.videosOn} von ${ms.videos} Videos · ${ms.sent} an Home Assistant geschickt${ms.waiting ? ` · ${ms.waiting} warten` : ''}`, 'Videos: bis 5 je Person alle, sonst einzeln einschalten')}
         </div></section>
         <section><h3>Sicherung und Prüflauf</h3><div class="xs-grid">
         ${setRow('Konto', (() => { const ow = gm(OWNER_K, null); return ow ? `gebunden an ${esc(ow.nick)} seit ${esc(new Date(ow.seit).toLocaleDateString('de-DE'))}${(ow.also || []).length ? ` · auch: ${esc(ow.also.map((y) => y.nick).join(', '))}` : ''}` : 'noch nicht gebunden'; })(), 'bei einem anderen angemeldeten Konto bleibt das Skript aus')}
@@ -33039,41 +32328,8 @@
     //  - Home Assistant nimmt nur Bilder an, die eine Fickliste-Lieferung (JOYclub-Skript) schon gemeldet hat; sonst kommt
     //    „unknown picture“ und das Skript versucht es eine Stunde später wieder.
     // =====================================================================
-    const MEDIA_K = 'xh_media';      // { <Eintrag-ID>: { nick, uid, scanAt, videos: [{ id, title, thumb, url }], von: { <ID>: bool } } }
     const VURL_K = 'xh_vurl';        // { <Video-ID>: { u, at } } – zuletzt gesehene Videoliste (m3u8) je Video
-    const DONE_K = 'xh_ha_done';     // [k, …] schon in Home Assistant
-    const WAIT_K = 'xh_ha_wait';     // { k: Zeitpunkt } – Home Assistant wollte es noch nicht
-    const VIDEO_AUTO_MAX = 5;
-    // 0.7.9: Format 2 = mit Liste der Short Videos; ältere oder unvollständige Einträge werden neu eingesammelt
-    const MEDIA_FMT = 2;
-    const mediaStale = (m) => !m || (m.fmt || 0) < MEDIA_FMT || (m.nShorts && !(m.shorts || []).length);
-    const media = () => gm(MEDIA_K, {}) || {};
     const nickOfUrl = (u) => { const m = /\/users\/(?:profiles\/)?([^/?#]+)/i.exec(String(u || '')); return m ? decodeURIComponent(m[1]) : ''; };
-    function xhProfileOf(rec) {
-      for (const pr of [rec.main, ...(rec.profiles || [])]) {
-        if (!pr || pr.pf !== 'xhamster' || pr.dead || pr.deleted || pr.gone) continue;
-        const nick = nickOfUrl(pr.url) || pr.nick || pr.name || '';
-        if (nick) return { nick, uid: pr.uid ? String(pr.uid) : '' };
-      }
-      return null;
-    }
-    function videoOn(mrec, vid) {
-      const v = (mrec.von || {})[vid];
-      if (v === true || v === false) return v;
-      return (mrec.videos || []).length <= VIDEO_AUTO_MAX;
-    }
-    function mediaStats() {
-      let pics = 0, shorts = 0, videos = 0, videosOn = 0;
-      const done = new Set(gm(DONE_K, []) || []);
-      const wait = gm(WAIT_K, {}) || {};
-      for (const [id, m] of Object.entries(media())) {
-        pics += m.nPics || 0; shorts += m.nShorts || 0;
-        videos += (m.videos || []).length;
-        videosOn += (m.videos || []).filter((v) => videoOn(m, v.id)).length;
-        void id;
-      }
-      return { pics, shorts, videos, videosOn, sent: done.size, waiting: Object.keys(wait).length };
-    }
     async function getHtml(url) {
       for (let n = 1; n <= 4; n++) {
         const res = await W.fetch(url, { credentials: 'include' });
@@ -33124,82 +32380,7 @@
       }
       return out;
     }
-    // eine Person einsammeln und ihren Eintrag ergänzen (pics nur hinzufügen, nie entfernen)
-    async function mediaCollectOne(rec) {
-      const xp = xhProfileOf(rec);
-      if (!xp) return;
-      const ms = media();
-      const m = ms[rec.id] || { von: {} };
-      const gals = await listPages(xp.nick, 'photos', (ini) => (((ini.contentComponent || {}).items) || []).filter((g) => g && g.pageURL && !g.isBlurred));
-      const pics = [];
-      for (const g of gals) { try { pics.push(...await galleryPhotos(g.pageURL)); } catch (e) { recEvent('Medien: Galerie nicht lesbar', { info: String(e.message || e).slice(0, 120) }); } }
-      const shorts = await listPages(xp.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id));
-      const vids = await listPages(xp.nick, 'videos', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment'));
-      m.nick = xp.nick; m.uid = xp.uid; m.scanAt = now(); m.fmt = MEDIA_FMT;
-      m.nPics = pics.length; m.nShorts = shorts.length;
-      m.shorts = shorts.map((v) => ({ id: String(v.id), title: v.title || '', thumb: v.thumbURL || '', url: v.pageURL || '' }));
-      m.videos = vids.map((v) => ({ id: String(v.id), title: v.title || '', thumb: v.thumbURL || '', url: v.pageURL || '', dur: v.duration || 0 }));
-      ms[rec.id] = m; gs(MEDIA_K, ms);
-      const add = [
-        ...pics,
-        ...shorts.filter((v) => shortOn(m, String(v.id))).map((v) => ({ k: 'xhamster-s' + v.id, src: '', pf: 'xhamster', at: now(), v: 1, vid: String(v.id), page: v.pageURL || '', short: 1 })),
-        ...m.videos.filter((v) => videoOn(m, v.id)).map((v) => ({ k: 'xhamster-v' + v.id, src: '', pf: 'xhamster', at: now(), v: 1, vid: v.id, page: v.url })),
-      ];
-      await picsMerge(rec.id, add, m.shorts.filter((v) => !shortOn(m, v.id)).map((v) => 'xhamster-s' + v.id));
-      recEvent('Medien eingesammelt', { info: `${rec.id}: ${pics.length} Bilder, ${m.shorts.length} Short Videos, ${m.videos.length} Videos` });
-    }
-    // pics eines Eintrags ergänzen (neue k anhängen) und ein-/ausschalten (off), mit Versionsprüfung
-    async function picsMerge(recId, add, offKeys, onKeys = []) {
-      for (let i = 0; i < 3; i++) {
-        const cur = (await fickAll(true)).find((r) => r.id === recId);
-        if (!cur) return;
-        const v = clone(cur);
-        const have = new Map((v.pics || []).map((x) => [x.k, x]));
-        let ch = false;
-        for (const x of add) if (!have.has(x.k)) { (v.pics = v.pics || []).push(x); have.set(x.k, x); ch = true; }
-        for (const k of offKeys) { const x = have.get(k); if (x && !x.off) { x.off = true; ch = true; } }
-        for (const k of onKeys) { const x = have.get(k); if (x && x.off) { delete x.off; ch = true; } }
-        if (!ch) return;
-        const r = await fickPut(v, cur.rev || 0);
-        if (r && r.ok) return;
-      }
-    }
-    // Video ein- oder ausschalten (Videoseite, Fickliste)
-    async function videoToggle(recId, vid, on) {
-      const ms = media();
-      const m = ms[recId];
-      if (!m) return;
-      m.von = Object.assign({}, m.von || {}, { [vid]: !!on });
-      gs(MEDIA_K, ms);
-      const v = (m.videos || []).find((x) => x.id === vid) || { id: vid, url: '' };
-      if (on) await picsMerge(recId, [{ k: 'xhamster-v' + vid, src: '', pf: 'xhamster', at: now(), v: 1, vid, page: v.url }], [], ['xhamster-v' + vid]);
-      else await picsMerge(recId, [], ['xhamster-v' + vid]);
-    }
-    function videoOwner(vid) {
-      for (const [id, m] of Object.entries(media())) if ((m.videos || []).some((v) => v.id === String(vid))) return id;
-      return '';
-    }
-    function shortOwner(sid) {
-      for (const [id, m] of Object.entries(media())) if ((m.shorts || []).some((v) => v.id === String(sid))) return id;
-      return '';
-    }
-
     // ---------- an Home Assistant ----------
-    async function haAsk(obj) {
-      const a = haParse(SC.haUrl());
-      if (!a) throw new Error('Home-Assistant-Adresse fehlt');
-      const key = await crypto.subtle.importKey('raw', b64url(a.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(Object.assign({ format: 'swinger-companion', v: 1 }, obj))));
-      const res = await haPost(a.url, { v: 1, iv: b64(iv), data: b64(ct) });
-      if (res.status < 200 || res.status >= 300) throw new Error('Home Assistant antwortet mit ' + res.status);
-      const env = JSON.parse(res.responseText || '{}');
-      const out = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))));
-      // 0.7.9: was Home Assistant noch vermisst, gilt nicht als geschickt (falls der Browser es fälschlich als erledigt führt)
-      if (out && Array.isArray(out.needPics)) haNeed = new Set(out.needPics.map((x) => (Array.isArray(x) ? String(x[1]) : '')).filter((k) => /^xhamster-/.test(k)));
-      return out;
-    }
-    let haNeed = null;
     function gmGet(url, type, headers) {
       return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url, responseType: type, timeout: 180000, headers: Object.assign({ Referer: 'https://xhamster.com/' }, headers || {}),
         onload: (x) => (x.status >= 200 && x.status < 300 ? resolve(x) : reject(new Error('HTTP ' + x.status))),
@@ -33221,25 +32402,6 @@
       const mime = init || /\.(m4s|mp4)(\?|$)/i.test(segs[0]) ? 'video/mp4' : 'video/mp2t';
       if (init) segs.unshift(new URL(init[1], pl).href);
       for (let i = 0; i < segs.length; i++) await onPart(new Uint8Array((await gmGet(segs[i], 'arraybuffer')).response), i === segs.length - 1, mime);
-    }
-    // ein Video in Teilen von höchstens 5 MB schicken (Home Assistant setzt sie zusammen); load(cb) liefert die Stücke
-    async function haVideo(rec, k, load) {
-      let pid = '';
-      const rr = await withPid(rec, async (p) => { const r = await haAsk({ kind: 'vidresume', pid: p, k }); if (r.ok) pid = p; return r; });
-      if (!rr.ok) throw new Error(rr.error || 'abgelehnt');
-      const resume = Number(rr.next) || 0;
-      let part = 0, ok = false;
-      await load(async (bytes, last, mime) => {
-        for (let off = 0; off < bytes.length || (off === 0 && !bytes.length); off += PART) {
-          const chunk = bytes.subarray(off, off + PART), i = part++, end = last && off + PART >= bytes.length;
-          if (i < resume) continue;
-          const r = await haAsk({ kind: 'vidpart', pid, k, i, last: end, mime: mime || 'video/mp4', data: b64(chunk) });
-          if (!r.ok) throw new Error(r.error || 'Video abgelehnt');
-          if (end) ok = true;
-          if (!bytes.length) break;
-        }
-      });
-      return ok;
     }
     // Adresse eines Short Videos aus seiner Seite (MP4 bevorzugt, sonst HLS)
     async function shortSource(pageUrl) {
@@ -33263,129 +32425,8 @@
         for (const [k, v] of Object.entries(all)) if (now() - v.at > 4 * 3600000) delete all[k];
         all[String(vm.id)] = { u: url, at: now() };
         gs(VURL_K, all);
-        setTimeout(() => mediaUpload().catch(() => {}), 3000);
-      } catch (e) { /* egal */ }
+        } catch (e) { /* egal */ }
     }
-    // 0.3.1: Home Assistant kennt die Person unter der ID, mit der das JOYclub-Skript sie geschickt hat – oft ohne
-    // Vorsilbe („10573689“ statt „j:10573689“). Erst die gemerkte, dann die gemeinsame ID, dann ohne Vorsilbe.
-    const PID_K = 'xh_ha_pid';
-    function pidCandidates(rec) {
-      const known = (gm(PID_K, {}) || {})[rec.id];
-      const out = [known, rec.id, String(rec.id).replace(/^[a-z]+:/i, '')];
-      return [...new Set(out.filter(Boolean))];
-    }
-    // fn(pid) → { ok, error }; probiert die Kandidaten, solange Home Assistant „unknown picture“ meldet
-    async function withPid(rec, fn) {
-      let last = { ok: false, error: 'unknown picture' };
-      for (const pid of pidCandidates(rec)) {
-        last = await fn(pid);
-        if (last.ok || !/unknown picture/.test(last.error || '')) {
-          if (last.ok) { const m = gm(PID_K, {}) || {}; if (m[rec.id] !== pid) { m[rec.id] = pid; gs(PID_K, m); } }
-          return last;
-        }
-      }
-      return last;
-    }
-    let mediaBusy = false;
-    const mediaLockMine = () => { const l = gm('xh_media_lock', null); return !l || l.tab === TAB_ID || now() - l.at > 120000; };
-    async function mediaUpload() {
-      if (mediaBusy || !haParse(SC.haUrl()) || !mediaLockMine()) return;
-      mediaBusy = true;
-      const t0 = now();
-      if (gm('xh_media_ver', '') !== VER) { gs(WAIT_K, {}); gs('xh_media_ver', VER); }
-      try {
-        const done = new Set(gm(DONE_K, []) || []);
-        const needOff = () => { if (haNeed) { for (const k of haNeed) done.delete(k); haNeed = null; } };
-        const wait = gm(WAIT_K, {}) || {};
-        const vurl = gm(VURL_K, {}) || {};
-        const list = await fickAll(true);
-        for (const rec of list) {
-          for (const p of rec.pics || []) {
-            if (now() - t0 > 240000) return;
-            if (!p || p.pf !== 'xhamster' || !p.k || p.off || done.has(p.k) || (wait[p.k] && now() - wait[p.k] < 3600000)) continue;
-            gs('xh_media_lock', { tab: TAB_ID, at: now() });
-            let ok = false, why = '';
-            try {
-              if (!p.v) {
-                const x = await gmGet(p.src, 'blob');
-                const blob = x.response;
-                const mime = (blob && blob.type) || 'image/jpeg';
-                const buf = new Uint8Array(await blob.arrayBuffer());
-                const r = await withPid(rec, (pid) => haAsk({ kind: 'pic', pid, k: p.k, mime: /^image\//.test(mime) ? mime : 'image/jpeg', data: b64(buf) }));
-                ok = !!r.ok; why = r.error || '';
-              } else if (p.short) {
-                const src = await shortSource(p.page);
-                if (!src) { why = 'keine Adresse'; } else if (src.mp4) {
-                  ok = await haVideo(rec, p.k, async (cb) => { const x = await gmGet(src.mp4, 'arraybuffer'); await cb(new Uint8Array(x.response), true, 'video/mp4'); });
-                } else ok = await haVideo(rec, p.k, (cb) => hlsParts(src.hls, cb));
-              } else {
-                const u = vurl[p.vid];
-                if (!u || now() - u.at > 2.5 * 3600000) { continue; } // wird beim nächsten Öffnen des Videos geladen
-                ok = await haVideo(rec, p.k, (cb) => hlsParts(u.u, cb));
-              }
-            } catch (e) { why = String((e && e.message) || e); }
-            if (ok) { done.add(p.k); delete wait[p.k]; needOff(); gs(DONE_K, [...done].slice(-20000)); }
-            else {
-              wait[p.k] = now();
-              // „unknown picture“ bei Bildern ist normal (HA kennt sie erst nach der nächsten Fickliste-Lieferung); bei Videos protokollieren
-              if (!/unknown picture/.test(why) || p.v) recEvent('Medien: nicht an Home Assistant', { info: `${rec.id} ${p.k}: ${why}`.slice(0, 160) });
-            }
-            gs(WAIT_K, wait);
-            await sleep(800);
-          }
-        }
-      } finally { mediaBusy = false; }
-    }
-    async function mediaCollect() {
-      if (!mediaLockMine()) return;
-      const list = await fickAll(true);
-      const ms = media();
-      const due = list.filter((r) => xhProfileOf(r) && (mediaStale(ms[r.id]) || now() - ((ms[r.id] || {}).scanAt || 0) > 24 * 3600000));
-      if (!due.length) return;
-      gs('xh_media_lock', { tab: TAB_ID, at: now() });
-      try { await mediaCollectOne(due[0]); } catch (e) { recEvent('Medien: Sammeln fehlgeschlagen', { info: String(e.message || e).slice(0, 160) }); }
-    }
-    let mediaTimer = 0;
-    function mediaStart() {
-      if (mediaTimer) return;
-      const run = async () => { try { await mediaCollect(); await mediaUpload(); } catch (e) { /* nächster Lauf */ } };
-      mediaTimer = setInterval(run, 5 * 60000);
-      setTimeout(run, 20000);
-    }
-    // Schalter auf der Videoseite zwischen „Favorite“ und „Comments“
-    function videoSyncButton() {
-      if (!/^\/(videos|moments|shorts)\//.test(location.pathname)) return;
-      const vm = (initials() || {}).videoModel;
-      if (!vm || !vm.id) return;
-      // 0.4.0: auch Short Videos (Schalter wie bei Videos, Standard an)
-      const sOwner = shortOwner(vm.id);
-      const recId = sOwner || videoOwner(vm.id);
-      const isOn = (rid0) => (sOwner ? shortOn(media()[rid0] || {}, String(vm.id)) : videoOn(media()[rid0], String(vm.id)));
-      const toggle = (rid0, on) => (sOwner ? shortToggle(rid0, String(vm.id), on) : videoToggle(rid0, String(vm.id), on));
-      const fav = document.querySelector('.controls__main-actions [data-role="favorites-control"]');
-      if (!recId || !fav) return;
-      let w = fav.parentElement.querySelector('.xhsc-vsync');
-      const on = isOn(recId);
-      if (!w) {
-        const b0 = fav.querySelector('button');
-        w = document.createElement('div');
-        w.className = 'controls__main-action xhsc-vsync';
-        w.innerHTML = `<button type="button" class="${esc(b0 ? b0.className : '')}"><span class="${esc((b0 && b0.querySelector('span') || {}).className || '')}"><svg viewBox="0 0 20 20" width="20" fill="currentColor"><path d="M10 2a8 8 0 1 1-7.4 5h2.2A6 6 0 1 0 10 4V6L6.5 3 10 0v2Zm-1 5h2v4.2l3 1.8-1 1.7-4-2.4V7Z"/></svg></span> <span class="${esc((b0 && b0.querySelector('[class*="text-"]') || {}).className || '')}" data-t></span></button>`;
-        fav.after(w);
-        w.querySelector('button').addEventListener('click', async () => {
-          const cur = isOn(recId);
-          await toggle(recId, !cur);
-          videoSyncButton();
-          if (!cur) { uiToast(sOwner ? 'Wird an Home Assistant geschickt.' : 'Wird an Home Assistant geschickt, sobald der Player die Videoliste geladen hat.'); setTimeout(() => mediaUpload().catch(() => {}), 2000); }
-        });
-      }
-      const t = on ? 'Nicht synchronisieren' : 'Synchronisieren';
-      const tx = w.querySelector('[data-t]');
-      if (tx.textContent !== t) tx.textContent = t;
-      w.querySelector('button').title = on ? 'Geht an Home Assistant – klicken zum Ausschalten' : 'An Home Assistant schicken';
-    }
-
-
     // =====================================================================
     // Eigene Regeln für xHamster (ab 0.5.0): Grenzen altern mit, Vormerken, eigene Whitelist und Bezeichnungen,
     // Blockierliste abgleichen, Regeln gelockert → entsperren, Interaktionen (Benachrichtigungen) prüfen
@@ -33773,7 +32814,6 @@
       try { keys = GM_listValues(); } catch (e) { uiToast('Sicherung: Tampermonkey erlaubt das Auflisten nicht.'); return; }
       const data = {};
       for (const k of keys) if (/^xh_/.test(k) && !BACKUP_SKIP.test(k)) data[k] = gm(k, null);
-      if (!withImages && data[ARCH_K]) data[ARCH_K] = Object.fromEntries(Object.entries(data[ARCH_K]).map(([id, l]) => [id, (l || []).map((x) => { const y = Object.assign({}, x); delete y.img; return y; })]));
       const m = me();
       const blob = new Blob([JSON.stringify({ format: 'swinger-companion-xhamster', v: 1, script: VER, at: now(), account: m ? { id: m.id, nick: m.nick } : null, data })], { type: 'application/json' });
       const a = document.createElement('a');
@@ -33796,11 +32836,6 @@
         const other = j.account && m && String(j.account.id) !== String(m.id);
         if (!confirm(`Sicherung vom ${new Date(j.at).toLocaleString()} (${Object.keys(j.data).length} Einträge${j.account ? ', Konto ' + j.account.nick : ''}) einspielen?${other ? '\n\nACHTUNG: Die Sicherung stammt von einem anderen Konto.' : ''}\n\nVorhandene Werte mit gleichem Namen werden ersetzt.`)) return;
         let n = 0;
-        // Sicherung ohne Bilder: vorhandene Vorschaubilder im Profil-Archiv behalten
-        if (j.data[ARCH_K]) {
-          const cur = gm(ARCH_K, {}) || {};
-          for (const [id, l] of Object.entries(j.data[ARCH_K])) for (const x of l || []) if (!x.img) { const o = (cur[id] || []).find((y) => y.h === x.h && y.img); if (o) x.img = o.img; }
-        }
         for (const [k, v] of Object.entries(j.data)) if (/^xh_/.test(k) && !BACKUP_SKIP.test(k) && k !== OWNER_K) { gs(k, v); n++; }
         rulesCache = null;
         uiToast(`${n} Einträge eingespielt – Seite wird neu geladen.`);
@@ -33859,7 +32894,7 @@
       const plan = oscanPlan();
       add('Regeln', 'Ignorierte Gruppen', plan.length ? 'ok' : 'warn', plan.map((x) => `${GROUP_NAME[x.gk]} ab ${x.minAge}`).join(', ') || 'keine');
       for (const x of SC.haStatus('xhamster', ['msg', 'fick'])) add('Home Assistant', x.kind === 'fick' ? 'Fickliste' : 'Nachrichten und Benachrichtigungen', x.art, x.text);
-      try { const l = await fickAll(true); add('Fickliste', 'Fickliste lesbar', 'ok', `${l.length} Einträge · ${(gm('xh_fick_ids', []) || []).length} mit xHamster-Profil`); } catch (e) { add('Fickliste', 'Fickliste lesbar', 'err', e.message); }
+      try { const i0 = SC.FL.ichAktiv('xhamster'); add('Fickliste', 'Fickliste (Format 3)', i0 ? 'ok' : 'warn', i0 ? `${SC.F3.fickliste(i0).length} Einträge · ${SC.FL.uidsMitStatus('xhamster').size} mit xHamster-Konto` : 'keine eigene Person zu diesem Konto'); } catch (e) { add('Fickliste', 'Fickliste (Format 3)', 'err', String(e.message || e)); }
       try { const l = await tplAll(); add('Messenger', 'Textvorlagen lesbar', l.length ? 'ok' : 'warn', `${l.length} Vorlagen`); } catch (e) { add('Messenger', 'Textvorlagen lesbar', 'err', e.message); }
       try { const t = await termUpcoming(); add('Messenger', 'Termin-Datei', t.length ? 'ok' : 'warn', t.length ? `${t.length} kommende Termine` : 'keine kommenden Termine oder keine Datei'); } catch (e) { add('Messenger', 'Termin-Datei', 'err', e.message); }
       // Hintergrund-Abrufe (nur lesen)
@@ -33885,8 +32920,6 @@
       // Medien und Home Assistant
       const ha = haParse(SC.haUrl());
       add('Home Assistant', 'Adresse eingetragen', ha ? 'ok' : 'warn', ha ? 'eingetragen' : 'fehlt');
-      const ms = mediaStats();
-      add('Home Assistant', 'Bilder und Videos', 'ok', `${ms.pics} Bilder · ${ms.shorts} Shorts · ${ms.videosOn}/${ms.videos} Videos · ${ms.sent} geschickt${ms.waiting ? ` · ${ms.waiting} warten` : ''}`);
       // diese Seite
       const sel = (name, q, need = true) => { const ok = !!document.querySelector(q); add('Diese Seite', name, ok ? 'ok' : (need ? 'err' : 'warn'), ok ? '' : 'nicht gefunden: ' + q); };
       sel('Kopfzeilen-Menü', '[data-role="header-top-menu"] [data-nav-item-id="pornstars"]');
@@ -34059,7 +33092,6 @@
       try {
         const lockMine = () => { const l = gm('xh_oscan_lock', null); return !l || l.tab === TAB_ID || now() - l.at > 30000; };
         if (!lockMine()) { uiStatus(`${OW()}-Scan läuft in einem anderen Tab.`); return; }
-        await fickAll().catch(() => null);
         // 0.8.12: Blockierliste vorher abgleichen (älter als 1 h), sonst gelten von Hand Blockierte als Treffer
         if (now() - (gm('xh_blocksync_at', 0) || 0) > 3600000) { uiStatus('Blockierliste wird abgeglichen …'); await blockSync(true).catch(() => null); }
         for (;;) {
@@ -34267,8 +33299,7 @@
       lesen: [
         { name: 'Eigenes Konto', fn: async () => (xhKonto() ? 'erkannt' : { status: 'fehler', info: 'nicht angemeldet?' }) },
         { name: 'Kopfzeilen der Seite für /x-api', fn: async () => Object.keys(apiHdr || {}).length },
-        { name: 'Bilder und Videos (Stand)', fn: async () => Object.keys(media()).length },
-        { name: 'Fickliste (gemeinsame Ablage)', fn: async () => ((await SC.SH.call('all', { s: 'fick' })) || []).length },
+        { name: 'Fickliste (Format 3)', fn: async () => Object.keys(SC.F3.view().eintrag).length },
       ],
       stand: async () => ({ sperre: 'nicht lesbar' }),        // Rücknahme wird über die Antwort des Entsperrens geprüft
       aktionen: [
@@ -34336,7 +33367,7 @@
     const ICON_VB = { xxl: '0 0 64 64', fick: '-4 -4 264 217', figur: '0 0 640 1280', figurStift: '0 0 640 1280', schutz: '0 0 1600 1600' };
     const PEN_PATH = 'M21.988 2.514C21.14 1.698 19.395.258 18.273.057c-1.873-.328-3.069.826-4.222 1.938-1.82 1.758-3.62 3.6-5.365 5.38-2.19 2.244-4.455 4.553-6.794 6.734-.836.922-.846 1.673-.857 2.626 0 .202 0 .403-.01.625-.053 1.165-.085 2.542 0 3.908.116 1.99.687 2.541 2.74 2.658A42 42 0 0 0 6.326 24c.836 0 1.661-.021 2.392-.074.952-.064 1.534-.307 2.158-.868 2.074-1.885 4.085-3.993 6.032-6.026 2.064-2.16 4.19-4.395 6.413-6.375 1.069-.964 1.63-2.001 1.65-3.092.032-1.906-1.565-3.707-2.973-5.051zm-1.778 8.672-9.789 9.732-.127-.052c-1.598-2.097-3.576-4.078-6.2-6.238l9.745-9.838c.37.138 2.074 1.494 2.54 1.896 1.249 1.112 2.35 2.33 3.196 3.516l.137.2s.085.107.138.17c.106.127.423.52.37.604zM15.194 3.52a7 7 0 0 1 .444-.52c1.037-1.111 1.937-1.408 2.847-.931.444.233 1.185.826 1.735 1.302l.477.435c.846.815 2.18 2.53 2.338 3.61.127.9-.624 1.578-1.29 2.182-.075.064-.149.138-.223.201l-1.714-2.181c-1.45-1.567-2.91-2.88-4.487-4.024a.6.6 0 0 0-.138-.074zM8.982 22.062h-.37c-1.418.074-2.89.127-4.318.064-.074 0-.137-.021-.211-.032-.074-.021-.149-.032-.223-.043h-.306c-.35.022-.604.022-.635-.137-.106-2.298-.117-4.183-.011-5.93.064.042.148.106.275.211 1.905 1.515 3.556 3.145 5.185 5.126l.096.116s.042.053.084.096c.212.243.36.413.445.53h-.01Z';
     const ICONS = {
-      fick: () => `<path d="${FL_D}"/>`,
+      fick: () => `<path d="${SC.Gfx.FL_D}"/>`,
       xxl: () => XXL_ICON[mopSeek() === 'm' ? 'm' : 'w'].replace(/__ID__/g, 'xhsc-xxlm' + (xxlIconN++)),
       figur: () => owFigure(),
       // Opa/Oma mit Stift unten rechts (wie „Opa-Schutz“ auf poppen.de)
@@ -34411,7 +33442,7 @@
       const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k && (!id || x.id !== id));
       if (r.length !== q.length) gs(QUEUE_K, r);
       const p = { id, nick, url: location.origin + '/users/' + encodeURIComponent(nick), retired: true };
-      try { const all = await fickAll(); const cur = fickFind(all, p); if (cur) { await flMarkGone(p, cur); uiToast(`${esc(nick)}: Profil nicht mehr erreichbar (404) – in der Fickliste als gelöscht markiert.`); } } catch (e) { /* egal */ }
+      try { if (SC.FL.kontoTot('xhamster', p)) { uiToast(`${esc(nick)}: Profil nicht mehr erreichbar (404) – in der Fickliste als gelöscht markiert.`); } } catch (e) { /* egal */ }
       recEvent('Profil 404 (deaktiviert oder gelöscht)', { info: nick });
     }
     function is503() {
@@ -34544,7 +33575,7 @@
         if (p) { p.retired = true; Q.remove(p.id); }
         const q = Q.all(), r = q.filter((x) => String(x.nick || '').toLowerCase() !== k);
         if (r.length !== q.length) gs(QUEUE_K, r);
-        if (p && p.id) fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(Object.assign({}, p, { retired: true }), cur); }).catch(() => {});
+        if (p && p.id) SC.FL.kontoTot('xhamster', p);
       }
     }
     // Listen (/my/friends, subscribers, subscriptions, friend-requests, blocked-users): Einträge in derselben Reihenfolge wie
@@ -34570,7 +33601,7 @@
         r.after(b);
         Q.remove(id);
         const p = { id, nick: on || '', url: '', retired: true };
-        fickAll().then((all) => { const cur = fickFind(all, p); if (cur) return flMarkGone(p, cur); }).catch(() => {});
+        SC.FL.kontoTot('xhamster', p);
       });
     }
     // Video-Seiten: Autor entfernt („User is retired“) oder gelöscht (Name „##deleted_<ID>“) – früheren Nick aus dem
@@ -34710,7 +33741,6 @@
       // gemeinsame Ablage: Regeln von poppen.de, Fickliste, eigenes Profil
       (async () => {
         try { if (await rulesRefresh()) { for (const b of document.querySelectorAll('.xhsc-badge')) b.remove(); const pb = document.getElementById('xhsc-prof'); if (pb) pb.remove(); const mn = document.querySelector('.xhsc-mop-nav'); if (mn) mn.remove(); setTimeout(relaxCheck, 2000); } } catch (e) { /* egal */ }
-        try { await fickAll(); await ichPut(); await fickGalleryPics(); mediaStart(); } catch (e) { recEvent('Fickliste nicht erreichbar', { info: String(e && e.message || e) }); }
       })();
       if (gm(K.oscan, null)) setTimeout(oscanRun, 3000);
       if (gm(ISCAN_K, null)) setTimeout(iscanRun, 3500);
@@ -34721,7 +33751,7 @@
       if (gm(K.scan, null)) setTimeout(scanTick, 2500);
       if (gm(K.act, null)) setTimeout(actTick, 2500);
       if (Date.now() - (gm('xh_accept', 0) || 0) < 120000) setTimeout(acceptPartner, 2500);
-      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); videoSyncButton(); flOwnBox().catch(() => {}); hdrIcon(); mopSort(); } catch (e) { /* egal */ } };
+      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); mopSort(); } catch (e) { /* egal */ } };
       navCss();
       // Nutzer-Menü: entsteht erst beim Öffnen – sofort ergänzen
       try { new MutationObserver(() => { try { ddInsert(); } catch (e) { /* egal */ } }).observe(document.body, { childList: true, subtree: true }); } catch (e) { /* egal */ }
@@ -34739,7 +33769,7 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', onReady, { once: true }); else onReady();
 
     // für Tests
-    if (typeof W.__xhscTest === 'function') W.__xhscTest({ shrink, maskStr, maskUrl, pathPattern, ageOf, personOf, censorDiff, MSG_VARIANTS, popRules, classify, labelsOf, initialsOf, nextPageUrl, oscanPlan, fickFind, bridgePick, urlKey, peopleWalk, People, ruhrOf });
+    if (typeof W.__xhscTest === 'function') W.__xhscTest({ shrink, maskStr, maskUrl, pathPattern, ageOf, personOf, censorDiff, MSG_VARIANTS, popRules, classify, labelsOf, initialsOf, nextPageUrl, oscanPlan, bridgePick, urlKey, peopleWalk, People, ruhrOf });
   });
 
   // =====================================================================
