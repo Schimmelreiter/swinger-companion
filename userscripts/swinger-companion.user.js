@@ -545,6 +545,23 @@
   });
 
   // =====================================================================
+  // Kern: Gastgeber (0.13) – JOY+ setzt vor dem Start window.__scHost = { name, massenScans: false,
+  //   einstellungen: { <pf>: { label, oeffnen() } } }; ohne Angabe gilt alles wie im Userscript
+  // =====================================================================
+  SC.host = (() => { try { const h = SC.W && SC.W.__scHost; return h && typeof h === 'object' ? h : null; } catch (e) { return null; } })();
+  SC.hostErlaubt = (was) => !(SC.host && SC.host[was] === false);
+  SC.einstellungenLink = (pf, standard) => {
+    const e = SC.host && SC.host.einstellungen && SC.host.einstellungen[pf];
+    return { label: (e && typeof e.label === 'string' && e.label) || standard, oeffnen: e && typeof e.oeffnen === 'function' ? () => { try { e.oeffnen(); } catch (x) { console.warn(x); } } : null };
+  };
+  if (!SC.hostErlaubt('massenScans')) {
+    const st = document.createElement('style');
+    st.textContent = '.jaf-menu-scan,.jaf-ms-btn,#vaf-pm-scan,[data-sc-massenscan]{display:none!important}';
+    const rein = () => { const ziel = document.head || document.documentElement; if (ziel) ziel.appendChild(st); else setTimeout(rein, 20); };
+    rein();
+  }
+
+  // =====================================================================
   // Kern: Warteliste im Tampermonkey-Speicher (0.10.0; JOYclub und xHamster hatten je eine gleiche Kopie)
   // =====================================================================
   // SC.Warteliste(schluessel, feld, eintrag) → { all, set, add(liste, quelle), remove(wert), clear }
@@ -625,7 +642,8 @@
       return ts;
     }
     // Stände aus Home Assistant (oder einem anderen Exemplar): { unit, ts, by, value | deleted }; der jüngere gewinnt
-    function empfangen(items) {
+    // senden: true = übernommene Stände auch an HA schicken (Import einer Datei)
+    function empfangen(items, { senden = false } = {}) {
       const us = einheiten(), pend = SC.gm(K_P, {}) || {};
       let n = 0;
       for (const it of items || []) {
@@ -633,10 +651,10 @@
         const ts = Number(it.ts) || 0, alt = us[it.unit];
         if (alt && alt.ts >= ts) continue;
         us[it.unit] = it.deleted ? { ts, by: it.by || '', del: true } : { ts, by: it.by || '', v: it.value };
-        if (pend[it.unit] && pend[it.unit] <= ts) delete pend[it.unit];
+        if (senden) pend[it.unit] = ts; else if (pend[it.unit] && pend[it.unit] <= ts) delete pend[it.unit];
         n++;
       }
-      if (n) { SC.gs(K_U, us); SC.gs(K_P, pend); SC.gs(K_V, SC.now() + Math.random()); }
+      if (n) { SC.gs(K_U, us); SC.gs(K_P, pend); SC.gs(K_V, SC.now() + Math.random()); if (senden) bald(); }
       return n;
     }
     function ausstehend(max = 400) {
@@ -689,7 +707,7 @@
       for (const m of (V.person[p] && V.person[p].medien) || []) {
         if (Array.isArray(m.personen) && !m.personen.length) continue;
         const wer = Array.isArray(m.personen) ? m.personen : [p];
-        (wer.includes(p) ? ihre : verkn).push(Object.assign({}, m, { quelle: { selbst: true }, eigen: true }));
+        (wer.includes(p) ? ihre : verkn).push(Object.assign({}, m, { quelle: { selbst: true, person: p }, eigen: true }));
       }
       if (fremd) {
         for (const k of Object.values(V.konto)) {
@@ -698,7 +716,7 @@
         }
         for (const [q, pr] of Object.entries(V.person)) {
           if (q === p) continue;
-          for (const m of pr.medien || []) if (Array.isArray(m.personen) && m.personen.includes(p)) ihre.push(Object.assign({}, m, { quelle: { selbst: true }, eigen: false }));
+          for (const m of pr.medien || []) if (Array.isArray(m.personen) && m.personen.includes(p)) ihre.push(Object.assign({}, m, { quelle: { selbst: true, person: q }, eigen: false }));
         }
       }
       // Duplikate zusammenfassen: die beste Kopie (größte, dann aus eigenem Konto, dann älteste), „auch in“ die übrigen
@@ -790,6 +808,174 @@
       beiAenderung(() => { if (Object.keys(SC.gm(K_P, {}) || {}).length) bald(); });
     }
     return Object.freeze({ parse, view, aendern, empfangen, ausstehend, quittiert, neueId, kontenVon, eintrag, anzeigename, fickliste, bezuegeVon, treffenVon, medienFuer, markieren, abgleichen, stand, standText, beiAenderung, bald, startAbgleich });
+  })();
+
+  // =====================================================================
+  // Kern: Medien der Fickliste (0.13) – Dateien nach SHA-256, lokal und in Home Assistant
+  // =====================================================================
+  // Original: Browser-Datenbank der Seite, auf der es gesammelt wurde (IndexedDB sieht nur die eigene Seite).
+  // Vorschau (≈160 px): Tampermonkey-Speicher, damit jede Plattform alle Bilder zeigen kann (auch ohne HA).
+  // Mit HA: jede Datei geht dorthin (f3put); fehlt ein Original lokal, kommt es von dort (f3get). Ohne HA holt
+  // „Original laden“ es über ein kleines Fenster der Herkunftsseite (postMessage).
+  SC.M = (() => {
+    const F = SC.F3;
+    const DB = 'sc-medien', OS = 'f', K_UP = 'sc_m_up', T_PRE = 'sc_m_t_', THUMB = 160, PART = 2 << 20;
+    let dbP = null;
+    function db() {
+      if (!dbP) dbP = new Promise((res, rej) => { const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(OS); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      return dbP;
+    }
+    const P = (rq) => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
+    async function lokal(sha) { try { const d = await db(); return (await P(d.transaction(OS).objectStore(OS).get(sha))) || null; } catch (e) { return null; } }
+    async function lokalSetzen(sha, blob) { const d = await db(); await P(d.transaction(OS, 'readwrite').objectStore(OS).put({ blob, type: blob.type, at: SC.now() }, sha)); }
+    const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    async function shaVon(blob) { return hex(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())); }
+    // Pixelzahl, Differenzhash (wie Home Assistant: 9×8 Graustufen, Zeile für Zeile, links > rechts) und Vorschau
+    async function bildInfo(blob) {
+      const bm = await createImageBitmap(blob);
+      const px = bm.width * bm.height;
+      const c = document.createElement('canvas'); c.width = 9; c.height = 8;
+      const g = c.getContext('2d'); g.drawImage(bm, 0, 0, 9, 8);
+      const d = g.getImageData(0, 0, 9, 8).data, lum = (i) => d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+      let bits = 0n;
+      for (let r = 0; r < 8; r++) for (let x = 0; x < 8; x++) bits = (bits << 1n) | (lum(r * 9 + x) > lum(r * 9 + x + 1) ? 1n : 0n);
+      const f = Math.min(1, THUMB / Math.max(bm.width, bm.height));
+      const t = document.createElement('canvas'); t.width = Math.max(1, Math.round(bm.width * f)); t.height = Math.max(1, Math.round(bm.height * f));
+      t.getContext('2d').drawImage(bm, 0, 0, t.width, t.height);
+      return { px, dhash: bits.toString(16).padStart(16, '0'), thumb: t.toDataURL('image/jpeg', 0.72) };
+    }
+    const vorschau = (sha) => SC.gm(T_PRE + sha, '') || '';
+    // Datei laden (auch fremde Adressen, mit den Cookies der Seite)
+    function holen(url) {
+      return new Promise((res, rej) => GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 60000,
+        onload: (r) => (r.status >= 200 && r.status < 300 && r.response ? res(r.response) : rej(new Error('HTTP ' + r.status))), onerror: () => rej(new Error('Netzwerk')), ontimeout: () => rej(new Error('Zeitüberschreitung')) }));
+    }
+    // Datei aufnehmen: lokal ablegen, Vorschau, zum Hochladen vormerken → { sha, px?, dhash? }
+    async function aufnehmen(blob) {
+      const sha = await shaVon(blob);
+      let info = {};
+      if (/^image\//.test(blob.type)) { try { info = await bildInfo(blob); } catch (e) { /* kein lesbares Bild */ } }
+      try { await lokalSetzen(sha, blob); } catch (e) { /* Datenbank voll oder gesperrt: dann nur HA */ }
+      if (info.thumb && !vorschau(sha)) SC.gs(T_PRE + sha, info.thumb);
+      const up = SC.gm(K_UP, []) || [];
+      if (!up.includes(sha)) { up.push(sha); SC.gs(K_UP, up.slice(-5000)); }
+      setTimeout(() => hochladen().catch(() => {}), 2000);
+      return { sha, px: info.px, dhash: info.dhash, type: blob.type };
+    }
+    // Medien eines Kontos sammeln: items = [{ k, src, art?: 'bild'|'video', vid? }] – nur neue (Kennung k), höchstens max
+    async function sammeln(pf, kid, items, { max = 30, quelle } = {}) {
+      const V = F.view(), k0 = V.konto[kid];
+      if (!k0) return 0;
+      const da = new Set((k0.medien || []).map((m) => m.k));
+      const ch = [];
+      for (const it of items) {
+        if (ch.length >= max) break;
+        if (!it || !it.k || da.has(it.k) || /[/\s]/.test(it.k)) continue;
+        da.add(it.k);
+        const v = { art: it.art || 'bild', src: String(it.src || '').startsWith('https://') ? String(it.src).slice(0, 2000) : '', at: SC.now() };
+        if (it.vid) v.vid = String(it.vid).slice(0, 120);
+        if (v.art === 'bild' && it.src) {
+          try { const r = await aufnehmen(await holen(it.src)); v.sha = r.sha; if (r.px) v.px = r.px; if (r.dhash) v.dhash = r.dhash; } catch (e) { console.warn('[Swinger Companion] Medium', it.k, e.message); continue; }
+        }
+        ch.push({ unit: `f3/konto/${kid}/medium/${it.k}`, value: v });
+      }
+      if (ch.length) F.aendern(ch, quelle || `script ${SC.VER} ${pf}`);
+      return ch.length;
+    }
+    // ---------- Home Assistant ----------
+    let upBusy = false;
+    async function hochladen() {
+      const adr = SC.haUrl();
+      if (upBusy || window.top !== window || !SC.haAdresse(adr)) return 0;
+      let up = SC.gm(K_UP, []) || [];
+      if (!up.length) return 0;
+      upBusy = true;
+      let n = 0;
+      try {
+        const have = new Set(((await SC.haFrage(adr, { kind: 'f3have', shas: up.slice(0, 500) })) || {}).have || []);
+        for (const sha of up.slice(0, 500)) {
+          if (have.has(sha)) { up = up.filter((x) => x !== sha); continue; }
+          const l = await lokal(sha);
+          if (!l || !l.blob) continue;   // liegt auf einer anderen Seite: dort wird es hochgeladen
+          const buf = new Uint8Array(await l.blob.arrayBuffer());
+          for (let off = 0; off < buf.length;) {
+            const part = buf.subarray(off, off + PART);
+            const r = await SC.haFrage(adr, { kind: 'f3put', sha, mime: l.type || l.blob.type, size: buf.length, off, data: SC.b64(part) });
+            if (!r || !r.ok) throw new Error((r && r.error) || 'Hochladen abgelehnt');
+            if (r.done) break;
+            off = r.next;
+          }
+          up = up.filter((x) => x !== sha); n++;
+          SC.gs(K_UP, up);
+        }
+        SC.gs(K_UP, up);
+      } finally { upBusy = false; }
+      return n;
+    }
+    async function ausHa(sha, w) {
+      const adr = SC.haUrl();
+      if (!SC.haAdresse(adr)) return null;
+      if (w) {
+        const r = await SC.haFrage(adr, { kind: 'f3get', sha, w });
+        return r && r.ok ? `data:${r.mime};base64,${r.data}` : null;
+      }
+      const teile = [];
+      let off = 0, size = 1, mime = '';
+      while (off < size) {
+        const r = await SC.haFrage(adr, { kind: 'f3get', sha, off, len: PART });
+        if (!r || !r.ok) return null;
+        size = r.size; mime = r.mime;
+        const b = SC.unb64(r.data); teile.push(b); off += b.length;
+        if (!b.length) break;
+      }
+      const blob = new Blob(teile, { type: mime });
+      try { await lokalSetzen(sha, blob); } catch (e) { /* egal */ }
+      return blob;
+    }
+    // Vorschau eines Mediums (data-URL) – lokal, sonst aus HA (und dann gemerkt)
+    async function vorschauUrl(sha) {
+      if (!sha) return '';
+      const v = vorschau(sha);
+      if (v) return v;
+      const l = await lokal(sha);
+      if (l && l.blob && /^image\//.test(l.type || '')) { try { const i = await bildInfo(l.blob); SC.gs(T_PRE + sha, i.thumb); return i.thumb; } catch (e) { /* weiter */ } }
+      try { const d = await ausHa(sha, THUMB); if (d) { SC.gs(T_PRE + sha, d); return d; } } catch (e) { /* ohne HA */ }
+      return '';
+    }
+    // Original als Objekt-URL – lokal, aus HA oder (ohne HA) über ein Fenster der Herkunftsseite
+    async function originalUrl(sha, herkunft) {
+      let l = await lokal(sha);
+      if (!l || !l.blob) { try { const b = await ausHa(sha); if (b) l = { blob: b }; } catch (e) { /* weiter */ } }
+      if ((!l || !l.blob) && herkunft) { const b = await vonHerkunft(sha, herkunft); if (b) l = { blob: b }; }
+      return l && l.blob ? URL.createObjectURL(l.blob) : '';
+    }
+    // ---------- „Original laden“ ohne HA: kleines Fenster der Herkunftsseite schickt die Datei (nur per Klick) ----------
+    const HERKUNFT = { joyclub: 'https://www.joyclub.de/', poppen: 'https://www.poppen.de/', xhamster: 'https://xhamster.com/', eronity: 'https://www.eronity.com/' };
+    function vonHerkunft(sha, pf) {
+      const base = HERKUNFT[pf];
+      if (!base) return Promise.resolve(null);
+      return new Promise((res) => {
+        const w = window.open(`${base}#sc-medium=${sha}&ziel=${encodeURIComponent(location.origin)}`, 'sc-medium', 'width=360,height=240');
+        if (!w) { res(null); return; }
+        const fertig = (v) => { window.removeEventListener('message', an); clearTimeout(t); try { w.close(); } catch (e) { /* egal */ } res(v); };
+        const an = (ev) => { const d = ev.data; if (ev.origin !== new URL(base).origin || !d || d.scMedium !== sha) return; fertig(d.buf ? new Blob([d.buf], { type: d.type || '' }) : null); };
+        window.addEventListener('message', an);
+        const t = setTimeout(() => fertig(null), 30000);
+      });
+    }
+    // im Fenster der Herkunftsseite: angefordertes Medium an das öffnende Fenster schicken
+    async function alsHerkunft() {
+      const m = /#sc-medium=([0-9a-f]{64})&ziel=([^&]+)/.exec(location.hash);
+      if (!m || !window.opener) return;
+      const ziel = decodeURIComponent(m[2]);
+      if (!/^https:\/\/([a-z0-9-]+\.)*(joyclub\.de|poppen\.de|xhamster\.com|eronity\.com)$/.test(ziel)) return;
+      const l = await lokal(m[1]);
+      const buf = l && l.blob ? await l.blob.arrayBuffer() : null;
+      window.opener.postMessage({ scMedium: m[1], type: l && l.type, buf }, ziel, buf ? [buf] : []);
+      setTimeout(() => window.close(), 300);
+    }
+    if (window.top === window && /#sc-medium=/.test(location.hash)) setTimeout(() => alsHerkunft().catch(() => {}), 500);
+    return Object.freeze({ sammeln, aufnehmen, holen, hochladen, vorschauUrl, originalUrl, lokal, bildInfo, shaVon });
   })();
 
   // =====================================================================
@@ -1260,6 +1446,8 @@
         el('label', { class: 't', text: 'Anschrift' }), adr.strasse, el('div', { class: 'reihe' }, adr.plz, adr.ort), adr.land,
         el('label', { class: 't', text: 'Kommentar zur Person' }), komm);
       box.append(kontakt);
+      // Medien und Archiv (nur für eine schon bekannte Person)
+      if (p) box.append(medienBereich(l.ich, p), archivBereich(p));
       // Verlauf
       if ((e0.verlauf || []).length) box.append(el('details', {}, el('summary', { class: 'link', text: 'Verlauf' }),
         ...e0.verlauf.slice(-30).reverse().map((v) => el('div', { class: 'klein', text: `${new Date(v.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} – ${v.was}` }))));
@@ -1314,6 +1502,166 @@
       box.append(el('div', { class: 'knoepfe' }, el('button', { class: 'btn', text: 'Abbrechen', onclick: zu }), el('button', { class: 'btn rot', text: 'Speichern', onclick: speichern })));
       if (neu && !wahlPs) wer.textContent = (l.prof && l.prof.nick) || '';
       return { box, speichern, zu };
+    }
+
+    // ---------- Medien im Eintrag (docs/FORMAT3.md „Medien anzeigen“) ----------
+    const pfVonKonto = (kid) => String(kid || '').split(':')[0];
+    function medienBereich(ich, p) {
+      const V = F.view();
+      const raster = el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;margin-top:6px' });
+      const verk = el('input', { type: 'checkbox' });
+      const zahl = el('span', { class: 'klein' });
+      const malen = () => {
+        const m = F.medienFuer(ich, p);
+        const liste = verk.checked ? [...m.ihre, ...m.verknuepft.map((x) => Object.assign({ verkn: true }, x))] : m.ihre;
+        zahl.textContent = ` (${m.ihre.length}${m.verknuepft.length ? ` + ${m.verknuepft.length} verknüpfte` : ''})`;
+        raster.replaceChildren(...liste.slice(0, 300).map((x) => {
+          const k = el('div', { title: [x.quelle.selbst ? 'selbst zugefügt' : x.quelle.nick, x.auch && x.auch.length ? 'auch in: ' + x.auch.join(', ') : ''].filter(Boolean).join(' · '),
+            style: `aspect-ratio:1;border-radius:8px;background:#2a2c31 center/cover no-repeat;cursor:pointer;position:relative;${x.verkn ? 'opacity:.6;' : ''}` });
+          if (x.art === 'video') k.append(el('span', { text: '▶', style: 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px' }));
+          SC.M.vorschauUrl(x.sha).then((u) => { if (u) k.style.backgroundImage = `url("${u}")`; }).catch(() => {});
+          k.addEventListener('click', () => medienAnsicht(x, ich, p, malen));
+          return k;
+        }));
+      };
+      verk.addEventListener('change', malen);
+      // Auswahl je Konto und fremde Medien (wirken sofort)
+      const e = F.eintrag(ich, p, V) || {};
+      const auswahl = el('div', { class: 'reihe' }, ...F.kontenVon(p, V).map((k) => {
+        const sel = el('select', { style: 'width:auto' }, ...[['person', 'nur sie/ihn'], ['alle', 'alle'], ['keine', 'keine']].map(([v, t]) => el('option', { value: v, text: t, selected: ((e.medien || {})[k.id] || 'person') === v })));
+        sel.addEventListener('change', () => { const ch = eintragAenderungen(ich, p); ch.push({ unit: U('eintrag', ich, p, 'medien', k.id), value: sel.value }); F.aendern(ch, quelle()); malen(); });
+        return el('label', { class: 'klein', style: 'display:flex;gap:4px;align-items:center' }, `${k.nick || k.id}:`, sel);
+      }));
+      const fremd = el('input', { type: 'checkbox', checked: e.fremdMedien !== false });
+      fremd.addEventListener('change', () => { const ch = eintragAenderungen(ich, p); ch.push({ unit: U('eintrag', ich, p, 'fremdMedien'), value: fremd.checked }); F.aendern(ch, quelle()); malen(); });
+      const datei = el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, style: 'display:none' });
+      datei.addEventListener('change', async () => {
+        const ch = [];
+        for (const f of datei.files) {
+          try {
+            const r = await SC.M.aufnehmen(f);
+            const v = { art: /^video\//.test(f.type) ? 'video' : 'bild', src: '', at: SC.now(), sha: r.sha };
+            if (r.px) v.px = r.px; if (r.dhash) v.dhash = r.dhash;
+            ch.push({ unit: U('person', p, 'medium', 'm-' + r.sha.slice(0, 16)), value: v });
+          } catch (err) { toast('Nicht übernommen: ' + f.name); }
+        }
+        if (ch.length) { F.aendern(ch, quelle()); toast(`${ch.length} zugefügt`); malen(); }
+        datei.value = '';
+      });
+      const d = el('details', {}, el('summary', { class: 'link' }, 'Medien', zahl),
+        el('div', { class: 'reihe' }, el('label', { class: 'klein', style: 'display:flex;gap:6px;align-items:center' }, verk, 'Auch Bilder von verknüpften Personen'),
+          el('label', { class: 'klein', style: 'display:flex;gap:6px;align-items:center' }, fremd, 'Bilder aus anderen Konten, auf denen sie/er markiert ist')),
+        auswahl, raster, el('button', { class: 'link', text: '+ Bilder/Videos zufügen', onclick: () => datei.click() }), datei);
+      d.addEventListener('toggle', () => { if (d.open) malen(); });
+      malen();
+      return d;
+    }
+    // Ein Medium groß, mit „Wer ist zu sehen?“ (gilt für alle Kopien) und „Original laden“
+    function medienAnsicht(x, ich, p, nachher) {
+      const V = F.view();
+      const { box, zu } = overlay(true);
+      const bild = el('div', { style: 'min-height:200px;display:flex;align-items:center;justify-content:center' }, el('span', { class: 'klein', text: 'lädt …' }));
+      const herkunft = x.quelle.konto ? pfVonKonto(x.quelle.konto) : '';
+      const zeigen = async (orig) => {
+        const u = orig ? await SC.M.originalUrl(x.sha, herkunft) : await SC.M.vorschauUrl(x.sha);
+        if (x.art === 'video' && !u) { bild.replaceChildren(x.src ? el('a', { href: x.src, target: '_blank', rel: 'noopener', class: 'link', text: 'Video auf der Seite öffnen' }) : el('span', { class: 'klein', text: 'Video nicht verfügbar' })); return; }
+        bild.replaceChildren(u ? el(x.art === 'video' ? 'video' : 'img', { src: u, controls: x.art === 'video', style: 'max-width:100%;max-height:70vh;border-radius:8px' }) : el('span', { class: 'klein', text: 'Nicht verfügbar' }));
+      };
+      zeigen(false).then(() => (SC.M.lokal(x.sha).then((l) => { if (l && l.blob) zeigen(true); }))).catch(() => {});
+      // Personen: die des Kontos, ihre Bezüge, die eigenen Personen und alle anderen über die Suche
+      const kontoPs = x.quelle.konto ? ((V.konto[x.quelle.konto] || {}).personen || []) : [x.quelle.person || p];
+      let wer = Array.isArray(x.personen) ? x.personen.slice() : kontoPs.slice();
+      const kandidaten = [...new Set([...kontoPs, ...kontoPs.flatMap((q) => F.bezuegeVon(q, V).map((b) => b.mit)), ...Object.values(V.person).filter((q) => q.ich).map((q) => q.id), ...wer])];
+      const chips = el('div', { class: 'reihe' });
+      const chipsMalen = () => chips.replaceChildren(...kandidaten.map((q) => {
+        const an = wer.includes(q);
+        return el('button', { class: 'btn klein' + (an ? ' rot' : ''), text: F.anzeigename(ich, q, V), onclick: () => { wer = an ? wer.filter((z) => z !== q) : [...wer, q]; chipsMalen(); } });
+      }));
+      chipsMalen();
+      const ziel = x.quelle.konto ? { col: 'konto', id: x.quelle.konto } : { col: 'person', id: x.quelle.person || p };
+      box.append(el('h2', { text: x.art === 'video' ? 'Video' : 'Bild' }),
+        el('p', { class: 'sub', text: [x.quelle.selbst ? 'selbst zugefügt' : `aus ${x.quelle.nick}`, x.auch && x.auch.length ? 'auch in: ' + x.auch.join(', ') : '', x.px ? `${Math.round(Math.sqrt(x.px))}² px` : ''].filter(Boolean).join(' · ') }),
+        bild, el('label', { class: 't', text: 'Wer ist zu sehen? (gilt für alle Kopien dieses Bildes)' }), chips,
+        el('div', { class: 'reihe' }, personSuche(ich, kandidaten, (y) => { if (!kandidaten.includes(y.id)) kandidaten.push(y.id); if (!wer.includes(y.id)) wer.push(y.id); chipsMalen(); })),
+        el('div', { class: 'knoepfe' },
+          el('button', { class: 'btn', text: 'Original laden', onclick: () => zeigen(true) }),
+          el('button', { class: 'btn', text: 'Zeigt niemanden', onclick: () => { F.markieren(ziel, x.k, [], quelle()); zu(); if (nachher) nachher(); } }),
+          el('button', { class: 'btn', text: 'Schließen', onclick: zu }),
+          el('button', { class: 'btn rot', text: 'Speichern', onclick: () => { F.markieren(ziel, x.k, wer, quelle()); zu(); toast('Markiert'); if (nachher) nachher(); } })));
+    }
+    // ---------- Profil-Archiv: Stände je Konto der Person ----------
+    function archivBereich(p) {
+      const V = F.view();
+      const ks = F.kontenVon(p, V).filter((k) => (k.staende || []).length);
+      const n = ks.reduce((a, k) => a + k.staende.length, 0);
+      const d = el('details', {}, el('summary', { class: 'link', text: `Profil-Archiv (${n})` }));
+      if (!n) { d.append(el('p', { class: 'klein', text: 'Noch keine Stände – sie entstehen beim Aufruf des Profils.' })); return d; }
+      for (const k of ks) {
+        d.append(el('label', { class: 't', text: `${k.nick || k.id} (${PF_NAME[k.pf] || k.pf})${k.tot ? ' · gelöscht ' + new Date(k.tot).toLocaleDateString('de-DE') : ''}` }));
+        for (const st of k.staende.slice().reverse()) {
+          const kopf = [new Date(st.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), st.warum, st.nick, st.typ, st.ort, Array.isArray(st.alter) ? st.alter.join('/') : st.alter].filter(Boolean).join(' · ');
+          const inhalt = el('div', { class: 'ro', style: 'font-size:12px;max-height:300px;overflow:auto' });
+          const s2 = el('details', {}, el('summary', { class: 'klein', text: kopf }), inhalt);
+          s2.addEventListener('toggle', async () => {
+            if (!s2.open || inhalt.childNodes.length) return;
+            if (st.bild) SC.M.vorschauUrl(st.bild).then((u) => { if (u) inhalt.prepend(el('img', { src: u, style: 'max-width:160px;border-radius:6px;display:block;margin-bottom:6px' })); });
+            if (st.seite) inhalt.append(el('button', { class: 'btn klein', text: 'Gespeicherte Seite öffnen', onclick: async () => { const u = await SC.M.originalUrl(st.seite, k.pf); if (u) window.open(u, '_blank'); else toast('Seite nicht verfügbar'); } }));
+            inhalt.append(el('pre', { style: 'white-space:pre-wrap;margin:6px 0 0;font:12px system-ui', text: archivText(st.daten) }));
+          });
+          d.append(s2);
+        }
+      }
+      return d;
+    }
+    function archivText(d, tiefe = 0) {
+      if (d == null) return '';
+      if (typeof d !== 'object') return String(d);
+      if (Array.isArray(d)) return d.map((x) => (x && typeof x === 'object' ? (x.h && x.t ? `${x.h}:\n${x.t}` : x.t && x.c ? `${x.t}: ${x.c}` : archivText(x, tiefe + 1)) : String(x))).filter(Boolean).join('\n');
+      return Object.entries(d).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => (typeof v === 'object' ? `${k}:\n${archivText(v, tiefe + 1)}` : `${k}: ${v}`)).join('\n');
+    }
+
+    // ---------- Export / Sicherung (alle Einheiten von Format 3, wahlweise mit Passwort) ----------
+    async function schluessel(pw, salt) {
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+      return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    }
+    async function exportieren() {
+      const pw = prompt('Fickliste exportieren – Passwort zum Verschlüsseln (leer = unverschlüsselt):', '');
+      if (pw === null) return;
+      const units = SC.gm('sc_f3_units', {}) || {};
+      let datei = { format: 'swinger-companion-f3', v: 1, at: SC.now(), script: SC.VER, units };
+      if (pw) {
+        const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await schluessel(pw, salt), new TextEncoder().encode(JSON.stringify(units)));
+        datei = { format: 'swinger-companion-f3', v: 1, at: datei.at, script: SC.VER, enc: { salt: SC.b64(salt), iv: SC.b64(iv), data: SC.b64(new Uint8Array(ct)) } };
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(datei)], { type: 'application/json' }));
+      a.download = `fickliste-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      toast(`Exportiert: ${Object.keys(units).length} Einheiten${pw ? ' (verschlüsselt)' : ''}`);
+    }
+    function importieren() {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+      inp.addEventListener('change', async () => {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        try {
+          const d = JSON.parse(await f.text());
+          if (!d || d.format !== 'swinger-companion-f3') throw new Error('keine Fickliste (Format 3)');
+          let units = d.units;
+          if (d.enc) {
+            const pw = prompt('Passwort der Datei:', '');
+            if (!pw) return;
+            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: SC.unb64(d.enc.iv) }, await schluessel(pw, SC.unb64(d.enc.salt)), SC.unb64(d.enc.data));
+            units = JSON.parse(new TextDecoder().decode(pt));
+          }
+          const n = F.empfangen(Object.entries(units || {}).map(([unit, x]) => ({ unit, ts: x.ts, by: x.by, value: x.v, deleted: !!x.del })), { senden: true });
+          toast(`Importiert: ${n} neuere Einheiten übernommen (ältere bleiben, wie sie sind)`, 6000);
+        } catch (e) { toast('Import fehlgeschlagen: ' + (e.message || e), 6000); }
+      });
+      inp.click();
     }
 
     // ---------- Liste („Meine Fickliste“) ----------
@@ -1459,7 +1807,7 @@
         } })));
     }
 
-    return Object.freeze({ vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -10967,7 +11315,8 @@
           }
           if (!menu.querySelector('.jaf-menu-schutz')) {
             const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
-            const li = menuLi('jaf-menu-schutz', opaIconSvg(18), 'JOYclub+-Einstellungen', settingsUrl(), null);
+            const es = SC.einstellungenLink('joyclub', 'JOYclub+-Einstellungen');
+            const li = menuLi('jaf-menu-schutz', opaIconSvg(18), es.label, es.oeffnen ? '#' : settingsUrl(), es.oeffnen);
             if (inv) inv.closest('li').before(li); else menu.appendChild(li);
           }
         }
@@ -11005,7 +11354,7 @@
           li = document.createElement('li');
           li.id = 'jaf-top-opa';
           li.className = 'hidden-xs hidden-sm';
-          li.title = 'JOYclub+-Einstellungen';
+          li.title = SC.einstellungenLink('joyclub', 'JOYclub+-Einstellungen').label;
           li.innerHTML = `<a href="${settingsUrl()}"><span class="nav_link_icon" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center">${opaIconSvg(20)}</span><span class="item_text"></span></a>`;
           if (kontakte && kontakte.parentElement === links) kontakte.after(li); else links.appendChild(li);
           // 0.8.15: Klick schaltet den Schutz an/aus (wie auf allen Plattformen); Einstellungen über das Menü
@@ -12622,7 +12971,52 @@
         }
       }
 
+      // ---- Medien: Bilder (media_id-Links) und Videos der Seite für Konten der Fickliste (höchstens alle 5 Sekunden) ----
+      const flPicKey = (pf, id) => `${pf}-${String(id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)}`;
+      function flPagePics(doc = document) {
+        const main = doc.querySelector('main.profile-container') || doc.querySelector('main');
+        const out = new Map();
+        if (!main || /^\/profile\/fotos\//.test(location.pathname)) return out;   // Albenübersicht: Titelbilder ohne Zuordnung
+        const seen = new Set();
+        for (const a of main.querySelectorAll('a[href*="media_id_"]')) {
+          if (a.closest('[class*="jaf-"]')) continue;
+          const m = (a.getAttribute('href') || '').match(/media_id_\d+_(\d+)_\d+_(\d+)/);
+          if (!m || seen.has(m[1])) continue;
+          const srcs = [...a.querySelectorAll('source')];
+          const webp = srcs.find((x) => /webp/.test(x.getAttribute('type') || '') || /\.webp/.test(x.getAttribute('srcset') || '')) || srcs[0];
+          let u = webp ? flBestSrc(webp.getAttribute('srcset') || webp.getAttribute('data-srcset')) : '';
+          if (!u) { const img = a.querySelector('img'); u = (img && (img.currentSrc || img.getAttribute('data-src') || img.src)) || ''; }
+          if (!u || /^data:|\/_\.gif/.test(u)) continue;
+          seen.add(m[1]);
+          if (!out.has(m[2])) out.set(m[2], []);
+          // Profilbild und Vorschau sind quadratische Ausschnitte (/1-1/image_720_…); dasselbe Bild gibt es als /orig/image_1920_…
+          const abs = new URL(u, location.href).href;
+          out.get(m[2]).push({ k: flPicKey('joyclub', m[1]), src: abs.replace(/\/1-1\/image_\d+_/, '/orig/image_1920_') });
+        }
+        for (const c of doc.querySelectorAll('.profile-video-card [data-lightbox]')) {
+          let d = null;
+          try { d = JSON.parse(c.getAttribute('data-lightbox') || ''); } catch (e) { continue; }
+          if (!d || !d.id || !d.user_id || (d.source_type != null && Number(d.source_type) !== 4)) continue;
+          const uid = String(d.user_id);
+          if (!out.has(uid)) out.set(uid, []);
+          out.get(uid).push({ k: flPicKey('joyclub', 'v' + d.id), art: 'video', vid: String(d.id), src: location.href.split('#')[0] });
+        }
+        return out;
+      }
+      let flPicsAt = 0, flPicsBusy = false;
+      function flPicsTick() {
+        if (flPicsBusy || Date.now() - flPicsAt < 5000 || !/^\/profile\//.test(location.pathname)) return;
+        flPicsAt = Date.now();
+        const V = SC.F3.view();
+        const jobs = [...flPagePics()].filter(([uid]) => V.konto['joyclub:' + uid]);
+        if (!jobs.length) return;
+        flPicsBusy = true;
+        (async () => { for (const [uid, items] of jobs) await SC.M.sammeln('joyclub', 'joyclub:' + uid, items, { max: 40 }); })()
+          .catch((e) => console.warn('[Swinger Companion] JOYclub: Medien', e)).finally(() => { flPicsBusy = false; });
+      }
+
       function flTick() {
+        flPicsTick();
         const on = ownNick(); if (on && on !== GM_getValue('jaf_own_nick', '')) GM_setValue('jaf_own_nick', on);
         if (isProfilePage() && !isOwnProfile()) { flInsertButtons(); flBesuch(); }
         else if (profileSubId() && flPagePid()) flInsertButtons();   // 2.22: Unterseiten des Profils
@@ -18566,7 +18960,9 @@
         return a;
       };
       const fick = mk('vaf-nav-fick', 'Meine Fickliste', 'fickliste', fickIcon(2, 18));
-      const opa = mk('vaf-nav-opa', 'poppen+-Einstellungen', 'opa-schutz', oldManSvg(1.1));
+      const esP = SC.einstellungenLink('poppen', 'poppen+-Einstellungen');
+      const opa = mk('vaf-nav-opa', esP.label, 'opa-schutz', oldManSvg(1.1));
+      if (esP.oeffnen && !opa.__scHost) { opa.__scHost = true; opa.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); esP.oeffnen(); }, true); }
       const after = nav.querySelector('a[href="/dating/my-dates"]');
       const before = nav.querySelector('a[href="/setting/privacy/home"]');
       if (after && fick.previousElementSibling !== after) after.after(fick);
@@ -19280,7 +19676,8 @@
         // 0.8.15: „Quallen-Liste“ (XXL-Seite unter Entdecken) direkt hinter der Fickliste, nur für Moppel-Liebhaber
         if (mopOn()) item.before(mk('vaf-pm-xxl', `${xxlName()}-Liste`, () => { location.href = XXL_PATH + '#' + XXL_HASH; }, `<span style="display:inline-flex;font-size:18px">${xxlIconSvg(mopSeek())}</span>`));
         item.before(mk('vaf-pm-scan', `${W1}-Scan`, () => openScanPopup(), oldManSvg(1)));
-        item.after(mk('vaf-pm-conf', 'poppen+-Einstellungen', () => goHash('opa-schutz'), oldManPenSvg()));
+        const esP = SC.einstellungenLink('poppen', 'poppen+-Einstellungen');
+        item.after(mk('vaf-pm-conf', esP.label, esP.oeffnen || (() => goHash('opa-schutz')), oldManPenSvg()));
         // Schalter vor „Unsichtbar“
         const inv = leafWithText(pop, 'Unsichtbar');
         if (inv) {
@@ -19898,6 +20295,11 @@
             const f = detailsFrom();
             await applyFacts({ uid, nick: pi.nick }, f);
             try { SC.FL.profilBesucht('poppen', { nick: pi.nick, typ: popProfil.typ, alter: agesFromText(pi.desc), daten: { details: f } }); } catch (e) { warn('Fickliste: Profil', e); }
+            if (pi.avatar && SC.F3.view().konto['poppen:' + uid]) {
+              const name = (String(pi.avatar).split('?')[0].split('/').pop() || '').replace(/_\d+_sq(?=\.)/, '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+              const gross = String(pi.avatar).replace(/_\d+_sq(?=\.[a-z]+)/, '');
+              if (name) SC.M.sammeln('poppen', 'poppen:' + uid, [{ k: 'poppen-pb-' + name, src: new URL(gross, location.href).href }]).catch((e) => warn('Fickliste: Profilbild', e));
+            }
           }, 2500);
         }
         fickButton(pi);
@@ -26158,6 +26560,26 @@
     // 0.13: Profil der Fickliste besucht – Angaben und Archiv (Format 3, SC.FL.profilBesucht)
     function flStateLine(p) {
       try { SC.FL.profilBesucht('xhamster', archData(p)); } catch (e) { console.warn('[Swinger Companion] xHamster: Profil der Fickliste', e); }
+      xhMedien(p).catch((e) => recEvent('Medien: Sammeln fehlgeschlagen', { info: String(e.message || e).slice(0, 160) }));
+    }
+    // 0.13: Bilder (Galerien), Short Videos und Videos eines Kontos der Fickliste – je Konto höchstens einmal am Tag
+    async function xhMedien(p) {
+      const kid = 'xhamster:' + p.id;
+      if (!SC.F3.view().konto[kid]) return;
+      const scan = gm('xh_m_scan', {}) || {};
+      if (now() - (scan[kid] || 0) < 864e5) return;
+      scan[kid] = now(); gs('xh_m_scan', scan);
+      const gals = await listPages(p.nick, 'photos', (ini) => (((ini.contentComponent || {}).items) || []).filter((g) => g && g.pageURL && !g.isBlurred));
+      const pics = [];
+      for (const g of gals) { try { pics.push(...await galleryPhotos(g.pageURL)); } catch (e) { /* nächste Galerie */ } }
+      const shorts = await listPages(p.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id));
+      const vids = await listPages(p.nick, 'videos', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment'));
+      const n = await SC.M.sammeln('xhamster', kid, [
+        ...pics.map((x) => ({ k: x.k, src: x.src })),
+        ...shorts.map((v) => ({ k: 'xhamster-s' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '' })),
+        ...vids.map((v) => ({ k: 'xhamster-v' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '' })),
+      ], { max: 200 });
+      recEvent('Medien eingesammelt', { info: `${p.nick}: ${n} neu (${pics.length} Bilder, ${shorts.length} Shorts, ${vids.length} Videos)` });
     }
     function archData(p) {
       const ini = initials() || {};
@@ -26771,7 +27193,6 @@
     //    „unknown picture“ und das Skript versucht es eine Stunde später wieder.
     // =====================================================================
     const VURL_K = 'xh_vurl';        // { <Video-ID>: { u, at } } – zuletzt gesehene Videoliste (m3u8) je Video
-    const nickOfUrl = (u) => { const m = /\/users\/(?:profiles\/)?([^/?#]+)/i.exec(String(u || '')); return m ? decodeURIComponent(m[1]) : ''; };
     async function getHtml(url) {
       for (let n = 1; n <= 4; n++) {
         const res = await W.fetch(url, { credentials: 'include' });
@@ -26827,32 +27248,6 @@
       return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url, responseType: type, timeout: 180000, headers: Object.assign({ Referer: 'https://xhamster.com/' }, headers || {}),
         onload: (x) => (x.status >= 200 && x.status < 300 ? resolve(x) : reject(new Error('HTTP ' + x.status))),
         onerror: () => reject(new Error('nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
-    }
-    const PART = 5 << 20;
-    // HLS wie im JOYclub-Skript: beste Qualität, Teile der Reihe nach (fMP4 mit Init-Teil oder MPEG-TS)
-    async function hlsParts(src, onPart) {
-      const master = String((await gmGet(src, 'text')).response || '');
-      const lines = master.split(/\r?\n/);
-      let best = '', bw = -1;
-      for (let i = 0; i < lines.length; i++) { const m = /BANDWIDTH=(\d+)/.exec(lines[i]); if (m && +m[1] > bw && lines[i + 1]) { bw = +m[1]; best = lines[i + 1].trim(); } }
-      const pl = best ? new URL(best, src).href : src;
-      const list = best ? String((await gmGet(pl, 'text')).response || '') : master;
-      if (/#EXT-X-KEY:METHOD=(?!NONE)/.test(list)) throw new Error('Video ist verschlüsselt');
-      const segs = list.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l.trim(), pl).href);
-      if (!segs.length) throw new Error('Video ohne Inhalt');
-      const init = /#EXT-X-MAP:[^\n]*URI="([^"]+)"/.exec(list);
-      const mime = init || /\.(m4s|mp4)(\?|$)/i.test(segs[0]) ? 'video/mp4' : 'video/mp2t';
-      if (init) segs.unshift(new URL(init[1], pl).href);
-      for (let i = 0; i < segs.length; i++) await onPart(new Uint8Array((await gmGet(segs[i], 'arraybuffer')).response), i === segs.length - 1, mime);
-    }
-    // Adresse eines Short Videos aus seiner Seite (MP4 bevorzugt, sonst HLS)
-    async function shortSource(pageUrl) {
-      const html = (await getHtml(pageUrl)).replace(/\\\//g, '/');
-      const mp4 = /https:\/\/video\d*\.xhcdn\.com\/key=[^"'\s\\]+?\.mp4[^"'\s\\]*/.exec(html);
-      if (mp4) return { mp4: mp4[0].replace(/&amp;/g, '&') };
-      const hls = /https:\/\/video[\w-]*\.xhcdn\.com\/[^"'\s\\]+?\.m3u8[^"'\s\\]*/.exec(html);
-      if (hls) return { hls: hls[0].replace(/&amp;/g, '&') };
-      return null;
     }
     // Videoliste (m3u8), die der Player gerade lädt, dem Video der Seite zuordnen
     function mediaUrlSeen(url) {
@@ -27774,13 +28169,13 @@
       // 0.8.15: „Quallen-Liste“ (Moppel-Suche) direkt hinter der Fickliste, nur für Moppel-Liebhaber
       { g: 'fl', icon: 'xxl', label: () => `${(rules().moppel.labels || [])[5] || 'XXL'}-Liste`, fn: () => { location.href = mopUrl(mopCountries()[0] || ''); }, dd: () => !!rules().moppel.on, tm: false },
       // 0.8.15: Profil-Menü wie auf poppen.de – ein Scan-Eintrag (Probelauf oder Blockieren wählt das Popup), Schutz mit Stift, Schalter
-      { g: 'fl', icon: 'figur', label: () => `${OW()}-Scan`, fn: scanWahl, dd: () => !running() },
-      { g: 'fl', icon: 'figurStift', label: () => 'xHamster+-Einstellungen', ddLabel: () => 'xHamster+-Einstellungen', fn: setOpen },
+      { g: 'fl', icon: 'figur', label: () => `${OW()}-Scan`, fn: scanWahl, dd: () => !running() && SC.hostErlaubt('massenScans') },
+      { g: 'fl', icon: 'figurStift', label: () => SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label, ddLabel: () => SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label, fn: () => (SC.einstellungenLink('xhamster', '').oeffnen || setOpen)() },
       { g: 'fl', icon: 'schutz', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
       { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
-      { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry') },
-      { g: 'opa', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, fn: () => oscanStart('block') },
+      { g: 'opa', icon: 'scan', label: () => `${OW()}-Scan: Probelauf (zählt nur)`, fn: () => oscanStart('dry'), dd: () => SC.hostErlaubt('massenScans') },
+      { g: 'opa', icon: 'block', label: () => `${OW()}-Scan: ${OWs()} blockieren`, fn: () => oscanStart('block'), dd: () => SC.hostErlaubt('massenScans') },
       { g: 'opa', icon: 'scan', label: () => 'Interaktionen prüfen: Probelauf (Anfragen, Chats, Benachrichtigungen)', fn: () => iscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `Interaktionen prüfen: ${OWs()} blockieren`, fn: () => iscanStart('block') },
       { g: 'opa', icon: 'reload', label: () => 'Blockierliste abgleichen', fn: () => blockSync().then(relaxCheck).catch((e) => uiStatus('Blockierliste: ' + e.message)) },
@@ -28755,10 +29150,11 @@
       const profil = oben.find((a) => /^profil\.php/.test(a.getAttribute('href') || ''));
       const neu = [eintrag('Fickliste', gehe(SEITE_FL), 1)];
       if (moppelAn()) neu.push(eintrag(quallenName() + '-Liste', gehe(SEITE_QU), 2));
-      neu.push(eintrag('Opa-Scan', opaScanFrage));
+      if (SC.hostErlaubt('massenScans')) neu.push(eintrag('Opa-Scan', opaScanFrage));
       if (profil) profil.after(...neu); else dd.prepend(...neu);
       const einst = oben.find((a) => /^settings\.php$/.test(a.getAttribute('href') || ''));
-      const schutz = eintrag('eroNity+-Einstellungen', gehe(SEITE_OPA), 'stift', 'ern-sub');
+      const esE = SC.einstellungenLink('eronity', 'eroNity+-Einstellungen');
+      const schutz = eintrag(esE.label, esE.oeffnen || gehe(SEITE_OPA), 'stift', 'ern-sub');
       if (einst) einst.after(schutz); else dd.insertBefore(schutz, vor);
       // Quallen-Suche ist (wie auf poppen.de) ein an-/abwählbarer Teil des Opa-Scans; „Gedächtnis exportieren“ nur in den Einstellungen
       // 3. Knopf "Opa-Scan starten" auf Seiten mit Mitgliederlisten
@@ -28857,6 +29253,12 @@
           // nur beim ersten Mal: wer sie bewusst von der Liste genommen hat, bekommt sie nicht zurück
           try { const lg = SC.FL.lage('eronity'); if (gefickt && lg && !lg.ps.length) SC.FL.setzeStatus('eronity', lg.prof, 'done'); } catch (e) { /* keine eigene Person */ }
           try { SC.FL.profilBesucht('eronity', ernArchiv(n)); } catch (e) { /* egal */ }
+          try {
+            const im = document.querySelector('.content_box img.modalbox_trigger');
+            const gross = im && (im.getAttribute('href') || im.getAttribute('src'));
+            const name = gross && (/\/([^/?#]+)\.(?:jpe?g|png|webp)/i.exec(gross) || [])[1];
+            if (name && /\/content\/amateur\//.test(gross) && SC.F3.view().konto['eronity:' + nk(n)]) SC.M.sammeln('eronity', 'eronity:' + nk(n), [{ k: 'eronity-pb-' + name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60), src: new URL(gross, location.href).href }]).catch(() => {});
+          } catch (e) { /* egal */ }
           flStand();
           SC.F3.beiAenderung(() => { if (f.isConnected) flStand(); });
           // P6 Companion hat die Person markiert: anbieten, sie von der Fickliste zu nehmen
@@ -30618,6 +31020,15 @@
 
   SC.aufraeumen();
   SC.F3.startAbgleich();   // 0.13: Fickliste Format 3 mit Home Assistant (nur im obersten Fenster)
+  if (window.top === window) {
+    try {
+      GM_registerMenuCommand('Fickliste öffnen', () => SC.FL.liste());
+      GM_registerMenuCommand('Fickliste exportieren (Sicherung)', () => SC.FL.exportieren().catch((e) => SC.FL.toast('Export fehlgeschlagen: ' + e.message)));
+      GM_registerMenuCommand('Fickliste importieren', () => SC.FL.importieren());
+    } catch (e) { /* ältere Tampermonkey-Version */ }
+    setTimeout(() => SC.M.hochladen().catch(() => {}), 20000);
+    setInterval(() => SC.M.hochladen().catch(() => {}), 10 * 60000);
+  }
   SC.starten();
   if (typeof SC.W.__scTest === 'function') SC.W.__scTest(SC);   // nur für die Tests
 })();
