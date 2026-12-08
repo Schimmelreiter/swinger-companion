@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.6 (08.12.2026)
+- Poppen: Kommentare unter Bildern ließen sich nicht löschen (feste Art 12 statt der des Kommentars) – jetzt mit der Art
+  aus dem Kommentar (Bild 1, Video 2 …).
+- JOYclub ClubMail: die Prüfung „eigene Nachricht in der Unterhaltung?“ liest jetzt ab der letzten Nachricht; bei
+  ungelesenen Unterhaltungen kam vorher gar keine Nachricht zurück.
+
 0.14.5 (08.12.2026)
 - Ausblenden-Leiste: jede Karte zählt nur einmal (JOYclub-Gästelisten: die Zahl sprang zwischen einfach und doppelt).
 

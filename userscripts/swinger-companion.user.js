@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.5
+// @version      0.14.6
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -12978,7 +12978,7 @@
                 const path = u.profile_url ? pathVon(u.profile_url) : '';
                 const st = joyStufe(num ? typeFromGender(num) : '', [u.age, u.age2], num, 'Likes');
                 if (!st || st.st !== 3 || joySchutz(u.id, u.name, path, white)) continue;
-                const ml = await joyPost('/clubmailv3/get_latest_message_list_of_conversation', { conversation_id: c.conversation_id, offset_message_id: null, limit_before: 50, limit_after: 0, inclusive: false, allow_blank_personal: true });
+                const ml = await joyPost('/clubmailv3/get_latest_message_list_of_conversation', { conversation_id: c.conversation_id, offset_message_id: c.last_message_id || null, limit_before: 50, limit_after: 0, inclusive: !!c.last_message_id, allow_blank_personal: true });   // 0.14.6: ab der letzten Nachricht – ohne sie liefert JOYclub bei ungelesenen nur bis zur Lesemarke (JOY+ 08.12.2026)
                 if (((ml && ml.message_list) || []).some((m) => Number(m.from_user_id) === me)) continue;
                 if (a.lesen && c.unread_message_count && c.last_message_id) await joyPost('/clubmailv3/read_conversation', { conversation_id: c.conversation_id, last_read_message_id: c.last_message_id });
                 if (a.weg === 'loeschen') await api2('DELETE', `/users/${me}/clubmail-conversations/${c.conversation_id}`);
@@ -26351,7 +26351,7 @@
       popAufraeumen(undefined, t ? t - 3600000 : 0).catch((e) => warn('Aufräumen', e));
     }
     // Kommentare: poppens Antwort umschreiben – ohne Antworten entfernen, mit Antworten einklappen; „Löschen“ löscht
-    onApi(/^v2\/comment\/list$/, null, (data) => {
+    onApi(/^v2\/comment\/list$/, null, (data, info) => {
       const w = SC.Ausblenden.einstellung('poppen').kommentare;
       if (w === 'aus' || !Array.isArray(data)) return null;
       const s = S(), lab = (gk) => SC.Ausblenden.einzahl(gk, s);
@@ -26364,9 +26364,12 @@
         if (!k) { out.push(c); continue; }
         ch = true;
         // Web-Aufruf v2/comment/delete; schlägt er fehl, der Weg der App (comment/delete {category, id}, Übergabe JOY+ 08.12.2026)
+        // 0.14.6: item_type aus dem Kommentar (Bild 1, Video 2, Gruppenbeitrag 3/4; JOY+-Gegenprobe 08.12.2026) – mit
+        //  der festen 12 lehnte poppen jedes Löschen ab (21617); notfalls aus der Anfrage der Seite, sonst 1 (Bild)
         if (w === 'loeschen') {
-          apiPost('v2/comment/delete', { item_type: 12, id: c.comment_id })
-            .catch(() => apiPost('comment/delete', { category: 12, id: c.comment_id }))
+          const typ = Number(c.item_type) || Number(info && info.body && info.body.item_type) || 1;
+          apiPost('v2/comment/delete', { item_type: typ, id: c.comment_id })
+            .catch(() => apiPost('comment/delete', { category: typ, id: c.comment_id }))
             .then(() => abLog('Kommentar gelöscht', m.uid)).catch(() => {});
         }
         if ((c.children_amount || 0) > 0) out.push(Object.assign({}, c, { content: `[Kommentar von ${k.gk === 'w' ? 'einer' : 'einem'} ${lab(k.gk)} eingeklappt]` }));

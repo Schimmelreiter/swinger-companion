@@ -76,7 +76,7 @@ test('Urteil, Aktionen je Plattform, Leiste und Einklappen', async () => {
 });
 
 test('JOY+: ClubMails von Opas im Hintergrund lesen und in den Papierkorb; mit eigener Nachricht, Kontakt oder jung bleibt alles', async () => {
-  const aufrufe = [];
+  const aufrufe = [], latest = [];
   const ich = 9000;
   const nutzer = (id, alter, extra = {}) => ({ id, age: alter, age2: null, gender: { universal_gender: 1 }, name: 'N' + id, profile_url: `https://www.joyclub.de/profile/${id}.n${id}.html`, is_contact: false, is_deleted: false, ...extra });
   const konv = (cid, u, extra = {}) => ({ conversation_id: cid, conversation_type: 'P', is_archive: false, sort_time: Math.floor(Date.now() / 1000), unread_message_count: 1, last_message_id: 'm-' + cid, user_list: [u], ...extra });
@@ -86,6 +86,7 @@ test('JOY+: ClubMails von Opas im Hintergrund lesen und in den Papierkorb; mit e
     const roh = req.body && typeof req.body === 'object' ? req.body.data : typeof req.body === 'string' ? new URLSearchParams(req.body).get('data') : null;
     const data = roh ? JSON.parse(roh) : {};
     if (path.startsWith('/clubmailv3/') || path.startsWith('/users/') || req.url.startsWith('https://apiv2.joyclub.com/')) aufrufe.push([req.method, path, data.conversation_id || '', data.archive]);
+    if (path === '/clubmailv3/get_latest_message_list_of_conversation') latest.push([data.conversation_id, data.offset_message_id, data.inclusive]);
     if (path === '/clubmailv3/get_conversation_list') return { json: { status_code: 200, content: { conversation_list: liste, page_down_parameter: null } } };
     if (path === '/clubmailv3/get_latest_message_list_of_conversation') return { json: { status_code: 200, content: { message_list: data.conversation_id === 'c2' ? [{ from_user_id: 12 }, { from_user_id: ich }] : [{ from_user_id: 11 }] } } };
     if (path.startsWith('/clubmailv3/')) return { json: { status_code: 200, content: {} } };
@@ -100,6 +101,8 @@ test('JOY+: ClubMails von Opas im Hintergrund lesen und in den Papierkorb; mit e
   assert.deepEqual(r.erg, { n: 1 });
   const aktionen = aufrufe.filter(([, p]) => /read_conversation|switch_archive|clubmail-conversations/.test(p));
   assert.deepEqual(aktionen, [['POST', '/clubmailv3/read_conversation', 'c1', undefined], ['POST', '/clubmailv3/switch_archive_conversation', 'c1', true]]);
+  // 0.14.6: ab der letzten Nachricht lesen (sonst liefert JOYclub bei ungelesenen nichts)
+  assert.deepEqual(latest.find((x) => x[0] === 'c1'), ['c1', 'm-c1', true]);
   await ctx.close();
 });
 
@@ -252,5 +255,33 @@ test('Leiste: dasselbe Element zweimal übergeben zählt einmal', async () => {
   });
   assert.equal(t[1], 3);
   assert.match(t[2], /3 Geronto-Paare ausgeblendet/);
+  await ctx.close();
+});
+
+
+test('Poppen: Kommentar löschen mit der Art des Kommentars (Bild = 1), mit Antworten einklappen', async () => {
+  const geloescht = [];
+  const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+  const kom = (id, uid, alter, extra = {}) => ({ comment_id: id, item_type: 1, item_id: 77, children_amount: 0, content: 'x', creator: { uid, nickname: 'N' + uid, gender: ['m'], age: [alter] }, ...extra });
+  const api = (path, req) => {
+    const p = path.replace(/^\/v2-api\//, '');
+    if (!path.startsWith('/v2-api/')) return null;
+    if (p === 'user/session/info') return ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], membership: 'basic' } });
+    if (p === 'v2/comment/list') return ok([kom(501, 11, 66), kom(502, 12, 30), kom(503, 13, 70, { children_amount: 2 })]);
+    if (p === 'v2/comment/delete' || p === 'comment/delete') { geloescht.push([p, req.body]); return ok({}); }
+    return ok({});
+  };
+  const html = '<html><head></head><body><header><a href="/inbox">Post</a></header><main></main></body></html>';
+  const gm = { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 }, vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.poppen.kommentare': { v: 'loeschen', src: 'ausblenden' } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/', html, api, gm, init: 'window.__scPopTest = (x) => { window.__pop = x; };' });
+  assert.ok(await waitFor(page, () => !!window.__pop));
+  await wait(500);
+  const liste = await page.evaluate(async () => {
+    const r = await fetch('/v2-api/v2/comment/list?_version=2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ item_id: 77, item_type: 1, startId: 0, limit: 20 }) });
+    return (await r.json()).data.map((c) => c.comment_id);
+  });
+  for (let i = 0; i < 30 && geloescht.length < 2; i++) await wait(100);
+  assert.deepEqual(liste, [502, 503], 'ohne Antworten entfernt, mit Antworten eingeklappt');
+  assert.deepEqual(geloescht.map(([p, b]) => [p, b.item_type, b.id]).sort((a, b) => a[2] - b[2]), [['v2/comment/delete', 1, 501], ['v2/comment/delete', 1, 503]]);
   await ctx.close();
 });
