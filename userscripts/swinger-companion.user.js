@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.10
+// @version      0.14.11
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -8374,30 +8374,51 @@
         for (const a of document.querySelectorAll('a.guest_list_link[href*="/event/"]')) {
           try { out.push(eventIdOf(new URL(a.getAttribute('href'), location.origin).pathname)); } catch (e) { /* egal */ }
         }
+        // 0.14.11: auch die sichtbaren Karten der mobilen Liste (dort gibt es keinen guest_list_link)
+        for (const r of readRegistrations()) if (!out.includes(r.id)) out.push(r.id);
         return out;
+      }
+      function regAwoSetzen(w, ev) {
+        const awo = ev && ev.awo;
+        const ts = ev && (ev.awoTs || ev.doneTs);
+        const txt = awo == null ? 'AWO – (--.--.----)' : `AWO ${String(awo).replace('.', ',')} %${ts ? ` (${fmtTs(ts)})` : ''}`;
+        const c = awoColor(awo == null ? null : awo);
+        w.style.background = c.bg; w.style.color = c.fg;
+        if (w.textContent !== txt) { w.textContent = txt; w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : ts ? `AWO-Faktor, berechnet am ${fmtTs(ts)}${ev.awoSrc === 'joyplus' ? ' in JOY+' : ''}` : 'AWO-Faktor'; }
+      }
+      function regAwoPille() {
+        const w = document.createElement('span');
+        w.className = 'jaf-reg-awo';
+        w.style.cssText = 'display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-weight:bold;white-space:nowrap';
+        return w;
       }
       function updateRegAwo() {
         const m = getEvents();
         for (const a of document.querySelectorAll('a.guest_list_link[href*="/event/"]')) {
           let id = '';
           try { id = eventIdOf(new URL(a.getAttribute('href'), location.origin).pathname); } catch (e) { /* egal */ }
-          const ev = id && m[id];
-          const awo = ev && ev.awo;
           const targets = a.querySelectorAll('.mivi_attending_persons');
           for (const t of (targets.length ? targets : [a])) {
             let w = t.querySelector('.jaf-reg-awo');
-            if (!w) {
-              w = document.createElement('span');
-              w.className = 'jaf-reg-awo';
-              w.style.cssText = 'display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-weight:bold;white-space:nowrap';
-              t.appendChild(w);
-            }
-            const ts = ev && (ev.awoTs || ev.doneTs);
-            const txt = awo == null ? 'AWO – (--.--.----)' : `AWO ${String(awo).replace('.', ',')} %${ts ? ` (${fmtTs(ts)})` : ''}`;
-            const c = awoColor(awo == null ? null : awo);
-            w.style.background = c.bg; w.style.color = c.fg;
-            if (w.textContent !== txt) { w.textContent = txt; w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : ts ? `AWO-Faktor, berechnet am ${fmtTs(ts)}${ev.awoSrc === 'joyplus' ? ' in JOY+' : ''}` : 'AWO-Faktor'; }
+            if (!w) { w = regAwoPille(); t.appendChild(w); }
+            regAwoSetzen(w, id && m[id]);
           }
+        }
+        // 0.14.11: mobile Kartenliste – eigene Zeile unter „59 Teilnehmer“ (und unter der Geschlechterverteilung), damit die
+        // abgeschnittene erste Zeile (ellipsis) die Teilnehmerzahl nicht verliert
+        for (const r of readRegistrations()) {
+          const it = r.a.closest('.card-list-ui-list-item.event-card-ui[data-element-id]');
+          const lo = it && it.querySelector('.card-ui-information .line-one');
+          if (!lo) continue;
+          let z = it.querySelector('.jaf-reg-awo-zeile');
+          if (!z) {
+            z = document.createElement('div'); z.className = 'jaf-reg-awo-zeile';
+            z.style.cssText = 'margin:2px 0;font-size:.9em';
+            const w = regAwoPille(); w.style.marginLeft = '0'; z.appendChild(w);
+          }
+          const nach = lo.nextElementSibling && lo.nextElementSibling.classList.contains('jaf-gv-line') ? lo.nextElementSibling : lo;
+          if (nach.nextElementSibling !== z) nach.insertAdjacentElement('afterend', z);
+          regAwoSetzen(z.firstChild, m[r.id]);
         }
       }
       function insertRegOpaButton() {

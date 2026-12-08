@@ -309,3 +309,22 @@ test('poppen mobil (/me): Fickliste, Scan und Einstellungen in der Liste um „P
   assert.ok(texte.indexOf('Fickliste') < texte.indexOf('Profil bearbeiten') && texte.indexOf('Poppen+-Einstellungen') === texte.indexOf('Profil bearbeiten') + 1, texte.join(' | '));
   await ctx.close();
 });
+
+test('JOYclub „Meine Events“ mobil: AWO auf der sichtbaren Karte, eigene Zeile unter Teilnehmern und Verteilung', async () => {
+  const karte = (id) => `<div class="card-list-ui-list-item event-card-ui" data-element-id="${id}"><a class="card-ui-link" href="https://www.joyclub.de/event/${id}.party.html"></a>
+    <div class="card-ui-information"><div class="line-one ellipsis"><div class="event-card-clubname ellipsis">Club</div><span title="Personen">59 Teilnehmer</span></div><div class="line-two"></div></div></div>
+    <div class="card-list-ui-list-item event-card-ui card-ui-detail-container" data-element-id="${id}" style="display:none"><a class="guest_list_link" href="https://www.joyclub.de/event/${id}.party.html"><span class="mivi_attending_persons">59 Personen angemeldet.</span></a></div>`;
+  const html = `<html><head></head><body data-session-user-id="9000"><main><div><div class="btn-group"><button class="button_past_events">Vergangene</button></div></div><section data-date="20.12.2026">${karte(111)}${karte(222)}</section></main></body></html>`;
+  const gm = { jaf_owner: { uid: '9000', nick: 'Ich', seit: 1 }, jaf_events: { 111: { awo: 12.3, awoTs: Date.UTC(2026, 11, 7, 12), gv: { f: 10, p: 20, m: 70, n: 100, ts: 1 } } } };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/dates_partys/events/registrations/', html, gm, api: joyApi(() => ({ data: null })), init: HOOK_JOY });
+  assert.ok(await waitFor(page, () => document.querySelectorAll('.jaf-reg-awo-zeile').length === 2));
+  const r = await page.evaluate(() => [...document.querySelectorAll('.event-card-ui:not(.card-ui-detail-container)')].map((it) => {
+    const info = it.querySelector('.card-ui-information');
+    return [[...info.children].map((c) => c.className.split(' ')[0]), it.querySelector('.jaf-reg-awo-zeile .jaf-reg-awo').textContent];
+  }));
+  assert.deepEqual(r[0][0], ['line-one', 'jaf-gv-line', 'jaf-reg-awo-zeile', 'line-two']);
+  assert.match(r[0][1], /^AWO 12,3 % \(/);
+  assert.deepEqual(r[1], [['line-one', 'jaf-reg-awo-zeile', 'line-two'], 'AWO – (--.--.----)']);
+  assert.equal(await page.evaluate(() => document.querySelector('.line-one').textContent.includes('59 Teilnehmer') && !document.querySelector('.line-one .jaf-reg-awo')), true, 'Teilnehmerzeile unverändert');
+  await ctx.close();
+});

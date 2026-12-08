@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.11 (08.12.2026)
+- JOYclub „Meine Events“ (mobile Kartenliste): der AWO-Faktor steht jetzt auch auf den sichtbaren Karten, in einer eigenen
+  Zeile unter Teilnehmerzahl und Geschlechterverteilung (bisher nur in den zugeklappten Detail-Containern). Die Werte aus
+  Home Assistant/JOY+ werden auch für diese Karten geladen.
+
 0.14.10 (08.12.2026)
 - App (JOY+): __scApi.clubmailZaehler(n) – die App meldet den ClubMail-Zähler aus ihrer eigenen Abfrage; das Skript wertet
   ihn genauso aus und lässt seine eigene Abfrage aus, solange die letzte Meldung jünger als 120 s ist.
