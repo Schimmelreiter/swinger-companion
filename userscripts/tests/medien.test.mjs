@@ -60,6 +60,14 @@ test('Gastgeber JOY+: Massen-Scans aus, eigene Einstellungs-Links', async () => 
   for (let i = 0; i < 50 && !(await b2.page.evaluate(() => !!window.__SC)); i++) await wait(100);
   const r = await b2.page.evaluate(() => { const e = window.__SC.einstellungenLink('joyclub', 'JOYclub+-Einstellungen'); e.oeffnen(); return [window.__SC.hostErlaubt('massenScans'), e.label, window.__auf, window.__SC.einstellungenLink('poppen', 'poppen+-Einstellungen').label]; });
   assert.deepEqual(r, [false, 'JOY+-Einstellungen', 1, 'poppen+-Einstellungen']);
+  // 0.14.2: Schnittstelle für die App (Scans starten, Stand, Hauptschalter je Exemplar)
+  const api = await b2.page.evaluate(async () => {
+    const a = window.__scApi;
+    if (!a) return null;
+    const start = await a.scanStarten('joyclub');
+    return { version: a.version, start, stand: typeof a.scanStand('xhamster').stand, aus: a.opaSchutz(false), an: a.opaSchutz(true) };
+  });
+  assert.deepEqual(api, { version: 1, start: { fehler: 'Plattform nicht geöffnet oder nicht angemeldet' }, stand: 'string', aus: false, an: true });
   await b2.ctx.close();
 });
 

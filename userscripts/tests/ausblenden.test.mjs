@@ -61,7 +61,7 @@ test('Urteil, Aktionen je Plattform, Leiste und Einklappen', async () => {
   assert.deepEqual(r.u, { opa: true, jung: false, frauOhneVisuell: false, geschuetzt: false, unbekannt: false });
   assert.deepEqual(r.ak.joyPk, { lesen: true, weg: 'papierkorb' });
   assert.deepEqual(r.ak.ernPk, { lesen: false, weg: 'loeschen' }, 'EroNity: Papierkorb wie Löschen');
-  assert.deepEqual(r.ak.popLoesch, { lesen: true, weg: 'papierkorb' }, 'Poppen: Löschen gibt es nicht, also Ausblenden');
+  assert.deepEqual(r.ak.popLoesch, { lesen: true, weg: 'loeschen' }, 'Poppen: Löschen entfernt die ganze Unterhaltung');
   assert.deepEqual(r.ak.xhLoesch, { lesen: false, weg: 'loeschen' });
   assert.deepEqual(r.ak.nur, { lesen: false, weg: '' });
   assert.equal(r.vorher.n, 2);
@@ -141,6 +141,34 @@ test('JOY+: Profilbesucher – Opas ausgeblendet, Leiste über dem Raster, Zähl
   assert.deepEqual(r.weg, [false, true, true, false, false], 'Konto 4 steht in der Fickliste');
   assert.equal(r.leisteVorRaster, 'card-grid-container');
   assert.equal(r.ersteKarte, 'ASIDE');
-  assert.equal(r.text, 'JOY+: 1 Opa, 1 Geronto-Paar ausgeblendet');
+  assert.equal(r.text, 'JOYclub+: 1 Opa, 1 Geronto-Paar ausgeblendet');
+  await ctx.close();
+});
+
+test('Poppen: Unterhaltungen von Opas löschen (ganze Unterhaltung, auch schon ausgeblendete); gelöschte, eigene und junge bleiben', async () => {
+  const aufrufe = [];
+  const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+  const gr = (id, uid, alter, extra = {}) => ({ group_id: id, group_type: 1, unread_count: 1, last_updated: Math.floor(Date.now() / 1000), mine_status: 4, group_data: { uid, nickname: 'N' + uid, gender: ['m'], age: [alter] }, ...extra });
+  const liste = [gr('g1', 11, 62), gr('g2', 12, 64), gr('g3', 13, 30), gr('g4', 14, 66, { mine_status: 1 }), gr('g5', 15, 67, { mine_status: 2 })];
+  const api = (path, req) => {
+    const p = path.replace(/^\/v2-api\//, '');
+    if (!path.startsWith('/v2-api/')) return null;
+    if (p.startsWith('messenger/')) aufrufe.push([p, req.body && req.body.group_id]);
+    if (p === 'user/session/info') return ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], membership: 'basic' } });
+    if (p === 'messenger/group/list') return ok({ list: liste, next: 0 });
+    if (p === 'messenger/message/list') return ok({ list: req.body.group_id === 'g2' ? [{ author: 12 }, { author: 1001 }] : [{ author: 11 }] });
+    return ok({});
+  };
+  const html = '<html><head></head><body><header><a href="/inbox">Post</a></header><main></main></body></html>';
+  const gm = { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 }, vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.poppen.nachrichten': { v: 'lesen_loeschen', src: 'ausblenden' } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/', html, api, gm, init: 'window.__scPopTest = (x) => { window.__pop = x; };' });
+  assert.ok(await waitFor(page, () => !!window.__pop));
+  await wait(500);
+  aufrufe.length = 0;
+  const r = await page.evaluate(() => window.__pop.popAufraeumen({ stop: () => false }));
+  assert.deepEqual(r, { n: 2 });
+  const aktionen = aufrufe.filter(([p]) => /read\/toggle|hide\/toggle|group\/delete/.test(p));
+  assert.deepEqual(aktionen, [['messenger/group/read/toggle', 'g1'], ['messenger/group/delete', 'g1'], ['messenger/group/read/toggle', 'g5'], ['messenger/group/delete', 'g5']]);
+  assert.equal(aufrufe.some(([p, g]) => p === 'messenger/message/list' && g === 'g4'), false, 'schon gelöscht: nicht einmal den Verlauf abrufen');
   await ctx.close();
 });

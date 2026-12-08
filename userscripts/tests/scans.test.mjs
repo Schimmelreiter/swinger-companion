@@ -200,5 +200,88 @@ test('Plattformnamen in der festgelegten Schreibweise', async () => {
   assert.deepEqual(['joyclub', 'poppen', 'eronity', 'xhamster', 'wyylde', 'spicymatch', 'sdc', 'belswing', 'allmylinks', 'onlyfans', 'myfans'].map((k) => n[k]),
     ['JOYclub', 'Poppen', 'EroNity', 'xHamster', 'Wyylde', 'SpicyMatch', 'SDC', 'BelSwing', 'AllMyLinks', 'OnlyFans', 'MyFans']);
   const s = await page.evaluate(() => window.__SC.Scans.NAME);
-  assert.deepEqual(s, { joyclub: 'JOY+', poppen: 'Popcorn+', eronity: 'EroNity+', xhamster: 'xHamster+' });
+  assert.deepEqual(s, { joyclub: 'JOYclub+', poppen: 'Poppen+', eronity: 'EroNity+', xhamster: 'xHamster+' });
+  // die App setzt eigene Namen über __scHost.namen; fehlende Plattformen behalten den Browsernamen
+  const a = await page.evaluate(() => { const S = window.__SC; const alt = S.host; S.host = { namen: { joyclub: 'JOY+', poppen: 'Popcorn+' } };
+    const r = Object.assign({}, S.Scans.NAME); S.host = alt; return r; });
+  assert.deepEqual(a, { joyclub: 'JOY+', poppen: 'Popcorn+', eronity: 'EroNity+', xhamster: 'xHamster+' });
+});
+
+test('Statistik eines Laufs: neu blockiert, neu auf der Whitelist, neu vermessen; Meldung an den Gastgeber', async () => {
+  const r = await page.evaluate(() => {
+    const S = window.__SC, Sc = S.Scans, gemeldet = [];
+    const altHost = S.host;
+    S.host = { scanFertig: (pf, st) => gemeldet.push([pf, st]) };
+    const m = Sc.manuell('xhamster');
+    Sc.zaehlen('xhamster', 'ignoriert'); Sc.zaehlen('xhamster', 'ignoriert'); Sc.zaehlen('poppen', 'ignoriert');
+    S.Regeln.patch({ 'whitelist.names': [...((S.Regeln.load().whitelist || {}).names || []), { n: 'NeuerFreund', pf: 'xhamster' }, { n: 'Woanders', pf: 'poppen' }] });
+    Sc.faktMerken('xhamster', { uid: '77', nick: 'K77' }, { p: [{ h: 165, w: 95 }] });
+    const stat = m.ende();
+    const zweimal = m.ende();
+    const letzter = Sc.letzter('xhamster', null);
+    const text = Sc.statText('xhamster', null);
+    S.host = altHost;
+    return { stat, gleich: stat === zweimal, letzter, text, gemeldet, joy: Sc.statZeile({ ignoriert: 3, whitelist: 0, vermessen: 0 }, 'joyclub') };
+  });
+  assert.deepEqual(r.stat, { ignoriert: 2, whitelist: 1, vermessen: 1 });
+  assert.ok(r.gleich, 'ende() nur einmal');
+  assert.deepEqual(r.letzter.stat, r.stat);
+  assert.ok(r.letzter.ende >= r.letzter.beginn);
+  assert.match(r.text, /^Letzter Lauf \(.*\): 2 neu blockiert · 1 neu auf der Whitelist · 1 Moppel neu vermessen$/);
+  assert.equal(r.gemeldet.length, 1);
+  assert.equal(r.gemeldet[0][0], 'xhamster');
+  assert.equal(r.gemeldet[0][1].name, 'xHamster+');
+  assert.equal(r.gemeldet[0][1].hintergrund, false);
+  assert.match(r.joy, /^3 neu ignoriert · 0 neu auf der Whitelist/);
+});
+
+test('Opa-Schutz aktiv: gilt nur hier (nicht in den abgeglichenen Regeln); inaktiv = keine Einstufung, Statistik ohne Blockierte', async () => {
+  const r = await page.evaluate(() => {
+    const S = window.__SC, R = S.Regeln;
+    R.setOn(false);
+    const roh = S.gm(R.K, {}) || {};
+    const aus = { load: R.load().on, isOn: R.isOn(), roh: Object.keys(roh).includes('on'), ohne: 'on' in R.ohneAn(R.load()),
+      urteil: S.Ausblenden.urteil({ gk: 'm', ages: [80] }, 'xhamster', 'suche', Object.assign(R.load(), { groups: Object.assign(R.load().groups, { m: Object.assign(R.load().groups.m, { visual: true }) }) })),
+      zeile: S.Scans.statZeile({ ignoriert: 0, whitelist: 1, vermessen: 0, inaktiv: true }, 'poppen'), stat: S.Scans.statistik('poppen', Date.now(), null) };
+    // Regeln aus der App/HA mit „on: true“ übernehmen ändert den Schalter nicht (cfgApply speichert mit dem lokalen Wert)
+    R.save(Object.assign(R.load(), { on: R.isOn() }));
+    const nachSave = R.isOn();
+    R.setOn(true);
+    return Object.assign(aus, { nachSave, wieder: R.load().on });
+  });
+  assert.equal(r.load, false);
+  assert.equal(r.isOn, false);
+  assert.equal(r.roh, false, 'nicht in den abgeglichenen Regeln');
+  assert.equal(r.ohne, false);
+  assert.equal(r.urteil, false, 'inaktiv: nichts ausblenden');
+  assert.equal(r.zeile, '1 neu auf der Whitelist (Opa-Schutz inaktiv)');
+  assert.equal(r.stat.inaktiv, true);
+  assert.equal(r.nachSave, false);
+  assert.equal(r.wieder, true);
+});
+
+test('Fortschritt im Scan-Aufbau: In den Hintergrund, Abbrechen, am Ende Statistik und Schließen', async () => {
+  const r = await page.evaluate(() => {
+    const D = window.__SC.ScanDialog;
+    let abgebrochen = 0;
+    const l = D.lauf({ pf: 'xhamster', titel: 'xHamster+-Scan', abbrechen: () => abgebrochen++ });
+    const k = () => [...document.querySelectorAll('.sc-sd-hg .sc-sd-knopf')].map((b) => b.textContent);
+    const vorher = k();
+    l.text('Seite 1'); l.anteil(0.5);
+    document.querySelectorAll('.sc-sd-hg .sc-sd-knopf')[0].click();
+    const versteckt = l.versteckt() && l.aktiv();
+    const wieder = D.lauf({ pf: 'xhamster', titel: 'x' }) === l;
+    document.querySelectorAll('.sc-sd-hg .sc-sd-knopf')[1].click();
+    l.fertig('2 neu blockiert', 'Fertig: 10 gesehen.');
+    const nachher = { knoepfe: k(), stat: document.querySelector('.sc-sd-hg [data-r="stat"]').textContent, aktiv: l.aktiv() };
+    document.querySelector('.sc-sd-hg .sc-sd-knopf').click();
+    return { vorher, versteckt, wieder, abgebrochen, nachher, weg: !document.querySelector('.sc-sd-hg'), frei: D.laufVon('xhamster') };
+  });
+  assert.deepEqual(r.vorher, ['In den Hintergrund', 'Abbrechen']);
+  assert.ok(r.versteckt);
+  assert.ok(r.wieder, 'Menü zeigt den laufenden Scan wieder');
+  assert.equal(r.abgebrochen, 1);
+  assert.deepEqual(r.nachher, { knoepfe: ['Schließen'], stat: '2 neu blockiert', aktiv: false });
+  assert.ok(r.weg);
+  assert.equal(r.frei, null);
 });

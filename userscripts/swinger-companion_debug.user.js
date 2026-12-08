@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.1
+// @version      0.14.2
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -322,7 +322,17 @@
         if (d !== undefined && !same(d, e.src)) continue;
         setPath(s, p, clone(e.v));
       }
+      s.on = lokalAn(s.on !== false);
       return normalize(s);
+    }
+    // 0.14.2: Hauptschalter „Opa-Schutz aktiv“ gilt je Exemplar (dieser Browser bzw. die App) und wird nicht abgeglichen.
+    //  Im Tampermonkey-Speicher des Skripts (alle Plattformen dieses Browsers); beim ersten Start der bisherige Wert.
+    const K_AN = 'sc_schutz_an';
+    function lokalAn(bisher = true) {
+      const v = SC.gm(K_AN, undefined);
+      if (typeof v === 'boolean') return v;
+      SC.gs(K_AN, !!bisher);
+      return !!bisher;
     }
     // 0.8.15: Mann, Frau und Paar gehören fest in ihre eigene Gruppe (frei zuordnen lassen sich nur Trans/Transvestit usw.)
     const FEST = { m: 'm', w: 'w', p: 'p' };
@@ -345,6 +355,8 @@
     function save(s, extraDefaults = {}) {
       const def = merge(DEFAULTS, extraDefaults);
       s = normalize(clone(s));
+      if (typeof s.on === 'boolean' && s.on !== lokalAn()) SC.gs(K_AN, s.on);
+      s.on = true;                                   // nicht in den abgeglichenen Regeln
       const flat = flatten(s), flatDef = flatten(def), out = {};
       const alt = SC.gm(K, {}) || {};
       for (const p of new Set([...Object.keys(flat), ...Object.keys(flatDef)])) {
@@ -418,9 +430,11 @@
       r.ignore = !!grp.ignore && (r.over || !!r.sugar);
       return r;
     }
-    const isOn = () => load().on !== false;
-    const setOn = (v) => patch({ on: !!v });
-    const onChange = (fn) => { try { GM_addValueChangeListener(K, () => fn(load())); } catch (e) { /* egal */ } };
+    const isOn = () => lokalAn() !== false;
+    const setOn = (v) => SC.gs(K_AN, !!v);
+    const onChange = (fn) => { try { GM_addValueChangeListener(K, () => fn(load())); GM_addValueChangeListener(K_AN, () => fn(load())); } catch (e) { /* egal */ } };
+    // Regeln für den Abgleich (HA, App): ohne den Hauptschalter
+    const ohneAn = (s) => { const c = clone(s); delete c.on; return c; };
     // ---------- „Grenzen altern mit mir“ (global, genau einmal je neuem Lebensjahr) ----------
     // Jede Plattform meldet das eigene Alter, sobald sie es kennt; angehoben wird nur bei einem neuen Lebensjahr
     // gegenüber dem zuletzt global gemerkten. Entsperrt wird dadurch niemand (nur aktiv verschobene Grenzen geben frei).
@@ -486,7 +500,7 @@
       SC.gs('sc_umst_visuell', SC.now());
       return n;
     }
-    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, onChange };
+    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
   })();
 
   // =====================================================================
@@ -575,6 +589,13 @@
   // =====================================================================
   SC.host = (() => { try { const h = SC.W && SC.W.__scHost; return h && typeof h === 'object' ? h : null; } catch (e) { return null; } })();
   SC.hostErlaubt = (was) => !(SC.host && SC.host[was] === false);
+  // 0.14.2: Namen der Ergänzungen. Im Browser „JOYclub+“, „Poppen+“, „EroNity+“, „xHamster+“; eine App setzt eigene
+  //   über __scHost.namen = { joyclub: 'JOY+', poppen: 'Popcorn+' } (fehlende Plattformen behalten den Browsernamen)
+  SC.PF_PLUS = Object.freeze({ joyclub: 'JOYclub+', poppen: 'Poppen+', eronity: 'EroNity+', xhamster: 'xHamster+' });
+  SC.pfPlus = (pf) => {
+    const n = SC.host && SC.host.namen && typeof SC.host.namen === 'object' ? SC.host.namen[pf] : '';
+    return (typeof n === 'string' && n.trim() ? n.trim().slice(0, 40) : '') || SC.PF_PLUS[pf] || pf;
+  };
   SC.einstellungenLink = (pf, standard) => {
     const e = SC.host && SC.host.einstellungen && SC.host.einstellungen[pf];
     return { label: (e && typeof e.label === 'string' && e.label) || standard, oeffnen: e && typeof e.oeffnen === 'function' ? () => { try { e.oeffnen(); } catch (x) { console.warn(x); } } : null };
@@ -2375,14 +2396,13 @@
   // Einstellungen je Plattform in den globalen Regeln: scans.<pf> = { intervall: 6|12|24|0 Stunden, sichtbar: bool }.
   SC.Scans = (() => {
     const PFS = ['joyclub', 'poppen', 'eronity', 'xhamster'];
-    const NAME = { joyclub: 'JOY+', poppen: 'Popcorn+', eronity: 'EroNity+', xhamster: 'xHamster+' };
     const INTERVALLE = [[6, 'alle 6 Stunden'], [12, 'alle 12 Stunden'], [24, 'täglich'], [0, 'nie']];
     const WARTEN = 30 * 60000;           // auf einen anderswo begonnenen Scan so lange warten
     const FAKT_TAGE = 7;                 // Größe/Gewicht gelten so lange
     const K_STAND = 'sc_scans_stand', K_LOCK = 'sc_scans_lock', K_SPERRE = 'sc_scans_sperre';
     const K_LAUF = 'sc_scans_lauf';      // { <pf>: { ich, beginn, fertig: [Schritte], at } } – Wiederaufnahme nach Seitenwechsel
     const LAUF_MAX = 6 * 3600000;        // ein länger unterbrochener Lauf gilt als abgebrochen
-    const name = (pf) => NAME[pf] || pf;
+    const name = (pf) => SC.pfPlus(pf);
     const exemplar = () => (SC.host ? String(SC.host.name || 'App') : 'Browser').slice(0, 60);
 
     // ---------- Einstellungen ----------
@@ -2425,6 +2445,70 @@
       (st[pf] || (st[pf] = {}))[ich || '-'] = wert;
       SC.gs(K_STAND, st);
       if (ich) { try { SC.F3.aendern([{ unit: `f3/ich/${ich}/scan/${pf}`, value: wert }], `script ${SC.VER} Scan`); } catch (e) { console.warn('[Swinger Companion] Scan-Zeit', e); } }
+    }
+
+    // ---------- 0.14.2: Statistik eines Laufs (neu ignoriert/blockiert, neu auf der Whitelist, neu vermessen) ----------
+    // Die Plattformen zählen jede neue Ignorierung/Blockierung mit zaehlen(); der Lauf vergleicht die Zähler mit dem Stand
+    // bei seinem Beginn. Die Statistik steht in f3/ich/<i>/scan/<pf>.stat (für den Scan-Dialog und die App).
+    const K_Z = 'sc_scans_zaehler';      // { <pf>: { ignoriert: n } } – wächst nur
+    const VERB = { joyclub: 'ignoriert' };
+    function zaehlen(pf, art = 'ignoriert', n = 1) {
+      const z = SC.gm(K_Z, {}) || {};
+      const p = z[pf] || (z[pf] = {});
+      p[art] = (p[art] || 0) + n;
+      SC.gs(K_Z, z);
+    }
+    function wlAnzahl(pf, s = SC.Regeln.load()) {
+      const wl = s.whitelist || {};
+      return (wl.names || []).filter((x) => { const e = typeof x === 'string' ? { n: x } : x || {}; return !e.pf || e.pf === pf; }).length + (wl.prefixes || []).length;
+    }
+    const schnappschuss = (pf) => ({ z: (((SC.gm(K_Z, {}) || {})[pf]) || {}).ignoriert || 0, wl: wlAnzahl(pf) });
+    function vermessenSeit(pf, seit) {
+      try { return Object.entries(SC.F3.view().konto || {}).filter(([id, k]) => id.startsWith(pf + ':') && k && k.fig && (k.fig.at || 0) >= seit).length; } catch (e) { return 0; }
+    }
+    function statistik(pf, beginn, snap, { abgebrochen = false } = {}) {
+      const z = schnappschuss(pf), v = snap || z;
+      const st = { ignoriert: Math.max(0, z.z - v.z), whitelist: Math.max(0, z.wl - v.wl), vermessen: vermessenSeit(pf, beginn) };
+      if (!SC.Regeln.isOn()) st.inaktiv = true;
+      if (abgebrochen) st.abgebrochen = true;
+      return st;
+    }
+    function statZeile(st, pf) {
+      if (!st) return '';
+      const t = [];
+      if (!st.inaktiv) t.push(`${st.ignoriert || 0} neu ${VERB[pf] || 'blockiert'}`);
+      t.push(`${st.whitelist || 0} neu auf der Whitelist`);
+      if (st.vermessen || SC.Regeln.load().moppel.on) t.push(`${st.vermessen || 0} Moppel neu vermessen`);
+      return t.join(' · ') + (st.inaktiv ? ' (Opa-Schutz inaktiv)' : '') + (st.abgebrochen ? ' – abgebrochen' : '');
+    }
+    const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    function statText(pf, ich) {
+      const l = letzter(pf, ich);
+      return l && l.stat ? `Letzter Lauf${l.ende ? ` (${de(l.ende)}${l.von ? ', ' + l.von : ''})` : ''}: ${statZeile(l.stat, pf)}` : '';
+    }
+    // Ende eines Laufs an den Gastgeber melden (die App schickt daraus eine Push-Nachricht)
+    function melden(pf, stat, still) {
+      try {
+        const h = SC.host;
+        if (h && typeof h.scanFertig === 'function') h.scanFertig(pf, Object.assign({ name: name(pf), text: statZeile(stat, pf), hintergrund: !!still }, stat));
+      } catch (e) { console.warn('[Swinger Companion] scanFertig', e); }
+    }
+    // von Hand gestarteter Scan: zählt wie ein Hintergrundscan (Zeitplan, Statistik, Meldung)
+    //  alt = { beginn, snap } eines über einen Seitenwechsel fortgesetzten Laufs (dann kein neuer Beginn)
+    function manuell(pf, alt = null) {
+      const ich = SC.FL.ichFuer(pf) || null, beginn = (alt && alt.beginn) || SC.now(), snap = (alt && alt.snap) || schnappschuss(pf);
+      if (!alt) merken(pf, ich, { beginn, von: exemplar() });
+      let fertig = null;
+      return {
+        beginn, snap,
+        ende(o = {}) {
+          if (fertig) return fertig;
+          fertig = statistik(pf, beginn, snap, o);
+          merken(pf, ich, { beginn, ende: SC.now(), von: exemplar(), stat: fertig });
+          melden(pf, fertig, false);
+          return fertig;
+        },
+      };
     }
 
     // ---------- Sperre des Sichtbar-Schalters (alle Tabs) ----------
@@ -2612,8 +2696,9 @@
       const puls = setInterval(() => lock(pf, true), 20000);
       const beginn = weiter ? weiter.beginn : SC.now();
       const fertig = new Set((weiter && weiter.fertig) || []);
+      const snap = (weiter && weiter.snap) || schnappschuss(pf);
       if (!weiter) merken(pf, ich, { beginn, von: exemplar() });
-      laufStand(pf, { ich, beginn, fertig: [...fertig], at: SC.now() });
+      laufStand(pf, { ich, beginn, snap, fertig: [...fertig], at: SC.now() });
       let stopp = false, fehler = null;
       const ctx = {
         pf, ich, bedarf, still: true, beginn,
@@ -2626,20 +2711,34 @@
           if (fertig.has(n) || ctx.stop()) return null;
           const r = await fn();
           fertig.add(n);
-          laufStand(pf, { ich, beginn, fertig: [...fertig], at: SC.now() });
+          laufStand(pf, { ich, beginn, snap, fertig: [...fertig], at: SC.now() });
           return r;
         },
       };
+      let stat = null;
       try { await a.lauf(ctx); }
       catch (e) { fehler = e; console.warn(`[Swinger Companion] ${name(pf)}-Scan im Hintergrund`, e); }
       finally {
         clearInterval(puls);
-        merken(pf, ich, { beginn, ende: SC.now(), von: exemplar() });
+        stat = statistik(pf, beginn, snap, { abgebrochen: !!fehler || stopp });
+        merken(pf, ich, { beginn, ende: SC.now(), von: exemplar(), stat });
+        melden(pf, stat, true);
         laufStand(pf, null);
         lock(pf, false);
         laeuft = '';
       }
-      return !fehler;
+      return stat;
+    }
+    // 0.14.2: Scan sofort starten (App: __scApi.scanStarten), unabhängig vom Zeitplan; → Statistik oder { fehler }
+    async function starten(pf) {
+      const a = A[pf];
+      if (!a || (a.aktiv && !a.aktiv())) return { fehler: 'Plattform nicht geöffnet oder nicht angemeldet' };
+      if (laeuft || (a.laeuft && a.laeuft())) return { fehler: 'Es läuft schon ein Scan' };
+      if (!lockFrei(pf)) return { fehler: 'Ein anderer Tab scannt gerade' };
+      const ich = a.ich ? a.ich() : (SC.FL.ichFuer(pf) || null);
+      let bedarf = [];
+      try { bedarf = (a.bedarf && a.bedarf()) || []; } catch (e) { bedarf = []; }
+      return laufen(pf, ich, bedarf);
     }
     let uhr = null;
     function plattform(pf, adapter) {
@@ -2651,7 +2750,6 @@
     }
     // Text für die Einstellungen: wann zuletzt, wann als Nächstes
     function standText(pf, ich) {
-      const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const l = letzter(pf, ich), cfg = einstellung(pf);
       const teile = [];
       if (l && l.ende >= (l.beginn || 0)) teile.push(`zuletzt ${de(l.ende)}${l.von ? ` (${l.von})` : ''}`);
@@ -2674,7 +2772,8 @@
         .sc-scans .sc-zeile { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
         .sc-scans .sc-zeile:first-of-type { border-top: 0; }
         .sc-scans select { font: inherit; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 8px; padding: 4px 8px; accent-color: var(--sc-akzent); }
-        .sc-scans select option { color: #000; }
+        .sc-scans select { color-scheme: dark; }
+        .sc-scans select option { background: #2a2b2e; color: #fff; }
         .sc-scans .sc-schalter { position: relative; width: 42px; height: 24px; flex: none; }
         .sc-scans .sc-schalter input { opacity: 0; width: 0; height: 0; position: absolute; }
         .sc-scans .sc-schalter span { position: absolute; inset: 0; border-radius: 12px; background: color-mix(in srgb, currentColor 30%, transparent); cursor: pointer; transition: background .15s; }
@@ -2697,9 +2796,22 @@
       return box;
     }
 
-    return Object.freeze({ PFS, NAME, name, INTERVALLE, WARTEN, FAKT_TAGE, MOPPEL_KM, einstellung, setzen, plan, juenger, letzter, merken, gesperrt, sperre, beiSperre,
-      unsichtbar, tief, moppelZiele, moppelStufe, bmiAus, fakt, faktMerken, einstufungMerken, einstufungen, plattform, pruefen, standText, abschnitt, exemplar });
+    return Object.freeze({ PFS, get NAME() { return Object.fromEntries(PFS.map((p) => [p, SC.pfPlus(p)])); }, name, INTERVALLE, WARTEN, FAKT_TAGE, MOPPEL_KM, einstellung, setzen, plan, juenger, letzter, merken, gesperrt, sperre, beiSperre,
+      unsichtbar, tief, moppelZiele, moppelStufe, bmiAus, fakt, faktMerken, einstufungMerken, einstufungen, plattform, pruefen, standText, abschnitt, exemplar,
+      zaehlen, schnappschuss, statistik, statZeile, statText, melden, manuell, starten });
   })();
+
+  // 0.14.2: Schnittstelle für einen Gastgeber (App): Scans starten und ihren Stand lesen
+  if (SC.host) {
+    try {
+      SC.W.__scApi = Object.freeze({
+        version: 1,
+        scanStarten: (pf) => SC.Scans.starten(pf),
+        scanStand: (pf) => { const ich = SC.FL.ichFuer(pf) || null; const l = SC.Scans.letzter(pf, ich); return { stand: SC.Scans.standText(pf, ich), letzter: l ? Object.assign({}, l) : null, text: SC.Scans.statText(pf, ich) }; },
+        opaSchutz: (an) => { if (typeof an === 'boolean') SC.Regeln.setOn(an); return SC.Regeln.isOn(); },
+      });
+    } catch (e) { /* egal */ }
+  }
 
   // =====================================================================
   // Kern: Scan-Auswahl (0.14) – auf allen Plattformen gleich aufgebaut (Reihenfolge, Größen), Knöpfe und Häkchen in
@@ -2757,6 +2869,11 @@
       const zeile = (z, typ, name) => `<label class="sc-sd-q${z.aus ? ' sc-sd-aus' : ''}" data-k="${esc(z.k)}"${z.title ? ` title="${esc(z.title)}"` : ''}>
           <input type="${typ}"${name ? ` name="${name}"` : ''} value="${esc(z.k)}"${z.an ? ' checked' : ''}${z.aus ? ' disabled' : ''}>
           <span style="display:block;color:inherit;font-size:inherit"><b>${esc(z.titel)}</b>${z.sub ? `<span>${esc(z.sub)}</span>` : ''}</span></label>`;
+      if (o.pf && o.statistik !== false) {
+        let st = '';
+        try { st = SC.Scans.statText(o.pf, SC.FL.ichFuer(o.pf) || null); } catch (e) { st = ''; }
+        if (st) o = Object.assign({}, o, { stand: (o.stand ? o.stand + '<br>' : '') + esc(st) });
+      }
       hg.innerHTML = `<div class="sc-sd" role="dialog" aria-modal="true" style="--sc-akzent:${s.akzent};--sc-text:${s.text};--sc-rund:${s.rund};--sc-font:${s.font}">
         <header>${o.icon || ''}<span>${esc(o.titel)}</span></header>
         <section>${o.stand ? `<p class="sc-sd-stand">${o.stand}</p>` : ''}
@@ -2782,7 +2899,56 @@
       setTimeout(() => knopf.focus(), 0);
       return { hg, schliessen: zu, knopf, setzeStand: (html) => { const p = box.querySelector('.sc-sd-stand'); if (p) p.innerHTML = html; } };
     }
-    return Object.freeze({ STIL, oeffnen });
+    // 0.14.2: Fortschritt eines laufenden Scans im selben Aufbau: „In den Hintergrund“ und „Abbrechen“, am Ende die Statistik
+    //  und „Schließen“. o = { pf, titel, icon, abbrechen() } → { text(t), anteil(0…1), fertig(statZeile, zusatz?), zeigen(), aktiv() }
+    const laeufe = {};
+    function lauf(o) {
+      stil();
+      const alt = laeufe[o.pf];
+      if (alt && alt.aktiv()) { alt.zeigen(); return alt; }
+      const s = STIL[o.pf] || STIL.joyclub;
+      const hg = document.createElement('div');
+      hg.className = 'sc-sd-hg';
+      hg.innerHTML = `<div class="sc-sd" role="dialog" aria-modal="true" style="--sc-akzent:${s.akzent};--sc-text:${s.text};--sc-rund:${s.rund};--sc-font:${s.font}">
+        <header>${o.icon || ''}<span>${esc(o.titel)}</span></header>
+        <section><p class="sc-sd-stand" data-r="text">Starte …</p>
+          <div style="height:8px;border-radius:4px;background:#3a3b3e;overflow:hidden;margin:0 0 12px"><div data-r="balken" style="height:100%;width:0;background:var(--sc-akzent);transition:width .3s"></div></div>
+          <p class="sc-sd-hinweis" data-r="stat" style="display:none"></p></section>
+        <footer data-r="knoepfe"></footer></div>`;
+      const box = hg.querySelector('.sc-sd'), $ = (r) => box.querySelector(`[data-r="${r}"]`);
+      let laeuft = true;
+      const knoepfe = (defs) => {
+        const f = $('knoepfe'); f.innerHTML = '';
+        for (const d of defs) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'sc-sd-knopf ' + (d.haupt ? 'sc-sd-start' : 'sc-sd-ab'); b.textContent = d.text;
+          b.addEventListener('click', d.fn); f.appendChild(b);
+        }
+      };
+      const verstecken = () => { hg.style.display = 'none'; };
+      const zu = () => { hg.remove(); if (laeufe[o.pf] === h) delete laeufe[o.pf]; };
+      knoepfe([{ text: 'In den Hintergrund', fn: verstecken, haupt: true }, { text: 'Abbrechen', fn: () => { $('text').textContent = 'Wird nach dem aktuellen Schritt abgebrochen …'; try { o.abbrechen && o.abbrechen(); } catch (e) { console.warn(e); } } }]);
+      hg.addEventListener('click', (e) => { if (e.target === hg) { if (laeuft) verstecken(); else zu(); } });
+      const h = {
+        text: (t) => { if (laeuft) $('text').textContent = t; },
+        anteil: (f) => { $('balken').style.width = `${Math.round(Math.max(0, Math.min(1, f || 0)) * 100)}%`; },
+        fertig: (zeile, zusatz = '') => {
+          laeuft = false;
+          $('text').textContent = zusatz || 'Fertig.';
+          $('balken').style.width = '100%';
+          const st = $('stat'); st.style.display = ''; st.textContent = zeile || '';
+          knoepfe([{ text: 'Schließen', fn: zu, haupt: true }]);
+        },
+        zeigen: () => { hg.style.display = ''; if (!hg.isConnected) document.body.appendChild(hg); },
+        aktiv: () => laeuft && hg.isConnected,
+        versteckt: () => hg.style.display === 'none',
+      };
+      laeufe[o.pf] = h;
+      if (!o.versteckt) document.body.appendChild(hg);
+      return h;
+    }
+    const laufVon = (pf) => laeufe[pf] || null;
+    return Object.freeze({ STIL, oeffnen, lauf, laufVon });
   })();
 
   // =====================================================================
@@ -2797,9 +2963,10 @@
     const NACHRICHT = [['aus', 'aus'], ['ausblenden', 'nur ausblenden'], ['lesen_loeschen', 'Lesen+Löschen'], ['loeschen', 'Direkt Löschen'],
       ['lesen_papierkorb', 'Lesen+Papierkorb'], ['papierkorb', 'Papierkorb']];
     const KOMMENTAR = [['aus', 'aus'], ['ausblenden', 'nur ausblenden'], ['loeschen', 'Löschen']];
-    // so heißt „Papierkorb“ auf der Plattform; EroNity hat keinen (dort wie Löschen), Poppen kann nicht löschen (dort Ausblenden)
+    // so heißt „Papierkorb“ auf der Plattform; EroNity hat keinen (dort wie Löschen). Poppen löscht immer die ganze Unterhaltung.
     const PAPIERKORB = { joyclub: 'Papierkorb', poppen: 'Ausblenden', xhamster: 'Remove', eronity: '' };
-    const LOESCHEN = { joyclub: 'Löschen', poppen: '', xhamster: 'Delete', eronity: 'Löschen' };
+    const LOESCHEN = { joyclub: 'Löschen', poppen: 'Löschen', xhamster: 'Delete', eronity: 'Löschen' };
+    const LOESCHEN_HINWEIS = { poppen: 'Löschen entfernt bei Poppen immer die ganze Unterhaltung, auch für Dein Gegenüber nicht mehr abrufbar.' };
     const WERK = { besucher: true, likes: true, suche: true, gaeste: false, gruppen: true, nachrichten: 'ausblenden', kommentare: 'ausblenden', sonst: true };
     function einstellung(pf, s = SC.Regeln.load()) {
       const e = Object.assign({}, WERK, (s.ausblenden && s.ausblenden[pf]) || {});
@@ -2814,12 +2981,12 @@
       const lesen = /^lesen_/.test(wert);
       let weg = wert.endsWith('loeschen') ? 'loeschen' : wert.endsWith('papierkorb') ? 'papierkorb' : '';
       if (weg === 'papierkorb' && !PAPIERKORB[pf]) weg = 'loeschen';     // EroNity: wie Löschen
-      if (weg === 'loeschen' && !LOESCHEN[pf]) weg = 'papierkorb';       // Poppen: nur Ausblenden
+      if (weg === 'loeschen' && !LOESCHEN[pf]) weg = 'papierkorb';
       return { lesen, weg };
     }
     // Wird dieses Mitglied ausgeblendet? x = { gk, ages, g?, nick?, einAlter? }; schutz = Whitelist/Fickliste/Freund (von der Seite)
     function urteil(x, pf, src = 'suche', s = SC.Regeln.load(), schutz = false) {
-      if (schutz || !x || !x.gk || !s.groups[x.gk] || !s.groups[x.gk].visual) return false;
+      if (schutz || s.on === false || !x || !x.gk || !s.groups[x.gk] || !s.groups[x.gk].visual) return false;
       if (x.nick && SC.Regeln.aufWhitelist(x.nick, pf, s)) return false;
       return SC.Regeln.einstufen(x, src, s).stage === 3;
     }
@@ -2891,7 +3058,11 @@
 
     // ---------- Einstellungsabschnitt (DOM; die Seiten betten ihn in ihre +-Einstellungen) ----------
     // draft: Arbeitskopie der Regeln einer Einstellungsseite (wird mit „Speichern“ geschrieben), sonst sofort speichern
-    function abschnitt(pf, { titel = 'Ausblenden', draft = null, touch = null } = {}) {
+    // auswahl(opts [[wert, text]], wert, onChange) → Element: Klappliste im Stil der Seite (Poppen: pkSelect); sonst <select>
+    // 0.14.2: mit den Bedienelementen der Seite: schalter(an, fn) → Element, auswahl(opts, wert, fn) → Element,
+    //   zeile(label, ctl, hinweis) setzt die Zeile selbst (dann bleibt das zurückgegebene Element leer bis auf die Einleitung)
+    const EINLEITUNG = 'Blendet die höchste Altersstufe aus – nur bei Profiltypen mit visueller Einstufung. Whitelist und Fickliste bleiben sichtbar.';
+    function abschnitt(pf, { titel = 'Ausblenden', draft = null, touch = null, auswahl = null, schalter = null, zeile: eigeneZeile = null, einleitung = true } = {}) {
       stil();
       const e = einstellung(pf, draft || SC.Regeln.load());
       const setz = (k, v) => {
@@ -2903,22 +3074,32 @@
       const box = document.createElement('div');
       box.className = 'sc-ab-einst';
       box.style.cssText = `--sc-akzent:${s.akzent};font:14px/1.4 system-ui,sans-serif`;
-      const zeile = (label, ctl, hinweis = '') => { const r = document.createElement('div'); r.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid rgba(128,128,128,.2)'; const l = document.createElement('span'); l.textContent = label; if (hinweis) { const h = document.createElement('small'); h.style.cssText = 'display:block;opacity:.65'; h.textContent = hinweis; l.appendChild(h); } r.append(l, ctl); box.appendChild(r); };
+      const zeile = eigeneZeile || ((label, ctl, hinweis = '') => { const r = document.createElement('div'); r.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid rgba(128,128,128,.2)'; const l = document.createElement('span'); l.textContent = label; if (hinweis) { const h = document.createElement('small'); h.style.cssText = 'display:block;opacity:.65'; h.textContent = hinweis; l.appendChild(h); } r.append(l, ctl); box.appendChild(r); });
       const kopf = document.createElement('div');
-      kopf.innerHTML = `<b style="font-size:16px">${SC.esc(titel)}</b><div style="opacity:.7;font-size:12.5px;margin:2px 0 6px">Blendet die höchste Altersstufe aus – nur bei Profiltypen mit visueller Einstufung. Whitelist und Fickliste bleiben sichtbar.</div>`;
+      kopf.innerHTML = `${titel ? `<b style="font-size:16px">${SC.esc(titel)}</b>` : ''}${einleitung ? `<div style="opacity:.7;font-size:12.5px;margin:2px 0 6px">${SC.esc(EINLEITUNG)}</div>` : ''}`;
       box.appendChild(kopf);
       for (const [k, t] of KATS) {
         if (k === 'nachrichten' || k === 'kommentare') {
-          const sel = document.createElement('select');
-          sel.style.cssText = 'font:inherit;color:inherit;background:transparent;border:1px solid rgba(128,128,128,.5);border-radius:8px;padding:4px 8px';
-          for (const [v, txt] of (k === 'nachrichten' ? NACHRICHT : KOMMENTAR)) {
-            const o = document.createElement('option'); o.value = v; o.style.color = '#000';
+          const opts = (k === 'nachrichten' ? NACHRICHT : KOMMENTAR).map(([v, txt]) => {
             const a = aktion(pf, v);
-            o.textContent = txt + (k === 'nachrichten' && /papierkorb/.test(v) && a.weg === 'loeschen' ? ' (wird gelöscht)' : k === 'nachrichten' && /loeschen/.test(v) && a.weg === 'papierkorb' ? ` (${PAPIERKORB[pf]})` : '');
-            o.selected = e[k] === v; sel.appendChild(o);
+            return [v, txt + (k === 'nachrichten' && /papierkorb/.test(v) && a.weg === 'loeschen' ? ' (wird gelöscht)' : k === 'nachrichten' && /loeschen/.test(v) && a.weg === 'papierkorb' ? ` (${PAPIERKORB[pf]})` : '')];
+          });
+          let sel;
+          if (auswahl) sel = auswahl(opts, e[k], (v) => setz(k, v));
+          else {
+            sel = document.createElement('select');
+            // Klappliste dunkel mit heller Schrift (lesbar auf jeder Seite; das Betriebssystem zeichnet die Liste selbst)
+            sel.style.cssText = 'font:inherit;color:inherit;background:transparent;border:1px solid rgba(128,128,128,.5);border-radius:8px;padding:4px 8px;color-scheme:dark';
+            for (const [v, txt] of opts) {
+              const o = document.createElement('option'); o.value = v; o.textContent = txt;
+              o.style.cssText = 'background:#2a2b2e;color:#fff';
+              o.selected = e[k] === v; sel.appendChild(o);
+            }
+            sel.addEventListener('change', () => setz(k, sel.value));
           }
-          sel.addEventListener('change', () => setz(k, sel.value));
-          zeile(t, sel, k === 'nachrichten' ? 'Löschen/Papierkorb erledigt der Hintergrundscan; erst wird ignoriert bzw. blockiert' : 'In Kommentarbäumen wird einzeln eingeklappt');
+          zeile(t, sel, k === 'nachrichten' ? 'Löschen/Papierkorb erledigt der Hintergrundscan; erst wird ignoriert bzw. blockiert' + (LOESCHEN_HINWEIS[pf] ? '. ' + LOESCHEN_HINWEIS[pf] : '') : 'In Kommentarbäumen wird einzeln eingeklappt');
+        } else if (schalter) {
+          zeile(t, schalter(!!e[k], (v) => setz(k, !!v)));
         } else {
           const lab = document.createElement('label');
           lab.style.cssText = 'position:relative;width:42px;height:24px;flex:none';
@@ -2932,7 +3113,7 @@
       }
       return box;
     }
-    return Object.freeze({ KATS, NACHRICHT, KOMMENTAR, PAPIERKORB, LOESCHEN, WERK, einstellung, setzen, an, aktion, urteil, plural, einzahl, liste, einklappen, abschnitt });
+    return Object.freeze({ KATS, NACHRICHT, KOMMENTAR, PAPIERKORB, LOESCHEN, LOESCHEN_HINWEIS, EINLEITUNG, WERK, einstellung, setzen, an, aktion, urteil, plural, einzahl, liste, einklappen, abschnitt });
   })();
 
   // =====================================================================
@@ -6934,7 +7115,7 @@
         if (g.nonProfile) return { none: true, group: null, j: {} };
         const j = judge({ type: g.type, ages: g.ages }, src);
         const grp = j.group || groupOfReg(g);
-        if (!grp || !CONFIG.GROUPS[grp].visual) return { none: true, group: grp, j };
+        if (!grp || !CONFIG.ON || !CONFIG.GROUPS[grp].visual) return { none: true, group: grp, j };
         // externe/anonyme Anmeldungen: wie Profile einfärben; ohne Alter als älteste Stufe
         if ((g.extern || g.anon) && !(g.ages || []).length) {
           const c = STAGE_COLORS[3];
@@ -7554,7 +7735,7 @@
         const allLink = document.querySelector('#guest_list a[href="#guest_alle"]');
         const contentOf = () => (document.getElementById('guest_alle') || document.querySelector('#guest_list .tab-pane') || {}).parentElement;
         const origGroup = (g) => (isCoupleType(g.type) || g.num === '3' ? 'p' : g.num === '2' || /frau/i.test(g.type || '') ? 'f' : 'm');
-        const splitOn = (grp) => !!CONFIG.GROUPS[grp].visual;
+        const splitOn = (grp) => !!CONFIG.ON && !!CONFIG.GROUPS[grp].visual;
         const tabClick = (tli, pane, content, ul) => (e) => {
           e.preventDefault();
           ul.querySelectorAll(':scope > li').forEach((x) => x.classList.remove('active'));
@@ -8967,7 +9148,7 @@
       // Bezeichnung + Symbol einer Anmeldung/Karte: null = nichts ändern
       function stageLabel(type, ages, src) {
         const grp = isCoupleType(type) ? (groupOfType(type) === 'p' ? 'p' : null) : groupOfType(type);
-        if (!grp || !CONFIG.GROUPS[grp].visual) return null;
+        if (!grp || !CONFIG.ON || !CONFIG.GROUPS[grp].visual) return null;
         const st = guestStage({ type, ages }, grp, CONFIG, src);
         const word = knownType(String(type).split('|')[0]);
         return { word: FIXED_TYPES[word] ? word : '', label: CONFIG.GROUPS[grp].names.one[st - 1], icon: grp !== 'p' && st === 3 ? (grp === 'f' ? 'oma' : 'opa') : '' };
@@ -10562,7 +10743,13 @@
         return v;
       }
       // Profil im Hintergrund-Frame bearbeiten (Auftrag aus dem GM-Speicher); vorher Sichtbarkeit prüfen
+      // 0.14.2: jede neue Ignorierung zählt für die Statistik des Scans (SC.Scans.zaehlen)
       async function actJob(item, source) {
+        const r = await actJob0(item, source);
+        if (r && r.result === 'ignored' && !item.action) SC.Scans.zaehlen('joyclub', 'ignoriert');
+        return r;
+      }
+      async function actJob0(item, source) {
         try { const a = await apiActJob(item, source); if (a) return a; } catch (e) { /* Seitenweg */ }
         // 0.14: Hintergrundscan – Profilaufruf vormerken, gebündelt unsichtbar am Ende (SC.Scans.tief)
         if (bgStill && !item.__tief) {
@@ -10596,6 +10783,7 @@
       }
       // Treffer sperren (mit Limit-Prüfung): Ergebnis wie actJob, zusätzlich result 'limit'
       async function blockItem(it, source, cnt) {
+        if (!CONFIG.ON) return { result: 'skipped', msg: 'Opa-Schutz inaktiv' };      // 0.14.2: Scans lesen nur ein
         if (!it.action) {
           try { await autoWhiteRefresh(false); } catch (e) { /* egal */ }
           if (isWhiteMember(it)) return { result: 'skipped', msg: 'Whitelist' };
@@ -10621,9 +10809,10 @@
       // ---- Popup ----
       let bgScan = null; // { stop, popup }
       let bgStill = false;  // 0.14: Hintergrundscan – das Popup gibt es, aber unsichtbar
+      let bgVersteckt = false;   // 0.14.2: „In den Hintergrund“ – der Scan läuft weiter, das Popup bleibt zu
       function bgPopup() {
         let ov = document.getElementById('jaf-bg-popup');
-        if (ov) { if (!bgStill && ov.style.display === 'none') ov.style.display = 'flex'; return ov; }
+        if (ov) { if (!bgStill && !bgVersteckt && ov.style.display === 'none') ov.style.display = 'flex'; return ov; }
         ov = document.createElement('div');
         ov.id = 'jaf-bg-popup';
         ov.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center';
@@ -10645,10 +10834,11 @@
         ov.addEventListener('click', (e) => { if (e.target === ov && canClose()) closeBgPopup(); });
         ov.__esc = (e) => { if (e.key === 'Escape' && canClose()) { e.preventDefault(); closeBgPopup(); } };
         document.addEventListener('keydown', ov.__esc, true);
-        if (bgStill) ov.style.display = 'none';
+        if (bgStill || bgVersteckt) ov.style.display = 'none';
         document.body.appendChild(ov);
         return ov;
       }
+      const bgHintergrundButton = () => ({ label: 'In den Hintergrund', primary: true, fn: () => { bgVersteckt = true; const ov = document.getElementById('jaf-bg-popup'); if (ov) ov.style.display = 'none'; } });
       function closeBgPopup() {
         const ov = document.getElementById('jaf-bg-popup');
         if (!ov) return;
@@ -12305,16 +12495,17 @@
       }
       // 0.14: Auswahl im gemeinsamen Aufbau aller Plattformen (SC.ScanDialog), Knöpfe im JOYclub-Rot
       function comboOpen() {
+        bgVersteckt = false;
         if (bgScan && bgScan.running) { bgPopup(); return; }
         closeBgPopup();
         bgScan = null;
         const sel = comboSel();
         SC.ScanDialog.oeffnen({
-          pf: 'joyclub', titel: 'JOY+-Scan', icon: opaLupeSvg(28),
+          pf: 'joyclub', titel: SC.pfPlus('joyclub') + '-Scan', icon: opaLupeSvg(28),
           stand: `${escHtml(fillText())}<br>Hintergrundscan: ${escHtml(SC.Scans.standText('joyclub', SC.FL.ichFuer('joyclub')))}`,
           zeilen: comboOrder().map((k, i) => ({ k, titel: `${i + 1}. ${SOURCE_LABELS[k] || k}`, sub: COMBO_SCANS[k].desc, an: !!sel[k] })),
-          hinweis: `Reihenfolge wie unter JOY+-Einstellungen › Rangfolge der Quellen. Treffer (${ignoredKindsText()}) werden mit Notiz ignoriert; ist die Ignorierliste voll, verdrängen sie nur Einträge aus gleich- oder niedrigerrangigen Quellen. Deine Auswahl wird gemerkt.`,
-          start: 'JOY+-Scan starten',
+          hinweis: `Reihenfolge wie unter ${SC.pfPlus('joyclub')}-Einstellungen › Rangfolge der Quellen. Treffer (${ignoredKindsText()}) werden mit Notiz ignoriert; ist die Ignorierliste voll, verdrängen sie nur Einträge aus gleich- oder niedrigerrangigen Quellen. Deine Auswahl wird gemerkt.`,
+          start: SC.pfPlus('joyclub') + '-Scan starten',
           onChange: (k, an) => { const s2 = comboSel(); s2[k] = an; gmSet(K_COMBO_SEL, s2); },
           onStart: () => comboRun(),
         });
@@ -12331,16 +12522,17 @@
         bgPopup().querySelector('.jaf-bg-party').style.display = '';
         bgPopup().querySelector('.jaf-bg-step').style.display = '';
         const why = scanBlockedReason();
-        if (why) { bgUi('JOY+-Scan zurzeit nicht möglich', why, null, ''); bgButtons([{ label: 'Schließen', fn: closeBgPopup, focus: true }]); return; }
+        if (why) { bgUi(SC.pfPlus('joyclub') + '-Scan zurzeit nicht möglich', why, null, ''); bgButtons([{ label: 'Schließen', fn: closeBgPopup, focus: true }]); return; }
         if (!(await visGuard())) { closeBgPopup(); return; }
-        if (!(await acquireLock(opaT('Opa-Scan (alle)')))) { bgUi('JOY+-Scan zurzeit nicht möglich', 'Ein anderer Tab hat gerade begonnen zu arbeiten.', null, ''); return; }
+        if (!(await acquireLock(opaT('Opa-Scan (alle)')))) { bgUi(SC.pfPlus('joyclub') + '-Scan zurzeit nicht möglich', 'Ein anderer Tab hat gerade begonnen zu arbeiten.', null, ''); return; }
         bgScan = { stop: false, running: true };
         window.__jafBgBusy = true;
         window.addEventListener('beforeunload', beforeUnloadGuard);
-        bgTitle('JOY+-Scan läuft im Hintergrund', true);
-        bgButtons([bgStopButton()]);
+        bgTitle(SC.pfPlus('joyclub') + '-Scan läuft', true);
+        bgButtons([bgHintergrundButton(), bgStopButton()]);
         const t0 = Date.now();
         const rows = [];
+        const man = SC.Scans.manuell('joyclub');
         try {
           bgUi('Ignorierliste', 'Lese die Ignorierliste …', 0, fillText());
           try { await syncIgnoreList(true); } catch (e) { if (e.fatal) throw e; }
@@ -12370,6 +12562,15 @@
             rows.push({ k, label, checked: k === 'Suche' ? (r.seen ? r.seen.size : 0) : (r.checked || 0), ignored: r.ignored || 0, displaced: r.displaced || 0,
               limitHit: r.limitHit || 0, failed: r.failed || 0, error: r.error || '' });
           }
+          // 0.14.2: Ignorieren der Warteliste ist der letzte Schritt (kein eigener Knopf)
+          if (!bgScan.stop && CONFIG.ON && Queue.all().length) {
+            bgFracMap = null;
+            bgUi('Warteliste', `Ignoriere ${Queue.all().length} Treffer der Warteliste …`, 1, '');
+            releaseLock();
+            const n = await queueRun(true);
+            await acquireLock(opaT('Opa-Scan (alle)'));
+            rows.push({ k: 'Warteliste', label: 'Warteliste', checked: n || 0, ignored: n || 0, displaced: 0, limitHit: 0, failed: 0, error: '' });
+          }
         } catch (err) {
           rows.push({ k: '', label: 'Fehler', error: err.message || String(err) });
         } finally {
@@ -12381,8 +12582,9 @@
           bgScan = null;
           releaseLock();
           const dur = Math.max(1, Math.round((Date.now() - t0) / 60000));
-          bgTitle(stopped ? 'JOY+-Scan abgebrochen' : 'JOY+-Scan fertig', false);
-          bgUi(stopped ? (stopMsg || 'Abgebrochen') : 'Alle ausgewählten Scans abgeschlossen', `Dauer ${dur >= 60 ? `${Math.floor(dur / 60)}:${pad2(dur % 60)} h` : `${dur} min`} · ${fillText()}`, stopped ? null : 1, '');
+          const stat = man.ende({ abgebrochen: !!stopped });
+          bgTitle(stopped ? SC.pfPlus('joyclub') + '-Scan abgebrochen' : SC.pfPlus('joyclub') + '-Scan fertig', false);
+          bgUi(stopped ? (stopMsg || 'Abgebrochen') : 'Alle ausgewählten Scans abgeschlossen', `Dauer ${dur >= 60 ? `${Math.floor(dur / 60)}:${pad2(dur % 60)} h` : `${dur} min`} · ${fillText()}`, stopped ? null : 1, SC.Scans.statZeile(stat, 'joyclub'));
           const tbl = document.createElement('div');
           tbl.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px"><thead><tr style="opacity:.7;text-align:right">' +
             '<th style="text-align:left;padding:3px 4px">Scan</th><th style="padding:3px 4px">geprüft</th><th style="padding:3px 4px">neu ignoriert</th>' +
@@ -12473,7 +12675,7 @@
         if (SC.Regeln.load().on !== false && GROUP_KEYS.some((g) => CONFIG.GROUPS[g] && CONFIG.GROUPS[g].ignore)) b.push('Blockieren');
         if (figCfg().on) b.push('Vermessen');
         const ab = SC.Ausblenden.einstellung('joyclub');
-        if (GROUP_KEYS.some((g) => CONFIG.GROUPS[g] && CONFIG.GROUPS[g].visual) && (!['aus', 'ausblenden'].includes(ab.nachrichten) || ab.kommentare === 'loeschen')) b.push('Aufräumen');
+        if (CONFIG.ON && GROUP_KEYS.some((g) => CONFIG.GROUPS[g] && CONFIG.GROUPS[g].visual) && (!['aus', 'ausblenden'].includes(ab.nachrichten) || ab.kommentare === 'loeschen')) b.push('Aufräumen');
         return b;
       }
       // Sichtbar-Schalter auf /edit/invisible/ während des Hintergrundscans ausgrauen
@@ -12490,7 +12692,7 @@
           h = document.createElement('div');
           h.className = 'jaf-sicht-sperre';
           h.style.cssText = 'margin:8px 0;padding:8px 12px;border-radius:8px;background:#2a2c31;color:#fff;font:14px system-ui,sans-serif';
-          h.textContent = 'Der JOY+-Scan läuft gerade unsichtbar im Hintergrund. Danach kannst Du Deine Sichtbarkeit wieder ändern.';
+          h.textContent = 'Der ' + SC.pfPlus('joyclub') + '-Scan läuft gerade unsichtbar im Hintergrund. Danach kannst Du Deine Sichtbarkeit wieder ändern.';
           form.prepend(h);
         } else if (!an && h) h.remove();
       }
@@ -12619,7 +12821,7 @@
         ages = (ages || []).map(Number).filter((a) => a >= 18 && a <= 120);
         if (!ages.length) return null;
         const grp = groupOfReg({ type, num, gender: num });
-        if (!grp || !CONFIG.GROUPS[grp] || !CONFIG.GROUPS[grp].visual) return null;
+        if (!grp || !CONFIG.ON || !CONFIG.GROUPS[grp] || !CONFIG.GROUPS[grp].visual) return null;
         return { grp, gk: JOY_GK[grp], st: guestStage({ type, ages }, grp, CONFIG, src) };
       }
       function joySchutz(id, name, path, white = whiteList()) {
@@ -12804,7 +13006,7 @@
           <div style="font-size:12px;opacity:.7;margin-bottom:10px">${escHtml(SC.Scans.standText('joyclub', ich))} · Umkreis ${SC.Scans.MOPPEL_KM} km</div>
           <div class="jaf-qu-liste"></div><div style="display:flex;justify-content:flex-end;margin-top:14px" class="jaf-qu-btns"></div>`;
         const liste = box.querySelector('.jaf-qu-liste');
-        if (!zeilen.length) liste.textContent = 'Noch keine Einträge. Der JOY+-Scan sucht im Hintergrund, sobald „Moppel-Liebhaber“ an ist.';
+        if (!zeilen.length) liste.textContent = 'Noch keine Einträge. Der ' + SC.pfPlus('joyclub') + '-Scan sucht im Hintergrund, sobald „Moppel-Liebhaber“ an ist.';
         for (const z of zeilen.slice(0, 1000)) {
           const r = document.createElement('div');
           r.style.cssText = 'display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:5px 0;border-bottom:1px solid #2e3236;align-items:center';
@@ -12851,7 +13053,7 @@
         if (menu) {
           if (!menu.querySelector('.jaf-menu-scan')) {
             const pv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit');
-            const li = menuLi('jaf-menu-scan', opaLupeSvg(20), 'JOY+-Scan', '#', () => { closeMainMenu(); comboOpen(); });
+            const li = menuLi('jaf-menu-scan', opaLupeSvg(20), SC.pfPlus('joyclub') + '-Scan', '#', () => { closeMainMenu(); comboOpen(); });
             if (pv) pv.closest('li').before(li);
             else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
@@ -12876,7 +13078,7 @@
           }
           if (!menu.querySelector('.jaf-menu-schutz')) {
             const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
-            const es = SC.einstellungenLink('joyclub', 'JOY+-Einstellungen');
+            const es = SC.einstellungenLink('joyclub', SC.pfPlus('joyclub') + '-Einstellungen');
             const li = menuLi('jaf-menu-schutz', opaIconSvg(18), es.label, es.oeffnen ? '#' : settingsUrl(), es.oeffnen);
             if (inv) inv.closest('li').before(li); else menu.appendChild(li);
           }
@@ -12915,7 +13117,7 @@
           li = document.createElement('li');
           li.id = 'jaf-top-opa';
           li.className = 'hidden-xs hidden-sm';
-          li.title = SC.einstellungenLink('joyclub', 'JOY+-Einstellungen').label;
+          li.title = SC.einstellungenLink('joyclub', SC.pfPlus('joyclub') + '-Einstellungen').label;
           li.innerHTML = `<a href="${settingsUrl()}"><span class="nav_link_icon" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center">${opaIconSvg(20)}</span><span class="item_text"></span></a>`;
           if (kontakte && kontakte.parentElement === links) kontakte.after(li); else links.appendChild(li);
           // 0.8.15: Klick schaltet den Schutz an/aus (wie auf allen Plattformen); Einstellungen über das Menü
@@ -13785,9 +13987,9 @@
           settingsDraft.autoDel = [];
           settingsDraft.OWN = jafOwn();
         }
-        document.title = 'JOY+-Einstellungen - JOYclub';
+        document.title = SC.pfPlus('joyclub') + '-Einstellungen - JOYclub';
         const tb = document.querySelector('.navigation_title_bar_title');
-        if (tb) tb.textContent = 'JOY+-Einstellungen';
+        if (tb) tb.textContent = SC.pfPlus('joyclub') + '-Einstellungen';
         if (!window.__jafSettingsGuard) {
           window.__jafSettingsGuard = true;
           document.addEventListener('click', settingsGuardClick, true);
@@ -13797,7 +13999,7 @@
         const expOpen = !!c.__jafExp;
         c.innerHTML = '';
         c.className = c.className || 'col-lg-6 col-md-8 sp_bb clearfix';
-        const h1 = document.createElement('h1'); h1.className = 'hide_for_mobile sp_bs'; h1.textContent = 'JOY+-Einstellungen'; c.appendChild(h1);
+        const h1 = document.createElement('h1'); h1.className = 'hide_for_mobile sp_bs'; h1.textContent = SC.pfPlus('joyclub') + '-Einstellungen'; c.appendChild(h1);
         // Kopf: Versionsnummer (→ Changelog), „Anleitung“ (README), „Fehler melden“ (Issues) – alle in neuem Tab; keine Brotkrümel
         {
           const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -13993,9 +14195,22 @@
         // ---- 0.14.1: Ausblenden (SC.Ausblenden) ----
         {
           const tbA = section('Ausblenden');
-          const ab = SC.Ausblenden.abschnitt('joyclub', { titel: '' });
-          ab.style.width = '100%';
-          row2(tbA, 'Höchste Altersstufe ausblenden', 'nur bei Profiltypen mit visueller Einstufung', ab);
+          // 0.14.2: Zeilen, Schalter und Klapplisten wie im übrigen JOYclub+-Einstellungsbereich
+          const joySchalter = (an, fn) => mkToggle(an, an ? 'an' : 'aus', (v) => { fn(v); renderSettingsPage(); });
+          const joyAuswahl = (opts, wert, fn) => {
+            const sel = document.createElement('select');
+            sel.className = 'form-control'; sel.style.cssText = 'width:auto;min-width:200px';
+            for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = v === wert; sel.appendChild(o); }
+            sel.addEventListener('change', () => fn(sel.value));
+            return sel;
+          };
+          const ab = SC.Ausblenden.abschnitt('joyclub', { titel: '', einleitung: false, schalter: joySchalter, auswahl: joyAuswahl, zeile: (l, ctl, h) => row2(tbA, l, h, ctl) });
+          row2(tbA, 'Höchste Altersstufe ausblenden', SC.Ausblenden.EINLEITUNG, ab);
+          tbA.insertBefore(tbA.lastElementChild, tbA.firstElementChild);
+          // 0.14.2: ganz oben, direkt vor den Profiltypen (Männer, Frauen, Paare)
+          const tA = tbA.closest('table'), hA = tA.previousElementSibling;
+          const erste = [...c.querySelectorAll(':scope > .h2')].find((h) => Object.values(GROUP_LABELS).includes(((h.querySelector('h2') || h).textContent || '').trim()));
+          if (erste && hA) { erste.before(hA); erste.before(tA); }
         }
         // ---- Allgemein: Whitelist, Automatische Whitelist, Party-Termine ----
         tb2 = section('Allgemein');
@@ -14178,7 +14393,7 @@
       }
       window.addEventListener('hashchange', () => {
         if (isSettingsPage()) { settingsDraft = null; renderSettingsPage(); }
-        else if (cleanPath(location.pathname) === cleanPath(SETTINGS_PATH) && document.querySelector('#c h1') && document.querySelector('#c h1').firstChild && document.querySelector('#c h1').firstChild.nodeValue === 'JOY+-Einstellungen') location.reload();
+        else if (cleanPath(location.pathname) === cleanPath(SETTINGS_PATH) && document.querySelector('#c h1') && document.querySelector('#c h1').firstChild && document.querySelector('#c h1').firstChild.nodeValue === SC.pfPlus('joyclub') + '-Einstellungen') location.reload();
       });
 
       // ---- Popup „Whitelist bearbeiten“ ----
@@ -14987,7 +15202,7 @@
       let qBusy = false, qStop = false;
       async function queueRun(manual = false) {
         if (qBusy || IN_FRAME) return;
-        if (!manual && (SC.Regeln.load().on === false || scanActive())) return;
+        if (SC.Regeln.load().on === false || (!manual && scanActive())) return;   // 0.14.2: inaktiv → Warteliste bleibt stehen
         if (!Queue.all().length) return;
         if (!(await acquireLock('Warteliste'))) return;
         qBusy = true; qStop = false;
@@ -14997,7 +15212,7 @@
           while (!qStop) {
             const q = Queue.all();
             if (!q.length) break;
-            if (!manual && SC.Regeln.load().on === false) break;
+            if (SC.Regeln.load().on === false) break;
             const cur = q[0];
             gmSet(K_LOCK, { owner: TAB_ID, ts: Date.now(), what: 'Warteliste', url: location.href });
             const j = judge({ name: cur.name, path: cur.path, type: cur.type, ages: cur.ages }, cur.source);
@@ -16507,11 +16722,12 @@
         if (out.GROUPS.p && out.GROUPS.p.coupleMode !== 'any') out.GROUPS.p.coupleMode = 'all';
         return out;
       }
-      const cfgSnapshot = () => ({ general: SC.Regeln.load(), joyclub_special: jafOwn(), joyclub: joyOwnSet() });
+      const cfgSnapshot = () => ({ general: SC.Regeln.ohneAn(SC.Regeln.load()), joyclub_special: jafOwn(), joyclub: joyOwnSet() });
       // Änderungen aus JOY+ übernehmen (wie Speichern auf der Einstellungsseite, aber ohne Ignorierliste anzugleichen)
       function cfgApply(ap, from = 'JOY+') {
         const what = [];
-        if (ap.general && typeof ap.general === 'object') { SC.Regeln.save(ap.general); what.push('allgemeine Grenzen'); }
+        // 0.14.2: der Hauptschalter „Opa-Schutz aktiv“ gilt nur hier und wird nicht übernommen
+        if (ap.general && typeof ap.general === 'object') { SC.Regeln.save(Object.assign({}, ap.general, { on: SC.Regeln.isOn() })); what.push('allgemeine Grenzen'); }
         if ('joyclub_special' in ap) { GM_setValue(K_OWN, !!ap.joyclub_special); what.push(ap.joyclub_special ? 'eigene JOYclub-Grenzen an' : 'eigene JOYclub-Grenzen aus'); }
         if (ap.joyclub && typeof ap.joyclub === 'object') {
           const v = {};
@@ -18466,6 +18682,7 @@
       }
       await Members.update(m.uid, (x) => { x.blk = { at: when.getTime(), src, note: noted ? text : '', opa: true }; delete x.unblk; });
       G.set('blocked_count', (G.get('blocked_count', 0) || 0) + 1);
+      SC.Scans.zaehlen('poppen', 'ignoriert');
       return 'ok';
     }
     async function unblockOne(m, { keepMemory = false } = {}) {
@@ -18575,6 +18792,7 @@
           }
           await Members.update(m.uid, (x) => { x.blk = { at: now(), src: q.src, note: makeNote(m, q.src), opa: true }; delete x.unblk; });
           await Queue.remove(q.uid); st.ok++; st.items.push({ nick: q.nick, res: 'blockiert' });
+          SC.Scans.zaehlen('poppen', 'ignoriert');
           return 'ok';
         }
         const r = await blockOne(m, q.src);
@@ -18595,7 +18813,7 @@
           const total0 = await Queue.count();
           for (;;) {
             if (this.stopFlag) break;
-            if (!this.manual && !isOn()) break;
+            if (!isOn()) break;                          // 0.14.2: Opa-Schutz inaktiv → Warteliste bleibt stehen, auch von Hand
             const ho = G.get('blk_handover', null);
             if (ho && ho.tab !== TAB_ID && now() - ho.at < 60000) break;          // ein anderer Tab übernimmt („Jetzt abarbeiten“)
             const pauseUntil = G.get('blk_pause_until', 0);
@@ -19537,7 +19755,7 @@
       const s = S();
       const c = classify({ ...(m || {}), ...x }, src, s);
       const gk = c.gk;
-      const visual = gk ? s.groups[gk].visual : false;
+      const visual = gk && s.on !== false ? s.groups[gk].visual : false;   // 0.14.2: Opa-Schutz inaktiv → keine visuelle Einstufung
       const blocked = m && m.blk && !m.unblk;
       const jg = m && m.birth && m.birth.length ? m.birth.map(yearText).join('/') : '';
       let color = '', text = '';
@@ -19797,7 +20015,7 @@
           const info = markInfo(x, ps.src, m);
           putMark(x.inbox ? x.card : x.host, info);
           const c = info && info.c;
-          weg.push({ el: x.card, gk: c && c.gk, weg: !!(c && c.gk && s.groups[c.gk].visual && c.stage === 3 && !c.white && !c.unclear && !(x.uid && fl.has(String(x.uid)))) });
+          weg.push({ el: x.card, gk: c && c.gk, weg: !!(c && c.gk && s.on !== false && s.groups[c.gk].visual && c.stage === 3 && !c.white && !c.unclear && !(x.uid && fl.has(String(x.uid)))) });
           if (auto && info && info.c.ignore && !(m && m.blk && !m.unblk) && !autoDone.has(x.nick)) {
             autoDone.add(x.nick);
             await Queue.add(x, ps.src);
@@ -20437,7 +20655,10 @@
       patch(p) { const s = { ...(this.live() || {}), ...p, ts: now(), tab: TAB_ID }; G.set('scan_state', s); Bus.emit('scan', s); return s; },
       async start(keys) {
         if (this.running || scanActive()) { if (!this.still) toast('Es läuft bereits ein Scan.'); return; }
-        G.set('scan_state', { running: true, still: this.still, tab: TAB_ID, at: now(), ts: now(), keys, si: 0, phase: '', b1: 0, b2: 0, cur: '', stats: newRes(), notes: [], errors: [], stopped: false, done: false });
+        // 0.14.2: von Hand gestartet → Statistik des Laufs (SC.Scans.manuell), auch über einen Tabwechsel hinweg
+        let man = null;
+        if (!this.still) { const m = SC.Scans.manuell('poppen'); man = { beginn: m.beginn, snap: m.snap }; }
+        G.set('scan_state', { running: true, still: this.still, man, tab: TAB_ID, at: now(), ts: now(), keys, si: 0, phase: '', b1: 0, b2: 0, cur: '', stats: newRes(), notes: [], errors: [], stopped: false, done: false });
         Bus.emit('scan', this.live());
         this.run().catch((e) => warn('Scan', e));
       },
@@ -20483,9 +20704,25 @@
           clearInterval(beat); clearInterval(liveBeat); scanLive = null;
           this.running = false;
           if (handingOver()) { Lock.release('scan'); return; }   // anderer Tab übernimmt → Zustand bleibt „running“
-          const stopped = this.stopFlag || !!(this.live() || {}).stopped;
-          this.patch({ running: false, done: true, stopped, b1: stopped ? (this.live() || {}).b1 : 100 });
+          let stopped = this.stopFlag || !!(this.live() || {}).stopped;
           Lock.release('scan');
+          Queue.changed();
+          // 0.14.2: Blockieren (Warteliste) ist der letzte Schritt des Scans – ohne eigenen Knopf
+          if (!stopped && isOn() && (await Queue.count().catch(() => 0)) > 0) {
+            this.patch({ phase: 'Blockieren (Warteliste)', b1: 100, b2: 0, cur: 'Starte …' });
+            try {
+              G.set('blk_handover', { tab: TAB_ID, at: now() });
+              if (Etappe.running) Etappe.stop();
+              for (let t = 0; (Etappe.running || Lock.other('etappe')) && t < 120; t++) await sleep(500);
+              const r = await Etappe.run('Opa-Scan', (i, n, q) => this.patch({ cur: `${i}/${n}: ${q.nick}`, b2: Math.round(i / n * 100) }), { manual: true });
+              if (r) notes.push(`Warteliste: ${r.ok} blockiert${r.fail ? `, ${r.fail} Fehler` : ''}${r.dropped ? `, ${r.dropped} übersprungen` : ''}`);
+            } catch (e) { errors.push('Warteliste: ' + e.message); }
+            finally { G.del('blk_handover'); }
+            stopped = stopped || !!(this.live() || {}).stopped;
+          }
+          const man = (this.live() || {}).man;
+          const stat = man ? SC.Scans.manuell('poppen', man).ende({ abgebrochen: stopped }) : null;
+          this.patch({ running: false, done: true, stopped, notes, errors, b1: stopped ? (this.live() || {}).b1 : 100, stat, statText: stat ? SC.Scans.statZeile(stat, 'poppen') : '' });
           Queue.changed();
         }
       },
@@ -20515,13 +20752,11 @@
         if (sc.k === 'gruppen_bl' && groups) sub = groups.attended.length === 1 ? '1 Gruppe, in der du Mitglied bist' : `${groups.attended.length} Gruppen, in denen du Mitglied bist`;
         return { k: sc.k, titel: sc.k === 'xxl' ? xxlName() + '-Suche' : sc.title, sub, an: !!(sc.fn && sel[sc.k]), aus: !sc.fn };
       });
-      const q = await Queue.count().catch(() => 0);
       SC.ScanDialog.oeffnen({
-        pf: 'poppen', titel: 'Popcorn+-Scan', icon: '',
+        pf: 'poppen', titel: SC.pfPlus('poppen') + '-Scan', icon: '',
         stand: `${await statusLine()}<br>Hintergrundscan: ${esc(SC.Scans.standText('poppen', SC.FL.ichFuer('poppen')))}`,
         zeilen,
-        start: 'Popcorn+-Scan starten',
-        knoepfe: q ? [{ text: `Warteliste abarbeiten (${fmtN(q)})`, fn: () => openBlockProgress() }] : [],
+        start: SC.pfPlus('poppen') + '-Scan starten',
         onChange: (k, an) => { const st = { ...G.get('scan_sel', {}) }; st[k] = an; G.set('scan_sel', st); },
         onStart: () => {
           const sl = scanSel();
@@ -20535,7 +20770,7 @@
 
     // ---------- Fortschrittsanzeige Scan (liest den gemeinsamen Zustand, läuft im Hintergrund weiter) ----------
     function openScanProgress(m) {
-      m = m || modal({ title: 'Popcorn+-Scan läuft', sub: '' });
+      m = m || modal({ title: SC.pfPlus('poppen') + '-Scan läuft', sub: '' });
       m.body.innerHTML = `<div class="vaf-cur" data-r="phase"></div>
         <div class="vaf-bar"><div data-r="b1"></div></div><div class="vaf-bar"><div data-r="b2"></div></div>
         <div class="vaf-cur" data-r="cur"></div><div class="vaf-stats" data-r="stats"></div><div data-r="extra"></div>`;
@@ -20543,7 +20778,7 @@
       let timer = null, lastDone = false;
       const render = () => {
         const s = Scan.live(); if (!s) { m.close(); return; }
-        $('phase').textContent = s.done ? (s.stopped ? 'Abgebrochen.' : 'Fertig.') : (s.phase || s.title || 'Scan …');
+        $('phase').textContent = s.done ? (s.stopped ? 'Abgebrochen.' : 'Fertig.') + (s.statText ? ' ' + s.statText : '') : (s.phase || s.title || 'Scan …');
         $('b1').style.width = (s.b1 || 0) + '%';
         $('b2').style.width = (s.b2 || 0) + '%';
         $('cur').textContent = s.cur || '';
@@ -20554,13 +20789,10 @@
           const ex = $('extra');
           ex.innerHTML = (s.errors && s.errors.length ? `<div class="vaf-err">${s.errors.map(esc).join('<br>')}</div>` : '') +
             (s.notes && s.notes.length ? `<h3>Gruppen-Whitelist</h3><div class="vaf-list">${s.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>` : '');
-          Queue.count().then((q) => m.buttons([
-            ...(q ? [{ label: `Warteliste abarbeiten (${fmtN(q)})`, primary: true, fn: () => openBlockProgress(m) }] : []),
-            { label: 'Schließen', focus: true, fn: () => m.close() },
-          ]));
+          m.buttons([{ label: 'Schließen', focus: true, primary: true, fn: () => m.close() }]);
         }
       };
-      m.buttons([{ label: 'Im Hintergrund weiterlaufen', fn: () => m.close() }, { label: 'Scan abbrechen', fn: () => { Scan.stop(); } }]);
+      m.buttons([{ label: 'In den Hintergrund', primary: true, fn: () => m.close() }, { label: 'Abbrechen', fn: () => { Scan.stop(); if (Etappe.running) Etappe.stop(); } }]);
       render();
       timer = setInterval(render, 600);
       const off = Bus.on('scan', render);
@@ -20685,7 +20917,7 @@
         return a;
       };
       const fick = mk('vaf-nav-fick', 'Meine Fickliste', 'fickliste', fickIcon(2, 18));
-      const esP = SC.einstellungenLink('poppen', 'Popcorn+-Einstellungen');
+      const esP = SC.einstellungenLink('poppen', SC.pfPlus('poppen') + '-Einstellungen');
       const opa = mk('vaf-nav-opa', esP.label, 'opa-schutz', oldManSvg(1.1));
       if (esP.oeffnen && !opa.__scHost) { opa.__scHost = true; opa.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); esP.oeffnen(); }, true); }
       const after = nav.querySelector('a[href="/dating/my-dates"]');
@@ -20847,7 +21079,7 @@
       settingsDirty = false;
       el.id = 'vaf-set';
       const W1 = word();
-      el.innerHTML = `<h2 style="margin-top:4px">Popcorn+-Einstellungen <a class="vaf-ver" href="${REPO_URL}/blob/main/userscripts/poppen/changelog.txt" target="_blank" rel="noopener" title="Was ist neu? (Changelog)">${esc(VERSION)}</a><a class="vaf-hlink" href="${REPO_URL}/tree/main/userscripts/poppen#readme" target="_blank" rel="noopener">Anleitung</a><a class="vaf-hlink" href="${REPO_URL}/issues" target="_blank" rel="noopener">Fehler melden</a></h2><div class="vaf-info"><div>Derzeit blockiert: <span id="vaf-cur-n">…</span></div><div>Mit neuen Einstellungen: <b id="vaf-after-n">…</b></div></div><div id="vaf-set-body"></div>`;
+      el.innerHTML = `<h2 style="margin-top:4px">${SC.pfPlus('poppen')}-Einstellungen <a class="vaf-ver" href="${REPO_URL}/blob/main/userscripts/poppen/changelog.txt" target="_blank" rel="noopener" title="Was ist neu? (Changelog)">${esc(VERSION)}</a><a class="vaf-hlink" href="${REPO_URL}/tree/main/userscripts/poppen#readme" target="_blank" rel="noopener">Anleitung</a><a class="vaf-hlink" href="${REPO_URL}/issues" target="_blank" rel="noopener">Fehler melden</a></h2><div class="vaf-info"><div>Derzeit blockiert: <span id="vaf-cur-n">…</span></div><div>Mit neuen Einstellungen: <b id="vaf-after-n">…</b></div></div><div id="vaf-set-body"></div>`;
       const body = el.querySelector('#vaf-set-body');
       const touch = () => { settingsDirty = true; projectLater(); };
       const lab = (text, path) => `<span data-path="${path}">${text}</span>`;
@@ -20892,6 +21124,7 @@
         for (const gk of GROUP_KEYS) {
           const g = draft.groups[gk];
           const c = card(body, GROUP_NAMES[gk]);
+          if (!body.__scErsteGruppe) body.__scErsteGruppe = c;   // 0.14.2: „Ausblenden“ kommt davor
           // Abhängige Einstellungen ausblenden: data-dep = v (Visuelle Einstufung), i (Ignorieren), vi (eines von beiden).
           // Ganze Zeilen fallen weg (Höhe sparen); Zellen in einer Zeile mit beiden Spalten werden nur unsichtbar
           // (data-keep), damit die andere Spalte Platz und Größe behält.
@@ -21074,9 +21307,13 @@
         // ---- 0.14.1: Ausblenden (SC.Ausblenden; mit „Speichern“) ----
         {
           const ca = card(body, 'Ausblenden');
-          const ab = SC.Ausblenden.abschnitt('poppen', { titel: '', draft, touch });
+          const ab = SC.Ausblenden.abschnitt('poppen', { titel: '', draft, touch, auswahl: (opts, wert, fn) => pkSelect(opts, wert, fn), schalter: (an, fn) => sw(an, fn) });
           ab.style.padding = '4px 16px 12px';
           ca.appendChild(ab);
+          // ganz oben, direkt vor den Profiltypen
+          const oben = (el) => { let x = el; while (x && x.parentElement !== body) x = x.parentElement; return x; };
+          const ziel = body.__scErsteGruppe && oben(body.__scErsteGruppe), mein = oben(ca);
+          if (ziel && mein && ziel !== mein) ziel.before(mein);
         }
 
         // ---- AWO-Faktor (Events) ----
@@ -21425,8 +21662,8 @@
         item.before(mk('vaf-pm-fick', 'Fickliste', () => goHash('fickliste'), fickIcon(1, 18)));
         // 0.8.15: „Quallen-Liste“ (XXL-Seite unter Entdecken) direkt hinter der Fickliste, nur für Moppel-Liebhaber
         if (mopOn()) item.before(mk('vaf-pm-xxl', `${xxlName()}-Liste`, () => { location.href = XXL_PATH + '#' + XXL_HASH; }, `<span style="display:inline-flex;font-size:18px">${xxlIconSvg(mopSeek())}</span>`));
-        item.before(mk('vaf-pm-scan', 'Popcorn+-Scan', () => openScanPopup(), oldManSvg(1)));
-        const esP = SC.einstellungenLink('poppen', 'Popcorn+-Einstellungen');
+        item.before(mk('vaf-pm-scan', SC.pfPlus('poppen') + '-Scan', () => openScanPopup(), oldManSvg(1)));
+        const esP = SC.einstellungenLink('poppen', SC.pfPlus('poppen') + '-Einstellungen');
         item.after(mk('vaf-pm-conf', esP.label, esP.oeffnen || (() => goHash('opa-schutz')), oldManPenSvg()));
         // Schalter vor „Unsichtbar“
         const inv = leafWithText(pop, 'Unsichtbar');
@@ -25999,12 +26236,13 @@
     }
 
     // ---------- 0.14.1: Ausblenden – Nachrichten und Kommentare von der höchsten Stufe (SC.Ausblenden) ----------
-    // „Ausblenden“ zählt wie poppens Papierkorb; Löschen gibt es für Unterhaltungen nicht (dort ebenfalls Ausblenden).
+    // „Ausblenden“ zählt wie poppens Papierkorb; Löschen (messenger/group/delete) entfernt die ganze Unterhaltung.
+    // group/list liefert mine_status (0 nichts, 1 gelöscht, 2 ausgeblendet, 3 gelesen, 4 ungelesen; Übergabe JOY+ 08.12.2026).
     function abLog(was, uid) { const l = G.get('ab_log', []) || []; l.push({ at: now(), was, uid: String(uid || '') }); G.set('ab_log', l.slice(-500)); }
     function popWeg(m, src, s = S()) {
       if (!m || String(m.uid) === String(Me.uid()) || SC.FL.uidsMitStatus('poppen').has(String(m.uid))) return null;
       const c = classify(m, src, s);
-      return c.gk && s.groups[c.gk].visual && c.stage === 3 && !c.white && !c.unclear ? c : null;
+      return c.gk && s.on !== false && s.groups[c.gk].visual && c.stage === 3 && !c.white && !c.unclear ? c : null;
     }
     // Unterhaltungen aufräumen (Hintergrundscan; beim Öffnen des Posteingangs nur die neuen). Erst wird blockiert (Opa-Scan),
     // dann gelesen und ausgeblendet. Unterhaltungen mit eigener Nachricht bleiben unberührt.
@@ -26023,14 +26261,17 @@
           for (const g of l) {
             if (bis && (g.last_updated || 0) * (g.last_updated > 1e12 ? 1 : 1000) < bis) { alt = true; continue; }
             if (g.group_type !== 1 || !g.group_data || ctx.stop()) continue;
+            const ms = Number(g.mine_status);
+            if (ms === 1 || (ms === 2 && a.weg !== 'loeschen')) continue;       // schon gelöscht oder schon ausgeblendet
             const u = g.group_data;
             const m = { uid: String(u.uid), nick: u.nickname || '', g: Array.isArray(u.gender) ? u.gender : [], ages: (u.age || []).map(Number).filter((x) => x > 0) };
             if (!popWeg(m, 'Nachrichten', s)) continue;
             const ml = await apiPost('messenger/message/list', { group_id: g.group_id });
             if (((ml && ml.list) || []).some((x) => String(x.author) === me)) continue;
             if (a.lesen && g.unread_count) await apiPost('messenger/group/read/toggle', { group_id: g.group_id, status: 0 });
-            if (a.weg) await apiPost('messenger/group/hide/toggle', { group_id: g.group_id, status: 1 });
-            abLog(`Unterhaltung ${a.lesen ? 'gelesen und ' : ''}ausgeblendet`, m.uid);
+            if (a.weg === 'loeschen') await apiPost('messenger/group/delete', { group_id: g.group_id });
+            else if (a.weg) await apiPost('messenger/group/hide/toggle', { group_id: g.group_id, status: 1 });
+            abLog(`Unterhaltung ${a.lesen ? 'gelesen und ' : ''}${a.weg === 'loeschen' ? 'gelöscht' : 'ausgeblendet'}`, m.uid);
             n++;
             await sleep(rand(600, 1400));
           }
@@ -26060,7 +26301,12 @@
         const k = m && popWeg(m, 'Interaktionen', s);
         if (!k) { out.push(c); continue; }
         ch = true;
-        if (w === 'loeschen') { apiPost('v2/comment/delete', { item_type: 12, id: c.comment_id }).then(() => abLog('Kommentar gelöscht', m.uid)).catch(() => {}); }
+        // Web-Aufruf v2/comment/delete; schlägt er fehl, der Weg der App (comment/delete {category, id}, Übergabe JOY+ 08.12.2026)
+        if (w === 'loeschen') {
+          apiPost('v2/comment/delete', { item_type: 12, id: c.comment_id })
+            .catch(() => apiPost('comment/delete', { category: 12, id: c.comment_id }))
+            .then(() => abLog('Kommentar gelöscht', m.uid)).catch(() => {});
+        }
         if ((c.children_amount || 0) > 0) out.push(Object.assign({}, c, { content: `[Kommentar von ${k.gk === 'w' ? 'einer' : 'einem'} ${lab(k.gk)} eingeklappt]` }));
       }
       return ch ? out : null;
@@ -26074,7 +26320,7 @@
       if (s.on !== false && GROUP_KEYS.some((g) => s.groups[g] && s.groups[g].ignore)) b.push('Blockieren');
       if (mopOn(s)) b.push('Vermessen');
       const ab = SC.Ausblenden.einstellung('poppen', s).nachrichten;
-      if (GROUP_KEYS.some((g) => s.groups[g] && s.groups[g].visual) && ab !== 'aus' && ab !== 'ausblenden') b.push('Aufräumen');
+      if (s.on !== false && GROUP_KEYS.some((g) => s.groups[g] && s.groups[g].visual) && ab !== 'aus' && ab !== 'ausblenden') b.push('Aufräumen');
       return b;
     }
     if (!IN_FRAME) setInterval(popAbBeimOeffnen, 5000);
@@ -26112,7 +26358,7 @@
         if (!/unsichtbar/i.test((b.closest('li,div') || {}).textContent || '')) continue;
         b.style.opacity = an ? '.4' : '';
         b.style.pointerEvents = an ? 'none' : '';
-        b.title = an ? 'Der Popcorn+-Scan läuft gerade unsichtbar im Hintergrund.' : '';
+        b.title = an ? 'Der ' + SC.pfPlus('poppen') + '-Scan läuft gerade unsichtbar im Hintergrund.' : '';
       }
     }
     if (!IN_FRAME) { SC.Scans.beiSperre(popSichtSperre); setInterval(popSichtSperre, 3000); }
@@ -27354,7 +27600,7 @@
             zurueck: async (p, info) => { if (info && info.mod) { await apiPost('group/moderator/promote', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 }); return 'wieder Moderator'; } return 'nichts zu tun'; } },
         ],
       });
-      if (typeof W.__scPopTest === 'function') W.__scPopTest({ Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo });   // nur für die Tests
+      if (typeof W.__scPopTest === 'function') W.__scPopTest({ popAufraeumen, Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo });   // nur für die Tests
       if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }
@@ -28249,7 +28495,7 @@
       r.ignore = e.ignore && !r.white;
       if (r.ignore) r.reason = `über der Grenze (${p.age} ≥ ${e.lim[2]})`;
       if (r.white) { r.near = false; r.reason = r.white; }
-      r.visual = !!grp.visual;
+      r.visual = !!grp.visual && s.on !== false;   // 0.14.2: Opa-Schutz inaktiv → keine visuelle Einstufung
       return r;
     }
     const STAGE_COL = SC.Gfx.STUFE_FARBE;
@@ -28931,6 +29177,7 @@
       const lastTxt = last ? `${last.mode === 'dry' ? 'Probelauf' : 'Blockieren'} am ${esc(new Date(last.at).toLocaleString('de-DE'))}: ${esc(last.why)} · ${last.seen} gesehen · ${last.hits} Treffer · ${last.done} blockiert${last.fail ? ` · ${last.fail} Fehler` : ''}` : '<span style="opacity:.6">noch keiner</span>';
       const ha = haParse(SC.haUrl());
       return `<style>${SET_CSS}${SLIDER_CSS}</style>
+        <section><h3>Ausblenden</h3><div data-k="ausbl"></div></section>
         <section><h3>Altersgrenzen</h3>
         ${['m', 'w', 'p'].map((gk) => grpHtml(gk, s)).join('')}</section>
         <section><h3>Whitelist</h3><div class="xs-grid">
@@ -28949,7 +29196,7 @@
         ${setRow('Höchstens je Lauf blockieren', `<input class="xs-in" data-k="max" type="number" min="1" value="${esc(gm('xh_oscan_max', 200))}" style="max-width:120px">`)}
         ${setRow('Letzter Lauf', lastTxt)}
         </div>
-        <div class="xs-btns"><button type="button" class="xh-button black" data-a="dry">Probelauf (zählt nur)</button><button type="button" class="xh-button red" data-a="block">${OWs()} blockieren</button></div></section>
+        <div class="xs-btns"><button type="button" class="xh-button red" data-a="block">${OWs()} blockieren</button></div></section>
         <section><h3>${OW()}-Schutz und Automatik</h3><div class="xs-grid">
         ${setRow(`${OW()}-Schutz aktiv`, sw('xhsc-set-on', s.on !== false), 'aus = nichts wird automatisch blockiert')}
         ${setRow('Automatik: Dating-Suche', sw('xhsc-set-asuche', !!(s.auto || {}).suche), 'Treffer beim Ansehen auf die Warteliste')}
@@ -28968,7 +29215,6 @@
         ${setRow('Hintergrundscan', `<select class="xs-in" data-k="scanint" style="max-width:240px">${SC.Scans.INTERVALLE.map(([h, t]) => `<option value="${h}"${h === SC.Scans.einstellung('xhamster').intervall ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`, SC.Scans.standText('xhamster', SC.FL.ichFuer('xhamster')))}
         ${setRow('Tiefenscans auch sichtbar', `${sw('xhsc-set-scansicht', SC.Scans.einstellung('xhamster').sichtbar)}`, 'xHamster hat keinen Unsichtbar-Modus; der Schalter gilt für spätere Funktionen')}
         </div></section>
-        <section><h3>Ausblenden</h3><div data-k="ausbl"></div></section>
         <section><h3>Home Assistant</h3><div class="xs-grid">
         ${setRow('Adresse', `${ha ? '<span>eingetragen</span> ' : '<span class="xs-warn">nicht eingetragen</span> '}<input class="xs-in" data-k="ha" type="password" autocomplete="off" placeholder="neue Adresse einfügen" style="max-width:360px;margin-top:6px">`, 'aus Home Assistant: Swinger Companion › Konfigurieren (gleiche Adresse wie beim JOYclub-Skript)')}
         ${setRow('Stand der Meldungen', SC.haStatus('xhamster', ['msg']).map((x) => `${'Zähler'}: <span class="${x.art === 'err' ? 'xs-warn' : ''}">${esc(x.text)}</span>`).join('<br>'), 'zuletzt von Home Assistant angenommen (0.8.10)')}
@@ -28990,13 +29236,22 @@
       q('[data-a=qclear]').onclick = () => { Q.clear(); setFill(box); };
       q('[data-k=cty]').onchange = (e) => gs('xh_oscan_cty', e.target.value.trim());
       q('[data-k=scanint]').onchange = (e) => SC.Scans.setzen('xhamster', { intervall: Number(e.target.value) });
-      q('[data-k=ausbl]').appendChild(SC.Ausblenden.abschnitt('xhamster', { titel: '' }));
+      // 0.14.2: Zeilen, Schalter (switcher) und Auswahl (xs-in) wie im übrigen xHamster+-Einstellungsbereich
+      {
+        const ziel = q('[data-k=ausbl]');
+        ziel.className = 'xs-grid';
+        let nr = 0;
+        const xhSchalter = (an, fn) => { const id = 'xhsc-ab-' + (nr++); const w = document.createElement('span'); w.innerHTML = `<input type="checkbox" class="switcher" id="${id}"${an ? ' checked' : ''}><label for="${id}" class="switcher-visible"></label>`; w.querySelector('input').addEventListener('change', (e) => fn(e.target.checked)); return w; };
+        const xhAuswahl = (opts, wert, fn) => { const sel = document.createElement('select'); sel.className = 'xs-in'; sel.style.maxWidth = '240px'; for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = v === wert; sel.appendChild(o); } sel.addEventListener('change', () => fn(sel.value)); return sel; };
+        const xhZeile = (l, ctl, h) => { const k = document.createElement('div'); k.className = 'xs-k'; k.textContent = l; if (h) { const sm = document.createElement('small'); sm.textContent = h; k.appendChild(sm); } const v = document.createElement('div'); v.appendChild(ctl); ziel.append(k, v); };
+        const kopf = SC.Ausblenden.abschnitt('xhamster', { titel: '', schalter: xhSchalter, auswahl: xhAuswahl, zeile: xhZeile });
+        ziel.before(kopf);
+      }
       q('#xhsc-set-scansicht').onchange = (e) => SC.Scans.setzen('xhamster', { sichtbar: !!e.target.checked });
       q('[data-k=max]').onchange = (e) => gs('xh_oscan_max', Math.max(1, parseInt(e.target.value, 10) || 200));
       const mc = q('[data-k=mopcty]'); if (mc) mc.onchange = (e) => gs('xh_mop_cty', e.target.value.trim());
       q('[data-k=ha]').onchange = (e) => { const v = e.target.value.trim(); if (!v) return; if (!haParse(v)) { uiToast('Das ist keine gültige Adresse.'); return; } SC.haUrlSet(v); setFill(box); uiToast('Home-Assistant-Adresse gespeichert.'); };
       // Start mit den Werten dieser Seite (ohne Rückfragen nach Land und Höchstzahl)
-      q('[data-a=dry]').onclick = () => oscanStart('dry', true);
       q('[data-a=block]').onclick = () => oscanStart('block', true);
       for (const wrap of box.querySelectorAll('.xs-sl2')) {
         const gk = wrap.dataset.g, key = wrap.dataset.k;
@@ -29069,7 +29324,7 @@
           const a = proto.cloneNode(true);
           a.className = String(proto.className).replace(/\buser-edit-tabs__item--\S+/g, '').replace(/\S*(active|current|selected)\S*/g, '').trim() + ' xhsc-set-tab';
           a.setAttribute('href', setUrl());
-          a.textContent = SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label;
+          a.textContent = SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen').label;
           a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); (SC.einstellungenLink('xhamster', '').oeffnen || setOpen)(); }, true);
           reiter.appendChild(a);
         }
@@ -29085,7 +29340,7 @@
       li.classList.add('xhsc-set-li');
       li.setAttribute('aria-current', 'false');
       const lab = li.querySelector('[class*="label-"]') || li;
-      lab.textContent = ' xHamster+-Einstellungen ';
+      lab.textContent = ' ' + SC.pfPlus('xhamster') + '-Einstellungen ';
       priv.after(li);
       li.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setOpen(); }, true);
     }
@@ -29098,7 +29353,7 @@
       ebene.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow:auto;padding:12px 16px 40px;box-sizing:border-box;'
         + 'background:' + (getComputedStyle(document.body).backgroundColor || '#fff') + ';color:' + (getComputedStyle(document.body).color || '#000');
       ebene.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>'
-        + esc(SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label) + '</b><button type="button" aria-label="Schließen" style="font-size:22px;background:none;border:0;color:inherit;cursor:pointer">✕</button></div>';
+        + esc(SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen').label) + '</b><button type="button" aria-label="Schließen" style="font-size:22px;background:none;border:0;color:inherit;cursor:pointer">✕</button></div>';
       const box = document.createElement('div');
       box.className = 'xhsc-set';
       ebene.appendChild(box);
@@ -29696,7 +29951,7 @@
           a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }, true);
           return a;
         };
-        const es = SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen');
+        const es = SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen');
         edit.after(mk('Fickliste', flOpen), mk(es.label, es.oeffnen || setOpen));
       }
     }
@@ -29717,7 +29972,7 @@
       d.className = String(ps.className).replace(/\bxh-dropdown\b/, '').trim() + ' xhsc-hdr';
       d.dataset.sig = sig;
       d.innerHTML = `<a class="${esc(a0.className)}" href="${esc(setUrl())}" title="${esc(`${OW()}-Schutz: ${n} blockiert`)}"><span class="${esc(ic0 ? ic0.className : 'xh-icon')}"><svg viewBox="0 0 640 1280" width="11" height="20" fill="currentColor" aria-hidden="true">${owFigure()}</svg></span> <div class="${esc(tx0 ? tx0.className : '')}"></div></a>`;
-      d.querySelector('a > div').textContent = String(n);
+      d.querySelector('a > div').textContent = '';   // 0.14.2: ohne Zahl (der Platz reicht nicht); die Zahl steht im Tooltip
       d.querySelector('a').addEventListener('click', (e) => { e.preventDefault(); setOpen(); });
       ps.after(d);
     }
@@ -29929,6 +30184,7 @@
         r = await blockSend(body);
         if (r.ok) break;
       }
+      if (r && r.ok && state && !r.schon) SC.Scans.zaehlen('xhamster', 'ignoriert');
       return r;
     }
     // Kopfzeilen fuer /x-api: die der Seite (falls schon gesehen), sonst x-requested-with selbst setzen; Namen ohne Doppel
@@ -30008,15 +30264,17 @@
         const v = quiet ? String(gm('xh_oscan_max', 200)) : prompt('Höchstens so viele in diesem Lauf blockieren:', String(gm('xh_oscan_max', 200)));
         if (v == null) return;
         max = Math.max(1, parseInt(v, 10) || 200); gs('xh_oscan_max', max);
-        const dry = gm('xh_oscan_last', null);
-        if (!still && (!dry || dry.mode !== 'dry' || now() - (dry.at || 0) > 86400000)) { if (!confirm('Seit einem Tag kein Probelauf. Trotzdem gleich blockieren?')) return; }
       }
+      // 0.14.2: kein Probelauf mehr vorab; bei inaktivem Opa-Schutz liest der Scan nur ein
+      if (mode === 'block' && !mainOn()) mode = 'dry';
       const countries = cty.split(/[,; ]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z]{2}$/.test(x));
       const st = { mode, plan, countries: countries.length ? countries : [''], pi: 0, ci: 0, page: 1, url: '', seen: 0, hits: 0, done: 0, fail: 0, skip: {}, verified: false, max, started: now(), list: [], err: 0 };
       // 0.5.0: Vorgemerkte, die inzwischen über der Grenze sind, zuerst
       st.vq = vmDue().map((p) => ({ id: p.id, nick: p.nick, age: p.age, bday: p.bday, g: p.gender }));
       if (still) st.still = true;
+      else { const m = SC.Scans.manuell('xhamster'); st.man = { beginn: m.beginn, snap: m.snap }; }
       gs(K.oscan, st);
+      if (!still) xhLauf();
       recEvent('Opa-Scan gestartet', { info: `${mode} · ${plan.map((x) => x.gender + '≥' + x.minAge).join(', ')} · ${st.countries.join(',') || 'alle'}` });
       oscanRun();
     }
@@ -30071,7 +30329,7 @@
           if (st.pi >= st.plan.length) { oscanDone(st, 'fertig'); break; }
           const pl = st.plan[st.pi];
           const url = oscanUrl(st);
-          uiStatus(`${OW()}-Scan (${st.mode === 'dry' ? 'Probelauf' : 'Blockieren'}): ${pl.gender} ab ${pl.minAge}, ${st.countries[st.ci] || 'alle Länder'}, Seite ${st.page} · ${st.hits} Treffer · ${st.done} blockiert`);
+          { const t = `${st.mode === 'dry' ? 'Nur einlesen' : 'Blockieren'}: ${pl.gender} ab ${pl.minAge}, ${st.countries[st.ci] || 'alle Länder'}, Seite ${st.page} · ${st.hits} Treffer · ${st.done} blockiert`; uiStatus(`${OW()}-Scan – ${t}`); xhLaufText(t, (st.pi + st.ci / Math.max(1, st.countries.length)) / Math.max(1, st.plan.length)); }
           let html = '';
           try {
             const res = await W.fetch(url, { credentials: 'include' });
@@ -30144,6 +30402,11 @@
       } finally { oscanBusy = false; }
     }
     function oscanDone(st, why) {
+      if (st.man) {
+        const stat = SC.Scans.manuell('xhamster', st.man).ende({ abgebrochen: why !== 'fertig' });
+        const l = SC.ScanDialog.laufVon('xhamster') || xhLauf(true);
+        l.fertig(SC.Scans.statZeile(stat, 'xhamster'), `${why === 'fertig' ? 'Fertig' : why[0].toUpperCase() + why.slice(1)}: ${st.seen} gesehen, ${st.hits} Treffer, ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''}.`);
+      }
       if (st.still) gs('xh_still_bis', now() + 2000);
       gs(K.oscan, null);
       gs('xh_oscan_lock', null);
@@ -30266,28 +30529,38 @@
     // 0.8.15: ein Scan-Eintrag – Probelauf oder Blockieren im Popup wählen (wie auf Poppen und EroNity)
     // 0.14: Auswahl im gemeinsamen Aufbau aller Plattformen (SC.ScanDialog), Knöpfe im xHamster-Grau
     function scanWahl() {
+      const lv = SC.ScanDialog.laufVon('xhamster');
+      if (lv && (lv.aktiv() || lv.versteckt())) { lv.zeigen(); return; }
+      const lst = gm(K.oscan, null);
+      if (lst && !lst.still) { xhLauf(); return; }
       const last = gm('xh_oscan_last', null);
       SC.ScanDialog.oeffnen({
-        pf: 'xhamster', titel: 'xHamster+-Scan', icon: `<svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>`,
-        stand: `${last ? `Letzter Lauf: ${esc(new Date(last.at).toLocaleString('de-DE'))} · ${esc(last.seen)} gesehen · ${esc(last.hits)} Treffer · ${esc(last.done)} blockiert<br>` : ''}Hintergrundscan: ${esc(SC.Scans.standText('xhamster', SC.FL.ichFuer('xhamster')))}`,
+        pf: 'xhamster', titel: SC.pfPlus('xhamster') + '-Scan', icon: `<svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>`,
+        stand: `${last ? `Zuletzt von Hand: ${esc(new Date(last.at).toLocaleString('de-DE'))} · ${esc(last.seen)} gesehen · ${esc(last.hits)} Treffer · ${esc(last.done)} blockiert<br>` : ''}Hintergrundscan: ${esc(SC.Scans.standText('xhamster', SC.FL.ichFuer('xhamster')))}`,
         zeilen: [],
-        modus: [{ k: 'dry', titel: 'Probelauf', sub: 'nur ansehen und Treffer zählen', an: true }, { k: 'block', titel: `${OWs()} blockieren`, sub: 'Treffer gleich blockieren' }],
-        start: 'xHamster+-Scan starten',
-        onStart: (_, m) => oscanStart(m || 'dry'),
+        hinweis: mainOn() ? `Treffer werden gleich blockiert (höchstens ${gm('xh_oscan_max', 200)} je Lauf).` : `${OW()}-Schutz inaktiv: der Scan liest nur ein, blockiert wird nichts.`,
+        start: SC.pfPlus('xhamster') + '-Scan starten',
+        onStart: () => oscanStart('block', true),
       });
     }
+    // 0.14.2: Fortschritt im gemeinsamen Aufbau (In den Hintergrund / Abbrechen, am Ende Statistik und Schließen)
+    function xhLauf(versteckt = false) {
+      return SC.ScanDialog.lauf({ pf: 'xhamster', titel: SC.pfPlus('xhamster') + '-Scan', versteckt,
+        icon: `<svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>`,
+        abbrechen: () => { const st = gm(K.oscan, null); if (st) oscanDone(st, 'abgebrochen'); } });
+    }
+    const xhLaufText = (t, f) => { const l = SC.ScanDialog.laufVon('xhamster'); if (l) { l.text(t); if (f != null) l.anteil(f); } };
     const ACTIONS = [
       { g: 'fl', icon: 'fick', label: () => 'Fickliste', fn: flOpen },
       // 0.8.15: „Quallen-Liste“ (Moppel-Suche) direkt hinter der Fickliste, nur für Moppel-Liebhaber
       { g: 'fl', icon: 'xxl', label: () => `${(rules().moppel.labels || [])[5] || 'XXL'}-Liste`, fn: () => { location.href = mopUrl(mopCountries()[0] || ''); }, dd: () => !!rules().moppel.on, tm: false },
       // 0.8.15: Profil-Menü wie auf Poppen – ein Scan-Eintrag (Probelauf oder Blockieren wählt das Popup), Schutz mit Stift, Schalter
-      { g: 'fl', icon: 'figur', label: () => 'xHamster+-Scan', fn: scanWahl, dd: () => !running() && SC.hostErlaubt('massenScans') },
-      { g: 'fl', icon: 'figurStift', label: () => SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label, ddLabel: () => SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label, fn: () => (SC.einstellungenLink('xhamster', '').oeffnen || setOpen)() },
+      { g: 'fl', icon: 'figur', label: () => SC.pfPlus('xhamster') + '-Scan', fn: scanWahl, dd: () => !running() && SC.hostErlaubt('massenScans') },
+      { g: 'fl', icon: 'figurStift', label: () => SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen').label, ddLabel: () => SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen').label, fn: () => (SC.einstellungenLink('xhamster', '').oeffnen || setOpen)() },
       { g: 'fl', icon: 'schutz', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
       { g: 'opa', icon: 'figur', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv ✓ (ausschalten)' : 'aus (einschalten)'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
-      { g: 'opa', icon: 'scan', label: () => 'xHamster+-Scan: Probelauf (zählt nur)', fn: () => oscanStart('dry'), dd: () => SC.hostErlaubt('massenScans') },
-      { g: 'opa', icon: 'block', label: () => `xHamster+-Scan: ${OWs()} blockieren`, fn: () => oscanStart('block'), dd: () => SC.hostErlaubt('massenScans') },
+      { g: 'opa', icon: 'block', label: () => `${SC.pfPlus('xhamster')}-Scan: ${OWs()} blockieren`, fn: scanWahl, dd: () => SC.hostErlaubt('massenScans') },
       { g: 'opa', icon: 'scan', label: () => 'Interaktionen prüfen: Probelauf (Anfragen, Chats, Benachrichtigungen)', fn: () => iscanStart('dry') },
       { g: 'opa', icon: 'block', label: () => `Interaktionen prüfen: ${OWs()} blockieren`, fn: () => iscanStart('block') },
       { g: 'opa', icon: 'reload', label: () => 'Blockierliste abgleichen', fn: () => blockSync().then(relaxCheck).catch((e) => uiStatus('Blockierliste: ' + e.message)) },
@@ -30469,7 +30742,7 @@
       const figNeu = owFigure();
       if (fig && fig.dataset.f !== figNeu.length + OW()) { fig.innerHTML = figNeu; fig.dataset.f = figNeu.length + OW(); }
       const n = a.querySelector('.xhsc-head-n');
-      const t = blocked ? (blocked > 999 ? '999+' : String(blocked)) : '';
+      const t = '';   // 0.14.2: ohne Zahl der Blockierten (der Platz reicht nicht); die Zahl steht im Tooltip
       if (n.textContent !== t) n.textContent = t;
       n.style.display = t ? '' : 'none';
     }
@@ -31233,8 +31506,18 @@
       const z = document.createElement('a');
       z.href = '#';
       z.className = 'ern-opa-zahl';
-      z.innerHTML = `<b>${OPA_SVG(26)}</b>`; // ohne Zahl: die wird zu gross
-      const malen = () => { const an = R.isOn(); z.style.setProperty('opacity', an ? '1' : '.45', 'important'); z.title = omaT(an ? 'Opa-Schutz aktiv – Klick schaltet aus' : 'Opa-Schutz aus – Klick schaltet ein'); };
+      // 0.14.2: wieder mit Zahl der Blockierten – klein als Plakette oben rechts (zur Ansicht; der Text allein war zu gross)
+      z.innerHTML = `<b>${OPA_SVG(26)}</b><span class="ern-opa-n"></span>`;
+      z.style.setProperty('position', 'relative', 'important');
+      const zn = z.querySelector('.ern-opa-n');
+      zn.style.cssText = 'position:absolute!important;top:-5px!important;right:-9px!important;min-width:16px!important;height:16px!important;padding:0 4px!important;box-sizing:border-box!important;border-radius:8px!important;background:#b3261e!important;color:#fff!important;font:700 10px/16px Roboto,Arial,sans-serif!important;text-align:center!important;pointer-events:none!important';
+      const malen = () => {
+        const an = R.isOn(), n = Object.keys(ignoriert()).length;
+        z.style.setProperty('opacity', an ? '1' : '.45', 'important');
+        zn.textContent = n > 999 ? '999+' : String(n);
+        zn.style.setProperty('display', n ? 'block' : 'none', 'important');
+        z.title = omaT(`${an ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus'} · ${n} blockiert – Klick schaltet ${an ? 'aus' : 'ein'}`);
+      };
       malen();
       z.addEventListener('click', (e) => { e.preventDefault(); R.setOn(!R.isOn()); malen(); toastErn(omaT(R.isOn() ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt')); setTimeout(() => location.reload(), 900); });
       me.prepend(z);
@@ -31262,10 +31545,10 @@
       const profil = oben.find((a) => /^profil\.php/.test(a.getAttribute('href') || ''));
       const neu = [eintrag('Fickliste', gehe(SEITE_FL), 1)];
       if (moppelAn()) neu.push(eintrag(quallenName() + '-Liste', gehe(SEITE_QU), 2));
-      if (SC.hostErlaubt('massenScans')) neu.push(eintrag('EroNity+-Scan', opaScanFrage));
+      if (SC.hostErlaubt('massenScans')) neu.push(eintrag(SC.pfPlus('eronity') + '-Scan', opaScanFrage));
       if (profil) profil.after(...neu); else dd.prepend(...neu);
       const einst = oben.find((a) => /^settings\.php$/.test(a.getAttribute('href') || ''));
-      const esE = SC.einstellungenLink('eronity', 'EroNity+-Einstellungen');
+      const esE = SC.einstellungenLink('eronity', SC.pfPlus('eronity') + '-Einstellungen');
       const schutz = eintrag(esE.label, esE.oeffnen || gehe(SEITE_OPA), 'stift', 'ern-sub');
       if (einst) einst.after(schutz); else dd.insertBefore(schutz, vor);
       // Quallen-Suche ist (wie auf Poppen) ein an-/abwählbarer Teil des Opa-Scans; „Gedächtnis exportieren“ nur in den Einstellungen
@@ -31322,7 +31605,7 @@
           else if (wl) { const w = schild('#ffffff', grund); w.style.setProperty('color', '#000', 'important'); l.append(w, Object.assign(document.createElement('span'), { textContent: (st ? `${st.label} \u00b7 ${alter.join('/')} \u2013 ` : '') + 'wird nie blockiert' })); }
           else if (st) l.append(schild(st.ign ? OPA_FARBE.rot : st.farbe, `${st.label} \u00b7 ${alter.join('/')}`), Object.assign(document.createElement('span'), { textContent: st.ign ? 'w\u00fcrde blockiert: \u201eIgnorieren ab\u201c erreicht' : 'unter der Grenze' }));
           else l.append(Object.assign(document.createElement('span'), { textContent: info.typ ? 'Profiltyp nicht eingeteilt' : 'Alter unbekannt' }));
-          const frei = SC.gm(K_BLOCK_FREI, true) !== false;
+          const frei = true /* 0.14.2: Blockieren ohne Freigabe */;
           const bk = opaKnopf('Blockieren');
           bk.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); if (frei && !ign && !wl) blockStarten([{ n }], true); }, true);
           if (!frei || ign || wl) { bk.style.setProperty('opacity', '.45', 'important'); bk.title = ign ? 'schon blockiert' : wl ? `geschützt (${grund})` : 'Blockieren ist noch nicht freigegeben'; }
@@ -31492,7 +31775,7 @@
       const e = R.einstufen({ gk: g, ages: alter }, quelle, s);
       const stufe = e.stage;
       const lab = (G.labels || R.DEFAULTS.groups[g].labels)[(stufe - 1) * 2];
-      return { g, stufe, ign: !!G.ignore && e.over, sichtbar: !!G.visual, label: lab, farbe: STUFE_FARBE[stufe] };
+      return { g, stufe, ign: !!G.ignore && e.over, sichtbar: !!G.visual && R.isOn(), label: lab, farbe: STUFE_FARBE[stufe] };
     }
     // Nie einstufen oder blockieren (wie auf xHamster „immer ausgenommen“): ich selbst, Whitelist, Kontakte (Freundschaft)
     // und alle Personen der Fickliste (auch mit gleichem Nick auf einer anderen Plattform)
@@ -31770,8 +32053,23 @@
     let scanLaeuft = false;
     let scanStopp = false;   // Stopp-Knopf in diesem Tab
     function scanStand() { return SC.gm(K_SCAN, null); }
+    // 0.14.2: Fortschritt im gemeinsamen Aufbau (In den Hintergrund / Abbrechen, am Ende Statistik und Schließen)
+    function ernLauf(versteckt = false) {
+      return SC.ScanDialog.lauf({ pf: 'eronity', titel: SC.pfPlus('eronity') + '-Scan', icon: OPA_SVG(28), versteckt,
+        abbrechen: () => {
+          scanStopp = true; bqStopp = true;
+          const st = scanStand(); if (st && st.running) { st.running = false; st.why = 'angehalten'; SC.gs(K_SCAN, st); }
+          const b = SC.gm(K_BST, null); if (b && b.running) { b.running = false; b.why = 'angehalten'; SC.gs(K_BST, b); }
+        } });
+    }
+    function ernFertig(man, text, abgebrochen = false) {
+      const stat = SC.Scans.manuell('eronity', man).ende({ abgebrochen });
+      (SC.ScanDialog.laufVon('eronity') || ernLauf(true)).fertig(SC.Scans.statZeile(stat, 'eronity'), text);
+    }
     function scanPanel(text, fertig) {
       if ((scanStand() || {}).still) return;   // 0.14: Hintergrundscan ohne Anzeige
+      const lv = SC.ScanDialog.laufVon('eronity');
+      if (lv) { if (!fertig) lv.text(text); return; }
       let p = document.getElementById('ern-scan-panel');
       if (!p) {
         p = el('div', { id: 'ern-scan-panel' });
@@ -31786,8 +32084,10 @@
       const st = { running: true, still, modus, start: 0, seiten: 0, gesehen: 0, treffer: 0, at: Date.now(), tab: SC.TAB_ID, why: '',
         alle: quellen.alle !== false, phase: quellen.alle !== false ? 'alle' : 'qu',
         qu: quellen.quallen ? { schritte: quSchritte(R.load(), still), i: 0, start: 0, cry: '', max: 0, gefunden: 0, neu: 0, mi: 0, gemessen: 0, mess: null } : null };
+      if (!still) { const m = SC.Scans.manuell('eronity'); st.man = { beginn: m.beginn, snap: m.snap }; }
       SC.gs(K_SCAN, st);
       SC.gs(K_TREFFER, []);
+      if (!still) ernLauf();
       try { await ignoreAbgleichen(); } catch (e) { /* weiter mit altem Stand */ }
       await schutzlistenAktuell(0);   // Fickliste und Kontakte frisch: die werden nie Treffer
       opaScanLauf();
@@ -31836,7 +32136,10 @@
         // Quallen-Suche als letzte Quelle (wie die XXL-Suche auf Poppen)
         if (st.running && st.qu) { st.phase = 'qu'; SC.gs(K_SCAN, st); await quallenPhase(st); }
         if (st.running) { st.running = false; st.why = 'fertig'; }
-        if (st.why === 'fertig' && st.modus === 'block') setTimeout(() => blockStarten(SC.gm(K_TREFFER, []) || [], false, !!st.still), 500);
+        // 0.14.2: Blockieren ist der letzte Schritt des Scans (ohne Rückfrage); die Statistik kommt danach
+        const weiterBlock = st.why === 'fertig' && st.modus === 'block' && R.isOn();
+        if (weiterBlock) setTimeout(() => blockStarten(SC.gm(K_TREFFER, []) || [], false, !!st.still, st.man || null).then((n) => { if (!n && st.man) ernFertig(st.man, `Fertig: ${st.gesehen} gesehen, ${st.treffer} Treffer.`); }), 500);
+        else if (st.man) setTimeout(() => ernFertig(st.man, `${st.why === 'fertig' ? 'Fertig' : 'Abgebrochen (' + st.why + ')'}: ${st.gesehen} gesehen, ${st.treffer} Treffer.`, st.why !== 'fertig'), 0);
         st.ende = Date.now();
         SC.gs(K_SCAN, st);
         SC.gs(K_MIT, mitglieder());
@@ -31844,6 +32147,7 @@
       } catch (e) {
         st.running = false; st.why = 'Fehler: ' + e.message; SC.gs(K_SCAN, st);
         scanPanel('Opa-Scan abgebrochen: ' + e.message, true);
+        if (st.man) ernFertig(st.man, 'Abgebrochen: ' + e.message, true);
       } finally { scanLaeuft = false; }
     }
     // ---- Quallen-Suche (Teil des Opa-Scans, nur für Moppel-Liebhaber)
@@ -31984,7 +32288,7 @@
       if (s.on !== false && ['m', 'w', 'p'].some((g) => s.groups[g] && s.groups[g].ignore)) b.push('Blockieren');
       if (moppelAn()) b.push('Vermessen');
       const ab = SC.Ausblenden.einstellung('eronity', s).nachrichten;
-      if (['m', 'w', 'p'].some((g) => s.groups[g] && s.groups[g].visual) && ab !== 'aus' && ab !== 'ausblenden') b.push('Aufräumen');
+      if (s.on !== false && ['m', 'w', 'p'].some((g) => s.groups[g] && s.groups[g].visual) && ab !== 'aus' && ab !== 'ausblenden') b.push('Aufräumen');
       return b;
     }
     // ---- 0.14: Hintergrundscan EroNity+ (SC.Scans): Opa-Scan und Quallen-Suche ohne Anzeige; EroNity hat keinen Unsichtbar-Modus
@@ -31997,8 +32301,7 @@
         if (ctx.bedarf.includes('Blockieren') || ctx.bedarf.includes('Vermessen')) await ctx.schritt('Scan', async () => {
           const st0 = scanStand();
           if (!(st0 && st0.running) && !(st0 && (st0.at || 0) >= ctx.beginn)) {
-            const frei = SC.gm(K_BLOCK_FREI, true) !== false;
-            await opaScanStarten(frei ? 'block' : 'dry', { alle: ctx.bedarf.includes('Blockieren'), quallen: ctx.bedarf.includes('Vermessen') }, true);
+            await opaScanStarten(R.isOn() ? 'block' : 'dry', { alle: ctx.bedarf.includes('Blockieren'), quallen: ctx.bedarf.includes('Vermessen') }, true);
           } else if (st0 && st0.running) opaScanLauf();
           while (!ctx.stop()) { const st = scanStand(); if (!st || !st.running) break; await SC.sleep(5000); }
         });
@@ -32024,7 +32327,7 @@
       const st = scanStand() || {};
       const tab = el('div', { style: 'max-height:50vh;overflow:auto' }, ...t.slice(0, 500).map((x) => el('div', { style: 'display:grid;grid-template-columns:1fr 90px 120px;gap:8px;padding:3px 0;border-bottom:1px solid #2e3036' },
         el('a', { href: 'profil.php?n=' + encodeURIComponent(x.n), text: x.n, target: '_blank' }), el('span', { text: `${({ m: 'Mann', w: 'Frau', p: 'Paar', ts: 'Trans', tv: 'Transvestit' })[x.t] || x.t}, ${x.a}` }), el('span', { text: x.l }))));
-      const frei = SC.gm(K_BLOCK_FREI, true) !== false;
+      const frei = true /* 0.14.2: Blockieren ohne Freigabe */;
       popup(`Opa-Scan: ${t.length} Treffer`, [
         el('p', { class: 'ern-s-intro', text: `${st.gesehen || 0} Mitglieder gesehen${st.ende ? ' bis ' + new Date(st.ende).toLocaleString('de-DE') : ''}. Diese Treffer würden blockiert – nach den heutigen Regeln geprüft: „Ignorieren ab“ erreicht, nicht auf Whitelist, Fickliste oder Kontaktliste, noch nicht blockiert.${(SC.gm(K_TREFFER, []) || []).length > t.length ? ` ${(SC.gm(K_TREFFER, []) || []).length - t.length} Treffer des Scans fallen inzwischen weg.` : ''}` }),
         t.length ? tab : grau('Keine Treffer.'),
@@ -32063,6 +32366,8 @@
     }
     function blockPanel(text, fertig) {
       if ((SC.gm(K_BST, null) || {}).still) return;
+      const lv = SC.ScanDialog.laufVon('eronity');
+      if (lv) { if (!fertig) lv.text(text); return; }
       let p = document.getElementById('ern-scan-panel');
       if (!p) { p = el('div', { id: 'ern-scan-panel' }); document.body.append(p); }
       p.replaceChildren(...[el('span', { html: OPA_SVG(20) }), el('span', { text }),
@@ -32070,19 +32375,21 @@
           : knopf('Stopp', { tun: () => { bqStopp = true; const st = SC.gm(K_BST, null); if (st) { st.running = false; st.why = 'angehalten'; SC.gs(K_BST, st); } } })].filter(Boolean));
     }
     // still (0.14, Hintergrundscan): ohne Rückfrage und ohne Anzeige
-    async function blockStarten(liste, einzeln, still = false) {
+    //  man (0.14.2): Lauf eines von Hand gestarteten Scans → ohne Rückfrage, am Ende dessen Statistik; → Anzahl in der Warteliste
+    async function blockStarten(liste, einzeln, still = false, man = null) {
       await schutzlistenAktuell(0);
       const ign = ignoriert();
       const s0 = R.load();
       // aus einem Scan: nur, wer nach den heutigen Regeln noch Treffer ist; einzeln (Profil): nur Schutzlisten
       const q = liste.filter((x) => x && x.n && !ign[nk(x.n)] && !aufWhitelist(x.n, s0) && (einzeln || nochTreffer(x, s0)));
-      if (!q.length) { if (!still) toastErn('Niemand zu blockieren'); return; }
-      if (still) {
+      if (!R.isOn() && !einzeln) return 0;                  // 0.14.2: Opa-Schutz inaktiv → nichts blockieren
+      if (!q.length) { if (!still && !man) toastErn('Niemand zu blockieren'); return 0; }
+      if (still || man) {
         SC.gs(K_BQ, q);
-        SC.gs(K_BST, { running: true, still: true, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
+        SC.gs(K_BST, { running: true, still: !!still, man, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
         bqStopp = false;
         blockLauf();
-        return;
+        return q.length;
       }
       const std = (q.length * 3.75 / 3600);
       const zu = popup(omaT(`${q.length} Mitglieder blockieren?`), [
@@ -32109,6 +32416,7 @@
           if (bqStopp || !jetzt || !jetzt.running) { st.running = false; st.why = (jetzt && jetzt.why) || 'angehalten'; break; }
           const q = SC.gm(K_BQ, []) || [];
           if (!q.length) { st.running = false; st.why = 'fertig'; break; }
+          if (!R.isOn() && !q[0].e) { st.running = false; st.why = 'angehalten (Opa-Schutz inaktiv)'; break; }   // 0.14.2: Warteliste bleibt stehen
           const x = q[0];
           // inzwischen geschützt (Fickliste, Kontakt, Whitelist)? auslassen
           if (aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { SC.gs(K_BQ, q.slice(1)); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
@@ -32116,7 +32424,7 @@
           blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''} · ${x.n}`));
           let r;
           try { r = await blockiere(x.n); } catch (e) { r = { ok: false, msg: e.message, hart: true }; }
-          if (r.ok) { st.done++; fehlerFolge = 0; } else {
+          if (r.ok) { st.done++; fehlerFolge = 0; SC.Scans.zaehlen('eronity', 'ignoriert'); } else {
             st.fail++; fehlerFolge++; st.fehler = `${x.n}: ${r.msg}`;
             // gleich der erste scheitert, das Formular fehlt oder dreimal hintereinander: anhalten statt weiterzuhämmern
             if (r.hart || fehlerFolge >= 3 || st.done === 0) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; SC.gs(K_BQ, q); break; }
@@ -32128,7 +32436,8 @@
       } finally {
         st.ende = Date.now(); SC.gs(K_BST, st); bqLaeuft = false;
         blockPanel(omaT(`Opa-Schutz: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''} – ${st.why}`), true);
-        if (/Fehler/.test(st.why)) toastErn(st.why);
+        if (st.man) ernFertig(st.man, omaT(`${st.why === 'fertig' ? 'Fertig' : st.why}: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''}.`), st.why !== 'fertig');
+        else if (/Fehler/.test(st.why)) toastErn(st.why);
       }
     }
 
@@ -32289,7 +32598,7 @@
       const zahlE = (v, setze) => { const z = zahl(v); z.addEventListener('input', () => { setze(+z.value || 0); neu(); }); return z; };
       const textE = (v, setze) => { const t = txt(v); t.addEventListener('input', () => { setze(t.value.trim()); neu(); }); return t; };
       const s = el('div', { class: 'ern-seite' });
-      s.append(el('h1', {}, el('span', { html: OPA_SVG(30, ' style="fill:currentColor;align-self:center"') }), 'EroNity+-Einstellungen', el('small', { text: 'Swinger Companion ' + SC.VER })));
+      s.append(el('h1', {}, el('span', { html: OPA_SVG(30, ' style="fill:currentColor;align-self:center"') }), SC.pfPlus('eronity') + '-Einstellungen', el('small', { text: 'Swinger Companion ' + SC.VER })));
       const ign = ignoriert();
       s.append(el('div', { class: 'ern-s-info' }, el('span', { text: 'Derzeit blockiert (EroNity):' }), el('b', { text: String(Object.keys(ign).length) }),
         el('span', { text: 'Mitglieder mit bekanntem Alter:' }), el('b', { text: String(Object.keys(mitglieder()).length) })));
@@ -32324,8 +32633,10 @@
         gS.zeile('Tiefenscans auch sichtbar', 'EroNity hat keinen Unsichtbar-Modus: Profile werden immer sichtbar aufgerufen', schalter(!!sc.sichtbar, 'ja', (v) => { sc.sichtbar = v; }));
         s.append(gS);
         // 0.14.1: Ausblenden (mit „Speichern“)
-        const gA = sektion('Ausblenden');
-        gA.append(SC.Ausblenden.abschnitt('eronity', { titel: '', draft: d }));
+        // 0.14.2: Zeilen, Schalter und Klapplisten wie im übrigen EroNity+-Einstellungsbereich (lesbar im dunklen Aufbau)
+        const gA = sektion('Ausblenden', SC.Ausblenden.EINLEITUNG);
+        const ernAuswahl = (opts, wert, fn) => { const sel = el('select', {}, ...opts.map(([v, t]) => el('option', { value: v, text: t, selected: v === wert }))); sel.addEventListener('change', () => { fn(sel.value); neu(); }); return sel; };
+        SC.Ausblenden.abschnitt('eronity', { titel: '', einleitung: false, draft: d, touch: neu, schalter: (an, fn) => schalter(an, 'an', fn), auswahl: ernAuswahl, zeile: (l, ctl, h) => gA.zeile(l, h, ctl) });
         s.append(gA);
       }
 
@@ -32454,6 +32765,7 @@
       #thebody .ern-tg.ern-an i::after { left: 18px !important; }
       #thebody .ern-seite input[type=number], #thebody .ern-seite input[type=text], #thebody .ern-seite input[type=date], #thebody .ern-seite select {
         background: #1b1c20 !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 6px !important; padding: 5px 8px !important; font: 14px Roboto, Arial, sans-serif !important; }
+      #thebody .ern-seite select option { background: #1b1c20 !important; color: #e4e4e7 !important; }
       #thebody .ern-seite input[type=number] { width: 64px !important; }
       #thebody .ern-s-btn { display: inline-flex !important; align-items: center !important; gap: 6px !important; background: #3a3d44 !important; color: #f1f1f3 !important; border: 0 !important; border-radius: 6px !important;
         padding: 7px 14px !important; font: 600 14px Roboto, Arial, sans-serif !important; cursor: pointer !important; white-space: nowrap !important; }
@@ -32620,18 +32932,21 @@
       return hg;
     }
     async function scanPopup() {
+      const lv = SC.ScanDialog.laufVon('eronity');
+      if (lv && (lv.aktiv() || lv.versteckt())) { lv.zeigen(); return; }
+      const lst = scanStand(), bst = SC.gm(K_BST, null);
+      if ((lst && lst.running && !lst.still) || (bst && bst.running && bst.man)) { ernLauf(); return; }
       const stand = el('p', { class: 'ern-scan-stand' }, 'Blockiert: ', el('b', { text: '…' }), ' · Warteliste: ', el('b', { text: '0' }), ' · Vorgemerkt: ', el('b', { text: '–' }));
       const gw = frage('Gruppen (Whitelist)', '… Gruppen, – verwaltet', true);
       const gb = frage('Gruppen (Blacklist)', '… Gruppen, in denen du Mitglied bist', false);
-      const md = modus();
-      const frei = SC.gm(K_BLOCK_FREI, true) !== false;
-      if (!frei) { const r2 = md.querySelectorAll('input')[1]; r2.disabled = true; r2.closest('label').classList.add('ern-gesperrt'); r2.closest('label').title = 'erst nach Deiner Freigabe der Probelauf-Treffer'; }
+      // 0.14.2: kein Probelauf mehr – Treffer werden gleich blockiert (bei inaktivem Opa-Schutz liest der Scan nur ein)
+      const md = el('p', { class: 'ern-scan-stand', text: R.isOn() ? 'Treffer werden am Ende gleich blockiert.' : 'Opa-Schutz inaktiv: der Scan liest nur ein, blockiert wird nichts.' });
       const letzt = scanStand();
       const fAlle = frage('Alle Mitglieder', 'EroNity \u201eAlle Mitglieder\u201c: Alter steht in der Liste, keine Profilaufrufe', true);
       // wie die XXL-Suche auf Poppen: nur für Moppel-Liebhaber; braucht den Körperbau-Filter (Konto mit RealityCheck)
       const fQu = moppelAn() ? frage(`${quallenName()}-Suche`, `Frauen und Paare mit Körperbau Mollig/Übergewichtig über die Mitgliedersuche${SC.gm('ern_vermessen', true) === false ? '' : ', danach selbst vermessen (BMI aus Grösse/Gewicht, ruft jedes Profil einmal auf)'}; Treffer in die ${quallenName()}-Liste`, true) : null;
       if (fQu) suchFilter().then((f) => { if (!f.koerper) { const i = fQu.querySelector('input'); i.checked = false; i.disabled = true; fQu.classList.add('ern-gesperrt'); fQu.querySelector('span').textContent = 'Mit diesem Konto ist der Körperbau-Filter gesperrt (EroNity gibt ihn nach einem RealityCheck frei).'; } }).catch(() => {});
-      const hg = scanFenster(`<span style="display:flex;align-items:center;gap:10px">${OPA_SVG(28)}EroNity+-Scan</span>`, [
+      const hg = scanFenster(`<span style="display:flex;align-items:center;gap:10px">${OPA_SVG(28)}${SC.pfPlus('eronity')}-Scan</span>`, [
         stand,
         fAlle,
         frage('Interaktionen', 'Posteingang, Fans und Ereignisse (kommt noch)', false, true),
@@ -32642,13 +32957,13 @@
         gw, gb,
         letzt && letzt.ende ? el('p', { class: 'ern-scan-stand', text: `Letzter Lauf: ${new Date(letzt.ende).toLocaleString('de-DE')} \u00b7 ${letzt.why} \u00b7 ${letzt.gesehen} gesehen \u00b7 ${letzt.treffer} Treffer` }) : null,
         md,
-      ], 'EroNity+-Scan starten');
+      ], SC.pfPlus('eronity') + '-Scan starten');
       gw.classList.add('ern-gesperrt'); gw.querySelector('input').disabled = true; gw.querySelector('input').checked = false;
       gb.classList.add('ern-gesperrt'); gb.querySelector('input').disabled = true;
       const startKn = hg.querySelector('.ern-scan-start');
       startKn.disabled = false; startKn.title = '';
       startKn.addEventListener('click', () => {
-        const block = md.querySelectorAll('input')[1].checked && frei;
+        const block = R.isOn();
         const alle = fAlle.querySelector('input').checked;
         const qu = !!fQu && fQu.querySelector('input').checked && !fQu.querySelector('input').disabled;
         if (!alle && !qu) { toastErn('Bitte mindestens eine Quelle wählen'); return; }
@@ -32685,7 +33000,7 @@
       const regeln = R.load();
       const lab = (st) => ((regeln.moppel && regeln.moppel.labels) || [])[(st - 1) * 2] || ('Stufe ' + st);
       s.append(el('h1', {}, el('span', { html: QUALLE_SVG(32), style: 'color:#f2a7c3;display:inline-flex' }), name + '-Liste'));
-      s.append(el('p', { class: 'ern-s-intro', text: `Treffer der ${name}-Suche im EroNity+-Scan: Frauen und Paare mit Körperbau Mollig oder Übergewichtig, eingestuft nach BMI (aus Grösse/Gewicht im Profil), sonst nach Körperbau (Mollig = ${lab(1)}, Übergewichtig = ${lab(2)}).` }));
+      s.append(el('p', { class: 'ern-s-intro', text: `Treffer der ${name}-Suche im ${SC.pfPlus('eronity')}-Scan: Frauen und Paare mit Körperbau Mollig oder Übergewichtig, eingestuft nach BMI (aus Grösse/Gewicht im Profil), sonst nach Körperbau (Mollig = ${lab(1)}, Übergewichtig = ${lab(2)}).` }));
       s.append(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px' }, knopf(omaT('Opa-Scan starten'), { rot: true, tun: (e) => { e.preventDefault(); scanPopup(); } })));
       const fName = txt('', 'Name …'), fOrt = txt('', 'Stadt oder Region');
       const fStufe = el('select', {}, el('option', { value: '', text: 'alle' }), ...[1, 2, 3].map((i) => el('option', { value: String(i), text: `Stufe ${i}: ${lab(i)}` })), el('option', { value: 'nv', text: 'nicht vermessen' }));
@@ -32721,7 +33036,7 @@
             fl, el('span', { class: 'ern-fl-datum' }, grau('gefunden'), el('br'), new Date(x.first || x.at).toLocaleDateString('de-DE')));
         }));
         if (rows.length > zeigen) box.append(knopf(`Weitere ${Math.min(200, rows.length - zeigen)} anzeigen`, { rund: true, tun: (e) => { e.preventDefault(); zeigen += 200; zeichnen(); } }));
-        if (!alle.length) box.append(grau(`Noch leer: im EroNity+-Scan die ${name}-Suche anhaken.`));
+        if (!alle.length) box.append(grau(`Noch leer: im ${SC.pfPlus('eronity')}-Scan die ${name}-Suche anhaken.`));
       };
       for (const f of [fName, fOrt, fVon, fBis]) f.addEventListener('input', () => { zeigen = 200; zeichnen(); });
       for (const f of [fStufe, fG, fRg]) f.addEventListener('change', () => { zeigen = 200; zeichnen(); });
@@ -32789,7 +33104,7 @@
       const seite = welche === 'opa' ? seiteOpaEcht() : welche === 'qu' ? seiteQuallen() : seiteFickliste();
       seite.dataset.welche = welche;
       box.prepend(seite);
-      document.title = ({ opa: 'EroNity+-Einstellungen', fl: 'Meine Fickliste', qu: quallenName() + '-Liste' })[welche] + ' – EroNity';
+      document.title = ({ opa: SC.pfPlus('eronity') + '-Einstellungen', fl: 'Meine Fickliste', qu: quallenName() + '-Liste' })[welche] + ' – EroNity';
       window.scrollTo(0, 0);
     }
     window.addEventListener('hashchange', () => { try { eigeneSeite(); } catch (e) { console.warn('[EroNity-SC]', e); } });
