@@ -84,8 +84,36 @@ class Stand:
         return cls(at, bool(d.get("complete")), evs)
 
 
+def anreichern(t: Termin, andere: Termin) -> Termin:
+    """0.24.2: Lücken eines Termins aus einer anderen Quelle füllen (gleicher Termin, gleicher Beginn).
+
+    Die Skripte schicken oft nur den Ort (Stadt) und kein Ende; der Abruf durch Home Assistant kennt Club, Anschrift
+    und ein besseres Ende. Status und Titel bleiben von der maßgeblichen Quelle."""
+    if andere is t or andere.event_id != t.event_id:
+        return t
+    neu: dict[str, Any] = {}
+    if not t.address and andere.address:
+        neu["address"] = andere.address
+        if andere.location and (not t.location or t.location in (t.city, andere.city)):
+            neu["location"] = andere.location
+        if not t.city and andere.city:
+            neu["city"] = andere.city
+    if t.latitude is None and andere.latitude is not None:
+        neu["latitude"], neu["longitude"] = andere.latitude, andere.longitude
+    if t.end_source == END_DEFAULT and andere.end_source != END_DEFAULT and andere.start == t.start:
+        neu["end"], neu["end_source"] = andere.end, andere.end_source
+    if not t.description and andere.description:
+        neu["description"] = andere.description
+    if not neu:
+        return t
+    from dataclasses import replace
+    return replace(t, **neu)
+
+
 def zusammenfuehren(staende: list[Stand]) -> dict[str, Termin] | None:
-    """Die neueste vollständige Übertragung, ergänzt um neuere unvollständige; None, solange keine vollständige da ist."""
+    """Die neueste vollständige Übertragung, ergänzt um neuere unvollständige; None, solange keine vollständige da ist.
+
+    0.24.2: Lücken eines Termins (Club, Anschrift, Ende) füllen die anderen Quellen."""
     voll = [s for s in staende if s.complete]
     if not voll:
         teile = sorted(staende, key=lambda s: s.at)
@@ -94,12 +122,16 @@ def zusammenfuehren(staende: list[Stand]) -> dict[str, Termin] | None:
         out: dict[str, Termin] = {}
         for s in teile:
             out.update(s.events)
-        return out
-    basis = max(voll, key=lambda s: s.at)
-    out = dict(basis.events)
-    for s in sorted(staende, key=lambda s: s.at):
-        if s is not basis and s.at > basis.at:
-            out.update(s.events)
+    else:
+        basis = max(voll, key=lambda s: s.at)
+        out = dict(basis.events)
+        for s in sorted(staende, key=lambda s: s.at):
+            if s is not basis and s.at > basis.at:
+                out.update(s.events)
+    for eid in list(out):
+        for s in sorted(staende, key=lambda s: s.at, reverse=True):
+            if (x := s.events.get(eid)) is not None:
+                out[eid] = anreichern(out[eid], x)
     return out
 
 

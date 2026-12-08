@@ -118,6 +118,27 @@ def test_zusammenfuehren() -> None:
     assert set(zusammenfuehren([teil_vorher, teil_nachher])) == {"9", "3"}
 
 
+def test_zusammenfuehren_fuellt_luecken() -> None:
+    """0.24.2: Das Skript schickt nur die Stadt und kein Ende – Club, Anschrift und Ende kommen aus dem Abruf."""
+    from dataclasses import replace
+
+    from custom_components.swinger_companion.termine import END_CLUB, END_DEFAULT
+
+    now = dt_util.utcnow()
+    push = termin_aus_push("joyclub", _ev("5"), 6, None, False, {})
+    push = replace(push, location="Bochum", address="", city="", end_source=END_DEFAULT, status="bookmarked")
+    pull = replace(push, location="Club X", address="Club X, Weg 1, 44866 Bochum", city="Bochum",
+                   end=push.start + timedelta(hours=9), end_source=END_CLUB, status="registered", latitude=51.4, longitude=7.2)
+    out = zusammenfuehren([Stand(now - timedelta(hours=1), True, {"5": pull}), Stand(now, True, {"5": push})])["5"]
+    assert (out.location, out.address, out.city) == ("Club X", "Club X, Weg 1, 44866 Bochum", "Bochum")
+    assert (out.end, out.end_source) == (pull.end, END_CLUB)
+    assert out.status == "bookmarked" and (out.latitude, out.longitude) == (51.4, 7.2)   # Status von der neuesten Quelle
+    # anderer Beginn: das Ende bleibt, der Ort wird trotzdem ergänzt
+    spaet = replace(push, start=push.start + timedelta(hours=1), end=push.end + timedelta(hours=1))
+    out2 = zusammenfuehren([Stand(now - timedelta(hours=1), True, {"5": pull}), Stand(now, True, {"5": spaet})])["5"]
+    assert out2.end_source == END_DEFAULT and out2.address == pull.address
+
+
 def test_termin_aus_push() -> None:
     assert termin_aus_push("joyclub", {"id": "1"}, 6, None, False, {}) is None
     assert termin_aus_push("joyclub", {"start": dt_util.now().isoformat()}, 6, None, False, {}) is None

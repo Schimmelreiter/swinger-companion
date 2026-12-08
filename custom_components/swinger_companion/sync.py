@@ -293,6 +293,10 @@ class CalendarSync:
                         record["summary"] = summary
                         if not dry_run:
                             self._fire(EVENT_RETITLED, entry, ev, target=target, old_title=item.summary)
+                # 0.24.2: eigene Einträge, die nur mit dem Ort (Stadt) und dem Standard-Ende angelegt wurden, um Club,
+                # Anschrift und das bessere Ende ergänzen – nur, solange der Nutzer Ort bzw. Ende nicht selbst geändert hat
+                if record is not None and not record.get("adopted"):
+                    await self._nachbessern(cal, google, item, ev, record, act, eid, dry_run)
                 continue
             if record:
                 # Created before, gone now: the user deleted it in the calendar - do not recreate
@@ -321,6 +325,7 @@ class CalendarSync:
             created[eid] = {
                 "start": ev.start.isoformat(),
                 "end": ev.end.isoformat(),
+                "end_source": ev.end_source,
                 "title": ev.title,
                 "location": ev.location or ev.city,
                 "account": entry.title,
@@ -444,6 +449,54 @@ class CalendarSync:
         # Unknown whether there are guests: leave it
         a["result"] = "skipped: calendar cannot change events"
         return False
+
+    async def _nachbessern(self, cal, google: GoogleTarget | None, item: CalendarEvent, ev: JoyEvent, record: dict,
+                           act: Any, eid: str, dry_run: bool) -> None:
+        """Ort und Ende eines eigenen Eintrags nachtragen, wenn sie inzwischen besser bekannt sind (0.24.2)."""
+        ort = ev.address or ev.location
+        alt_ort = record.get("location") or ""
+        neu: dict[str, Any] = {}
+        if ort and (item.location or "") != ort and (item.location or "") in (alt_ort, ev.city, "") and ev.address:
+            neu["location"] = ort
+        end = dt_util.as_local(item.end) if isinstance(item.end, datetime) else None
+        if (end is not None and ev.end_source != END_DEFAULT and record.get("end_source", END_DEFAULT) == END_DEFAULT
+                and record.get("end") == end.isoformat() and ev.end != end and item.start == ev.start):
+            neu["end"] = ev.end
+        if not neu:
+            return
+        a = act("update", eid, item.summary, ev.start, changes=sorted(neu))
+        if dry_run:
+            return
+        try:
+            if google is not None:
+                gev = await google.find(item.uid) if item.uid else None
+                if gev is None:
+                    a["result"] = "skipped: not found in Google"
+                    return
+                patch: dict[str, Any] = {}
+                if "location" in neu:
+                    patch["location"] = neu["location"]
+                if "end" in neu:
+                    patch["end"] = {"dateTime": neu["end"].isoformat()}
+                await google.patch(gev["id"], patch, notify=False)
+            elif (cal.supported_features or 0) & CalendarEntityFeature.UPDATE_EVENT and item.uid:
+                await cal.async_update_event(
+                    item.uid,
+                    {"summary": item.summary, "dtstart": item.start, "dtend": neu.get("end", item.end),
+                     "description": item.description, "location": neu.get("location", item.location)},
+                    recurrence_id=item.recurrence_id,
+                )
+            else:
+                a["result"] = "skipped: calendar cannot change events"
+                return
+        except (GoogleError, HomeAssistantError) as err:
+            _LOGGER.warning("Updating %s failed: %s", item.summary, err)
+            a["result"] = "failed"
+            return
+        if "location" in neu:
+            record["location"] = neu["location"]
+        if "end" in neu:
+            record["end"], record["end_source"] = neu["end"].isoformat(), ev.end_source
 
     def _learn(self, entry: ConfigEntry, ev: JoyEvent, item: CalendarEvent, record: dict | None) -> None:
         """The user changed the end of an event we created: remember it for this title and location."""
