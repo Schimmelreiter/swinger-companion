@@ -150,3 +150,31 @@ async def test_import_service(hass: HomeAssistant, hass_client_no_auth, tmp_path
     assert res["accepted"] == 3 and res["errors"][0]["unit"] == "f3/eintrag/i:w/p:a/status"
     assert f3_view(sync_of(hass))["person"]["p:a"]["ich"] == "i:w"
     f.unlink()
+
+
+def test_scan_fig_einstufung() -> None:
+    """0.24: Scan-Zeiten je eigener Person und Plattform, Größe/Gewicht am Konto, Einstufung je eigener Person."""
+    assert f3.check("f3/ich/i:w/scan/joyclub", {"beginn": 5, "ende": 9, "von": "Browser", "x": 1}) == {"beginn": 5, "ende": 9, "von": "Browser"}
+    assert f3.check("f3/ich/i:w/scan/poppen", {"beginn": 5}) == {"beginn": 5}
+    assert f3.check("f3/konto/joyclub:1/fig", {"at": 1, "p": [{"h": 170, "w": 95.25, "g": "w"}, {}], "kb": "Mollig"}) == \
+        {"at": 1, "p": [{"h": 170.0, "w": 95.2, "g": "w"}, {}], "kb": "Mollig"}
+    assert f3.check("f3/konto/poppen:1/fig", {"at": 1, "p": [{"h": 170, "w": 90, "wmax": 99}]}) == {"at": 1, "p": [{"h": 170.0, "w": 90.0, "wmax": 99.0}]}
+    assert f3.check("f3/ich/i:w/moppel/joyclub:1", {"s": 3, "bmi": 46.04, "at": 2}) == {"s": 3, "bmi": 46.0, "at": 2}
+    for unit, bad in (("f3/ich/i:w/scan/joyclub", {"ende": 1}), ("f3/ich/i:w/scan/JOY", {"beginn": 1}),
+                      ("f3/konto/joyclub:1/fig", {"at": 1, "p": [{"h": 20}]}), ("f3/konto/joyclub:1/fig", {"p": []}),
+                      ("f3/ich/i:w/moppel/joyclub:1", {"s": 4, "at": 1}), ("f3/ich/i:w/moppel/joyclub:1", {"s": True, "at": 1})):
+        try:
+            f3.check(unit, bad)
+            raise AssertionError((unit, bad))
+        except f3.F3Error:
+            pass
+    hub = SyncHub(None)
+    r = _put(hub, "entryW",
+             ("f3/ich/i:w", True, NOW - 5000), ("f3/ich/i:w/scan/joyclub", {"beginn": NOW - 4000, "ende": NOW - 3000}, NOW - 3000),
+             ("f3/ich/i:w/moppel/joyclub:7", {"s": 2, "bmi": 41.0, "at": NOW - 3000}, NOW - 3000),
+             ("f3/konto/joyclub:7", True, NOW - 5000), ("f3/konto/joyclub:7/fig", {"at": NOW - 3000, "p": [{"h": 165, "w": 112}]}, NOW - 3000))
+    assert all(x["accepted"] for x in r), r
+    v = f3_view(hub)
+    assert v["ich"]["i:w"]["scan"]["joyclub"]["ende"] == NOW - 3000
+    assert v["ich"]["i:w"]["moppel"]["joyclub:7"]["s"] == 2
+    assert v["konto"]["joyclub:7"]["fig"]["p"][0]["w"] == 112.0

@@ -214,6 +214,21 @@ Ab 0.22.5 hat jeder Gast mit Profilbild `b`: den SHA-256 eines Vorschaubilds (JP
 Bildserver lädt und in `_f3/` ablegt (`/v1/media/<sha>`) – es bleibt, wenn das Profil gelöscht wird. Dieselbe
 Bildadresse wird nur einmal geladen (Speicher `swinger_companion.gastbilder`).
 
+### Scans und Moppel-Gedächtnis (ab HA 0.24, Userscript 0.14)
+| Einheit | Wert |
+|---|---|
+| `ich/<i>/scan/<pf>` | letzter Hintergrundscan dieser eigenen Person auf der Plattform: `{ beginn, ende?, von? }` (ms; `ende` fehlt, solange er läuft; `von` = Exemplar, z. B. „Browser“). Jedes Exemplar mit derselben eigenen Person richtet seinen nächsten Scan danach (siehe unten) |
+| `konto/<k>/fig` | **Tatsache:** Größe und Gewicht laut Profil, `{ at, p: [{ h, w, wmax?, g? }], kb? }` – `at` Abrufzeit, `p` je Person des Profils (bis 4; `h` cm, `w` kg, `wmax` obere Grenze, wenn das Gewicht nur als Band bekannt ist (Poppen: über die Suchfilter vermessen), `g` Geschlecht), `kb` Körperbau-Angabe der Plattform. Gilt eine Woche: erst danach ruft ein Scan das Profil wieder auf |
+| `ich/<i>/moppel/<k>` | **Bewertung:** Moppel-Einstufung des Kontos durch diese eigene Person: `{ s, bmi?, at }` – `s` 0 (keine) … 3 (höchste Stufe), `bmi` der Einstufung zugrunde gelegt, `at` Zeit der Einstufung |
+
+Tatsachen (`fig`) gehören allen eigenen Personen, Bewertungen (Fickstatus im `eintrag`, Moppel-Einstufung) je eigener
+Person. So können mehrere eigene Konten auf derselben Plattform ein Profil verschieden bewerten und teilen trotzdem ein
+Gedächtnis. Ein vermessenes Konto wird mit `konto/<k>` (und `pf`, `uid`, `nick`, `url`) angelegt, auch ohne Person.
+
+**Zeitplan:** Ein Exemplar startet den Hintergrundscan einer Plattform frühestens `Intervall` nach dem jüngsten `ende` in
+`ich/<i>/scan/<pf>` (eigene oder synchronisierte). Steht dort ein `beginn` ohne `ende`, der höchstens 30 Minuten alt ist,
+läuft der Scan woanders: das Exemplar wartet; danach gilt er als abgebrochen.
+
 ### Home Assistant: Geräte und Sensoren (ab 0.23)
 Die Fickliste-Geräte, ihre Entitäten (Status, Notiz, eigener Name, letztes Treffen) und die Listen-Sensoren lesen Format 3:
 der Eintrag gehört zu der eigenen Person `i:…`, deren `konten[]` ein Konto des Eintrags enthalten; ein Gerät je Person mit

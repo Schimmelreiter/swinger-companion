@@ -46,7 +46,7 @@ _LOGGER = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 # 0.18: config_v1, config_src_v1, config_raw_v1 und fickliste_write_v2/v3 entfallen (JOY+ ab 0.9.26 nur sync_v1)
 CAPABILITIES = ["pair_v1", "awo_check_v1", "fickliste_v1", "media_v1", "media_thumbs", "app_update_v1", "awo_write_v1",
-                "sync_v1", "media_upload_v1", "media_delete_v1", "bezug_v1", "nur_bezug_v1", "f3_v1", "skript_adresse_v1"]
+                "sync_v1", "media_upload_v1", "media_delete_v1", "bezug_v1", "nur_bezug_v1", "f3_v1", "skript_adresse_v1", "scans_v1"]
 CODE_TTL = 300  # Sekunden
 STORE_KEY = f"{DOMAIN}.clients"
 NOTIFY_TAG = "joyplus_pair"

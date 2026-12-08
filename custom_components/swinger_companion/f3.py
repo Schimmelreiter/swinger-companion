@@ -21,6 +21,7 @@ _P = r"p:[A-Za-z0-9_-]{1,40}"
 _T = r"t:[A-Za-z0-9_-]{1,40}"
 _K = r"[a-z][a-z0-9]{1,15}:[^/\s|]{1,120}"
 _MK = r"[^/\s]{1,120}"
+_PF = r"[a-z][a-z0-9]{1,15}"
 
 STATUS = ("want", "done", "no", "never")
 MEDIEN_MODI = ("alle", "person", "keine")
@@ -29,12 +30,15 @@ THUMB_MAX = 64 * 1024
 STAND_MAX = 32 * 1024
 GAESTE_MAX = 256 * 1024   # Gästeliste einer Party (0.22.5: mit Vorschaubild je Gast)
 TEILNAHME = ("registered", "waitlist", "bookmarked")
+FIG_PERSONEN = 4
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 
 _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) for rx, kind in (
     (f"ich/({_I})", "rec"),
     (f"ich/({_I})/name", "str60"),
     (f"ich/({_I})/konten", "konten"),
+    (f"ich/({_I})/scan/{_PF}", "scan"),                   # 0.24: letzter Scan dieser eigenen Person je Plattform
+    (f"ich/({_I})/moppel/{_K}", "einstufung"),           # 0.24: Moppel-Einstufung eines Kontos durch diese eigene Person
     (f"person/({_P})", "rec"),
     (f"person/({_P})/typ", "str40"),
     (f"person/({_P})/ext", "ext"),
@@ -53,6 +57,7 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"konto/({_K})/medium/{_MK}", "medium"),
     (f"konto/({_K})/medium/{_MK}/personen", "personen"),
     (f"konto/({_K})/stand/[0-9]{{1,16}}", "stand"),       # 0.21: Profil-Archiv
+    (f"konto/({_K})/fig", "fig"),                         # 0.24: Größe/Gewicht laut Profil (Tatsache, mit Abrufzeit)
     (f"eintrag/({_I}/{_P})", "rec"),
     (f"eintrag/({_I}/{_P})/status", "status"),
     (f"eintrag/({_I}/{_P})/name", "str60"),
@@ -234,7 +239,54 @@ def check(unit: str, value: Any) -> Any:
         if not isinstance(value, str) or not re.match(f"^{_K}$", value):
             raise F3Error("Konto-ID (<pf>:…)")
         return value
+    if kind == "scan":
+        if not isinstance(value, dict) or not _ms(value.get("beginn")):
+            raise F3Error("{beginn, ende?, von?}")
+        out = {"beginn": int(value["beginn"])}
+        if value.get("ende") is not None:
+            if not _ms(value["ende"]):
+                raise F3Error("ende: Zeitpunkt (ms)")
+            out["ende"] = int(value["ende"])
+        if value.get("von"):
+            out["von"] = _str(str(value["von"]), 60)
+        return out
+    if kind == "einstufung":
+        if not isinstance(value, dict) or value.get("s") not in (0, 1, 2, 3) or isinstance(value.get("s"), bool) or not _ms(value.get("at")):
+            raise F3Error("{s: 0…3, bmi?, at}")
+        out = {"s": value["s"], "at": int(value["at"])}
+        if value.get("bmi") is not None:
+            out["bmi"] = _bmi(value["bmi"])
+        return out
+    if kind == "fig":
+        if not isinstance(value, dict) or not _ms(value.get("at")) or not isinstance(value.get("p", []), list) or len(value.get("p", [])) > FIG_PERSONEN:
+            raise F3Error(f"{{at, p: [{{h, w, wmax?, g?}}] (bis {FIG_PERSONEN}), kb?}}")
+        out = {"at": int(value["at"]), "p": []}
+        for x in value.get("p", []):
+            if not isinstance(x, dict):
+                raise F3Error("Person {h, w, g?}")
+            y: dict[str, Any] = {}
+            for k, lo, hi in (("h", 100, 250), ("w", 25, 400), ("wmax", 25, 400)):   # wmax: Gewicht nur als Band bekannt
+                if x.get(k) is not None:
+                    if not isinstance(x[k], (int, float)) or isinstance(x[k], bool) or not lo <= x[k] <= hi:
+                        raise F3Error(f"{k}: {lo}…{hi}")
+                    y[k] = round(float(x[k]), 1)
+            if x.get("g"):
+                y["g"] = _str(str(x["g"]), 20)
+            out["p"].append(y)
+        if value.get("kb") not in (None, ""):
+            out["kb"] = _str(str(value["kb"]), 40)
+        return out
     raise F3Error("unbekannte Einheit")
+
+
+def _ms(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+
+
+def _bmi(v: Any) -> float:
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not 8 <= v <= 150:
+        raise F3Error("bmi: 8…150")
+    return round(float(v), 1)
 
 
 def record_unit(unit: str) -> str | None:
@@ -288,6 +340,9 @@ def view(units: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 m.update(v)
         elif col == "konto" and parts[0] == "stand":
             rec.setdefault("staende", []).append(dict(v, at=int(parts[1])) if isinstance(v, dict) else {"at": int(parts[1])})
+        elif col == "ich" and parts[0] in ("scan", "moppel"):
+            if v is not None:
+                rec.setdefault(parts[0], {})[parts[1]] = v
         elif col == "party" and parts[0] == "konto":
             if v is not None:
                 rec.setdefault("konten", {})[parts[1]] = v
