@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.3 (08.12.2026)
+- Für Apps: window.__scApi.pushPruefen(pf, kat, absender) → { unterdruecken, grund }. Eine Benachrichtigung unterbleibt,
+  wenn der Opa-Schutz aktiv ist, die Kategorie unter „Ausblenden“ greift (Nachrichten: alles außer „aus“) und der
+  Absender wie beim Ausblenden in die höchste Altersstufe fällt. Kontakte, Whitelist, Fickliste und Freunde werden immer
+  gemeldet, ebenso bei fehlendem Alter oder einem Fehler. Ohne Nebenwirkungen.
+
 0.14.2 (08.12.2026)
 - Namen: im Browser heißen die Ergänzungen „JOYclub+“, „Poppen+“, „EroNity+“ und „xHamster+“ (Menüs, Scan-Fenster,
   Einstellungen, Leisten). Eine App setzt eigene Namen über __scHost.namen (z. B. „JOY+“, „Popcorn+“).

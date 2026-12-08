@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.2
+// @version      0.14.3
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2809,6 +2809,7 @@
         scanStarten: (pf) => SC.Scans.starten(pf),
         scanStand: (pf) => { const ich = SC.FL.ichFuer(pf) || null; const l = SC.Scans.letzter(pf, ich); return { stand: SC.Scans.standText(pf, ich), letzter: l ? Object.assign({}, l) : null, text: SC.Scans.statText(pf, ich) }; },
         opaSchutz: (an) => { if (typeof an === 'boolean') SC.Regeln.setOn(an); return SC.Regeln.isOn(); },
+        pushPruefen: (pf, kat, absender) => SC.Push.pruefen(pf, kat, absender),
       });
     } catch (e) { /* egal */ }
   }
@@ -3114,6 +3115,34 @@
       return box;
     }
     return Object.freeze({ KATS, NACHRICHT, KOMMENTAR, PAPIERKORB, LOESCHEN, LOESCHEN_HINWEIS, EINLEITUNG, WERK, einstellung, setzen, an, aktion, urteil, plural, einzahl, liste, einklappen, abschnitt });
+  })();
+
+  // =====================================================================
+  // Kern: Push-Prüfung für die App (0.14.3) – soll eine Benachrichtigung unterbleiben?
+  // =====================================================================
+  // SC.Push.pruefen(pf, kat, absender) → { unterdruecken, grund }. Unterdrückt wird nur, wenn der Opa-Schutz aktiv ist,
+  // die Kategorie unter ausblenden.<pf>.<kat> greift (Nachrichten: alles außer „aus“) und die Seite den Absender wie
+  // beim Ausblenden in die höchste Stufe einer visuell eingestuften Gruppe legt. Geschützt (nie unterdrückt): Kontakte,
+  // Whitelist, Fickliste, Freunde. Keine Nebenwirkungen; bei Fehlern oder fehlendem Alter wird gemeldet.
+  SC.Push = (() => {
+    const pruefer = {};   // pf → async (absender, kat) → { weg, grund }
+    const KATS = new Set(['nachrichten', 'besucher', 'likes', 'sonst']);
+    async function pruefen(pf, kat, absender) {
+      try {
+        if (!SC.Regeln.isOn()) return { unterdruecken: false, grund: 'Opa-Schutz inaktiv' };
+        if (!KATS.has(kat)) return { unterdruecken: false, grund: 'Kategorie unbekannt' };
+        if (!SC.Ausblenden.an(pf, kat)) return { unterdruecken: false, grund: 'Kategorie aus' };
+        if (!absender || typeof absender !== 'object') return { unterdruecken: false, grund: 'ohne Absender' };
+        const f = pruefer[pf];
+        if (!f) return { unterdruecken: false, grund: 'Plattform nicht geladen' };
+        const r = (await f(absender, kat)) || {};
+        return { unterdruecken: !!r.weg, grund: String(r.grund || (r.weg ? 'höchste Stufe' : 'nicht höchste Stufe')).slice(0, 60) };
+      } catch (e) {
+        console.warn('[Swinger Companion] pushPruefen', e);
+        return { unterdruecken: false, grund: 'Fehler' };
+      }
+    }
+    return Object.freeze({ pruefer, pruefen });
   })();
 
   // =====================================================================
@@ -12829,6 +12858,17 @@
         if (id && freundIds().has(String(id))) return true;
         return !!(name && isWhiteMember({ name, path }, white));
       }
+      // 0.14.3: Push der App – Absender wie in ClubMail (user_list): { id, nick, alter, alter2, geschlecht, kontakt, url }
+      SC.Push.pruefer.joyclub = async (a, kat) => {
+        if (a.kontakt) return { weg: false, grund: 'geschützt' };
+        const path = a.url ? pathVon(a.url) : '';
+        if (joySchutz(a.id, a.nick, path, whiteList())) return { weg: false, grund: 'geschützt' };
+        const num = String(a.geschlecht == null ? '' : a.geschlecht);
+        if (![a.alter, a.alter2].map(Number).some((x) => x >= 18)) return { weg: false, grund: 'Alter unbekannt' };
+        const st = joyStufe(num ? typeFromGender(num) : '', [a.alter, a.alter2], num, kat === 'besucher' ? 'Besucher' : 'Likes');
+        if (!st) return { weg: false, grund: 'nicht eingestuft' };
+        return st.st === 3 ? { weg: true, grund: 'höchste Stufe' } : { weg: false, grund: 'nicht höchste Stufe' };
+      };
       const pathVon = (href) => { try { return cleanPath(new URL(href, location.origin).pathname).replace(/^\/my\//, '/profile/'); } catch (e) { return ''; } };
       function joyAusblenden() {
         const mj = myJoyPage();
@@ -26239,6 +26279,21 @@
     // „Ausblenden“ zählt wie poppens Papierkorb; Löschen (messenger/group/delete) entfernt die ganze Unterhaltung.
     // group/list liefert mine_status (0 nichts, 1 gelöscht, 2 ausgeblendet, 3 gelesen, 4 ungelesen; Übergabe JOY+ 08.12.2026).
     function abLog(was, uid) { const l = G.get('ab_log', []) || []; l.push({ at: now(), was, uid: String(uid || '') }); G.set('ab_log', l.slice(-500)); }
+    // 0.14.3: Push der App – Absender { id, nick, alter: [], geschlecht: [], url }; fehlende Angaben aus dem Gedächtnis
+    SC.Push.pruefer.poppen = async (a, kat) => {
+      const uid = String(a.id || '');
+      if (!uid) return { weg: false, grund: 'ohne ID' };
+      let mem = null;
+      try { mem = await Members.get(uid); } catch (e) { mem = null; }
+      const ages = (Array.isArray(a.alter) ? a.alter : [a.alter]).map(Number).filter((x) => x > 0);
+      const g = Array.isArray(a.geschlecht) && a.geschlecht.length ? a.geschlecht : ((mem && mem.g) || []);
+      const m = Object.assign({}, mem || {}, { uid, nick: a.nick || (mem && mem.nick) || '', g, ages: ages.length ? ages : ((mem && mem.ages) || []) });
+      const s = S();
+      if (SC.FL.uidsMitStatus('poppen').has(uid) || whiteReason(m, m.nick)) return { weg: false, grund: 'geschützt' };
+      if (!m.ages.length) return { weg: false, grund: 'Alter unbekannt' };
+      const src = { nachrichten: 'Nachrichten', besucher: 'Besucher', likes: 'Likes' }[kat] || 'Interaktionen';
+      return popWeg(m, src, s) ? { weg: true, grund: 'höchste Stufe' } : { weg: false, grund: 'nicht höchste Stufe' };
+    };
     function popWeg(m, src, s = S()) {
       if (!m || String(m.uid) === String(Me.uid()) || SC.FL.uidsMitStatus('poppen').has(String(m.uid))) return null;
       const c = classify(m, src, s);

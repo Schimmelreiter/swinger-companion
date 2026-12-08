@@ -172,3 +172,65 @@ test('Poppen: Unterhaltungen von Opas löschen (ganze Unterhaltung, auch schon a
   assert.equal(aufrufe.some(([p, g]) => p === 'messenger/message/list' && g === 'g4'), false, 'schon gelöscht: nicht einmal den Verlauf abrufen');
   await ctx.close();
 });
+
+test('Push der App (pushPruefen): JOYclub – höchste Stufe unterdrückt, Kontakt/jung/ohne Alter/Kategorie aus/Opa-Schutz aus nicht', async () => {
+  const html = '<html><head></head><body data-session-user-id="9000"><div data-cache-killer="ck1"></div><main></main></body></html>';
+  const api = (path) => (path === '/webauth/access_token' ? { json: { status_code: 200, content: { access_token: 'tok' } } } : null);
+  const gm = { vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.joyclub.besucher': { v: false, src: true } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html, api, gm, init: HOOK });
+  assert.ok(await waitFor(page, () => !!window.__joy && !!window.__SC && !!window.__SC.Push.pruefer.joyclub));
+  const r = await page.evaluate(async () => {
+    const P = (kat, a) => window.__SC.Push.pruefen('joyclub', kat, a);
+    const opa = { id: 11, nick: 'N11', alter: 66, alter2: null, geschlecht: 1, kontakt: false, url: 'https://www.joyclub.de/profile/11.n11.html' };
+    const out = {
+      opa: await P('nachrichten', opa),
+      kontakt: await P('nachrichten', Object.assign({}, opa, { kontakt: true })),
+      jung: await P('nachrichten', Object.assign({}, opa, { alter: 30 })),
+      ohneAlter: await P('likes', Object.assign({}, opa, { alter: null })),
+      besucherAus: await P('besucher', opa),
+      ohneAbsender: await P('nachrichten', null),
+    };
+    window.__SC.Regeln.setOn(false);
+    out.inaktiv = await P('nachrichten', opa);
+    window.__SC.Regeln.setOn(true);
+    return out;
+  });
+  assert.deepEqual(r.opa, { unterdruecken: true, grund: 'höchste Stufe' });
+  assert.deepEqual(r.kontakt, { unterdruecken: false, grund: 'geschützt' });
+  assert.equal(r.jung.unterdruecken, false);
+  assert.deepEqual(r.ohneAlter, { unterdruecken: false, grund: 'Alter unbekannt' });
+  assert.deepEqual(r.besucherAus, { unterdruecken: false, grund: 'Kategorie aus' });
+  assert.equal(r.ohneAbsender.unterdruecken, false);
+  assert.deepEqual(r.inaktiv, { unterdruecken: false, grund: 'Opa-Schutz inaktiv' });
+  await ctx.close();
+});
+
+test('Push der App (pushPruefen): Poppen – höchste Stufe unterdrückt, Whitelist/ohne Alter nicht; __scApi in der App', async () => {
+  const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+  const api = (path) => {
+    if (!path.startsWith('/v2-api/')) return null;
+    if (path.endsWith('user/session/info')) return ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], membership: 'basic' } });
+    return ok({});
+  };
+  const html = '<html><head></head><body><header><a href="/inbox">Post</a></header><main></main></body></html>';
+  const gm = { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 }, vaf2_settings: Object.assign({}, VISUELL, { 'whitelist.names': { v: [{ n: 'Geschuetzt', pf: 'poppen' }], src: [] } }) };
+  const init = "window.__scHost = { name: 'JOY+', kontobindung: false }; " + HOOK + ' window.__scPopTest = (x) => { window.__pop = x; };';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/', html, api, gm, init });
+  assert.ok(await waitFor(page, () => !!window.__pop && !!window.__scApi && !!window.__SC.Push.pruefer.poppen));
+  const r = await page.evaluate(async () => {
+    const P = (a, kat = 'nachrichten') => window.__scApi.pushPruefen('poppen', kat, a);
+    const opa = { id: '4711', nick: 'Alt', alter: [64], geschlecht: ['m'], url: 'https://www.poppen.de/p/alt' };
+    return {
+      opa: await P(opa), besucher: await P(opa, 'besucher'),
+      white: await P(Object.assign({}, opa, { id: '4712', nick: 'Geschuetzt' })),
+      ohneAlter: await P(Object.assign({}, opa, { id: '4713', alter: [] })),
+      jung: await P(Object.assign({}, opa, { id: '4714', alter: [33] })),
+    };
+  });
+  assert.deepEqual(r.opa, { unterdruecken: true, grund: 'höchste Stufe' });
+  assert.equal(r.besucher.unterdruecken, true);
+  assert.deepEqual(r.white, { unterdruecken: false, grund: 'geschützt' });
+  assert.deepEqual(r.ohneAlter, { unterdruecken: false, grund: 'Alter unbekannt' });
+  assert.equal(r.jung.unterdruecken, false);
+  await ctx.close();
+});
