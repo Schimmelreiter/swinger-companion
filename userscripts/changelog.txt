@@ -1,6 +1,29 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.0 (08.12.2026)
+- Hintergrundscans: Braucht eine Plattform einen Scan (Blockieren nach den Regeln, Vermessen für Moppel-Liebhaber),
+  läuft er automatisch und ohne Meldungen im Hintergrund – je Plattform einstellbar (neuer Abschnitt „Scans“ in den
+  <Plattform>+-Einstellungen: „Hintergrundscan“ alle 6/12 Stunden, täglich oder nie; „Tiefenscans auch sichtbar“).
+  Ein Scan, den ein anderes Exemplar (Browser, App) mit derselben eigenen Person gemacht hat, zählt wie ein eigener
+  (über Home Assistant); auf einen dort laufenden Scan wird bis zu 30 Minuten gewartet. Nach einem Seitenwechsel läuft
+  ein unterbrochener Scan weiter.
+- Unsichtbar bündeln: Schritte mit Profilaufrufen sammelt der Scan und arbeitet sie zusammen unsichtbar ab, danach
+  stellt er die vorige Sichtbarkeit wieder her; der Sichtbar-Schalter ist so lange gesperrt. JOYclub mit „Für Freunde
+  sichtbar“: nur Profile von Freunden werden unsichtbar aufgerufen, danach wieder „Für Freunde sichtbar“.
+- JOYclub: JOY+-Scan (bisher Opa-Scan) läuft auch still im Hintergrund; neu die Moppel-Vermessung: Mitgliedersuche über
+  JOYclubs Schnittstelle mit „Figur: Eher etwas mehr“ (ohne Profilbesuch), dann nur neue oder über eine Woche alte
+  Profile aufrufen. Neu: Quallen-Liste im Menü.
+- Moppel-Hintergrundscan auf allen Plattformen: Umkreis 150 km, als Mann Frauen und Paare, als Frau Männer und Paare,
+  jeder Typ nur bis unter das Alter, ab dem er blockiert würde. EroNity: Umkreis nur, wenn das eigene Profil eine PLZ
+  zeigt, sonst ganz Deutschland wie bisher.
+- Moppel-Gedächtnis in Format 3 (über Home Assistant): Größe/Gewicht als Tatsache am Konto (gilt eine Woche),
+  Einstufung je eigener Person mit Zeitpunkt – mehrere eigene Konten können ein Profil verschieden einstufen.
+- Schreibweisen: JOYclub, Poppen, EroNity, xHamster (auch Wyylde, SpicyMatch, SDC, BelSwing, AllMyLinks, OnlyFans,
+  MyFans); Skriptfunktionen heißen JOY+, Popcorn+, EroNity+, xHamster+ („…+-Einstellungen“, „…+-Scan“).
+- Scan-Auswahl auf allen Plattformen gleich aufgebaut, Knöpfe und Häkchen in den Farben der Seite (JOYclub rot,
+  Poppen gelb, EroNity dunkleres Gelb aus dem Banner, xHamster grau).
+
 0.13.18 (08.12.2026)
 - poppen.de, mobile Ansicht: Fickliste, Scan und poppen+-Einstellungen wieder auf der Seite „Ich“ (/me) in der Liste um
   „Profil bearbeiten“ (war mit dem Gesamtskript verloren gegangen; Meldung JOY+)

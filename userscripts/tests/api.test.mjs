@@ -306,6 +306,6 @@ test('poppen mobil (/me): Fickliste, Scan und Einstellungen in der Liste um „P
   const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/me', html, gm: POP_GM, api, init: HOOK_POP });
   assert.ok(await waitFor(page, () => !!document.getElementById('vaf-pm-fick') && !!document.getElementById('vaf-pm-conf')), 'Einträge auf /me');
   const texte = await page.evaluate(() => [...document.querySelectorAll('ul.ant-list-items > *')].map((x) => x.textContent.trim()));
-  assert.ok(texte.indexOf('Fickliste') < texte.indexOf('Profil bearbeiten') && texte.indexOf('poppen+-Einstellungen') === texte.indexOf('Profil bearbeiten') + 1, texte.join(' | '));
+  assert.ok(texte.indexOf('Fickliste') < texte.indexOf('Profil bearbeiten') && texte.indexOf('Popcorn+-Einstellungen') === texte.indexOf('Profil bearbeiten') + 1, texte.join(' | '));
   await ctx.close();
 });
