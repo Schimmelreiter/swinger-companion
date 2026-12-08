@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.4
+// @version      0.14.5
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -3007,6 +3007,9 @@
     function liste(pf, kat, eintraege, { ort = null, markieren = null, schluessel = '' } = {}) {
       stil();
       const k = `${location.pathname}|${kat}|${schluessel}`;
+      // 0.14.4: jedes Element nur einmal zählen (JOYclub: Gästekarte als j-member-card und als li.date_card zugleich –
+      //  die Zahl sprang zwischen einfach und doppelt); ein „weg“ gewinnt
+      { const je = new Map(); for (const e of eintraege) { const x = je.get(e.el); if (!x || (!x.weg && e.weg)) je.set(e.el, e); } eintraege = [...je.values()]; }
       const aktiv = an(pf, kat);
       const weg = aktiv ? eintraege.filter((e) => e.weg) : [];
       for (const e of eintraege) {
@@ -12899,6 +12902,7 @@
             ein.push({ el: li, gk: st && st.gk, weg: !!(st && st.st === 3 && !joySchutz(idOf(path), card.getAttribute('user-name'), path, white)) });
           }
           for (const li of document.querySelectorAll('li.date_card')) {
+            if (ein.some((x) => x.el === li)) continue;        // schon über j-member-card erfasst
             const g = parseGuest(li);
             if (g.nonProfile) continue;
             const st = joyStufe(g.type, g.ages, g.num, src);

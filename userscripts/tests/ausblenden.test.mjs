@@ -238,3 +238,19 @@ test('Push der App (pushPruefen): Poppen – höchste Stufe unterdrückt, Whitel
   assert.deepEqual(r.ohneVisuell, { unterdruecken: false, grund: 'nicht eingestuft' });
   await ctx.close();
 });
+
+test('Leiste: dasselbe Element zweimal übergeben zählt einmal', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', init: HOOK, gm: { sc_umst_visuell: 1, vaf2_settings: { 'groups.p.visual': { v: true, src: false } } } });
+  assert.ok(await waitFor(page, () => !!window.__SC));
+  const t = await page.evaluate(() => {
+    document.body.innerHTML = '<main><ul id="l"><li>a</li><li>b</li><li>c</li></ul></main>';
+    const lis = [...document.querySelectorAll('#l li')];
+    const ein = [...lis.map((el) => ({ el, gk: 'p', weg: true })), ...lis.map((el) => ({ el, gk: 'p', weg: true }))];
+    const n = window.__SC.Ausblenden.liste('xhamster', 'gaeste', ein, { ort: document.getElementById('l') });
+    const n2 = window.__SC.Ausblenden.liste('xhamster', 'suche', ein, { ort: document.getElementById('l') });
+    return [n, n2, document.getElementById('sc-ab-suche').textContent];
+  });
+  assert.equal(t[1], 3);
+  assert.match(t[2], /3 Geronto-Paare ausgeblendet/);
+  await ctx.close();
+});
