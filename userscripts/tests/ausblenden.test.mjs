@@ -225,6 +225,8 @@ test('Push der App (pushPruefen): Poppen – höchste Stufe unterdrückt, Whitel
       white: await P(Object.assign({}, opa, { id: '4712', nick: 'Geschuetzt' })),
       ohneAlter: await P(Object.assign({}, opa, { id: '4713', alter: [] })),
       jung: await P(Object.assign({}, opa, { id: '4714', alter: [33] })),
+      ohneGruppe: await P(Object.assign({}, opa, { id: '4715', geschlecht: ['ts'] })),
+      ohneVisuell: await (() => { window.__SC.Regeln.patch({ 'groups.m.visual': false }); return P(Object.assign({}, opa, { id: '4716' })); })(),
     };
   });
   assert.deepEqual(r.opa, { unterdruecken: true, grund: 'höchste Stufe' });
@@ -232,5 +234,7 @@ test('Push der App (pushPruefen): Poppen – höchste Stufe unterdrückt, Whitel
   assert.deepEqual(r.white, { unterdruecken: false, grund: 'geschützt' });
   assert.deepEqual(r.ohneAlter, { unterdruecken: false, grund: 'Alter unbekannt' });
   assert.equal(r.jung.unterdruecken, false);
+  assert.deepEqual(r.ohneGruppe, { unterdruecken: false, grund: 'nicht eingestuft' });
+  assert.deepEqual(r.ohneVisuell, { unterdruecken: false, grund: 'nicht eingestuft' });
   await ctx.close();
 });

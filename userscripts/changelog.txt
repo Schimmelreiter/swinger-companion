@@ -1,6 +1,9 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.4 (08.12.2026)
+- pushPruefen auf Poppen: ohne Gruppe oder ohne visuelle Einstufung lautet der Grund „nicht eingestuft“ (wie JOYclub).
+
 0.14.3 (08.12.2026)
 - Für Apps: window.__scApi.pushPruefen(pf, kat, absender) → { unterdruecken, grund }. Eine Benachrichtigung unterbleibt,
   wenn der Opa-Schutz aktiv ist, die Kategorie unter „Ausblenden“ greift (Nachrichten: alles außer „aus“) und der

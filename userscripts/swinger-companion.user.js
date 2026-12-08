@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.3
+// @version      0.14.4
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -26292,6 +26292,9 @@
       if (SC.FL.uidsMitStatus('poppen').has(uid) || whiteReason(m, m.nick)) return { weg: false, grund: 'geschützt' };
       if (!m.ages.length) return { weg: false, grund: 'Alter unbekannt' };
       const src = { nachrichten: 'Nachrichten', besucher: 'Besucher', likes: 'Likes' }[kat] || 'Interaktionen';
+      // wie bei JOYclub: ohne Gruppe oder ohne visuelle Einstufung „nicht eingestuft“ (Gegentest JOY+ 08.12.2026)
+      const gk = classify(m, src, s).gk;
+      if (!gk || !s.groups[gk] || !s.groups[gk].visual) return { weg: false, grund: 'nicht eingestuft' };
       return popWeg(m, src, s) ? { weg: true, grund: 'höchste Stufe' } : { weg: false, grund: 'nicht höchste Stufe' };
     };
     function popWeg(m, src, s = S()) {
