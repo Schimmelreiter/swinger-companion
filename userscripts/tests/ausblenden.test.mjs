@@ -298,3 +298,32 @@ test('JOY+: ClubMail – Leiste über der ersten Unterhaltung, auch wenn diese n
   assert.deepEqual(r, ['w0', 'w1', 'DIV']);
   await ctx.close();
 });
+
+test('JOY+: ClubMail-Zähler steigt → sofort prüfen; ohne Anstieg oder bei inaktivem Opa-Schutz nichts', async () => {
+  let zaehler = 2, listen = 0;
+  const api = (path, req) => {
+    if (path === '/webauth/access_token') return { json: { status_code: 200, content: { access_token: 'tok' } } };
+    if (path === '/clubmailv3/clubmail_auto_update') return { json: { status_code: 200, content: { unread_conversation_count: zaehler } } };
+    if (path === '/clubmailv3/get_conversation_list') { listen++; return { json: { status_code: 200, content: { conversation_list: [], page_down_parameter: null } } }; }
+    if (path.startsWith('/clubmailv3/')) return { json: { status_code: 200, content: {} } };
+    return null;
+  };
+  const html = '<html><head></head><body data-session-user-id="9000"><div data-cache-killer="ck1"></div><main></main></body></html>';
+  const gm = { vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.joyclub.nachrichten': { v: 'lesen_papierkorb', src: 'ausblenden' } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html, api, gm, init: HOOK });
+  assert.ok(await waitFor(page, () => !!window.__joy && !!window.__SC));
+  const p = () => page.evaluate(() => window.__joy.clubmailZaehlerPruefen());
+  assert.equal(await p(), 'unveraendert', 'erster Stand ist nur die Grundlage');
+  assert.equal(await p(), 'unveraendert');
+  zaehler = 3;
+  assert.equal(await p(), 'geprueft');
+  assert.ok(listen >= 1, 'Unterhaltungen wurden geholt');
+  zaehler = 1;
+  assert.equal(await p(), 'unveraendert', 'gelesen → Zähler sinkt, nichts zu tun');
+  await page.evaluate(() => window.__SC.Regeln.setOn(false));
+  zaehler = 5; const vorher = listen;
+  assert.equal(await p(), null, 'Opa-Schutz inaktiv');
+  assert.deepEqual(await page.evaluate(() => window.__joy.joyAufraeumen({ stop: () => false })), { n: 0 });
+  assert.equal(listen, vorher);
+  await ctx.close();
+});

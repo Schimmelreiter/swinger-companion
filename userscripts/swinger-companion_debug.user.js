@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.8
+// @version      0.14.9
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -12969,7 +12969,7 @@
       let joyAbLaeuft = false;
       async function joyAufraeumen(ctx = { stop: () => false }, bis = 0) {
         const e = SC.Ausblenden.einstellung('joyclub');
-        if (joyAbLaeuft) return { n: 0 };
+        if (joyAbLaeuft || !SC.Regeln.isOn()) return { n: 0 };      // 0.14.9: Opa-Schutz inaktiv → nichts aufräumen
         joyAbLaeuft = true;
         const me = Number(sessionId() || ownProfileId()), white = whiteList();
         let n = 0;
@@ -13037,6 +13037,30 @@
         joyAufraeumen(undefined, t ? t - 3600000 : 0).catch((e) => console.warn('[Swinger Companion] Aufräumen', e));
       }
       if (!IN_FRAME) setInterval(() => { try { joyAusblenden(); } catch (e) { /* weiter */ } }, 1500);
+
+      // 0.14.9: ClubMail-Zähler beobachten – steigt er, bei aktivem Opa-Schutz sofort die neuen Unterhaltungen prüfen
+      //  (lesen/Papierkorb/löschen wie eingestellt). Ein Tab für alle (K_ZW: { tab, puls, n }), alle 30 s eine leichte Abfrage.
+      const K_ZW = 'jaf_clubmail_zaehler';
+      async function clubmailZaehlerPruefen() {
+        if (IN_FRAME || window.top !== window || !SC.Regeln.isOn()) return null;
+        const w = SC.Ausblenden.einstellung('joyclub').nachrichten;
+        if (w === 'aus' || w === 'ausblenden') return null;
+        const st = gmGet(K_ZW, {}) || {};
+        if (st.tab && st.tab !== SC.TAB_ID && Date.now() - (st.puls || 0) < 75000) return null;   // ein anderer Tab wacht
+        let c;
+        try { c = await joyGet('/clubmailv3/clubmail_auto_update'); } catch (e) { return null; }
+        const n = Number(c && c.unread_conversation_count) || 0;
+        const vorher = typeof st.n === 'number' ? st.n : n;
+        gmSet(K_ZW, { tab: SC.TAB_ID, puls: Date.now(), n });
+        if (n > vorher && !joyAbLaeuft) {
+          const t = gmGet('jaf_ab_msg_at', 0) || 0;
+          gmSet('jaf_ab_msg_at', Date.now());
+          await joyAufraeumen(undefined, t ? t - 3600000 : Date.now() - 3600000);
+          return 'geprueft';
+        }
+        return 'unveraendert';
+      }
+      if (!IN_FRAME) { setTimeout(() => clubmailZaehlerPruefen().catch(() => {}), 8000); setInterval(() => clubmailZaehlerPruefen().catch(() => {}), 30000); }
 
       // ---- Quallen-Liste (Moppel-Gedächtnis aus Format 3, Hamburger-Menü) ----
       function quallenListe() {
@@ -17242,7 +17266,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
@@ -26325,7 +26349,7 @@
     let popAbLaeuft = false;
     async function popAufraeumen(ctx = { stop: () => false }, bis = 0) {
       const w = SC.Ausblenden.einstellung('poppen').nachrichten;
-      if (w === 'aus' || w === 'ausblenden' || popAbLaeuft) return { n: 0 };
+      if (w === 'aus' || w === 'ausblenden' || popAbLaeuft || !isOn()) return { n: 0 };   // 0.14.9: nur bei aktivem Opa-Schutz
       popAbLaeuft = true;
       const a = SC.Ausblenden.aktion('poppen', w), me = String(Me.uid()), s = S();
       let offset = 0, n = 0;
@@ -32076,7 +32100,7 @@
     let ernAbLaeuft = false;
     async function ernAufraeumen(ctx = { stop: () => false }) {
       const w = SC.Ausblenden.einstellung('eronity').nachrichten;
-      if (w === 'aus' || w === 'ausblenden' || ernAbLaeuft) return { n: 0 };
+      if (w === 'aus' || w === 'ausblenden' || ernAbLaeuft || !R.isOn()) return { n: 0 };   // 0.14.9: nur bei aktivem Opa-Schutz
       ernAbLaeuft = true;
       const a = SC.Ausblenden.aktion('eronity', w);
       let n = 0;

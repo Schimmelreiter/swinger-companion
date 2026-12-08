@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.9 (08.12.2026)
+- JOYclub ClubMail: steigt der ClubMail-Zähler, prüft das Skript bei aktivem Opa-Schutz sofort die neuen Unterhaltungen
+  und liest/verschiebt/löscht sie wie unter „Ausblenden › Nachrichten“ eingestellt (eine leichte Abfrage alle 30 s, nur
+  in einem Tab).
+- Aufräumen von Nachrichten (JOYclub, Poppen, EroNity) nur noch bei aktivem Opa-Schutz.
+
 0.14.8 (08.12.2026)
 - JOYclub: kein Hinweis-Popup mehr, wenn Einstellungen aus Home Assistant bzw. der App übernommen werden (nur noch
   in der Browser-Konsole).
