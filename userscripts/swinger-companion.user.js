@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.13.17
+// @version      0.13.18
 // @description  Swinger Companion für JOYclub, poppen.de, xHamster, eroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -20340,7 +20340,15 @@
       return item;
     }
     function profileMenu() {
-      for (const pop of document.querySelectorAll('.ant-popover:not(.ant-popover-hidden) .ant-popover-content, .ant-dropdown:not(.ant-dropdown-hidden)')) {
+      const pops = [...document.querySelectorAll('.ant-popover:not(.ant-popover-hidden) .ant-popover-content, .ant-dropdown:not(.ant-dropdown-hidden)')];
+      // 0.13.18: mobile Ansicht (schmales Fenster, Firefox für Android, JOY+): kein Profil-Menü in der Kopfleiste – dieselben
+      // Einträge stehen auf der Seite „Ich“ (/me) in der Liste um „Profil bearbeiten“ (wie POPCORN 0.8.37)
+      if (location.pathname === '/me') {
+        const a = document.querySelector('a[href="/setting/profile"]');
+        const liste = a && (a.closest('ul') || (a.parentElement && a.parentElement.parentElement));
+        if (liste && !pops.includes(liste)) pops.push(liste);
+      }
+      for (const pop of pops) {
         const edit = leafWithText(pop, 'Profil bearbeiten');
         if (!edit || pop.querySelector('#vaf-pm-scan')) continue;
         const W1 = word();
@@ -27841,6 +27849,20 @@
     function setFill(box) { box.innerHTML = setPanelHtml(); setBind(box); }
     // linke Leiste: Eintrag „Opa-Schutz“ hinter „Privacy“ (Vorlage: ein vorhandener Eintrag)
     function setMenu() {
+      if (!onEditPage() && !/^\/my\/edit\//.test(location.pathname)) return;
+      // 0.13.18: mobil gibt es statt der linken Leiste die Reiter div.user-edit-tabs (a.user-edit-tabs__item)
+      const reiter = document.querySelector('div.user-edit-tabs');
+      if (reiter && !reiter.querySelector('.xhsc-set-tab')) {
+        const proto = reiter.querySelector('a.user-edit-tabs__item');
+        if (proto) {
+          const a = proto.cloneNode(true);
+          a.className = String(proto.className).replace(/\buser-edit-tabs__item--\S+/g, '').replace(/\S*(active|current|selected)\S*/g, '').trim() + ' xhsc-set-tab';
+          a.setAttribute('href', setUrl());
+          a.textContent = SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label;
+          a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); (SC.einstellungenLink('xhamster', '').oeffnen || setOpen)(); }, true);
+          reiter.appendChild(a);
+        }
+      }
       if (!onEditPage()) return;
       const ul = document.querySelector('[data-role="edit-menu"] ul');
       if (!ul || ul.querySelector('.xhsc-set-li')) return;
@@ -27857,9 +27879,29 @@
       li.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setOpen(); }, true);
     }
     let setState = null;
+    // 0.13.18: mobile Ansicht – ohne linke Leiste erscheinen die Einstellungen als eigene Ebene über der Seite
+    function setOpenMobil() {
+      if (document.getElementById('xhsc-set-mobil')) return;
+      const ebene = document.createElement('div');
+      ebene.id = 'xhsc-set-mobil';
+      ebene.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow:auto;padding:12px 16px 40px;box-sizing:border-box;'
+        + 'background:' + (getComputedStyle(document.body).backgroundColor || '#fff') + ';color:' + (getComputedStyle(document.body).color || '#000');
+      ebene.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>'
+        + esc(SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen').label) + '</b><button type="button" aria-label="Schließen" style="font-size:22px;background:none;border:0;color:inherit;cursor:pointer">✕</button></div>';
+      const box = document.createElement('div');
+      box.className = 'xhsc-set';
+      ebene.appendChild(box);
+      setFill(box);
+      const zu = () => { ebene.remove(); window.removeEventListener('popstate', zu); if (location.hash === SET_HASH) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* egal */ } };
+      ebene.querySelector('button').addEventListener('click', zu);
+      window.addEventListener('popstate', zu);
+      document.body.appendChild(ebene);
+      if (location.hash !== SET_HASH) try { history.pushState(null, '', location.pathname + location.search + SET_HASH); } catch (e) { /* egal */ }
+    }
     function setOpen() {
       if (!onEditPage()) { location.assign(setUrl()); return; }
       setMenu();
+      if (!document.querySelector('[data-role="edit-menu"] ul')) { setOpenMobil(); return; }
       const ul = document.querySelector('[data-role="edit-menu"] ul');
       const block = document.querySelector('.edit-profile-block .content-container-no-overflow') || document.querySelector('.edit-profile-block');
       const li = ul && ul.querySelector('.xhsc-set-li');
@@ -28429,6 +28471,24 @@
     }
 
     // ---------- Kopfzeile: Symbol mit Zahl der Blockierten ----------
+    // 0.13.18: mobile Seitenleiste (hinter [data-role="sidebar-toggle"]): hinter „Edit profile“ „Fickliste“ und die Einstellungen
+    function seitenleiste() {
+      for (const edit of document.querySelectorAll('nav a[href$="/my/edit/profile"]')) {
+        if (!edit.closest('[class*="sidebar"]') || edit.parentElement.querySelector('.xhsc-side')) continue;
+        const mk = (text, fn) => {
+          const a = edit.cloneNode(true);
+          a.classList.add('xhsc-side');
+          a.removeAttribute('id');
+          a.setAttribute('href', '#');
+          const t = a.lastElementChild || a;
+          t.textContent = text;
+          a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }, true);
+          return a;
+        };
+        const es = SC.einstellungenLink('xhamster', 'xHamster+-Einstellungen');
+        edit.after(mk('Fickliste', flOpen), mk(es.label, es.oeffnen || setOpen));
+      }
+    }
     function hdrIcon() {
       const menu = document.querySelector('[data-role="header-top-menu"]');
       const ps = menu && menu.querySelector('[data-nav-item-id="pornstars"]');
@@ -29417,7 +29477,7 @@
       if (gm(K.scan, null)) setTimeout(scanTick, 2500);
       if (gm(K.act, null)) setTimeout(actTick, 2500);
       if (Date.now() - (gm('xh_accept', 0) || 0) < 120000) setTimeout(acceptPartner, 2500);
-      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); mopSort(); } catch (e) { /* egal */ } };
+      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); seitenleiste(); mopSort(); } catch (e) { /* egal */ } };
       navCss();
       // Nutzer-Menü: entsteht erst beim Öffnen – sofort ergänzen
       try { new MutationObserver(() => { try { ddInsert(); } catch (e) { /* egal */ } }).observe(document.body, { childList: true, subtree: true }); } catch (e) { /* egal */ }

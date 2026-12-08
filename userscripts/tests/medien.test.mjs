@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, openPage, wait } from './harness.mjs';
+const waitFor = async (pg, expr, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await pg.evaluate(expr)) return true; await wait(100); } return false; };
 
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/f3.json', import.meta.url), 'utf8'));
 const PY = '/home/claude/.venv-sc/bin/python';
@@ -193,4 +194,16 @@ test('Event-Historie: kein Vorschlag aus Partys fremder Konten oder älter als z
     return FL.partyVorschlag('i:anna');
   });
   assert.equal(r, null);
+});
+
+test('xHamster mobil: Seitenleiste bekommt „Fickliste“ und „xHamster+-Einstellungen“ hinter „Edit profile“', async () => {
+  const html = '<html><head></head><body><div class="sidebar-d2dcf"><nav class="root-62b54"><div class="block-3f91c">'
+    + '<a class="link-0322f" href="https://xhamster.com/my/profile"><i></i><span>My Profile</span></a>'
+    + '<a class="link-0322f" href="https://xhamster.com/my/edit/profile"><i></i><span>Edit profile</span></a>'
+    + '<a class="link-0322f" href="https://xhamster.com/logout"><i></i><span>Log out</span></a></div></nav></div></body></html>';
+  const { page: p, ctx } = await openPage(browser, { url: 'https://xhamster.com/', html });
+  assert.ok(await waitFor(p, () => document.querySelectorAll('.xhsc-side').length === 2), 'zwei Einträge');
+  const t = await p.evaluate(() => [...document.querySelectorAll('.block-3f91c > a')].map((a) => a.textContent.trim()));
+  assert.deepEqual(t, ['My Profile', 'Edit profile', 'Fickliste', 'xHamster+-Einstellungen', 'Log out']);
+  await ctx.close();
 });

@@ -296,3 +296,16 @@ test('poppen mobil: Nick in richtiger Schreibweise, Typ und Alter aus der Übers
   assert.match(pi.desc, /Frau · 48 Jahre/);
   await ctx.close();
 });
+
+test('poppen mobil (/me): Fickliste, Scan und Einstellungen in der Liste um „Profil bearbeiten“', async () => {
+  const api = poppenApi({ 'user/session/info': () => sessionInfo('premium') });
+  const html = '<html><head></head><body><main><ul class="ant-list-items">'
+    + '<li class="ant-list-item"><a class="df-link-inherit" href="/setting/profile"><div class="ant-list-item-meta"><h4 class="ant-list-item-meta-title">Profil bearbeiten</h4></div></a></li>'
+    + '<li class="ant-list-item"><a class="df-link-inherit" href="/setting/account"><div class="ant-list-item-meta"><h4 class="ant-list-item-meta-title">Konto</h4></div></a></li>'
+    + '</ul></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/me', html, gm: POP_GM, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!document.getElementById('vaf-pm-fick') && !!document.getElementById('vaf-pm-conf')), 'Einträge auf /me');
+  const texte = await page.evaluate(() => [...document.querySelectorAll('ul.ant-list-items > *')].map((x) => x.textContent.trim()));
+  assert.ok(texte.indexOf('Fickliste') < texte.indexOf('Profil bearbeiten') && texte.indexOf('poppen+-Einstellungen') === texte.indexOf('Profil bearbeiten') + 1, texte.join(' | '));
+  await ctx.close();
+});
