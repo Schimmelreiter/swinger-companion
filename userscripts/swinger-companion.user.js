@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.9
+// @version      0.14.10
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2810,6 +2810,7 @@
         scanStand: (pf) => { const ich = SC.FL.ichFuer(pf) || null; const l = SC.Scans.letzter(pf, ich); return { stand: SC.Scans.standText(pf, ich), letzter: l ? Object.assign({}, l) : null, text: SC.Scans.statText(pf, ich) }; },
         opaSchutz: (an) => { if (typeof an === 'boolean') SC.Regeln.setOn(an); return SC.Regeln.isOn(); },
         pushPruefen: (pf, kat, absender) => SC.Push.pruefen(pf, kat, absender),
+        clubmailZaehler: (n) => (typeof SC.clubmailZaehler === 'function' ? SC.clubmailZaehler(n) : Promise.resolve(null)),   // 0.14.10
       });
     } catch (e) { /* egal */ }
   }
@@ -13041,15 +13042,14 @@
       // 0.14.9: ClubMail-Zähler beobachten – steigt er, bei aktivem Opa-Schutz sofort die neuen Unterhaltungen prüfen
       //  (lesen/Papierkorb/löschen wie eingestellt). Ein Tab für alle (K_ZW: { tab, puls, n }), alle 30 s eine leichte Abfrage.
       const K_ZW = 'jaf_clubmail_zaehler';
-      async function clubmailZaehlerPruefen() {
-        if (IN_FRAME || window.top !== window || !SC.Regeln.isOn()) return null;
+      let zwAppAt = 0;   // 0.14.10: letzter Zählerstand von der App (__scApi.clubmailZaehler)
+      function zwBereit() {
+        if (IN_FRAME || window.top !== window || !SC.Regeln.isOn()) return false;
         const w = SC.Ausblenden.einstellung('joyclub').nachrichten;
-        if (w === 'aus' || w === 'ausblenden') return null;
+        return w !== 'aus' && w !== 'ausblenden';
+      }
+      async function clubmailZaehlerVerarbeiten(n) {
         const st = gmGet(K_ZW, {}) || {};
-        if (st.tab && st.tab !== SC.TAB_ID && Date.now() - (st.puls || 0) < 75000) return null;   // ein anderer Tab wacht
-        let c;
-        try { c = await joyGet('/clubmailv3/clubmail_auto_update'); } catch (e) { return null; }
-        const n = Number(c && c.unread_conversation_count) || 0;
         const vorher = typeof st.n === 'number' ? st.n : n;
         gmSet(K_ZW, { tab: SC.TAB_ID, puls: Date.now(), n });
         if (n > vorher && !joyAbLaeuft) {
@@ -13060,6 +13060,23 @@
         }
         return 'unveraendert';
       }
+      async function clubmailZaehlerPruefen() {
+        if (!zwBereit()) return null;
+        if (Date.now() - zwAppAt < 120000) return 'app';   // die App fragt schon ab
+        const st = gmGet(K_ZW, {}) || {};
+        if (st.tab && st.tab !== SC.TAB_ID && Date.now() - (st.puls || 0) < 75000) return null;   // ein anderer Tab wacht
+        let c;
+        try { c = await joyGet('/clubmailv3/clubmail_auto_update'); } catch (e) { return null; }
+        return clubmailZaehlerVerarbeiten(Number(c && c.unread_conversation_count) || 0);
+      }
+      // App ruft nach jeder eigenen Abfrage __scApi.clubmailZaehler(n) – gleiche Auswertung, eigene Abfrage pausiert 120 s
+      if (!IN_FRAME) SC.clubmailZaehler = (n) => {
+        n = Number(n);
+        if (!Number.isFinite(n) || n < 0) return Promise.resolve(null);
+        zwAppAt = Date.now();
+        if (!zwBereit()) return Promise.resolve(null);
+        return clubmailZaehlerVerarbeiten(n).catch(() => null);
+      };
       if (!IN_FRAME) { setTimeout(() => clubmailZaehlerPruefen().catch(() => {}), 8000); setInterval(() => clubmailZaehlerPruefen().catch(() => {}), 30000); }
 
       // ---- Quallen-Liste (Moppel-Gedächtnis aus Format 3, Hamburger-Menü) ----

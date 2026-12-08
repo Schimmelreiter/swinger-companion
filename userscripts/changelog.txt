@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.10 (08.12.2026)
+- App (JOY+): __scApi.clubmailZaehler(n) – die App meldet den ClubMail-Zähler aus ihrer eigenen Abfrage; das Skript wertet
+  ihn genauso aus und lässt seine eigene Abfrage aus, solange die letzte Meldung jünger als 120 s ist.
+
 0.14.9 (08.12.2026)
 - JOYclub ClubMail: steigt der ClubMail-Zähler, prüft das Skript bei aktivem Opa-Schutz sofort die neuen Unterhaltungen
   und liest/verschiebt/löscht sie wie unter „Ausblenden › Nachrichten“ eingestellt (eine leichte Abfrage alle 30 s, nur

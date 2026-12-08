@@ -327,3 +327,27 @@ test('JOY+: ClubMail-Zähler steigt → sofort prüfen; ohne Anstieg oder bei in
   assert.equal(listen, vorher);
   await ctx.close();
 });
+
+test('App: __scApi.clubmailZaehler(n) wertet wie die eigene Abfrage aus und pausiert diese', async () => {
+  let abfragen = 0, listen = 0;
+  const api = (path) => {
+    if (path === '/webauth/access_token') return { json: { status_code: 200, content: { access_token: 'tok' } } };
+    if (path === '/clubmailv3/clubmail_auto_update') { abfragen++; return { json: { status_code: 200, content: { unread_conversation_count: 0 } } }; }
+    if (path === '/clubmailv3/get_conversation_list') { listen++; return { json: { status_code: 200, content: { conversation_list: [], page_down_parameter: null } } }; }
+    if (path.startsWith('/clubmailv3/')) return { json: { status_code: 200, content: {} } };
+    return null;
+  };
+  const html = '<html><head></head><body data-session-user-id="9000"><div data-cache-killer="ck1"></div><main></main></body></html>';
+  const gm = { vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.joyclub.nachrichten': { v: 'lesen_papierkorb', src: 'ausblenden' } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html, api, gm, init: "window.__scHost = { name: 'JOY+' }; " + HOOK });
+  assert.ok(await waitFor(page, () => !!window.__joy && !!window.__scApi));
+  const z = (n) => page.evaluate((n) => window.__scApi.clubmailZaehler(n), n);
+  assert.equal(await z(2), 'unveraendert');
+  assert.equal(await z(2), 'unveraendert');
+  assert.equal(await z(4), 'geprueft');
+  assert.ok(listen >= 1);
+  assert.equal(await page.evaluate(() => window.__joy.clubmailZaehlerPruefen()), 'app', 'eigene Abfrage pausiert');
+  assert.equal(abfragen, 0);
+  assert.equal(await z('x'), null);
+  await ctx.close();
+});
