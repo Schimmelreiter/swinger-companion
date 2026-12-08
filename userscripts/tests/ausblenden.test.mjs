@@ -285,3 +285,16 @@ test('Poppen: Kommentar löschen mit der Art des Kommentars (Bild = 1), mit Antw
   assert.deepEqual(geloescht.map(([p, b]) => [p, b.item_type, b.id]).sort((a, b) => a[2] - b[2]), [['v2/comment/delete', 1, 501], ['v2/comment/delete', 1, 503]]);
   await ctx.close();
 });
+
+test('JOY+: ClubMail – Leiste über der ersten Unterhaltung, auch wenn diese nicht eingestuft wird', async () => {
+  const html = '<html><head></head><body data-session-user-id="9000"><main><section id="liste">' +
+    [0, 1, 2].map((i) => `<div class="wrap" id="w${i}"><div><div data-e2e="conversation-list-entry">${i}</div></div></div>`).join('') + '</section></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html, init: HOOK, api: () => null });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  const r = await page.evaluate(() => {
+    const alle = [...document.querySelectorAll('[data-e2e="conversation-list-entry"]')];
+    return [window.__joy.listenAnfang(alle).id, window.__joy.listenAnfang(alle.slice(1)).id, window.__joy.listenAnfang(alle.slice(2)).tagName];
+  });
+  assert.deepEqual(r, ['w0', 'w1', 'DIV']);
+  await ctx.close();
+});

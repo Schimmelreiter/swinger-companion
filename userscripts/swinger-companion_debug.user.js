@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.6
+// @version      0.14.7
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -12873,6 +12873,16 @@
         return st.st === 3 ? { weg: true, grund: 'höchste Stufe' } : { weg: false, grund: 'nicht höchste Stufe' };
       };
       const pathVon = (href) => { try { return cleanPath(new URL(href, location.origin).pathname).replace(/^\/my\//, '/profile/'); } catch (e) { return ''; } };
+      // Hülle der ersten Unterhaltung direkt unter dem gemeinsamen Elternteil aller Einträge (dort steht die Leiste davor)
+      function listenAnfang(alle) {
+        if (!alle.length) return null;
+        if (alle.length === 1) return alle[0].parentElement;
+        let gemeinsam = alle[0].parentElement;
+        while (gemeinsam && !gemeinsam.contains(alle[alle.length - 1])) gemeinsam = gemeinsam.parentElement;
+        let ort = alle[0];
+        while (ort.parentElement && ort.parentElement !== gemeinsam) ort = ort.parentElement;
+        return ort;
+      }
       function joyAusblenden() {
         const mj = myJoyPage();
         const kat = isEventPage() ? 'gaeste' : isGroupMembersPage() ? 'gruppen' : isMemberSearchPage() ? 'suche'
@@ -12880,7 +12890,8 @@
         const white = whiteList(), src = viewSrc();
         if (kat === 'nachrichten') {
           const acc = getAccounts(), ein = [];
-          for (const it of document.querySelectorAll('[data-e2e="conversation-list-entry"]')) {
+          const alle = [...document.querySelectorAll('[data-e2e="conversation-list-entry"]')];
+          for (const it of alle) {
             const av = it.querySelector('j-avatar-image');
             const path = pathVon((av && av.getAttribute('href')) || '');
             if (!/^\/profile\/\d+\./.test(path)) continue;
@@ -12889,7 +12900,9 @@
             const st = joyStufe(num ? typeFromGender(num) : '', agesNow(path, acc), num, 'Likes');
             ein.push({ el: it, gk: st && st.gk, weg: !!(st && st.st === 3 && !joySchutz(id, (av && av.getAttribute('title')) || '', path, white)) });
           }
-          if (ein.length) SC.Ausblenden.liste('joyclub', 'nachrichten', ein, { ort: ein[0].el.parentElement });
+          // 0.14.7: Leiste vor die ERSTE Unterhaltung der Liste, auch wenn diese nicht eingestuft wird (ohne Profil-Link);
+          //  jede Unterhaltung steckt in einer eigenen Hülle – also die Hülle unter dem gemeinsamen Elternteil aller Einträge
+          if (ein.length) SC.Ausblenden.liste('joyclub', 'nachrichten', ein, { ort: listenAnfang(alle) });
           joyAbBeimOeffnen();
         } else if (kat) {
           const ein = [];
@@ -17228,7 +17241,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
