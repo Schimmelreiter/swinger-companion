@@ -249,6 +249,21 @@ def check(unit: str, value: Any) -> Any:
             out["ende"] = int(value["ende"])
         if value.get("von"):
             out["von"] = _str(str(value["von"]), 60)
+        # 0.24.1: Ergebnis des Laufs (Statistik für den Scan-Dialog und die Push-Nachricht der App)
+        stat = value.get("stat")
+        if stat is not None:
+            if not isinstance(stat, dict):
+                raise F3Error("stat: {ignoriert, whitelist, vermessen, inaktiv?, abgebrochen?}")
+            st = {}
+            for k in ("ignoriert", "whitelist", "vermessen"):
+                n = stat.get(k, 0)
+                if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= 1_000_000:
+                    raise F3Error(f"stat.{k}: Anzahl")
+                st[k] = n
+            for k in ("inaktiv", "abgebrochen"):
+                if stat.get(k) is True:
+                    st[k] = True
+            out["stat"] = st
         return out
     if kind == "einstufung":
         if not isinstance(value, dict) or value.get("s") not in (0, 1, 2, 3) or isinstance(value.get("s"), bool) or not _ms(value.get("at")):

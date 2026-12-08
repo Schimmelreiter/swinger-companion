@@ -164,7 +164,7 @@ mehr an (HTTP 410); JOY+ liest sie noch, bis es auf Format 3 umgestellt ist.
 Seit 0.22 gehört auch `party` (Event-Historie, nur von HA geschrieben) zu Format 3; `f3/party/…` kommt bei `prefix=f3/` mit.
 
 **Hintergrundscans und Moppel-Gedächtnis** (seit 0.24, Fähigkeit `scans_v1`). Neue Format-3-Einheiten
-`f3/ich/<i>/scan/<pf>` (letzter Scan je eigener Person und Plattform: `{beginn, ende?, von?}`), `f3/konto/<k>/fig`
+`f3/ich/<i>/scan/<pf>` (letzter Scan je eigener Person und Plattform: `{beginn, ende?, von?, stat?}`, `stat` ab 0.24.1), `f3/konto/<k>/fig`
 (Größe/Gewicht als Tatsache mit Abrufzeit) und `f3/ich/<i>/moppel/<k>` (Einstufung je eigener Person). Ein Exemplar
 startet den Hintergrundscan erst `Intervall` nach dem jüngsten `ende`; ein `beginn` ohne `ende`, höchstens 30 Minuten
 alt, heißt: läuft woanders (Einzelheiten in `FORMAT3.md`). Die Einstellungen je Plattform stehen in den globalen

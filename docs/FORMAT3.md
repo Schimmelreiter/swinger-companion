@@ -217,7 +217,7 @@ Bildadresse wird nur einmal geladen (Speicher `swinger_companion.gastbilder`).
 ### Scans und Moppel-Gedächtnis (ab HA 0.24, Userscript 0.14)
 | Einheit | Wert |
 |---|---|
-| `ich/<i>/scan/<pf>` | letzter Hintergrundscan dieser eigenen Person auf der Plattform: `{ beginn, ende?, von? }` (ms; `ende` fehlt, solange er läuft; `von` = Exemplar, z. B. „Browser“). Jedes Exemplar mit derselben eigenen Person richtet seinen nächsten Scan danach (siehe unten) |
+| `ich/<i>/scan/<pf>` | letzter Scan dieser eigenen Person auf der Plattform (Hintergrund oder von Hand): `{ beginn, ende?, von?, stat? }` (ms; `ende` fehlt, solange er läuft; `von` = Exemplar, z. B. „Browser“; ab HA 0.24.1 `stat` = `{ ignoriert, whitelist, vermessen, inaktiv?, abgebrochen? }`: neu ignoriert/blockiert, neu auf der Whitelist, Moppel neu vermessen, Opa-Schutz war inaktiv, Lauf abgebrochen). Jedes Exemplar mit derselben eigenen Person richtet seinen nächsten Scan danach (siehe unten) |
 | `konto/<k>/fig` | **Tatsache:** Größe und Gewicht laut Profil, `{ at, p: [{ h, w, wmax?, g? }], kb? }` – `at` Abrufzeit, `p` je Person des Profils (bis 4; `h` cm, `w` kg, `wmax` obere Grenze, wenn das Gewicht nur als Band bekannt ist (Poppen: über die Suchfilter vermessen), `g` Geschlecht), `kb` Körperbau-Angabe der Plattform. Gilt eine Woche: erst danach ruft ein Scan das Profil wieder auf |
 | `ich/<i>/moppel/<k>` | **Bewertung:** Moppel-Einstufung des Kontos durch diese eigene Person: `{ s, bmi?, at }` – `s` 0 (keine) … 3 (höchste Stufe), `bmi` der Einstufung zugrunde gelegt, `at` Zeit der Einstufung |
 

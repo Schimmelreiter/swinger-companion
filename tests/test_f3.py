@@ -2,6 +2,7 @@
 
 import re
 import time
+import pytest
 
 from homeassistant.core import HomeAssistant
 
@@ -156,6 +157,11 @@ def test_scan_fig_einstufung() -> None:
     """0.24: Scan-Zeiten je eigener Person und Plattform, Größe/Gewicht am Konto, Einstufung je eigener Person."""
     assert f3.check("f3/ich/i:w/scan/joyclub", {"beginn": 5, "ende": 9, "von": "Browser", "x": 1}) == {"beginn": 5, "ende": 9, "von": "Browser"}
     assert f3.check("f3/ich/i:w/scan/poppen", {"beginn": 5}) == {"beginn": 5}
+    assert f3.check("f3/ich/i:w/scan/poppen", {"beginn": 5, "ende": 6, "stat": {"ignoriert": 3, "vermessen": 2, "inaktiv": True, "x": 1}}) == {
+        "beginn": 5, "ende": 6, "stat": {"ignoriert": 3, "whitelist": 0, "vermessen": 2, "inaktiv": True}}
+    for bad_stat in ({"ignoriert": -1}, {"whitelist": True}, {"vermessen": "2"}, []):
+        with pytest.raises(f3.F3Error):
+            f3.check("f3/ich/i:w/scan/poppen", {"beginn": 5, "stat": bad_stat})
     assert f3.check("f3/konto/joyclub:1/fig", {"at": 1, "p": [{"h": 170, "w": 95.25, "g": "w"}, {}], "kb": "Mollig"}) == \
         {"at": 1, "p": [{"h": 170.0, "w": 95.2, "g": "w"}, {}], "kb": "Mollig"}
     assert f3.check("f3/konto/poppen:1/fig", {"at": 1, "p": [{"h": 170, "w": 90, "wmax": 99}]}) == {"at": 1, "p": [{"h": 170.0, "w": 90.0, "wmax": 99.0}]}
