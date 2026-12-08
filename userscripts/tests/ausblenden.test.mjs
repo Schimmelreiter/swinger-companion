@@ -1,0 +1,146 @@
+// node --test userscripts/tests: Ausblenden (SC.Ausblenden, 0.14.1) – Regeln, Aktionen je Plattform, Leiste, Einklappen,
+// Umstellung der visuellen Einstufung, ClubMail-Aufräumen im Hintergrund
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, openPage, wait } from './harness.mjs';
+
+let browser;
+before(async () => { browser = await launch(); });
+after(async () => { await browser.close(); });
+const HOOK = 'window.__scTest = (SC) => { window.__SC = SC; }; window.__scJoyTest = (x) => { window.__joy = x; };';
+const waitFor = async (page, expr, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await page.evaluate(expr)) return true; await wait(100); } return false; };
+const VISUELL = { 'groups.m.visual': { v: true, src: false }, 'groups.w.visual': { v: true, src: false }, 'groups.p.visual': { v: true, src: false } };
+
+test('Werkswerte: visuelle Einstufung aus, Ausblenden an (Gästelisten aus); bestehende Installation behält „an“', async () => {
+  const neu = await openPage(browser, { url: 'https://xhamster.com/', init: HOOK });
+  assert.ok(await waitFor(neu.page, () => !!window.__SC));
+  const r1 = await neu.page.evaluate(() => { const s = window.__SC.Regeln.load(); return { v: ['m', 'w', 'p'].map((g) => s.groups[g].visual), e: window.__SC.Ausblenden.einstellung('joyclub') }; });
+  assert.deepEqual(r1.v, [false, false, false]);
+  assert.deepEqual(r1.e, { besucher: true, likes: true, suche: true, gaeste: false, gruppen: true, nachrichten: 'ausblenden', kommentare: 'ausblenden', sonst: true });
+  await neu.ctx.close();
+  // bestehend: alte Daten, visuelle Einstufung nie geändert (Werkswert war „an“); Frauen selbst ausgeschaltet
+  const alt = await openPage(browser, { url: 'https://xhamster.com/', init: HOOK, gm: { jaf_accounts: {}, vaf2_settings: { 'groups.w.visual': { v: false, src: true } } } });
+  assert.ok(await waitFor(alt.page, () => !!window.__SC));
+  const r2 = await alt.page.evaluate(() => { const s = window.__SC.Regeln.load(); return ['m', 'w', 'p'].map((g) => s.groups[g].visual); });
+  assert.deepEqual(r2, [true, false, true]);
+  await alt.ctx.close();
+});
+
+test('Urteil, Aktionen je Plattform, Leiste und Einklappen', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', init: HOOK, gm: { sc_umst_visuell: 1, vaf2_settings: { 'groups.m.visual': { v: true, src: false } } } });
+  assert.ok(await waitFor(page, () => !!window.__SC));
+  const r = await page.evaluate(() => {
+    const A = window.__SC.Ausblenden;
+    const u = {
+      opa: A.urteil({ gk: 'm', ages: [60] }, 'xhamster'), jung: A.urteil({ gk: 'm', ages: [40] }, 'xhamster'),
+      frauOhneVisuell: A.urteil({ gk: 'w', ages: [70] }, 'xhamster'), geschuetzt: A.urteil({ gk: 'm', ages: [60] }, 'xhamster', 'suche', undefined, true),
+      unbekannt: A.urteil({ gk: 'm', ages: [] }, 'xhamster'),
+    };
+    const ak = {
+      joyPk: A.aktion('joyclub', 'lesen_papierkorb'), ernPk: A.aktion('eronity', 'papierkorb'), popLoesch: A.aktion('poppen', 'lesen_loeschen'),
+      xhLoesch: A.aktion('xhamster', 'loeschen'), nur: A.aktion('joyclub', 'ausblenden'),
+    };
+    document.body.innerHTML = '<main><ul id="l"><li>a</li><li>b</li><li>c</li></ul><ul id="g"><li>x</li></ul><ol id="k"><li id="c1">alt</li><li id="c2">Antwort</li></ol></main>';
+    const lis = [...document.querySelectorAll('#l li')];
+    const ein = [{ el: lis[0], gk: 'm', weg: true }, { el: lis[1], gk: null, weg: false }, { el: lis[2], gk: 'p', weg: true }];
+    const n = A.liste('xhamster', 'suche', ein, { ort: document.getElementById('l') });
+    const leiste = document.getElementById('sc-ab-suche');
+    const vorher = { n, text: leiste.textContent, disp: lis.map((x) => x.style.display) };
+    leiste.querySelector('button').click();
+    const offen = { text: leiste.textContent, disp: lis.map((x) => x.style.display), mark: lis[0].classList.contains('sc-ab-zeig') };
+    // Gästelisten: Werkswert aus → nichts ausgeblendet, keine Leiste
+    const g = document.querySelector('#g li');
+    const ng = A.liste('xhamster', 'gaeste', [{ el: g, gk: 'm', weg: true }], { ort: document.getElementById('g') });
+    // Kommentarbaum: einzeln einklappen, Antwort bleibt
+    A.einklappen(document.getElementById('c1'), 'm');
+    const k = { zeile: document.querySelector('.sc-ab-zu span').textContent, c1: document.getElementById('c1').style.display, c2: document.getElementById('c2').style.display };
+    document.querySelector('.sc-ab-zu button').click();
+    k.auf = document.getElementById('c1').style.display;
+    return { u, ak, vorher, offen, gaeste: { n: ng, disp: g.style.display, leiste: !!document.getElementById('sc-ab-gaeste') }, k };
+  });
+  assert.deepEqual(r.u, { opa: true, jung: false, frauOhneVisuell: false, geschuetzt: false, unbekannt: false });
+  assert.deepEqual(r.ak.joyPk, { lesen: true, weg: 'papierkorb' });
+  assert.deepEqual(r.ak.ernPk, { lesen: false, weg: 'loeschen' }, 'EroNity: Papierkorb wie Löschen');
+  assert.deepEqual(r.ak.popLoesch, { lesen: true, weg: 'papierkorb' }, 'Poppen: Löschen gibt es nicht, also Ausblenden');
+  assert.deepEqual(r.ak.xhLoesch, { lesen: false, weg: 'loeschen' });
+  assert.deepEqual(r.ak.nur, { lesen: false, weg: '' });
+  assert.equal(r.vorher.n, 2);
+  assert.equal(r.vorher.text, 'xHamster+: 1 Opa, 1 Geronto-Paar ausgeblendetEinblenden');
+  assert.deepEqual(r.vorher.disp, ['none', '', 'none']);
+  assert.deepEqual(r.offen.disp, ['', '', '']);
+  assert.equal(r.offen.mark, true);
+  assert.match(r.offen.text, /eingeblendetAusblenden$/);
+  assert.deepEqual(r.gaeste, { n: 0, disp: '', leiste: false });
+  assert.deepEqual([r.k.zeile, r.k.c1, r.k.c2, r.k.auf], ['Kommentar von einem Opa eingeklappt', 'none', '', '']);
+  await ctx.close();
+});
+
+test('JOY+: ClubMails von Opas im Hintergrund lesen und in den Papierkorb; mit eigener Nachricht, Kontakt oder jung bleibt alles', async () => {
+  const aufrufe = [];
+  const ich = 9000;
+  const nutzer = (id, alter, extra = {}) => ({ id, age: alter, age2: null, gender: { universal_gender: 1 }, name: 'N' + id, profile_url: `https://www.joyclub.de/profile/${id}.n${id}.html`, is_contact: false, is_deleted: false, ...extra });
+  const konv = (cid, u, extra = {}) => ({ conversation_id: cid, conversation_type: 'P', is_archive: false, sort_time: Math.floor(Date.now() / 1000), unread_message_count: 1, last_message_id: 'm-' + cid, user_list: [u], ...extra });
+  const liste = [konv('c1', nutzer(11, 62)), konv('c2', nutzer(12, 64)), konv('c3', nutzer(13, 30)), konv('c4', nutzer(14, 66, { is_contact: true }))];
+  const api = (path, req) => {
+    if (path === '/webauth/access_token') return { json: { status_code: 200, content: { access_token: 'tok' } } };
+    const roh = req.body && typeof req.body === 'object' ? req.body.data : typeof req.body === 'string' ? new URLSearchParams(req.body).get('data') : null;
+    const data = roh ? JSON.parse(roh) : {};
+    if (path.startsWith('/clubmailv3/') || path.startsWith('/users/') || req.url.startsWith('https://apiv2.joyclub.com/')) aufrufe.push([req.method, path, data.conversation_id || '', data.archive]);
+    if (path === '/clubmailv3/get_conversation_list') return { json: { status_code: 200, content: { conversation_list: liste, page_down_parameter: null } } };
+    if (path === '/clubmailv3/get_latest_message_list_of_conversation') return { json: { status_code: 200, content: { message_list: data.conversation_id === 'c2' ? [{ from_user_id: 12 }, { from_user_id: ich }] : [{ from_user_id: 11 }] } } };
+    if (path.startsWith('/clubmailv3/')) return { json: { status_code: 200, content: {} } };
+    return null;
+  };
+  const html = `<html><head></head><body data-session-user-id="${ich}"><div data-cache-killer="ck1"></div><main></main></body></html>`;
+  const gm = { vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.joyclub.nachrichten': { v: 'lesen_papierkorb', src: 'ausblenden' } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html, api, gm, init: HOOK });
+  assert.ok(await waitFor(page, () => !!window.__joy && !!window.__SC));
+  const r = await page.evaluate(async () => ({ bedarf: window.__joy.joyBedarf(), erg: await window.__joy.joyAufraeumen({ stop: () => false }) }));
+  assert.ok(r.bedarf.includes('Aufräumen'));
+  assert.deepEqual(r.erg, { n: 1 });
+  const aktionen = aufrufe.filter(([, p]) => /read_conversation|switch_archive|clubmail-conversations/.test(p));
+  assert.deepEqual(aktionen, [['POST', '/clubmailv3/read_conversation', 'c1', undefined], ['POST', '/clubmailv3/switch_archive_conversation', 'c1', true]]);
+  await ctx.close();
+});
+
+test('JOY+: Direkt Löschen über die Schnittstelle apiv2', async () => {
+  const aufrufe = [];
+  const api = (path, req) => {
+    if (path === '/webauth/access_token') return { json: { status_code: 200, content: { access_token: 'tok' } } };
+    if (req.url.startsWith('https://apiv2.joyclub.com/')) { aufrufe.push([req.method, path]); return { json: {} }; }
+    if (path === '/clubmailv3/get_conversation_list') return { json: { status_code: 200, content: { conversation_list: [{ conversation_id: 'cm-1', conversation_type: 'P', is_archive: true, sort_time: 1, unread_message_count: 0, last_message_id: 'x', user_list: [{ id: 21, age: 70, gender: { universal_gender: 1 }, name: 'N21', profile_url: 'https://www.joyclub.de/profile/21.n21.html' }] }] } } };
+    if (path === '/clubmailv3/get_latest_message_list_of_conversation') return { json: { status_code: 200, content: { message_list: [] } } };
+    if (path.startsWith('/clubmailv3/')) { aufrufe.push(['POST', path]); return { json: { status_code: 200, content: {} } }; }
+    return null;
+  };
+  const html = '<html><head></head><body data-session-user-id="9000"><div data-cache-killer="ck1"></div><main></main></body></html>';
+  const gm = { vaf2_settings: Object.assign({}, VISUELL, { 'ausblenden.joyclub.nachrichten': { v: 'loeschen', src: 'ausblenden' } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', html, api, gm, init: HOOK });
+  assert.ok(await waitFor(page, () => !!window.__joy));
+  await page.evaluate(() => window.__joy.joyAufraeumen({ stop: () => false }));
+  assert.deepEqual(aufrufe.filter(([m]) => m === 'DELETE'), [['DELETE', '/users/9000/clubmail-conversations/cm-1']], 'auch aus dem Papierkorb löschen');
+  assert.equal(aufrufe.some(([, p]) => /read_conversation|switch_archive/.test(p)), false);
+  await ctx.close();
+});
+
+test('JOY+: Profilbesucher – Opas ausgeblendet, Leiste über dem Raster, Zählkarte bleibt erste Karte, Fickliste bleibt', async () => {
+  const karte = (id, g, a, a2 = '') => `<li><a href="https://www.joyclub.de/profile/${id}.n${id}.html"><j-member-card universal-gender="${g}" user-name="N${id}" age="${a}"${a2 ? ` age2="${a2}"` : ''}></j-member-card></a></li>`;
+  const html = '<html><head></head><body data-session-user-id="9000"><main><div class="card-grid-container" style="display:grid"><aside>Zähler</aside><ul class="card-grid-container-list">' +
+    karte(1, 1, 25) + karte(2, 1, 61) + karte(3, 3, 55, 58) + karte(4, 1, 70) + karte(5, 2, 45) + '</ul></div></main></body></html>';
+  const gm = { sc_umst_visuell: 1, vaf2_settings: VISUELL,
+    sc_f3_units: { 'f3/ich/i:a': { ts: 1, by: 't', v: true }, 'f3/person/p:x': { ts: 1, by: 't', v: true }, 'f3/konto/joyclub:4': { ts: 1, by: 't', v: true },
+      'f3/konto/joyclub:4/person/p:x': { ts: 1, by: 't', v: true }, 'f3/eintrag/i:a/p:x': { ts: 1, by: 't', v: true }, 'f3/eintrag/i:a/p:x/status': { ts: 1, by: 't', v: 'want' } }, sc_f3_v: 1 };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/my_joy/visitors/', html, gm, init: HOOK, api: () => null });
+  assert.ok(await waitFor(page, () => !!document.getElementById('sc-ab-besucher')), 'Leiste erscheint');
+  const r = await page.evaluate(() => ({
+    weg: [...document.querySelectorAll('ul li')].map((li) => li.style.display === 'none'),
+    leisteVorRaster: document.getElementById('sc-ab-besucher').nextElementSibling.className,
+    ersteKarte: document.querySelector('.card-grid-container').firstElementChild.tagName,
+    text: document.getElementById('sc-ab-besucher').querySelector('span').textContent,
+  }));
+  assert.deepEqual(r.weg, [false, true, true, false, false], 'Konto 4 steht in der Fickliste');
+  assert.equal(r.leisteVorRaster, 'card-grid-container');
+  assert.equal(r.ersteKarte, 'ASIDE');
+  assert.equal(r.text, 'JOY+: 1 Opa, 1 Geronto-Paar ausgeblendet');
+  await ctx.close();
+});

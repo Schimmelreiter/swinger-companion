@@ -1,6 +1,21 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.1 (08.12.2026)
+- Ausblenden (neue Stufe des Opa-Schutzes, alle Plattformen): die höchste Altersstufe verschwindet aus den Listen –
+  nur bei Profiltypen mit visueller Einstufung; Whitelist, Fickliste und Freunde bleiben. Über der Liste eine Leiste mit
+  Anzahl und „Einblenden“ (eingeblendet mit Opa-Markierung). Je Kategorie in den <Plattform>+-Einstellungen
+  (Abschnitt „Ausblenden“): Profilbesucher, Likes, Suchen, Gästelisten (Werkswert aus), Gruppen, Nachrichten,
+  Kommentare, Sonstige Listen; die Einstellungen gleichen sich wie alle Regeln ab.
+- Nachrichten: aus, nur ausblenden, Lesen+Löschen, Direkt Löschen, Lesen+Papierkorb, Papierkorb. JOYclub mit
+  ClubMail-Papierkorb und Löschen; Poppen kennt kein Löschen (dort Ausblenden); EroNity keinen Papierkorb (dort
+  Löschen). Aufgeräumt wird im Hintergrundscan nach dem Blockieren; beim Öffnen von ClubMail/Posteingang nur, was seit
+  dem letzten Aufräumen dazukam. Unterhaltungen mit eigener Nachricht oder mit Kontakten bleiben.
+- Kommentare: aus, nur ausblenden, Löschen. JOYclub: unter Bildern/Videos (eigene Medien löscht auch der
+  Hintergrundscan, sobald das Skript sie einmal gesehen hat); Poppen: Kommentare mit Antworten werden einzeln
+  eingeklappt, sonst entfernt; Löschen auch mitten im Baum.
+- Visuelle Einstufung: Werkswert jetzt „aus“. Bestehende Installationen behalten ihren bisherigen Stand.
+
 0.14.0 (08.12.2026)
 - Hintergrundscans: Braucht eine Plattform einen Scan (Blockieren nach den Regeln, Vermessen für Moppel-Liebhaber),
   läuft er automatisch und ohne Meldungen im Hintergrund – je Plattform einstellbar (neuer Abschnitt „Scans“ in den
