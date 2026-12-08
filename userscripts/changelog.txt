@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.8 (08.12.2026)
+- JOYclub: kein Hinweis-Popup mehr, wenn Einstellungen aus Home Assistant bzw. der App übernommen werden (nur noch
+  in der Browser-Konsole).
+
 0.14.7 (08.12.2026)
 - JOYclub ClubMail: die Leiste „… ausgeblendet“ steht wieder über der ersten Unterhaltung (eine Unterhaltung ohne
   Profil-Link rutschte davor).

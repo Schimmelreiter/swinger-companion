@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.7
+// @version      0.14.8
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -16797,7 +16797,8 @@
         if (!what.length) return;
         applyGlobal();
         try { resetScanMemory(); } catch (e) { /* egal */ }
-        try { flToast(`Einstellungen aus ${from} übernommen: ${what.join(', ')}. Die Ignorierliste wird beim nächsten Scan angeglichen.`, 9000); } catch (e) { /* egal */ }
+        // 0.14.8: still übernehmen (kein Hinweis-Popup mehr; Wunsch Nutzer 08.12.2026)
+        console.info(`[Swinger Companion] Einstellungen aus ${from} übernommen: ${what.join(', ')}`);
       }
       let cfgBusy = false;
       async function cfgToHa(force = false) {
@@ -17044,7 +17045,7 @@
           console.warn('[Alter-Filter] Abgleich mit Home Assistant', e);
           st.err = String((e && e.message) || e); st.errAt = Date.now();
         } finally { syBusy = false; st.lock = 0; GM_setValue(K_SYNC, st); }
-        if (applied) { try { flToast(`Aus Home Assistant übernommen: ${applied} Änderung${applied === 1 ? '' : 'en'} (Einstellungen, interne Ignorierliste, Ausnahmen).`, 7000); } catch (e) { /* egal */ } }
+        if (applied) console.info(`[Swinger Companion] Aus Home Assistant übernommen: ${applied} Änderung(en)`);   // 0.14.8: ohne Popup
       }
       // 0.7.5: ungelesene ClubMails an Home Assistant (aus der Navigation, data-clubmail-state; nur bei Änderungen)
       function jcClubmail() {
