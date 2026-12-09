@@ -25,6 +25,15 @@ Neueste Version oben.
 - JOYclub: Moppel-Scan – Größe und Gewicht kommen jetzt aus GraphQL (das HTML des Profils hat den Steckbrief nicht mehr;
   alle bisherigen Vermessungen blieben leer und die Quallen-Liste auch). Kein Profilaufruf mehr; leer gebliebene
   Vermessungen gelten als nicht vermessen und werden nachgeholt.
+- Moppel ohne echten BMI bekommen überall die niedrigste Stufe (xHamster immer, EroNity „Übergewichtig“ ohne Maße,
+  Poppen „Plus-size“ ohne Maße, JOYclub-Kandidaten der Figur-Suche ohne Größe/Gewicht).
+- Poppen: die Quallen-Seite zeichnet nur neu, wenn sich etwas geändert hat (die Bilder blitzten alle 8 s).
+- EroNity: oberer Rand der ersten Nachricht nicht mehr abgeschnitten.
+- Nach den Zwischentests (test2): Altersabfrage-Text nicht mehr links abgeschnitten; Phone-Menü klappt nach oben ins Bild;
+  volle Nicks statt gekürzter („…“) aus „Alle Mitglieder“, ein nicht gefundenes Mitglied hält die Warteliste nicht mehr
+  an; das Blockieren startet auch ohne neue Treffer und läuft nach „Abbrechen“ weiter; Abschluss mit allen Zahlen und
+  Dauer; xHamster ohne doppelte Menüeinträge, keine Pillen im eigenen Profil, Ficklisten-Knopf auch mobil; Fokus in der
+  Fickliste (Fire TV); JOYclub-Moppel-Umkreis um den eigenen Wohnort, Fortschritt während der Kandidatensuche.
 - Speicher: verwaiste Fickliste-Kopien aus der Zeit vor Format 3 werden gelöscht, die API-Zeitleiste auf 14 Tage und
   1500 Einträge, die Beispiele je Abfrage auf 6 gekürzt.
 

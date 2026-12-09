@@ -2019,6 +2019,13 @@
       const versteckt = [];
       if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && !/growl/i.test(c.id || '') && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
       ziel.prepend(host);
+      // 0.15 (test2): Fernbedienung/Touch (Fire TV): Fokus in die Liste, sonst kommt das Steuerkreuz nicht hinein
+      try {
+        if (SC.host || matchMedia('(pointer: coarse)').matches) setTimeout(() => {
+          const f = sr.querySelector('button, a[href], input, select, [tabindex]:not([tabindex="-1"])');
+          if (f) f.focus({ preventScroll: true });
+        }, 400);
+      } catch (e) { /* egal */ }
       // erst nach dem Aufbau messen (die leere Liste lässt ihre Ränder noch mit den Nachbarn zusammenfallen)
       if (!fest) setTimeout(() => {
         try {
@@ -12653,7 +12660,7 @@
               // 0.14.14: Moppel vermessen auch im sichtbaren Scan (wie der Hintergrundschritt „Vermessen“)
               const stop = () => !!(bgScan && bgScan.stop);
               bgUi(null, 'Suche Profile im Umkreis …', 0.02, '');
-              const mr = await joyMoppelScan({ ich: SC.FL.ichFuer('joyclub'), stop, tief: (l, f, o) => {
+              const mr = await joyMoppelScan({ ich: SC.FL.ichFuer('joyclub'), stop, fortschritt: (t) => bgUi(null, t, 0.02, ''), tief: (l, f, o) => {
                 let i = 0;
                 return SC.Scans.tiefManuell('joyclub', l, async (x) => { i++; bgUi(null, `Vermesse ${i}/${l.length}: ${x.nick || x.uid}`, l.length ? i / l.length : 1, ''); await f(x); }, Object.assign({ stop }, o));
               } });
@@ -12807,7 +12814,12 @@
         const doc = await fetchDoc(location.origin + '/member/');
         const el = doc.querySelector('[data-member-search-view-model]');
         if (!el) throw new Error('Mitgliedersuche nicht lesbar');
-        const bf = (JSON.parse(el.getAttribute('data-member-search-view-model')).filter || {}).base_filter || {};
+        const vm = JSON.parse(el.getAttribute('data-member-search-view-model'));
+        // 0.15 (test2): der eigene Wohnort (setup.user_home), nicht der zuletzt gespeicherte Suchfilter – der stand bei einem
+        //  Konto auf ganz Deutschland, dann sucht der „Umkreis“ bundesweit (51.836 Kandidaten, 31 min)
+        const home = (vm.setup && vm.setup.user_home) || null;
+        const bf = home && (home.geo_option_id || home.zip || home.lat != null) ? home : ((vm.filter || {}).base_filter || {});
+        if (!(bf.zip || bf.city || bf.lat != null || /^x-/.test(String(bf.geo_option_id || '')))) throw new Error('Wohnort unbekannt – Umkreissuche nicht möglich');
         const out = {};
         // 0.14.14: leere Felder (z. B. zip: '') mitschicken – apiv2 /members verlangt sie inzwischen als Text (sonst 404 „Validation Failed“)
         for (const k of ['country', 'province', 'area', 'zip', 'city', 'lat', 'lon', 'geo_option_id']) if (bf[k] != null) out[k] = String(bf[k]);
@@ -12828,6 +12840,7 @@
               if (bis >= 70) q.delete('age_max');
               const v = (await api2('GET', '/members?' + q)) || {};
               const items = Array.isArray(v.items) ? v.items : [];
+              if (ctx.fortschritt) ctx.fortschritt(`Suche Profile im Umkreis: ${von}–${bis} Jahre · ${out.size} gefunden`);
               // JOYclub liefert höchstens 20 Seiten: zu viele Treffer → Altersspanne teilen
               if (i === 0 && (v.total_item_count || 0) >= 1100 && bis > von) { const m = Math.floor((von + bis) / 2); spannen.unshift([von, m], [m + 1, bis]); break; }
               for (const it of items) {
@@ -12867,7 +12880,8 @@
       async function joyMoppelScan(ctx) {
         const kand = await joyMoppelKandidaten(ctx);
         const s = SC.Regeln.load(), eigen = joyEigen();
-        const stufe = (fig) => { const b = SC.Scans.bmiAus(fig, eigen); return [b ? SC.Scans.moppelStufe(b, s) : -1, b]; };
+        // 0.15: Kandidaten kommen aus der Suche mit Figur „Eher etwas mehr“; ohne echten BMI gilt die niedrigste Stufe
+        const stufe = (fig) => { const b = SC.Scans.bmiAus(fig, eigen); return [b ? SC.Scans.moppelStufe(b, s) : 1, b]; };
         const offen = [];
         for (const k of kand) {
           const f = SC.Scans.fakt('joyclub', k.uid);
@@ -12891,7 +12905,7 @@
           SC.Scans.faktMerken('joyclub', { uid: k.uid, nick: k.nick, url: k.url, typ: JOY_TYP[k.gk] }, fig);
           const [st, b] = stufe(fig);
           if (st >= 0) SC.Scans.einstufungMerken(ctx.ich, 'joyclub', k.uid, st, b);
-          await sleep(rand(400, 900));   // 0.15: nur noch eine Schnittstellen-Abfrage je Profil
+          await sleep(rand(150, 400));   // 0.15: nur noch eine Schnittstellen-Abfrage je Profil
         }, { freund: (k) => fr.has(k.uid) });
         return { kandidaten: kand.length, vermessen: offen.length };
       }
@@ -22971,13 +22985,15 @@
         let b = x.card.querySelector('.vaf-fig');
         // ausgefilterte Treffer komplett entfernen (kein leerer Platzhalter im Raster)
         if (st && bi && bi.lo < lim) { try { (x.card.closest('[data-index]') || x.card).remove(); } catch {} continue; }
-        const stage = bi ? mopStage(bi.lo) : -1;
-        if (!bi || stage < 0 || !mopTypeOk(m) || (stage === 0 && !mopPlusDeclared(m))) { if (b) b.remove(); continue; }   // Stufe 0 nur bei „Plus-size“-Angabe
+        // 0.15: „Plus-size“ angegeben, aber kein echter BMI → niedrigste Stufe („BMI unklar“)
+        const ohneBmi = !bi && !!m && mopTypeOk(m) && mopPlusDeclared(m);
+        const stage = bi ? mopStage(bi.lo) : ohneBmi ? 1 : -1;
+        if ((!bi && !ohneBmi) || stage < 0 || !mopTypeOk(m) || (stage === 0 && !mopPlusDeclared(m))) { if (b) b.remove(); continue; }   // Stufe 0 nur bei „Plus-size“-Angabe
         if (!b) { b = document.createElement('div'); b.className = 'vaf-fig vaf-mark'; (x.host || x.card).prepend(b); }
         // nur bei Änderung schreiben – sonst löst jedes Neuschreiben den Seitenbeobachter erneut aus (Endlosschleife)
-        const txt = `${mopLabel(stage)} · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}`;
+        const txt = bi ? `${mopLabel(stage)} · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}` : `${mopLabel(1)} · BMI unklar`;
         if (b.textContent !== txt) b.textContent = txt;
-        const ttl = `${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg`;
+        const ttl = bi ? `${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg` : 'ohne Größe/Gewicht – niedrigste Stufe';
         if (b.title !== ttl) b.title = ttl;
         const css = `background:${MOP_COLORS[stage]};color:#fff`;
         if (b.dataset.css !== css) { b.style.cssText = css; b.dataset.css = css; }
@@ -26426,7 +26442,8 @@
               found++;
               const d = { xxlFound: 1 };
               const bi = bodyInfo(m);
-              const sg = bi ? mopStage(bi.lo) : -1;
+              // 0.15: ohne echten BMI die niedrigste Stufe (Plus-Size-Angabe bzw. XXL-Suche), nie eine höhere
+              const sg = bi ? mopStage(bi.lo) : 1;
               if (sg >= 0) stageN[sg]++;
               popMoppelMerken(m, bi, sg);
               if (info.known) { res.xxlKnown = (res.xxlKnown || 0) + 1; d.xxlKnown = 1; }
@@ -26450,7 +26467,8 @@
     function popMoppelMerken(m, bi, sg) {
       try {
         const bs = m.body ? m.body : m.bodyS ? [m.bodyS] : [];
-        if (!bs.some((b) => b && b.h > 0)) return;
+        // 0.15: ohne Größe/Gewicht nur die Einstufung (niedrigste Stufe), keine Tatsache
+        if (!bs.some((b) => b && b.h > 0)) { if (sg >= 0) SC.Scans.einstufungMerken(SC.FL.ichFuer('poppen'), 'poppen', m.uid, sg, null); return; }
         const p = bs.map((b, i) => (b && b.h > 0 ? { h: b.h, w: b.wlo, wmax: b.whi > b.wlo ? b.whi : undefined, g: (m.g || [])[i] || '' } : {}));
         const at = Math.max(0, ...bs.map((b) => (b && b.at) || 0)) || now();
         const typ = typeCode(m.g) === 'p' ? 'Paar' : typeCode(m.g) === 'w' ? 'Frau' : typeCode(m.g) === 'm' ? 'Mann' : '';
@@ -26903,9 +26921,11 @@
           (rows.noDist ? `<span class="cnt" title="poppen hat bei der Sichtung keine Entfernung angezeigt – mit gesetztem Radius lässt sich nicht prüfen, ob sie im Umkreis liegen.">${fmtN(rows.noDist)} ohne bekannte Entfernung ausgeblendet</span>` : '');
         sorts.querySelectorAll('[data-sort]').forEach((c) => c.addEventListener('click', () => { f.sort = c.dataset.sort; save(); shown = 120; draw(); }));
         const phD = xxlPhDateien();
-        grid.innerHTML = rows.slice(0, shown).map(({ m, bi, ages }) => {
+        // 0.15 (test2): nur neu zeichnen, wenn sich etwas geändert hat – sonst laden alle Profilbilder neu (Blitzen alle 8 s
+        //  mit „anschreibbar“-Filter bzw. bei jeder Messung eines laufenden Scans)
+        const html = rows.slice(0, shown).map(({ m, bi, ages }) => {
           const st = bi ? mopStage(bi.lo) : -1;
-          const badge = bi ? `<span class="bd" style="background:${MOP_COLORS[Math.max(0, st)]}" title="${esc(`${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg${bi.pair ? ' (einer von beiden)' : ''}`)}">${esc(mopLabel(Math.max(0, st)))} · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}</span>` : '<span class="bd" style="background:#555">BMI unklar</span>';
+          const badge = bi ? `<span class="bd" style="background:${MOP_COLORS[Math.max(0, st)]}" title="${esc(`${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg${bi.pair ? ' (einer von beiden)' : ''}`)}">${esc(mopLabel(Math.max(0, st)))} · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}</span>` : `<span class="bd" style="background:${MOP_COLORS[1]}" title="ohne Größe/Gewicht – niedrigste Stufe">${esc(mopLabel(1))} · BMI unklar</span>`;   // 0.15
           const live = m.avatar && !isPlaceholderAvatar(m.avatar) && !avatarExpired(m.avatar);
           // 0.8.15: poppens Platzhalter liegt immer als unterste Ebene darunter – auch bei Mitgliedern, die einmal ein Bild hatten,
           // dessen Kopie fehlt oder dessen Adresse nicht lädt (vorher blieb die Karte dann leer)
@@ -26914,7 +26934,8 @@
           const meta = [(m.g || []).map((c) => TYPE_NAMES[c] || c).join(' & ') || '', ages.length ? ages.join('/') + ' Jahre' : '', m.dist ? Math.round(m.dist.km) + ' km' : (m.city || '')].filter(Boolean).join(' · ');
           return `<a class="card" data-uid="${esc(m.uid)}" href="${esc(pathOfName(m.nick))}"><div class="pic"${pic}>${badge}</div><div class="tx"><b>${esc(m.nick)}</b><span>${esc(meta)}</span></div></a>`;
         }).join('') || `<div style="color:#a6a6a6">Keine Treffer. Die ${esc(xxlName())}-Suche im Opa-Scan füllt diese Liste.</div>`;
-        xxlPicsFor(grid);
+        const sig = html.length + ':' + xxlHash(html);
+        if (grid.dataset.vafSig !== sig) { grid.innerHTML = html; grid.dataset.vafSig = sig; xxlPicsFor(grid); }
         if (recGate()) { clearTimeout(draw.diagT); draw.diagT = setTimeout(() => xxlDiag(grid).catch((e) => warn('Moppel-Diagnose', e)), 6000); }
         if (rows.length > shown) { const b = document.createElement('button'); b.type = 'button'; b.className = 'vaf-btn more'; b.textContent = `Weitere ${fmtN(Math.min(120, rows.length - shown))} anzeigen`; b.addEventListener('click', () => { shown += 120; draw(); }); grid.after(b); }
       };
@@ -26962,6 +26983,7 @@
         if (f.msgok) draw();
       }, 8000);
     }
+    function xxlHash(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h >>> 0; }
     function xxlTick() { try { xxlMenuLink(); xxlRoute(); } catch (e) { warn('XXL', e); } }
     function initXxl() { xxlTick(); setInterval(xxlTick, 1000); W.addEventListener('hashchange', xxlTick); }
 
@@ -29109,6 +29131,7 @@
     //  Altersstufe, Status in der Fickliste, Whitelist
     function xhPillen(p, cl, h) {
       if (document.getElementById('xhsc-pillen')) return;
+      try { const ich = me(); if (ich && String(ich.id) === String(p.id)) return; } catch (e) { /* egal */ }   // 0.15: nie im eigenen Profil
       const pille = (text, bg, fg = '#fff', titel = '') => `<span class="xhsc-pille" title="${esc(titel)}" style="display:inline-block;padding:2px 10px;border-radius:12px;font:600 12.5px/1.6 system-ui,sans-serif;background:${bg};color:${fg};white-space:nowrap">${esc(text)}</span>`;
       const teile = [];
       if (cl.label) teile.push(pille(cl.label, cl.ignore ? '#e53935' : (STAGE_COL[cl.stage] || '#555'), '#fff', 'Altersstufe'));
@@ -29216,15 +29239,37 @@
       const stt = (l && l.st) || '';
       const b = wrap.querySelector('button');
       if (b.getAttribute('data-k') !== (stt || '-')) { b.setAttribute('data-k', stt || '-'); b.querySelector('.xhsc-fl-ico').innerHTML = SC.FL.statusIcon(stt, { size: 20, shadow: false }); }
-      b.style.background = stt === 'done' ? '#c71b1b' : '';
+      b.style.background = stt === 'done' ? '#c71b1b' : (b.dataset.bg || '');   // 0.15: mobil die Grundfarbe des Briefs
       b.style.color = stt === 'done' ? '#fff' : '';
       wrap.setAttribute('data-tooltip', stt ? 'Fickliste: ' + SC.FL.ST[stt].label : 'Fickliste');
       b.title = wrap.getAttribute('data-tooltip');
     }
+    // 0.15: mobile Knopfreihe (div.root-… mit Subscribe, Freund, Brief, Mehr; ohne data-role): Knopf hinter dem Brief,
+    //  Größe, Rundung und Farbe wie der Brief
+    function flButtonMobil() {
+      if (document.querySelector('.xhsc-fl-btn')) { flBtnRender(document.querySelector('.xhsc-fl-btn')); return; }
+      // der kleine Brief-Knopf neben „Subscribe“ (36 × 32), nicht irgendein Nachrichtenblock
+      const brief = [...document.querySelectorAll('div[class*="message-"]')].find((d) => { const q = d.getBoundingClientRect(); return q.width > 0 && q.width < 80 && q.height < 60 && d.parentElement && d.parentElement.children.length <= 8 && d.parentElement.querySelector(':scope > button'); });
+      const reihe = brief && brief.parentElement;
+      if (!reihe) return;
+      const r = brief.getBoundingClientRect();
+      const cs = getComputedStyle(brief.querySelector('button, a, div') || brief);
+      const wrap = document.createElement('div');
+      wrap.className = 'xhsc-fl-btn';
+      wrap.style.cssText = `display:inline-flex;flex:none;margin-left:${getComputedStyle(brief).marginLeft}`;
+      wrap.innerHTML = '<button type="button"><span class="xhsc-fl-ico" style="display:inline-flex;align-items:center;justify-content:center"></span></button>';
+      const bt = wrap.querySelector('button');
+      bt.style.cssText = `width:${Math.round(r.width)}px;height:${Math.round(r.height)}px;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;` +
+        `border-radius:${cs.borderRadius || '6px'};background:${cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : 'rgba(255,255,255,.1)'};color:inherit`;
+      bt.dataset.bg = bt.style.background;
+      brief.after(wrap);
+      bt.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); SC.FL.menu(bt, 'xhamster'); });
+      flBtnRender(wrap);
+    }
     function flButton() {
       if (!xhProfilSeite() || !SC.FL.lage('xhamster')) return;
       const ctr = document.querySelector('[data-role="controls-container"]');
-      if (!ctr) return;
+      if (!ctr) { try { flButtonMobil(); } catch (e) { /* nächstes Mal */ } return; }
       let wrap = ctr.querySelector('.xhsc-fl-btn');
       if (!wrap) {
         const grow = ctr.querySelector('button[class*="growButton-"]');
@@ -30230,9 +30275,8 @@
     function bodyStage(b) {
       const t = norm(b);
       if (!t) return 0;
-      if (/large|bbw|plus|heavy|big/.test(t)) return 3;
-      if (/extra|chubby|full/.test(t)) return 2;
-      if (/curvy/.test(t)) return 1;
+      // 0.15: xHamster lässt sich nicht vermessen – ohne echten BMI gilt für jede Moppel-Angabe die niedrigste Stufe
+      if (/large|bbw|plus|heavy|big|extra|chubby|full|curvy/.test(t)) return 1;
       return 0;
     }
     function bodyLearn() {
@@ -30277,6 +30321,7 @@
     function seitenleiste() {
       for (const edit of document.querySelectorAll('nav a[href$="/my/edit/profile"]')) {
         if (!edit.closest('[class*="sidebar"]') || edit.parentElement.querySelector('.xhsc-side')) continue;
+        if (edit.closest('nav') && edit.closest('nav').querySelector('.xhsc-mm')) continue;   // 0.15: eigener Kasten oben im Seitenmenü
         const mk = (text, fn) => {
           const a = edit.cloneNode(true);
           a.classList.add('xhsc-side');
@@ -31022,7 +31067,7 @@
       if (!vorlage) return;
       const vZeile = zeile(vorlage), vKasten = vZeile.parentElement;
       // eigene Einträge, die ein älterer Stand oder ddInsert hier abgelegt hat, entfernen
-      nav.querySelectorAll('.xhsc-dd').forEach((x) => x.remove());
+      nav.querySelectorAll('.xhsc-dd, .xhsc-side').forEach((x) => x.remove());
       // 1. Swinger-Companion-Kasten
       const kasten = vKasten.cloneNode(false);
       kasten.classList.add('xhsc-mm');
@@ -31546,11 +31591,11 @@
       #thebody #adultcontentwarning_bg { background: rgba(10,11,13,.92) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
       #thebody #adultcontentwarning_box { background: #1f2125 !important; color: #e4e4e7 !important; border: 1px solid #4a4e57 !important; border-radius: 12px !important;
         padding: 18px 22px !important; box-shadow: 0 10px 40px rgba(0,0,0,.7) !important; }
-      #thebody #adultcontentwarning_box .tellerror { background: #3a1517 !important; color: #ffb4ab !important; border: 1px solid #7a2a2e !important; border-radius: 8px !important; padding: 8px 12px !important; }
+      #thebody #adultcontentwarning_box .tellerror { background-color: #3a1517 !important; color: #ffb4ab !important; border: 1px solid #7a2a2e !important; border-radius: 8px !important; }
       #thebody #wantcookies, #thebody .jummycookies { background: #1f2125 !important; color: #e4e4e7 !important; border-top: 1px solid #4a4e57 !important;
         box-shadow: 0 -6px 24px rgba(0,0,0,.6) !important; opacity: 1 !important; }
       #thebody #oktocookie, #thebody #oktosomecookie { display: inline-flex !important; align-items: center !important; justify-content: center !important;
-        min-width: 140px !important; min-height: 40px !important; border-radius: 8px !important; cursor: pointer !important; font-weight: bold !important; }
+        min-width: 140px !important; min-height: 40px !important; padding: 0 14px !important; white-space: nowrap !important; border-radius: 8px !important; cursor: pointer !important; font-weight: bold !important; }
       #thebody #oktocookie { background: #f39c12 !important; color: #111 !important; }
       #thebody #oktosomecookie { background: #3a3d44 !important; color: #fff !important; }
       #leftblock .content_site, #widescreen0 { background: #1b1c20 !important; border-radius: 10px !important; }
@@ -31588,7 +31633,7 @@
       #thebody .olist_legende { display: block !important; background: #4a1c1c !important; color: #fff !important; border-radius: 4px !important; }
       /* 2. Posteingang */
       #thebody .single_pn_box { background: #24262b !important; border: 1px solid #2e3036 !important; border-radius: 8px !important;
-        margin: 0 0 6px !important; padding: 6px 10px !important; }
+        margin: 3px 0 6px !important; padding: 6px 10px !important; }   /* 0.15: oben 3 px, sonst ist der Rahmen der ersten Nachricht abgeschnitten */
       #thebody .single_pn_box:hover { border-color: #4a4e57 !important; }
       #thebody .single_pn_box .pn_title { display: flex !important; align-items: center !important; gap: 10px !important; flex-wrap: wrap !important; min-height: 0 !important; padding: 0 !important; }
       #thebody .single_pn_box .pn_title > div[style*="float: right"] { order: 9; margin-left: auto !important; }
@@ -32022,7 +32067,7 @@
       me.appendChild(ich);
       const menu = document.createElement('div');
       menu.className = 'ern-dd';
-      menu.style.cssText = 'display:none!important;position:fixed!important;right:12px!important;min-width:240px!important;overflow-y:auto!important;background:#24262b!important;border:1px solid #4a4e57!important;border-radius:12px!important;padding:6px 0!important;box-shadow:0 8px 24px rgba(0,0,0,.6)!important;z-index:2147483000!important';
+      menu.style.cssText = 'display:none!important;position:fixed!important;top:auto!important;height:auto!important;right:12px!important;min-width:240px!important;overflow-y:auto!important;background:#24262b!important;border:1px solid #4a4e57!important;border-radius:12px!important;padding:6px 0!important;box-shadow:0 8px 24px rgba(0,0,0,.6)!important;z-index:2147483000!important';
       if (nick) menu.appendChild(link('mein Profil', 'profil.php?n=' + encodeURIComponent(nick)));
       menu.appendChild(link('Einstellungen', 'settings.php'));
       const raus = document.querySelector('a[href*="job=logout"], #button_logout_mobile');
@@ -32392,7 +32437,10 @@
         if (!row || row.dataset.ernGelesen) continue;
         const m = ALTER_RE.exec(row.textContent);
         if (!m) continue;
-        const nick = a.textContent.trim();
+        // 0.15: „Alle Mitglieder“ kürzt lange Nicks auf 21 Zeichen + „...“ – den vollen Nick aus dem Link nehmen
+        let nick = '';
+        try { nick = decodeURIComponent((/[?&]n=([^&#]+)/.exec(a.getAttribute('href') || '') || [])[1] || '').replace(/\+/g, ' ').trim(); } catch (e) { nick = ''; }
+        if (!nick) nick = a.textContent.trim();
         const typ = typCode(m[1]);
         const alter = m[3] ? `${m[2]}/${m[3]}` : m[2];
         out.push({ nick, typ, alter });
@@ -32623,9 +32671,11 @@
     function ernLauf(versteckt = false) {
       return SC.ScanDialog.lauf({ pf: 'eronity', titel: SC.pfPlus('eronity') + '-Scan', icon: OPA_SVG(28), versteckt,
         abbrechen: () => {
-          scanStopp = true; bqStopp = true;
+          // 0.15 (test2): „Abbrechen“ hält den Scan an; die Warteliste wird im Hintergrund weiter blockiert (ein Abbruch kostet
+          //  nichts). Anhalten lässt sich das Blockieren mit dem Opa-Schutz-Schalter.
+          scanStopp = true;
           const st = scanStand(); if (st && st.running) { st.running = false; st.why = 'angehalten'; SC.gs(K_SCAN, st); }
-          const b = SC.gm(K_BST, null); if (b && b.running) { b.running = false; b.why = 'angehalten'; SC.gs(K_BST, b); }
+          const b = SC.gm(K_BST, null); if (b && b.running) { b.man = null; b.still = true; SC.gs(K_BST, b); }
         } });
     }
     function ernFertig(man, text, abgebrochen = false) {
@@ -32718,15 +32768,20 @@
         if (st.running) { st.running = false; st.why = 'fertig'; }
         // 0.14.2: Blockieren ist der letzte Schritt des Scans (ohne Rückfrage); die Statistik kommt danach
         const weiterBlock = st.why === 'fertig' && st.modus === 'block' && R.isOn();
+        // 0.15 (test2): Zusammenfassung mit den weiteren Quellen und der Dauer; das Blockieren hängt seine Zahlen an
+        const min = Math.max(1, Math.round((Date.now() - (st.at || Date.now())) / 60000));
+        const zusammen = `${st.why === 'fertig' ? 'Fertig' : 'Abgebrochen (' + st.why + ')'}: ${st.gesehen} gesehen, ${st.treffer} Treffer` +
+          (st.qn ? ` · weitere Quellen: ${st.qn.gesehen} eingestuft, ${st.qn.treffer} Treffer, ${st.qn.profile} Profile nachgesehen${st.qn.ohneAlter ? `, ${st.qn.ohneAlter} ohne Alter` : ''}${st.qn.events ? `, ${st.qn.events} Events` : ''}` : '') +
+          ` · ${min} min.`;
         // 0.15: das Blockieren läuft schon seit der ersten Seite; am Ende nur noch den Rest einreihen und dem Lauf die
         //  Statistik dieses Scans mitgeben (er beendet den Fortschritt, sobald die Warteliste leer ist)
         if (weiterBlock) setTimeout(() => {
           inWarteliste(SC.gm(K_TREFFER, []) || [], !!st.still);
           const b = SC.gm(K_BST, null);
-          if (b && b.running) { b.man = st.man || null; b.still = !!st.still; SC.gs(K_BST, b); if (!bqLaeuft) blockLauf(); }
-          else if (st.man) ernFertig(st.man, `Fertig: ${st.gesehen} gesehen, ${st.treffer} Treffer.`);
+          if (b && b.running) { b.man = st.man || null; b.scanText = zusammen; b.still = !!st.still; SC.gs(K_BST, b); if (!bqLaeuft) blockLauf(); }
+          else if (st.man) ernFertig(st.man, zusammen);
         }, 500);
-        else if (st.man) setTimeout(() => ernFertig(st.man, `${st.why === 'fertig' ? 'Fertig' : 'Abgebrochen (' + st.why + ')'}: ${st.gesehen} gesehen, ${st.treffer} Treffer.`, st.why !== 'fertig'), 0);
+        else if (st.man) setTimeout(() => ernFertig(st.man, zusammen, st.why !== 'fertig'), 0);
         st.ende = Date.now();
         SC.gs(K_SCAN, st);
         SC.gs(K_MIT, mitglieder());
@@ -32748,7 +32803,7 @@
     function quStufe(x, s = R.load()) {
       const b = (s.moppel && s.moppel.bmi) || SC.Regeln.DEFAULTS.moppel.bmi;
       if (x.bmi) return x.bmi >= b[2] ? 3 : x.bmi >= b[1] ? 2 : x.bmi >= b[0] ? 1 : 0;
-      return x.kb === 11 ? 2 : x.kb === 10 ? 1 : 0;
+      return x.kb >= 10 ? 1 : 0;   // 0.15: ohne echten BMI höchstens die niedrigste Stufe (vorher Übergewichtig = 2)
     }
     // still (0.14, Hintergrundscan): Ziele nach dem eigenen Typ (SC.Scans.moppelZiele), mit eigener PLZ im Umkreis von 150 km
     function quSchritte(s, still = false) {
@@ -32771,7 +32826,7 @@
         const im = b.querySelector('img.thumbnail');
         const img = (im && im.getAttribute('src')) || '';
         // „Ort“ ist auf EroNity das Land, „Region“ das Bundesland, „Stadt“ die Stadt
-        out.push({ n: a.textContent.trim(), a: wert('Alter'), ort: wert('Stadt'), rg: wert('Region'), land: wert('Ort'), img: /\/content\//.test(img) ? img : '' });
+        out.push({ n: nickAusLink(a), a: wert('Alter'), ort: wert('Stadt'), rg: wert('Region'), land: wert('Ort'), img: /\/content\//.test(img) ? img : '' });
       }
       return out;
     }
@@ -32785,6 +32840,7 @@
     }
     function nickAusLink(a) {
       let n = String(a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/\.\.\.$|…$/.test(n)) n = '';   // gekürzter Nick: den vollen aus dem Link nehmen
       if (!n) { try { n = decodeURIComponent((/[?&]n=([^&]+)/.exec(a.getAttribute('href') || '') || [])[1] || '').replace(/\+/g, ' ').trim(); } catch (e) { n = ''; } }
       return n;
     }
@@ -33175,8 +33231,9 @@
         if (!x || !x.n || da.has(nk(x.n)) || ign[nk(x.n)] || aufWhitelist(x.n, s0) || !nochTreffer(x, s0)) continue;
         q.push(x); da.add(nk(x.n)); n++;
       }
-      if (!n) return 0;
-      SC.gs(K_BQ, q);
+      if (n) SC.gs(K_BQ, q);
+      if (!q.length) return 0;
+      // 0.15 (test2): auch ohne neue Treffer anstoßen – steht schon alles auf der Warteliste, lief sonst nie etwas
       const b = SC.gm(K_BST, null);
       if (b && b.running) { b.gesamt = (b.done || 0) + (b.fail || 0) + q.length; SC.gs(K_BST, b); if (!bqLaeuft && b.tab === SC.TAB_ID) blockLauf(); }
       else {
@@ -33217,6 +33274,7 @@
     function bstSchreiben(st) {
       const cur = SC.gm(K_BST, null);
       if (cur && cur.man && !st.man) st.man = cur.man;
+      if (cur && cur.scanText && !st.scanText) st.scanText = cur.scanText;
       if (cur && (cur.gesamt || 0) > (st.gesamt || 0)) st.gesamt = cur.gesamt;
       SC.gs(K_BST, st);
     }
@@ -33232,6 +33290,8 @@
           const jetzt = SC.gm(K_BST, null);
           if (bqStopp || !jetzt || !jetzt.running) { st.running = false; st.why = (jetzt && jetzt.why) || 'angehalten'; break; }
           if (jetzt.man && !st.man) st.man = jetzt.man;                        // 0.15: Scan-Ende gibt seine Statistik mit
+          if (jetzt.scanText && !st.scanText) st.scanText = jetzt.scanText;
+          if (jetzt.still && !st.still) { st.still = true; st.man = null; }   // Scan abgebrochen: still weiter blockieren
           if ((jetzt.gesamt || 0) > (st.gesamt || 0)) st.gesamt = jetzt.gesamt;
           const q = SC.gm(K_BQ, []) || [];
           if (!q.length) {
@@ -33242,16 +33302,18 @@
           }
           if (!R.isOn() && !q[0].e) { st.running = false; st.why = 'angehalten (Opa-Schutz inaktiv)'; break; }   // 0.14.2: Warteliste bleibt stehen
           const x = q[0];
-          // inzwischen geschützt (Fickliste, Kontakt, Whitelist)? auslassen
-          if (aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { SC.gs(K_BQ, q.slice(1)); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
+          // inzwischen geschützt (Fickliste, Kontakt, Whitelist)? auslassen. 0.15: gekürzte Nicks („…“ aus „Alle Mitglieder“
+          //  vor 0.15) lassen sich nicht blockieren – verwerfen statt die Warteliste anzuhalten
+          if (!x || !x.n || /\.\.\.$|…$/.test(x.n) || aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { SC.gs(K_BQ, q.slice(1)); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
           st.puls = Date.now(); bstSchreiben(st);
-          blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''} · ${x.n}`));
+          blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''}`));   // 0.15: ohne fremden Nick
           let r;
           try { r = await blockiere(x.n); } catch (e) { r = { ok: false, msg: e.message, hart: true }; }
           if (r.ok) { st.done++; fehlerFolge = 0; SC.Scans.zaehlen('eronity', 'ignoriert'); } else {
-            st.fail++; fehlerFolge++; st.fehler = `${x.n}: ${r.msg}`;
-            // gleich der erste scheitert, das Formular fehlt oder dreimal hintereinander: anhalten statt weiterzuhämmern
-            if (r.hart || fehlerFolge >= 3 || st.done === 0) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; SC.gs(K_BQ, q); break; }
+            st.fail++; fehlerFolge++; st.fehler = r.msg;   // 0.15: ohne Nick (Anzeige)
+            // 0.15: ein Mitglied, das EroNity nicht findet (umbenannt, gelöscht), wird verworfen; angehalten wird nur bei
+            //  fehlendem Formular (abgemeldet) oder fünf Fehlern hintereinander – nicht mehr schon beim ersten
+            if (r.hart || fehlerFolge >= 5) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; SC.gs(K_BQ, q); break; }
           }
           SC.gs(K_BQ, q.slice(1));
           bstSchreiben(st);
@@ -33260,7 +33322,7 @@
       } finally {
         st.ende = Date.now(); bstSchreiben(st); bqLaeuft = false;
         blockPanel(omaT(`Opa-Schutz: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''} – ${st.why}`), true);
-        if (st.man) ernFertig(st.man, omaT(`${st.why === 'fertig' ? 'Fertig' : st.why}: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''}.`), st.why !== 'fertig');
+        if (st.man) ernFertig(st.man, (st.scanText ? st.scanText + ' ' : '') + omaT(`Blockieren ${st.why === 'fertig' ? 'fertig' : st.why}: ${st.done} blockiert${st.fail ? `, ${st.fail} nicht gefunden` : ''}.`), !!/Fehler/.test(st.why));
         else if (/Fehler/.test(st.why)) toastErn(st.why);
       }
     }
@@ -33762,7 +33824,7 @@
       if ((lst && lst.running && !lst.still) || (bst && bst.running && bst.man)) { ernLauf(); return; }
       const stand = el('p', { class: 'ern-scan-stand' }, 'Blockiert: ', el('b', { text: '…' }), ' · Warteliste: ', el('b', { text: String((SC.gm(K_BQ, []) || []).length) }), ' · Vorgemerkt: ', el('b', { text: '–' }));
       // 0.14.2: kein Probelauf mehr – Treffer werden gleich blockiert (bei inaktivem Opa-Schutz liest der Scan nur ein)
-      const md = el('p', { class: 'ern-scan-stand', text: R.isOn() ? 'Treffer werden am Ende gleich blockiert.' : 'Opa-Schutz inaktiv: der Scan liest nur ein, blockiert wird nichts.' });
+      const md = el('p', { class: 'ern-scan-stand', text: R.isOn() ? 'Treffer werden sofort blockiert.' : 'Opa-Schutz inaktiv: der Scan liest nur ein, blockiert wird nichts.' });
       const letzt = scanStand();
       const fAlle = frage('Alle Mitglieder', 'EroNity \u201eAlle Mitglieder\u201c: Alter steht in der Liste, keine Profilaufrufe', true);
       const PROFIL = 'unbekannte Nicks: Profil einmal aufrufen';

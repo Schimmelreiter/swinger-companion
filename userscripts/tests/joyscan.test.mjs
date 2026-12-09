@@ -11,7 +11,7 @@ after(async () => { await browser.close(); });
 const HOOK = 'window.__scJoyTest = (x) => { window.__joy = x; }; window.__scTest = (SC) => { window.__SC = SC; };';
 const JOY_HTML = '<html><head></head><body data-session-user-id="9000"><main></main></body></html>';
 const waitFor = async (page, expr, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await page.evaluate(expr)) return true; await wait(100); } return false; };
-const VM = { filter: { base_filter: { country: 'de', province: 'denw', area: 'de00x', zip: '', city: 'Teststadt', lat: null, lon: null, geo_option_id: null, distance: 0, seeking_for_m: true, seeking_for_w: true, seeking_for_p: true }, advanced_filter: { bmi: 0 } }, setup: {} };
+const VM = { filter: { base_filter: { country: 'de', province: 'denw', area: 'de00x', zip: '', city: 'Teststadt', lat: null, lon: null, geo_option_id: null, distance: 0, seeking_for_m: true, seeking_for_w: true, seeking_for_p: true }, advanced_filter: { bmi: 0 } }, setup: { user_home: { country: 'de', province: 'denw', area: 'de00x', zip: '52000', city: 'Heimatstadt', lat: 50.7, lon: 6.1, geo_option_id: 'x-1' } } };
 const sed = (g, alter, h, w) => `<div class="profile-sed-card"><div class="profile-sed-card__upper-info"><span>${alter} Jahre <j-gender-icon universal-gender="${g}"></j-gender-icon></span></div>
   <div class="profile-sed-card__property"><div class="profile-sed-card__headline">Größe</div><div class="profile-sed-card__content">${h} cm</div></div>
   <div class="profile-sed-card__property"><div class="profile-sed-card__headline">Gewicht</div><div class="profile-sed-card__content">${w} kg</div></div></div>`;
@@ -71,9 +71,8 @@ test('JOY+: Moppel-Kandidaten ohne Profilbesuch, vermessen nur Neue, Tatsache un
   assert.equal(calls.filter((c) => /^\/profile\/\d+\./.test(c.path)).length, 0, '0.15: kein Profilaufruf mehr – der Steckbrief kommt aus GraphQL');
   // Suche: 150 km, Figur „Eher etwas mehr“, nur das gesuchte Geschlecht, Ort aus der Mitgliedersuche
   assert.equal(anfragen.length, 2);
-  for (const q of anfragen) { assert.equal(q.distance, '150'); assert.equal(q.bmi, '3'); assert.equal(q.city, 'Teststadt'); assert.equal(q.age_min, '18'); }
-  // 0.14.14: leere Felder mitschicken (apiv2 verlangt zip als Text), null weglassen
-  for (const q of anfragen) { assert.equal(q.zip, ''); assert.equal('lat' in q, false); }
+  // 0.15: Umkreis um den eigenen Wohnort (setup.user_home), nicht um den gespeicherten Suchfilter
+  for (const q of anfragen) { assert.equal(q.distance, '150'); assert.equal(q.bmi, '3'); assert.equal(q.city, 'Heimatstadt'); assert.equal(q.zip, '52000'); assert.equal(q.geo_option_id, 'x-1'); assert.equal(q.age_min, '18'); }
   // 0.14.16: age_max höchstens 70; bei 70 und darüber weglassen
   for (const q of anfragen) assert.ok(!('age_max' in q) || Number(q.age_max) < 70, JSON.stringify(q));
   assert.ok(anfragen[0].seeking_for_w && !anfragen[0].seeking_for_m && !anfragen[0].seeking_for_p);

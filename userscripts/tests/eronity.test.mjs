@@ -102,6 +102,11 @@ test('eroNity 0.15: Phone-Ansicht bekommt ein Menü, Hinweise deckend, Spalten g
     const cs = (sel, p) => getComputedStyle(document.querySelector(sel))[p];
     return { da: !!me, fixiert: me && getComputedStyle(me).position, texte, tipBg: cs('#ttttip', 'backgroundColor'), o0: cs('#widescreen0', 'order'), o1: cs('#widescreen1', 'order') };
   });
+  // test2: das Menü klappt nach oben auf und liegt ganz im Bild
+  await page.evaluate(() => document.querySelector('#ern-me.ern-phone .ern-ich').click());
+  await wait(200);
+  const lage = await page.evaluate(() => { const r = document.querySelector('#ern-me.ern-phone .ern-dd').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: r.height, ih: innerHeight }; });
+  assert.ok(lage.h > 60 && lage.top >= 0 && lage.bottom <= lage.ih, JSON.stringify(lage));
   assert.ok(r.da, 'Menü-Knopf vorhanden');
   assert.equal(r.fixiert, 'fixed');
   assert.ok(r.texte.includes('Fickliste'), r.texte.join('|'));
