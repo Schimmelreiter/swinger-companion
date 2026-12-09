@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.16
+// @version      0.14.17
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -20274,7 +20274,27 @@
       }
     }
 
+    // 0.14.17: im Messenger (/inbox) öffnen angeklickte Links immer einen neuen Tab – außer der Navigation innerhalb des
+    // Messengers (andere Unterhaltung) und der Kopf-/Menüleiste. Mit Strg/Umschalt/Mitteltaste entscheidet der Browser.
+    function inboxLinksNeuerTab() {
+      if (inboxLinksNeuerTab.da) return; inboxLinksNeuerTab.da = true;
+      document.addEventListener('click', (e) => {
+        if (!location.pathname.startsWith('/inbox') || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        const a = e.target.closest && e.target.closest('a[href]');
+        if (!a || a.closest('header, nav, [data-type="page-header"]')) return;
+        const href = a.getAttribute('href') || '';
+        if (!href || href.startsWith('#') || /^(javascript|mailto|tel):/i.test(href)) return;
+        let u;
+        try { u = new URL(href, location.href); } catch (x) { return; }
+        if (!/^https?:$/.test(u.protocol)) return;
+        if (u.origin === location.origin && /^\/inbox(\/|$)/.test(u.pathname)) return;
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        W.open(u.href, '_blank', 'noopener');
+      }, true);
+    }
+
     function initListPages() {
+      inboxLinksNeuerTab();
       let t = null;
       const run = () => { clearTimeout(t); t = setTimeout(() => { markPage(); decorateNotifications(); if (location.pathname.startsWith('/inbox')) fixDeletedChatHeader(); }, 250); };
       new MutationObserver(run).observe(document.body, { childList: true, subtree: true });

@@ -434,3 +434,19 @@ test('JOYclub am PC: Profilmenü schließt nach „Fickliste“, Fickliste ohne 
   assert.ok(r.pillen.length >= 4 && !r.pillen.some((t) => /^Alle/.test(t)), JSON.stringify(r.pillen));
   await ctx.close();
 });
+
+test('Poppen-Messenger: Links öffnen einen neuen Tab, Unterhaltungswechsel und Kopfleiste nicht', async () => {
+  const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+  const api = (path) => { if (!path.startsWith('/v2-api/')) return null; const p = path.replace(/^\/v2-api\//, ''); if (p === 'user/session/info') return ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], membership: 'basic' } }); return ok({}); };
+  const html = '<html><head></head><body><header><a id="h" href="/search/member">Entdecken</a></header><main><a id="u" href="/inbox/p/andere">Andere</a>' +
+    '<div class="msg"><a id="p" href="/profil1">Profil</a> <a id="x" href="https://example.org/seite">extern</a> <a id="k" href="#oben">Anker</a></div></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/inbox/p/jemand', html, api, gm: { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 } },
+    init: "window.__scPopTest = (x) => { window.__pop = x; }; window.__offen = []; window.open = (u, t) => { window.__offen.push([u, t]); return null; }; document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a') && !e.defaultPrevented) { window.__gleich = (window.__gleich || []).concat(e.target.closest('a').id); e.preventDefault(); } });" });
+  assert.ok(await waitFor(page, () => !!window.__pop));
+  await wait(500);
+  for (const id of ['p', 'x', 'u', 'h', 'k']) await page.click('#' + id);
+  const r = await page.evaluate(() => ({ offen: window.__offen, gleich: window.__gleich }));
+  assert.deepEqual(r.offen, [['https://www.poppen.de/profil1', '_blank'], ['https://example.org/seite', '_blank']]);
+  assert.deepEqual(r.gleich, ['u', 'h', 'k']);
+  await ctx.close();
+});
