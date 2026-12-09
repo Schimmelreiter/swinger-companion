@@ -2025,6 +2025,21 @@
           const f = sr.querySelector('button, a[href], input, select, [tabindex]:not([tabindex="-1"])');
           if (f) f.focus({ preventScroll: true });
         }, 400);
+        // 0.15 (test3): die Android-WebView führt das Steuerkreuz nicht ins Shadow-DOM – Pfeiltasten selbst übernehmen
+        //  (oben/links = voriges, unten/rechts = nächstes bedienbares Element; links/rechts im Textfeld bleiben beim Cursor)
+        if (SC.host || matchMedia('(pointer: coarse)').matches) host.addEventListener('keydown', (e) => {
+          if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+          const akt = sr.activeElement;
+          if (akt && akt.tagName === 'INPUT' && /Left|Right/.test(e.key) && !/^(checkbox|radio|button|submit)$/i.test(akt.type || '')) return;
+          const alle = [...sr.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+            .filter((x) => !x.disabled && x.offsetParent !== null);
+          if (!alle.length) return;
+          const i = alle.indexOf(akt), vor = /Down|Right/.test(e.key);
+          const n = i < 0 ? 0 : Math.max(0, Math.min(alle.length - 1, i + (vor ? 1 : -1)));
+          e.preventDefault(); e.stopPropagation();
+          alle[n].focus({ preventScroll: true });
+          try { alle[n].scrollIntoView({ block: 'nearest' }); } catch (err) { /* egal */ }
+        }, true);
       } catch (e) { /* egal */ }
       // erst nach dem Aufbau messen (die leere Liste lässt ihre Ränder noch mit den Nachbarn zusammenfallen)
       if (!fest) setTimeout(() => {
@@ -2632,6 +2647,16 @@
       } catch (e) { return null; }
     }
     // Größe/Gewicht ablegen; legt das Konto an, wenn es fehlt. prof = { uid, nick, url, typ }, fig = { at?, p, kb? }
+    // 0.15: Sammelmodus – Änderungen erst bündeln, dann in einem Schreibvorgang ablegen (sc_f3_units ist groß)
+    let puffer = null;
+    function pufferAn() { if (!puffer) puffer = []; }
+    function pufferLeeren(aus = false) {
+      const ch = puffer || [];
+      if (aus) puffer = null; else if (puffer) puffer = [];
+      if (ch.length) SC.F3.aendern(ch, `script ${SC.VER} Moppel-Scan`);
+      return ch.length;
+    }
+    const merkenF3 = (ch) => { if (puffer) puffer.push(...ch); else SC.F3.aendern(ch, `script ${SC.VER} Moppel-Scan`); };
     function faktMerken(pf, prof, fig) {
       const V = SC.F3.view(), id = kid(pf, prof.uid), k = V.konto[id], U = (...t) => 'f3/' + t.join('/');
       const ch = [];
@@ -2653,7 +2678,7 @@
       const v = { at: (fig && fig.at) || SC.now(), p };
       if (fig && fig.kb) v.kb = String(fig.kb).slice(0, 40);
       ch.push({ unit: U('konto', id, 'fig'), value: v });
-      SC.F3.aendern(ch, `script ${SC.VER} Moppel-Scan`);
+      merkenF3(ch);
       return id;
     }
     // Einstufung durch das eigene Ich (nur wenn sie sich geändert hat)
@@ -2665,7 +2690,7 @@
       if (alt && alt.s === s && (alt.bmi || null) === b) return false;
       const v = { s, at: SC.now() };
       if (b) v.bmi = b;
-      SC.F3.aendern([{ unit: `f3/ich/${ich}/moppel/${id}`, value: v }], `script ${SC.VER} Moppel-Scan`);
+      merkenF3([{ unit: `f3/ich/${ich}/moppel/${id}`, value: v }]);
       return true;
     }
     // alle gemerkten Einstufungen dieses Ichs auf dieser Plattform (für die Quallen-Seiten)
@@ -2826,7 +2851,7 @@
     }
 
     return Object.freeze({ PFS, get NAME() { return Object.fromEntries(PFS.map((p) => [p, SC.pfPlus(p)])); }, name, INTERVALLE, WARTEN, FAKT_TAGE, MOPPEL_KM, einstellung, setzen, plan, juenger, letzter, merken, gesperrt, sperre, beiSperre,
-      unsichtbar, tief, moppelZiele, moppelStufe, bmiAus, fakt, faktMerken, einstufungMerken, einstufungen, plattform, pruefen, standText, abschnitt, exemplar,
+      unsichtbar, tief, moppelZiele, moppelStufe, bmiAus, fakt, faktMerken, einstufungMerken, pufferAn, pufferLeeren, einstufungen, plattform, pruefen, standText, abschnitt, exemplar,
       zaehlen, schnappschuss, statistik, statZeile, statText, melden, manuell, starten,
       // 0.14.14: Tiefenscan auch für den sichtbaren Scan (gleiche Sichtbarkeits-Regeln wie im Hintergrund)
       tiefManuell: (pf, liste, schritt, o) => (A[pf] ? tief(pf, A[pf], liste, schritt, o) : Promise.resolve(0)) });
@@ -12883,12 +12908,18 @@
         // 0.15: Kandidaten kommen aus der Suche mit Figur „Eher etwas mehr“; ohne echten BMI gilt die niedrigste Stufe
         const stufe = (fig) => { const b = SC.Scans.bmiAus(fig, eigen); return [b ? SC.Scans.moppelStufe(b, s) : 1, b]; };
         const offen = [];
+        // 0.15: gebündelt schreiben – jeder einzelne Schreibvorgang kostete bei 8 MB F3-Daten rund eine halbe Sekunde
+        SC.Scans.pufferAn();
+        let acc = null, nPuffer = 0;
+        const leeren = () => { if (acc) gmSet(K_ACCOUNTS, acc); acc = null; nPuffer = 0; SC.Scans.pufferLeeren(); };
+        try {
         for (const k of kand) {
           const f = SC.Scans.fakt('joyclub', k.uid);
           if (!f) { offen.push(k); continue; }
           const [st, b] = stufe(f);
           if (st >= 0) SC.Scans.einstufungMerken(ctx.ich, 'joyclub', k.uid, st, b);
         }
+        leeren();
         const fr = freundIds();
         await ctx.tief(offen, async (k) => {
           const sed = await joySedCard(k.uid).catch(() => null);
@@ -12896,17 +12927,18 @@
           const g = k.gk === 'w' ? '2' : k.gk === 'm' ? '1' : '';
           const persons = sed.map((x) => ({ g, h: x.h || 'UNKNOWN', w: x.w || 'UNKNOWN' }));
           // auch ins bisherige Gedächtnis (Figur-Modus der Mitgliedersuche)
-          const acc = getAccounts();
+          if (!acc) acc = getAccounts();
           acc[k.path] = Object.assign({ first: isoDay(new Date()), name: k.nick, url: k.url, type: JOY_TYP[k.gk] }, acc[k.path] || {},
             { fig: { ts: Date.now(), persons: persons.length ? persons : [{ g: '', h: 'UNKNOWN', w: 'UNKNOWN' }] } });
-          gmSet(K_ACCOUNTS, acc);
           // ohne Angaben ein leerer Eintrag je Person (gilt als vermessen); ein leeres p hieße „nicht vermessen“
           const fig = joyFig(persons.length ? persons : [{ g: '' }]);
           SC.Scans.faktMerken('joyclub', { uid: k.uid, nick: k.nick, url: k.url, typ: JOY_TYP[k.gk] }, fig);
           const [st, b] = stufe(fig);
           if (st >= 0) SC.Scans.einstufungMerken(ctx.ich, 'joyclub', k.uid, st, b);
+          if (++nPuffer >= 25) leeren();
           await sleep(rand(150, 400));   // 0.15: nur noch eine Schnittstellen-Abfrage je Profil
         }, { freund: (k) => fr.has(k.uid) });
+        } finally { leeren(); SC.Scans.pufferLeeren(true); }
         return { kandidaten: kand.length, vermessen: offen.length };
       }
 
@@ -31592,10 +31624,14 @@
       #thebody #adultcontentwarning_box { background: #1f2125 !important; color: #e4e4e7 !important; border: 1px solid #4a4e57 !important; border-radius: 12px !important;
         padding: 18px 22px !important; box-shadow: 0 10px 40px rgba(0,0,0,.7) !important; }
       #thebody #adultcontentwarning_box .tellerror { background-color: #3a1517 !important; color: #ffb4ab !important; border: 1px solid #7a2a2e !important; border-radius: 8px !important; }
+      #thebody #adultcontentwarning_box .tellerror * { color: #ffb4ab !important; }
       #thebody #wantcookies, #thebody .jummycookies { background: #1f2125 !important; color: #e4e4e7 !important; border-top: 1px solid #4a4e57 !important;
         box-shadow: 0 -6px 24px rgba(0,0,0,.6) !important; opacity: 1 !important; }
       #thebody #oktocookie, #thebody #oktosomecookie { display: inline-flex !important; align-items: center !important; justify-content: center !important;
-        min-width: 140px !important; min-height: 40px !important; padding: 0 14px !important; white-space: nowrap !important; border-radius: 8px !important; cursor: pointer !important; font-weight: bold !important; }
+        min-width: 140px !important; min-height: 40px !important; padding: 0 14px 0 38px !important; position: relative !important; white-space: nowrap !important; border-radius: 8px !important; cursor: pointer !important; font-weight: bold !important; }
+      #thebody #oktocookie .glyphicons, #thebody #oktosomecookie .glyphicons, #thebody #oktocookie.glyphicons::before, #thebody #oktosomecookie.glyphicons::before {
+        position: absolute !important; left: 12px !important; top: 50% !important; transform: translateY(-50%) !important; margin: 0 !important; padding: 0 !important; }
+      #thebody #oktocookie .glyphicons::before, #thebody #oktosomecookie .glyphicons::before { position: static !important; }
       #thebody #oktocookie { background: #f39c12 !important; color: #111 !important; }
       #thebody #oktosomecookie { background: #3a3d44 !important; color: #fff !important; }
       #leftblock .content_site, #widescreen0 { background: #1b1c20 !important; border-radius: 10px !important; }
@@ -32775,11 +32811,13 @@
           ` · ${min} min.`;
         // 0.15: das Blockieren läuft schon seit der ersten Seite; am Ende nur noch den Rest einreihen und dem Lauf die
         //  Statistik dieses Scans mitgeben (er beendet den Fortschritt, sobald die Warteliste leer ist)
+        // 0.15 (test3): die Zusammenfassung sofort zeigen und speichern; das Blockieren läuft danach still weiter und
+        //  wartet nicht mehr auf die Statistik des Scans
         if (weiterBlock) setTimeout(() => {
           inWarteliste(SC.gm(K_TREFFER, []) || [], !!st.still);
-          const b = SC.gm(K_BST, null);
-          if (b && b.running) { b.man = st.man || null; b.scanText = zusammen; b.still = !!st.still; SC.gs(K_BST, b); if (!bqLaeuft) blockLauf(); }
-          else if (st.man) ernFertig(st.man, zusammen);
+          const b = SC.gm(K_BST, null), rest = (SC.gm(K_BQ, []) || []).length;
+          if (b && b.running) { b.man = null; b.scanText = zusammen; b.still = true; SC.gs(K_BST, b); if (!bqLaeuft) blockLauf(); }
+          if (st.man) ernFertig(st.man, zusammen + (rest ? omaT(` · Blockieren läuft im Hintergrund weiter: ${rest} auf der Warteliste.`) : ''));
         }, 500);
         else if (st.man) setTimeout(() => ernFertig(st.man, zusammen, st.why !== 'fertig'), 0);
         st.ende = Date.now();
@@ -33503,7 +33541,7 @@
       let moKb = null;
       const moZeigen = () => { const an = mo.on === true; moLabs.style.setProperty('display', an ? '' : 'none', 'important'); if (moKb) moKb.style.setProperty('display', an ? '' : 'none', 'important'); };
       g.zeile('Moppel-Liebhaber', '', [schalter(mo.on === true, 'an', (v) => { mo.on = v; moZeigen(); }), moLabs]);
-      g.zeile('EroNity-Körperbau', 'Stufen laut Profil, wenn nicht vermessen werden kann', [el('span', { text: 'Mollig = Stufe 1 · Übergewichtig = Stufe 2 · Stufe 3 nur durch Vermessen' }),
+      g.zeile('EroNity-Körperbau', 'Stufen laut Profil, wenn nicht vermessen werden kann', [el('span', { text: 'Mollig und Übergewichtig = Stufe 1 · höhere Stufen nur durch Vermessen' }),
         (() => { const t = tg(SC.gm('ern_vermessen', true), 'selbst vermessen (BMI aus Größe/Gewicht)'); t.addEventListener('click', () => SC.gs('ern_vermessen', t.classList.contains('ern-an'))); return t; })()]);
       moKb = g.letzte;
       moZeigen();
@@ -33885,7 +33923,7 @@
       const regeln = R.load();
       const lab = (st) => ((regeln.moppel && regeln.moppel.labels) || [])[(st - 1) * 2] || ('Stufe ' + st);
       s.append(el('h1', {}, el('span', { html: QUALLE_SVG(32), style: 'color:#f2a7c3;display:inline-flex' }), name + '-Liste'));
-      s.append(el('p', { class: 'ern-s-intro', text: `Treffer der ${name}-Suche im ${SC.pfPlus('eronity')}-Scan: Frauen und Paare mit Körperbau Mollig oder Übergewichtig, eingestuft nach BMI (aus Grösse/Gewicht im Profil), sonst nach Körperbau (Mollig = ${lab(1)}, Übergewichtig = ${lab(2)}).` }));
+      s.append(el('p', { class: 'ern-s-intro', text: `Treffer der ${name}-Suche im ${SC.pfPlus('eronity')}-Scan: Frauen und Paare mit Körperbau Mollig oder Übergewichtig, eingestuft nach BMI (aus Grösse/Gewicht im Profil). Ohne Grösse und Gewicht lässt sich kein BMI ermitteln, dann gilt die niedrigste Stufe (${lab(1)}, laut Körperbau).` }));
       s.append(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px' }, knopf(omaT('Opa-Scan starten'), { rot: true, tun: (e) => { e.preventDefault(); scanPopup(); } })));
       const fName = txt('', 'Name …'), fOrt = txt('', 'Stadt oder Region');
       const fStufe = el('select', {}, el('option', { value: '', text: 'alle' }), ...[1, 2, 3].map((i) => el('option', { value: String(i), text: `Stufe ${i}: ${lab(i)}` })), el('option', { value: 'nv', text: 'nicht vermessen' }));
@@ -34311,7 +34349,18 @@
       try { ignoreBeiBedarf(); } catch (e) { /* egal */ }
       schutzlistenAktuell().catch(() => {});
       try { const st = scanStand(); if (st && st.running) setTimeout(opaScanLauf, 1500); } catch (e) { /* egal */ }
-      try { const bs = SC.gm(K_BST, null); if (bs && bs.running) setTimeout(blockLauf, 2500); } catch (e) { /* egal */ }
+      // 0.15 (test3): eine volle Warteliste beim Laden wieder anstoßen, auch nach „angehalten nach Fehler“ – solange der
+      //  Opa-Schutz an ist und kein anderer Tab gerade blockiert
+      try {
+        const bs = SC.gm(K_BST, null), wq = SC.gm(K_BQ, []) || [];
+        const fremd = bs && bs.running && bs.tab !== SC.TAB_ID && Date.now() - (bs.puls || 0) < 30000;
+        if (bs && bs.running) setTimeout(blockLauf, 2500);
+        else if (wq.length && R.isOn() && !fremd) {
+          SC.gs(K_BST, { running: true, still: true, man: null, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: wq.length });
+          bqStopp = false;
+          setTimeout(blockLauf, 2500);
+        }
+      } catch (e) { /* egal */ }
     }
     let schildTimer = 0;
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
