@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.18
+// @version      0.14.19
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -31843,8 +31843,9 @@
       const malen = () => {
         const an = R.isOn(), n = Object.keys(ignoriert()).length;
         z.style.setProperty('opacity', an ? '1' : '.45', 'important');
-        zn.textContent = n > 999 ? '999+' : String(n);
-        zn.style.setProperty('display', n ? 'block' : 'none', 'important');
+        // 0.14.19: keine Plakette mehr am Opa (Wunsch); die Zahl steht nur noch im Tooltip
+        zn.textContent = '';
+        zn.style.setProperty('display', 'none', 'important');
         z.title = omaT(`${an ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus'} · ${n} blockiert – Klick schaltet ${an ? 'aus' : 'ein'}`);
       };
       malen();

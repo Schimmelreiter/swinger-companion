@@ -1,6 +1,9 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.19 (09.12.2026)
+- EroNity: kein Zähler mehr am Opa-Symbol in der Kopfleiste (die Zahl der Blockierten steht im Tooltip).
+
 0.14.18 (09.12.2026)
 - Skript startete in einem Browser nicht mehr („Message exceeded maximum allowed size of 64MiB“): Für Videos speicherte
   die Vorschau aus Home Assistant die ganze Datei (bis mehrere MB) im Tampermonkey-Speicher. Jetzt nur noch Bilder bis
