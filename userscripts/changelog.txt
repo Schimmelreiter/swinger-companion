@@ -1,7 +1,7 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
-0.15.0 (in Arbeit, Testfassung für JOY+)
+0.15.0 (09.12.2026, Zwischenversion – die Prüfungen auf dem Fire TV stehen noch aus)
 - EroNity: Nachrichten von Opas wurden nie erkannt (das erste <a> der Titelzeile ist ein leerer Anker) – jetzt werden sie
   ausgeblendet bzw. gelesen und gelöscht. Beim Aufräumen zählten außerdem alle verlinkten Nicks der Seite als
   „angeschrieben“; jetzt nur die Absender im Postausgang.
