@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.14 (09.12.2026)
+- JOYclub Quallen-Liste blieb leer: die Mitgliedersuche (apiv2 /members) verlangt inzwischen alle Ortsfelder, auch leere
+  (zip: '') – ohne sie antwortete sie mit 404, der Moppel-Schritt brach ab. Profil-Links kommen jetzt direkt aus der Suche.
+- JOYclub+-Scan (sichtbar): neuer Punkt „Moppel vermessen“ (nur mit „Moppel-Liebhaber“), mit denselben
+  Sichtbarkeits-Regeln wie im Hintergrund.
+
 0.14.13 (09.12.2026)
 - JOYclub am PC: das Profilmenü schließt sich nach „Fickliste“ (und den anderen eigenen Einträgen) wieder – geschlossen
   wurde nur der mobile Menüknopf.

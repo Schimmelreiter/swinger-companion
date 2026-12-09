@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.13
+// @version      0.14.14
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2798,7 +2798,9 @@
 
     return Object.freeze({ PFS, get NAME() { return Object.fromEntries(PFS.map((p) => [p, SC.pfPlus(p)])); }, name, INTERVALLE, WARTEN, FAKT_TAGE, MOPPEL_KM, einstellung, setzen, plan, juenger, letzter, merken, gesperrt, sperre, beiSperre,
       unsichtbar, tief, moppelZiele, moppelStufe, bmiAus, fakt, faktMerken, einstufungMerken, einstufungen, plattform, pruefen, standText, abschnitt, exemplar,
-      zaehlen, schnappschuss, statistik, statZeile, statText, melden, manuell, starten });
+      zaehlen, schnappschuss, statistik, statZeile, statText, melden, manuell, starten,
+      // 0.14.14: Tiefenscan auch für den sichtbaren Scan (gleiche Sichtbarkeits-Regeln wie im Hintergrund)
+      tiefManuell: (pf, liste, schritt, o) => (A[pf] ? tief(pf, A[pf], liste, schritt, o) : Promise.resolve(0)) });
   })();
 
   // 0.14.2: Schnittstelle für einen Gastgeber (App): Scans starten und ihren Stand lesen
@@ -12537,11 +12539,13 @@
         Party: { desc: 'alle Events aus „Dates & Events“' },
         Gruppen: { desc: 'alle Gruppen, in denen Du Mitglied bist' },
         Suche: { desc: 'systematische Suche mit den gemerkten Einstellungen' },
+        Moppel: { desc: `Profile im Umkreis ${SC.Scans.MOPPEL_KM} km vermessen (Quallen-Liste)` },   // 0.14.14, nur mit „Moppel-Liebhaber“
       };
       function comboOrder() {
-        const o = CONFIG.SOURCE_RANK.filter((k) => COMBO_SCANS[k] && k !== 'Suche');
-        for (const k of Object.keys(COMBO_SCANS)) if (!o.includes(k) && k !== 'Suche') o.push(k);
+        const o = CONFIG.SOURCE_RANK.filter((k) => COMBO_SCANS[k] && k !== 'Suche' && k !== 'Moppel');
+        for (const k of Object.keys(COMBO_SCANS)) if (!o.includes(k) && k !== 'Suche' && k !== 'Moppel') o.push(k);
         o.push('Suche');
+        if (figCfg().on) o.push('Moppel');
         return o;
       }
       function comboSel() {
@@ -12559,7 +12563,7 @@
         SC.ScanDialog.oeffnen({
           pf: 'joyclub', titel: SC.pfPlus('joyclub') + '-Scan', icon: opaLupeSvg(28),
           stand: `${escHtml(fillText())}<br>Hintergrundscan: ${escHtml(SC.Scans.standText('joyclub', SC.FL.ichFuer('joyclub')))}`,
-          zeilen: comboOrder().map((k, i) => ({ k, titel: `${i + 1}. ${SOURCE_LABELS[k] || k}`, sub: COMBO_SCANS[k].desc, an: !!sel[k] })),
+          zeilen: comboOrder().map((k, i) => ({ k, titel: `${i + 1}. ${k === 'Moppel' ? 'Moppel vermessen' : SOURCE_LABELS[k] || k}`, sub: COMBO_SCANS[k].desc, an: !!sel[k] })),
           hinweis: `Reihenfolge wie unter ${SC.pfPlus('joyclub')}-Einstellungen › Rangfolge der Quellen. Treffer (${ignoredKindsText()}) werden mit Notiz ignoriert; ist die Ignorierliste voll, verdrängen sie nur Einträge aus gleich- oder niedrigerrangigen Quellen. Deine Auswahl wird gemerkt.`,
           start: SC.pfPlus('joyclub') + '-Scan starten',
           onChange: (k, an) => { const s2 = comboSel(); s2[k] = an; gmSet(K_COMBO_SEL, s2); },
@@ -12573,7 +12577,7 @@
         const sel = comboSel();
         const todo = comboOrder().filter((k) => sel[k] && (!opt.nur || opt.nur.includes(k)));
         if (!todo.length) return;
-        if (opt.still) return comboStill(todo, opt);
+        if (opt.still) return comboStill(todo.filter((k) => k !== 'Moppel'), opt);
         bgBody(null);
         bgPopup().querySelector('.jaf-bg-party').style.display = '';
         bgPopup().querySelector('.jaf-bg-step').style.display = '';
@@ -12613,7 +12617,16 @@
               if (data.error || !(data.list || []).length) r = { error: data.error || 'Keine Eventanmeldungen gefunden.' };
               else r = await bgEvRun(data.list, true);
             } else if (k === 'Gruppen') r = await grpRun();
-            else r = await msRun(Object.assign({ mode: 'system' }, msSettings()), true);
+            else if (k === 'Moppel') {
+              // 0.14.14: Moppel vermessen auch im sichtbaren Scan (wie der Hintergrundschritt „Vermessen“)
+              const stop = () => !!(bgScan && bgScan.stop);
+              bgUi(null, 'Suche Profile im Umkreis …', 0.02, '');
+              const mr = await joyMoppelScan({ ich: SC.FL.ichFuer('joyclub'), stop, tief: (l, f, o) => {
+                let i = 0;
+                return SC.Scans.tiefManuell('joyclub', l, async (x) => { i++; bgUi(null, `Vermesse ${i}/${l.length}: ${x.nick || x.uid}`, l.length ? i / l.length : 1, ''); await f(x); }, Object.assign({ stop }, o));
+              } });
+              r = { checked: mr.kandidaten, vermessen: mr.vermessen };
+            } else r = await msRun(Object.assign({ mode: 'system' }, msSettings()), true);
             r = r || {};
             rows.push({ k, label, checked: k === 'Suche' ? (r.seen ? r.seen.size : 0) : (r.checked || 0), ignored: r.ignored || 0, displaced: r.displaced || 0,
               limitHit: r.limitHit || 0, failed: r.failed || 0, error: r.error || '' });
@@ -12764,7 +12777,8 @@
         if (!el) throw new Error('Mitgliedersuche nicht lesbar');
         const bf = (JSON.parse(el.getAttribute('data-member-search-view-model')).filter || {}).base_filter || {};
         const out = {};
-        for (const k of ['country', 'province', 'area', 'zip', 'city', 'lat', 'lon', 'geo_option_id']) if (bf[k] != null && bf[k] !== '') out[k] = String(bf[k]);
+        // 0.14.14: leere Felder (z. B. zip: '') mitschicken – apiv2 /members verlangt sie inzwischen als Text (sonst 404 „Validation Failed“)
+        for (const k of ['country', 'province', 'area', 'zip', 'city', 'lat', 'lon', 'geo_option_id']) if (bf[k] != null) out[k] = String(bf[k]);
         return out;
       }
       async function joyMoppelKandidaten(ctx) {
@@ -12784,7 +12798,9 @@
               if (i === 0 && (v.total_item_count || 0) >= 1100 && bis > von) { const m = Math.floor((von + bis) / 2); spannen.unshift([von, m], [m + 1, bis]); break; }
               for (const it of items) {
                 if (!it || !it.user_id || Number(it.universal_gender) !== JOY_UG[z.gk]) continue;
-                out.set(String(it.user_id), { uid: String(it.user_id), nick: it.user_name || '', gk: z.gk, ages: [it.age, it.age2].map(Number).filter((a) => a >= 18) });
+                let path = '';
+                try { if (it.url) path = cleanPath(new URL(it.url, location.origin).pathname); } catch (e) { /* ohne */ }
+                out.set(String(it.user_id), { uid: String(it.user_id), nick: it.user_name || '', gk: z.gk, ages: [it.age, it.age2].map(Number).filter((a) => a >= 18), path: /^\/profile\//.test(path) ? path : '' });
               }
               if (!v.next_page || !items.length) break;
               page = v.next_page;
@@ -12792,7 +12808,7 @@
             }
           }
         }
-        const ids = [...out.keys()];
+        const ids = [...out.keys()].filter((id) => !out.get(id).path);
         for (let i = 0; i < ids.length && !ctx.stop(); i += 50) {
           try {
             const c = await joyGet(`/profile/get_urls?user_ids=${ids.slice(i, i + 50).join(',')}`);
@@ -17304,7 +17320,7 @@
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();

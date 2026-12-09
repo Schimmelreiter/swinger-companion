@@ -55,6 +55,7 @@ test('JOY+: Moppel-Kandidaten ohne Profilbesuch, vermessen nur Neue, Tatsache un
       stufen: Object.fromEntries(Object.entries(V.ich['i:a'].moppel || {}).map(([k, v]) => [k, [v.s, v.bmi]])) };
   });
   assert.deepEqual(r.bedarf, ['Vermessen']);
+  assert.deepEqual(await page.evaluate(() => window.__joy.comboOrder().slice(-2)), ['Suche', 'Moppel'], 'Moppel vermessen auch im sichtbaren Scan');
   assert.deepEqual(r.erg, { kandidaten: 2, vermessen: 1 }, 'nur Frau und Paar (Trans aussortiert)');
   assert.deepEqual(r.tief, ['101'], 'nur das neue Konto wird aufgerufen');
   assert.deepEqual(r.fig101, [{ h: 165, w: 130, g: 'w' }]);
@@ -64,6 +65,8 @@ test('JOY+: Moppel-Kandidaten ohne Profilbesuch, vermessen nur Neue, Tatsache un
   // Suche: 150 km, Figur „Eher etwas mehr“, nur das gesuchte Geschlecht, Ort aus der Mitgliedersuche
   assert.equal(anfragen.length, 2);
   for (const q of anfragen) { assert.equal(q.distance, '150'); assert.equal(q.bmi, '3'); assert.equal(q.city, 'Teststadt'); assert.equal(q.age_min, '18'); }
+  // 0.14.14: leere Felder mitschicken (apiv2 verlangt zip als Text), null weglassen
+  for (const q of anfragen) { assert.equal(q.zip, ''); assert.equal('lat' in q, false); }
   assert.ok(anfragen[0].seeking_for_w && !anfragen[0].seeking_for_m && !anfragen[0].seeking_for_p);
   assert.ok(anfragen[1].seeking_for_p);
   await ctx.close();
