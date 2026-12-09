@@ -351,3 +351,72 @@ test('App: __scApi.clubmailZaehler(n) wertet wie die eigene Abfrage aus und paus
   assert.equal(await z('x'), null);
   await ctx.close();
 });
+
+test('JOY+: „Mitglieder“ (/member/) – die ganze Rasterzelle verschwindet, nicht nur die Karte', async () => {
+  const karte = (id, g, a) => `<a class="member_search_result_link" href="https://www.joyclub.de/profile/${id}.n${id}.html"><j-member-card class="member_search_result_card" universal-gender="${g}" user-name="N${id}" age="${a}"></j-member-card></a>`;
+  const html = '<html><head></head><body data-session-user-id="9000"><main><div><div class="member_search_list" style="display:grid">' + karte(1, 2, 30) + karte(2, 2, 70) + karte(3, 2, 40) + '</div></div></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/member/', html, gm: { sc_umst_visuell: 1, vaf2_settings: VISUELL }, init: HOOK, api: () => null });
+  assert.ok(await waitFor(page, () => !!document.getElementById('sc-ab-suche')), 'Leiste erscheint');
+  const r = await page.evaluate(() => [...document.querySelectorAll('a.member_search_result_link')].map((a) => getComputedStyle(a).display === 'none'));
+  assert.deepEqual(r, [false, true, false]);
+  await ctx.close();
+});
+
+test('Fickliste JOYclub am PC: in #page unter der Menüleiste, nicht über die ganze Seite', async () => {
+  const html = '<html><head></head><body data-session-user-id="9000"><div id="mfs"><div id="main_navigation" style="position:fixed;top:0;left:0;right:0;height:90px">Menü</div>' +
+    '<div id="mfs_core" style="padding-top:92px"><div id="page"><div id="j_growl_root_container"></div><div class="row">Inhalt</div></div></div></div><footer id="footer">Fuß</footer></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/member/', html, gm: { jaf_owner: { uid: '9000', nick: 'Ich', seit: 1 } }, init: HOOK, api: () => null });
+  assert.ok(await waitFor(page, () => !!window.__SC && !!window.__SC.FL));
+  const r = await page.evaluate(() => {
+    window.__SC.FL.liste('joyclub');
+    const l = document.getElementById('sc-fl-liste');
+    return { eltern: l && l.parentElement.id, menue: getComputedStyle(document.getElementById('main_navigation')).display, inhalt: getComputedStyle(document.querySelector('#page .row')).display, growl: getComputedStyle(document.getElementById('j_growl_root_container')).display };
+  });
+  assert.deepEqual(r, { eltern: 'page', menue: 'block', inhalt: 'none', growl: 'block' });
+  await ctx.close();
+});
+
+test('Poppen mobil (Ant-Tabs): Freunde und Quallen als eigene Reiterzellen, XXL-Filter zuklappbar über der Liste', async () => {
+  const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+  const api = (path) => {
+    if (!path.startsWith('/v2-api/')) return null;
+    const p = path.replace(/^\/v2-api\//, '');
+    if (p === 'user/session/info') return ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], membership: 'basic' } });
+    return ok({});
+  };
+  const tab = (name, href, aktiv) => `<div class="ant-tabs-tab${aktiv ? ' ant-tabs-tab-active' : ''}"><div class="ant-tabs-tab-btn" role="tab" aria-selected="${aktiv}"><a href="${href}"><span data-type="icon"></span><span data-type="label">${name}</span></a></div></div>`;
+  const html = '<html><head></head><body><div class="ant-tabs"><div class="ant-tabs-nav"><div class="ant-tabs-nav-list">' + tab('Sparks', '/sparks', false) + tab('Popsters', '/search/member', true) + tab('Dates', '/dates', false) +
+    '<div class="ant-tabs-ink-bar"></div></div></div></div><main class="ant-layout-content"><div>poppens Suche</div></main></body></html>';
+  const gm = { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 }, vaf2_settings: Object.assign({}, VISUELL, { 'moppel.on': { v: true, src: false } }) };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/search/member#xxl', html, api, gm });
+  await page.setViewportSize({ width: 411, height: 900 });
+  const ok5 = await waitFor(page, () => document.querySelectorAll('.ant-tabs-nav-list > .ant-tabs-tab').length === 5 && !!document.querySelector('#vaf-xxl-view details'));
+  assert.ok(ok5, await page.evaluate(() => JSON.stringify({ tabs: document.querySelectorAll('.ant-tabs-nav-list > .ant-tabs-tab').length, labels: [...document.querySelectorAll('[data-type="label"]')].map((l) => l.textContent), view: !!document.getElementById('vaf-xxl-view'), cls: document.getElementById('vaf-xxl-view') && document.getElementById('vaf-xxl-view').className, w: innerWidth })));
+  const r = await page.evaluate(() => ({
+    zellen: [...document.querySelectorAll('.ant-tabs-nav-list > .ant-tabs-tab')].map((z) => [z.querySelector('[data-type="label"]').textContent, z.querySelectorAll('a').length, z.classList.contains('ant-tabs-tab-active')]),
+    ink: document.querySelector('.ant-tabs-ink-bar').style.visibility,
+    filterZu: !document.querySelector('#vaf-xxl-view details').open,
+    filterVorListe: document.querySelector('#vaf-xxl-view').firstElementChild.tagName,
+  }));
+  assert.deepEqual(r.zellen.map((z) => z[0]).filter((n) => n !== 'Sparks' && n !== 'Popsters' && n !== 'Dates').length, 2, 'Freunde + Quallen');
+  assert.equal(r.zellen[0][0], 'Freunde'); assert.equal(r.zellen[1][0], 'Sparks'); assert.equal(r.zellen[2][0], 'Popsters'); assert.equal(r.zellen[4][0], 'Dates');
+  assert.ok(r.zellen.every((z) => z[1] === 1), 'je Zelle genau ein Link');
+  assert.deepEqual(r.zellen.map((z) => z[2]), [false, false, false, true, false], 'Quallen aktiv, Popsters nicht');
+  assert.equal(r.ink, 'hidden'); assert.equal(r.filterZu, true); assert.equal(r.filterVorListe, 'DETAILS');
+  await ctx.close();
+});
+
+test('Poppen Quallen: Platzhalter ohne Profilbild wie poppen (Frau, Mann, Paar, TS, TV; Hash von der Seite gelernt)', async () => {
+  const ok = (data) => ({ json: { code: 0, data, msg: '' } });
+  const api = (path) => { if (!path.startsWith('/v2-api/')) return null; const p = path.replace(/^\/v2-api\//, ''); if (p === 'user/session/info') return ok({ account: { uid: 1001, nickname: 'TestNick', gender: ['m'], age: [50], membership: 'basic' } }); return ok({}); };
+  const html = '<html><head></head><body><main><img src="/v2-static/client/image/avatar-woman.abcdef12.svg"></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/', html, api, gm: { vaf2_owner: { uid: '1001', nick: 'TestNick', seit: 1 } }, init: 'window.__scPopTest = (x) => { window.__pop = x; };' });
+  assert.ok(await waitFor(page, () => !!window.__pop));
+  const r = await page.evaluate(() => {
+    const ph = window.__pop.xxlPlaceholder;
+    return [ph({ g: ['w'] }), ph({ g: ['m'] }), ph({ g: ['w', 'm'] }), ph({ g: ['p'] }), ph({ g: ['ts'] }), ph({ g: ['tv'] }),
+      ph({ g: ['m'], avatarPh: 'https://www.poppen.de/images/plc/jpg/de/image_null_couple_300.jpg' })].map((u) => u.replace('https://www.poppen.de/v2-static/client/image/', ''));
+  });
+  assert.deepEqual(r, ['avatar-woman.abcdef12.svg', 'avatar-man.c502eddd.svg', 'avatar-couple.efe5575f.svg', 'avatar-couple.efe5575f.svg', 'avatar-ts.f9b9ba82.svg', 'avatar-tv.5c91b01f.svg', 'avatar-couple.efe5575f.svg']);
+  await ctx.close();
+});

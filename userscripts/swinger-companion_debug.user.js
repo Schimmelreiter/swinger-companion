@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.11
+// @version      0.14.12
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -1997,7 +1997,7 @@
       const sr = host.attachShadow({ mode: 'open' });
       sr.append(el('style', { text: LISTE_CSS }));
       const versteckt = [];
-      if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
+      if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && !/growl/i.test(c.id || '') && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
       ziel.prepend(host);
       // erst nach dem Aufbau messen (die leere Liste lässt ihre Ränder noch mit den Nachbarn zusammenfallen)
       if (!fest) setTimeout(() => {
@@ -8378,10 +8378,12 @@
         for (const r of readRegistrations()) if (!out.includes(r.id)) out.push(r.id);
         return out;
       }
-      function regAwoSetzen(w, ev) {
+      function regAwoSetzen(w, ev, kurz) {
         const awo = ev && ev.awo;
         const ts = ev && (ev.awoTs || ev.doneTs);
-        const txt = awo == null ? 'AWO – (--.--.----)' : `AWO ${String(awo).replace('.', ',')} %${ts ? ` (${fmtTs(ts)})` : ''}`;
+        // 0.14.12: kurz (mobile Kartenliste) ohne Zeitpunkt – der steht im Tooltip
+        const txt = kurz ? `AWO ${awo == null ? '–' : String(awo).replace('.', ',') + ' %'}`
+          : awo == null ? 'AWO – (--.--.----)' : `AWO ${String(awo).replace('.', ',')} %${ts ? ` (${fmtTs(ts)})` : ''}`;
         const c = awoColor(awo == null ? null : awo);
         w.style.background = c.bg; w.style.color = c.fg;
         if (w.textContent !== txt) { w.textContent = txt; w.title = awo == null ? 'AWO-Faktor noch nicht berechnet' : ts ? `AWO-Faktor, berechnet am ${fmtTs(ts)}${ev.awoSrc === 'joyplus' ? ' in JOY+' : ''}` : 'AWO-Faktor'; }
@@ -8418,7 +8420,7 @@
           }
           const nach = lo.nextElementSibling && lo.nextElementSibling.classList.contains('jaf-gv-line') ? lo.nextElementSibling : lo;
           if (nach.nextElementSibling !== z) nach.insertAdjacentElement('afterend', z);
-          regAwoSetzen(z.firstChild, m[r.id]);
+          regAwoSetzen(z.firstChild, m[r.id], true);
         }
       }
       function insertRegOpaButton() {
@@ -12929,7 +12931,8 @@
         } else if (kat) {
           const ein = [];
           for (const card of document.querySelectorAll('j-member-card[age]')) {
-            const li = card.closest('li') || card;
+            // 0.14.12: „Mitglieder“ (/member/) hat kein li – Rasterzelle ist a.member_search_result_link; sonst bliebe der Rahmen stehen
+            const li = card.closest('li') || card.closest('a.member_search_result_link') || card;
             const num = card.getAttribute('universal-gender');
             const a = card.closest('a');
             const path = a ? pathVon(a.getAttribute('href')) : '';
@@ -14678,7 +14681,9 @@
       SC.FL.plattform('joyclub', {
         name: 'JOYclub',
         akzent: '#c71b1b',
-        listeZiel: () => document.querySelector('main') || document.querySelector('#app'),
+        // 0.14.12: am PC in die Seite (#page unter der Menüleiste) statt über alles – die meisten Seiten haben kein <main>,
+        //  dann wurde der ganze body samt Menüleiste ersetzt. In der App und schmal bleibt es wie bisher.
+        listeZiel: () => document.querySelector('main') || (!SC.host && innerWidth >= 768 && document.querySelector('#mfs_core #page')) || document.querySelector('#app'),
         ich: () => { const id = sessionId() || ownProfileId(); return id ? { uid: String(id), nick: ownNick() } : null; },
         profil: () => {
           const pid = flPagePid();
@@ -15553,14 +15558,8 @@
                 const mo = GM_getValue('jaf_msgok', {}) || {}, cur = mo[key];
                 if (ta && (!cur || !cur.ok)) { mo[key] = { ok: true, at: Date.now() }; GM_setValue('jaf_msgok', mo); }
                 else if (!ta && why && (!cur || cur.ok || cur.why !== why)) { mo[key] = { ok: false, why: why.slice(0, 200), at: Date.now() }; GM_setValue('jaf_msgok', mo); }
-                const st = mo[key];
-                let w = document.querySelector('.jaf-msg-info');
-                if (st && st.ok === false && !ta) {
-                  const hd2 = document.querySelector('.cm-conversation-header__info') || document.querySelector('.cm-conversation-header');
-                  if (hd2 && !w) { w = flEl('div', 'font-size:11px;color:#ffb74d;margin-top:2px'); w.className = 'jaf-msg-info'; hd2.appendChild(w); }
-                  const t = `nicht anschreibbar: ${st.why} (seit ${fmtTs(st.at)})`;
-                  if (w && w.textContent !== t) w.textContent = t;
-                } else if (w) w.remove();
+                // 0.14.12: keine eigene Zeile mehr im Kopf – JOYclub zeigt den Grund schon statt der Eingabezeile
+                const w = document.querySelector('.jaf-msg-info'); if (w) w.remove();
               }
             } catch (e) { /* nächstes Mal */ }
             // Freigabe-Zeit im Kopf der Unterhaltung
@@ -24521,6 +24520,27 @@
       near.before(sec);
     }
 
+    // 0.14.12: mobil steckt jeder Reiter einzeln in .ant-tabs-tab > .ant-tabs-tab-btn > a – dann die ganze Zelle klonen
+    //  und einsetzen, sonst liegen zwei Links in einer Zelle übereinander
+    const antZelle = (a) => (a.parentElement && a.parentElement.classList.contains('ant-tabs-tab-btn') && a.parentElement.parentElement && a.parentElement.parentElement.classList.contains('ant-tabs-tab') ? a.parentElement.parentElement : null);
+    // geklonte Zelle (oder Link) samt dem Link darin; Zelle nicht aktiv
+    function antKlon(a) {
+      const z = antZelle(a);
+      const k = (z || a).cloneNode(true);
+      k.removeAttribute('id'); k.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
+      if (z) {
+        k.classList.remove('ant-tabs-tab-active');
+        k.querySelectorAll('[aria-selected]').forEach((x) => x.setAttribute('aria-selected', 'false'));
+        k.querySelectorAll('[tabindex]').forEach((x) => x.setAttribute('tabindex', '-1'));
+      }
+      return { einheit: k, link: z ? k.querySelector('a') : k, zelle: !!z };
+    }
+    const antAktiv = (a, an) => {
+      const z = antZelle(a); if (!z) return;
+      z.classList.toggle('ant-tabs-tab-active', an);
+      const b = z.querySelector('.ant-tabs-tab-btn'); if (b) b.setAttribute('aria-selected', an ? 'true' : 'false');
+    };
+
     // Link „Freunde“ vor „Sparks“ in jedem Menü (Entdecken-Dropdown, Nav, mobil), auf jeder Seite.
     function discoverMenuLink() {
       const here = location.pathname;
@@ -24531,7 +24551,8 @@
         if (lab && norm(lab.textContent) === 'sparks') sparksList.push(el);
       }
       for (const sparks of sparksList) {
-        const parent = sparks.parentElement; if (!parent) continue;
+        const einheit = antZelle(sparks) || sparks;
+        const parent = einheit.parentElement; if (!parent) continue;
         // Stil-Referenz: ein inaktiver Nachbar-Link (href ≠ aktuelle Seite). Dessen Klassen
         // übertragen wir, um jedes gehashte Aktiv-Highlight zu neutralisieren (poppen benennt
         // den Aktiv-Zustand mit zufälligen Klassennamen, daher reicht Namens-Matching nicht).
@@ -24548,17 +24569,16 @@
           }
           a.classList.add('vaf-discover-friends');
         };
-        const prev = sparks.previousElementSibling;
-        if (prev && prev.classList && prev.classList.contains('vaf-discover-friends')) { neutralize(prev); continue; }
-        const a = sparks.cloneNode(true);
-        a.removeAttribute('id');
-        a.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
+        const prev = einheit.previousElementSibling;
+        if (prev && prev.classList && prev.classList.contains('vaf-discover-friends')) { neutralize(prev.tagName === 'A' ? prev : prev.querySelector('a') || prev); continue; }
+        const k = antKlon(sparks), a = k.link;
+        if (k.zelle) k.einheit.classList.add('vaf-discover-friends');
         a.setAttribute('href', FRIENDS_URL);
         const lab = a.querySelector('[data-type="label"]'); if (lab) lab.textContent = 'Freunde';
         const ic = a.querySelector('[data-type="icon"]'); if (ic) ic.innerHTML = FRIENDS_ICON;
         const badge = a.querySelector('[data-type="badge"]'); if (badge) badge.remove();
         neutralize(a);
-        sparks.before(a);
+        einheit.before(k.einheit);
       }
     }
 
@@ -26531,17 +26551,20 @@
     }
     function xxlMenuLink() {
       const on = mopOn();
-      for (const old of document.querySelectorAll('a.vaf-xxl-link')) if (!on) old.remove();
-      if (!on) return;
+      for (const old of document.querySelectorAll('.vaf-xxl-zelle, a.vaf-xxl-link')) if (!on) old.remove();
+      if (!on) { for (const ib of document.querySelectorAll('.ant-tabs-ink-bar[data-vaf-xxl]')) { ib.style.visibility = ''; delete ib.dataset.vafXxl; } return; }
       for (const el of document.querySelectorAll('a')) {
         const lab = el.querySelector('[data-type="label"]');
         if (!lab || norm(lab.textContent) !== 'popsters' || el.classList.contains('vaf-xxl-link')) continue;
-        let a = el.nextElementSibling && el.nextElementSibling.classList && el.nextElementSibling.classList.contains('vaf-xxl-link') ? el.nextElementSibling : null;
+        const zelle = antZelle(el), einheit = zelle || el;
+        const nach = einheit.nextElementSibling;
+        let a = nach && nach.classList && (nach.classList.contains('vaf-xxl-link') || nach.classList.contains('vaf-xxl-zelle')) ? (nach.tagName === 'A' ? nach : nach.querySelector('a.vaf-xxl-link')) : null;
         const seek = mopSeek();
-        const nav = el.parentElement;
+        const nav = zelle ? zelle.parentElement : el.parentElement;
         if (!a) {
-          a = el.cloneNode(true);
-          a.removeAttribute('id'); a.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
+          const k = antKlon(el);
+          a = k.link;
+          if (k.zelle) k.einheit.classList.add('vaf-xxl-zelle');
           a.classList.add('vaf-xxl-link');
           for (const n of [a, ...a.querySelectorAll('*')]) { if (n.removeAttribute) { n.removeAttribute('aria-current'); n.removeAttribute('data-active'); } if (n.classList) for (const c of [...n.classList]) if (/active|selected|current/i.test(c)) n.classList.remove(c); }
           const ref = [...nav.querySelectorAll('a')].find((x) => x !== el && x.querySelector('[data-type="label"]') && !x.classList.contains('vaf-xxl-link') && (x.getAttribute('href') || '') !== location.pathname);
@@ -26550,10 +26573,18 @@
           a.setAttribute('href', XXL_PATH + '#' + XXL_HASH);
           const badge = a.querySelector('[data-type="badge"]'); if (badge) badge.remove();
           a.addEventListener('click', (e) => { e.preventDefault(); if (location.pathname.replace(/\/+$/, '') === XXL_PATH) { location.hash = XXL_HASH; xxlTick(); } else location.href = XXL_PATH + '#' + XXL_HASH; });
-          el.after(a);
+          einheit.after(k.einheit);
         }
         // Popsters ↔ XXL: Hervorhebung umsetzen (poppen markiert sonst Popsters, gleiche Adresse)
         const act = xxlNavActive(nav) || [];
+        // mobil (Ant-Tabs): Aktiv-Zustand an der Zelle; poppens Unterstrich (ink-bar) kennt unsere Zelle nicht → auf der
+        // XXL-Seite verstecken, die Hervorhebung der Zelle genügt
+        if (zelle) {
+          const xxl = xxlPageOn();
+          antAktiv(el, !xxl && location.pathname.replace(/\/+$/, '') === XXL_PATH); antAktiv(a, xxl);
+          const ib = zelle.parentElement && zelle.parentElement.parentElement && zelle.parentElement.parentElement.querySelector('.ant-tabs-ink-bar');
+          if (ib) { if (xxl) { ib.style.visibility = 'hidden'; ib.dataset.vafXxl = '1'; } else if (ib.dataset.vafXxl) { ib.style.visibility = ''; delete ib.dataset.vafXxl; } }
+        }
         if (xxlPageOn()) {
           for (const c of act) { el.classList.remove(c); a.classList.add(c); }
           el.removeAttribute('aria-current'); a.setAttribute('aria-current', 'page');
@@ -26646,7 +26677,10 @@
         pkCloseDd();
       };
       if (!xxlPageOn() || !main) {
-        if (view || fbox) { restore(); if (xxlBlocked) { xxlBlocked = 0; location.reload(); } }   // poppens unterdrückte Suche nachholen
+        if (view || fbox) restore();
+        // poppens unterdrückte Suche nachholen – 0.14.12: auch wenn poppen (mobil) die Ansicht schon selbst entfernt hat,
+        // sonst bleibt die leere Ersatz-Antwort im Zwischenspeicher („Keine weiteren Ergebnisse“ bei Popsters)
+        if (xxlBlocked && !xxlPageOn()) { xxlBlocked = 0; location.reload(); }
         return;
       }
       const hide = (c) => { if (c.dataset.vafXxlHidden === undefined) { c.dataset.vafXxlHidden = c.style.display || '-'; c.style.display = 'none'; } };
@@ -26661,7 +26695,14 @@
       view = document.createElement('div'); view.id = 'vaf-xxl-view'; view.className = 'vaf-xxl vaf-pk';
       main.appendChild(view);
       fbox = document.createElement('div'); fbox.id = 'vaf-xxl-filters'; fbox.className = 'vaf-pk vaf-xxl-f';
-      if (slot) slot.host.appendChild(fbox); else { view.classList.add('nosider'); view.appendChild(fbox); }
+      if (slot) slot.host.appendChild(fbox);
+      else if (innerWidth < 900) {
+        // 0.14.12: mobil (keine Seitenleiste): Filter zuklappbar über der Liste, Liste in voller Breite
+        view.classList.add('schmal');
+        const d = document.createElement('details'); d.className = 'vaf-xxl-fd';
+        const sm = document.createElement('summary'); sm.textContent = 'Suchfilter';
+        d.append(sm, fbox); view.appendChild(d);
+      } else { view.classList.add('nosider'); view.appendChild(fbox); }
       xxlRender(view, fbox).catch((e) => warn('XXL-Seite', e));
     }
     function xxlStyle() {
@@ -26672,6 +26713,11 @@
         .vaf-xxl{color:#e8e8e8;font-size:14px;padding:8px 0 40px;width:100%;box-sizing:border-box}
         .vaf-xxl.nosider{display:flex;gap:24px;align-items:flex-start}.vaf-xxl.nosider .vaf-xxl-f{flex:0 0 320px}.vaf-xxl.nosider .xr{flex:1;min-width:0}
         .vaf-xxl-f{padding:0 0 30px}
+        .vaf-xxl.schmal{padding:8px 12px 40px}.vaf-xxl .vaf-xxl-fd{margin:0 0 12px;border:1px solid #3d3d3d;border-radius:12px;background:#1b1b1b}
+        .vaf-xxl .vaf-xxl-fd>summary{cursor:pointer;padding:10px 14px;font-weight:700;font-size:16px;color:#fff;list-style:none}
+        .vaf-xxl .vaf-xxl-fd>summary::after{content:'▾';float:right;color:#f5b800}.vaf-xxl .vaf-xxl-fd[open]>summary::after{content:'▴'}
+        .vaf-xxl .vaf-xxl-fd .vaf-xxl-f{padding:0 14px 14px}.vaf-xxl .vaf-xxl-fd .vaf-pk-h{display:none}
+        .vaf-xxl.schmal .grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
         .vaf-xxl-f .btns{display:flex;gap:10px;margin-top:6px}
         .vaf-xxl-f .rst{background:none;border:0;color:#f5b800;font-weight:700;font-size:16px;cursor:pointer;padding:6px 0}
         .vaf-xxl .xr{width:100%}
@@ -26694,11 +26740,30 @@
     // Profilbilder: gespeicherte Kopie zuerst; fehlt sie, mit gültiger Adresse kopieren, sonst (abgelaufen/fehlend) die
     // Adresse gedrosselt über messenger/group/item/p2p auffrischen (kein Profilbesuch) – sichtbare Karten zuerst.
     // poppens Platzhalter wie im Profil: gemerkte Adresse, sonst nach Profiltyp
-    const xxlPlaceholder = (m) => {
-      if (m.avatarPh) return m.avatarPh;
+    // 0.14.12: die alten image_null_*.jpg gibt es nicht mehr (404) – poppen zeigt eigene Silhouetten aus /v2-static
+    //  (avatar-woman/man/couple/ts/tv.<hash>.svg). Den Hash lernt das Skript von der Seite (geladene Bilder), sonst
+    //  gilt der zuletzt bekannte; welcher Typ: aus poppens gemerkter Platzhalter-Adresse, sonst aus dem Profiltyp.
+    const XXL_PH_STD = { woman: 'avatar-woman.1fd077ef.svg', man: 'avatar-man.c502eddd.svg', couple: 'avatar-couple.efe5575f.svg', ts: 'avatar-ts.f9b9ba82.svg', tv: 'avatar-tv.5c91b01f.svg' };
+    function xxlPhDateien() {
+      const d = Object.assign({}, XXL_PH_STD, G.get('xxl_ph', {}) || {});
+      try {
+        const urls = performance.getEntriesByType('resource').map((e) => e.name).concat([...document.querySelectorAll('img[src*="/image/avatar-"]')].map((i) => i.src));
+        let neu = false;
+        for (const u of urls) {
+          const t = (u.match(/\/image\/(avatar-(woman|man|couple|ts|tv)\.[a-f0-9]+\.svg)(?:[?#]|$)/) || []);
+          if (t[1] && d[t[2]] !== t[1]) { d[t[2]] = t[1]; neu = true; }
+        }
+        if (neu) G.set('xxl_ph', d);
+      } catch (e) { /* egal */ }
+      return d;
+    }
+    function xxlPhArt(m) {
+      const alt = String(m.avatarPh || '').match(/image_null_(female|male|couple|ts|tv|trans)/i);
+      if (alt) return { female: 'woman', male: 'man', couple: 'couple', ts: 'ts', trans: 'ts', tv: 'tv' }[alt[1].toLowerCase()];
       const t = typeCode(m.g);
-      return `https://www.poppen.de/images/plc/jpg/de/image_null_${t === 'p' ? 'couple' : t === 'w' ? 'female' : 'male'}_300.jpg`;
-    };
+      return t === 'p' ? 'couple' : t === 'w' ? 'woman' : t === 'ts' ? 'ts' : t === 'tv' ? 'tv' : 'man';
+    }
+    const xxlPlaceholder = (m, d = xxlPhDateien()) => `${location.origin}/v2-static/client/image/${d[xxlPhArt(m)] || XXL_PH_STD.man}`;
     const XxlPics = (() => {
       const q = [], inq = new Set();
       let busy = false, io = null;
@@ -26753,13 +26818,14 @@
         sorts.innerHTML = XXL_SORTS.map(([k, n]) => `<span class="chip${f.sort === k ? ' on' : ''}" data-sort="${k}">${esc(n)}</span>`).join('') + `<span class="cnt">${fmtN(rows.length)} Treffer</span>` +
           (rows.noDist ? `<span class="cnt" title="poppen hat bei der Sichtung keine Entfernung angezeigt – mit gesetztem Radius lässt sich nicht prüfen, ob sie im Umkreis liegen.">${fmtN(rows.noDist)} ohne bekannte Entfernung ausgeblendet</span>` : '');
         sorts.querySelectorAll('[data-sort]').forEach((c) => c.addEventListener('click', () => { f.sort = c.dataset.sort; save(); shown = 120; draw(); }));
+        const phD = xxlPhDateien();
         grid.innerHTML = rows.slice(0, shown).map(({ m, bi, ages }) => {
           const st = bi ? mopStage(bi.lo) : -1;
           const badge = bi ? `<span class="bd" style="background:${MOP_COLORS[Math.max(0, st)]}" title="${esc(`${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg${bi.pair ? ' (einer von beiden)' : ''}`)}">${esc(mopLabel(Math.max(0, st)))} · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}</span>` : '<span class="bd" style="background:#555">BMI unklar</span>';
           const live = m.avatar && !isPlaceholderAvatar(m.avatar) && !avatarExpired(m.avatar);
           // 0.8.15: poppens Platzhalter liegt immer als unterste Ebene darunter – auch bei Mitgliedern, die einmal ein Bild hatten,
           // dessen Kopie fehlt oder dessen Adresse nicht lädt (vorher blieb die Karte dann leer)
-          const ph = xxlPlaceholder(m);
+          const ph = xxlPlaceholder(m, phD);
           const pic = ` data-ph="${esc(ph)}" style="background-image:${live && !m.img ? `url('${esc(m.avatar)}'),` : ''}url('${esc(ph)}')"`;
           const meta = [(m.g || []).map((c) => TYPE_NAMES[c] || c).join(' & ') || '', ages.length ? ages.join('/') + ' Jahre' : '', m.dist ? Math.round(m.dist.km) + ' km' : (m.city || '')].filter(Boolean).join(' · ');
           return `<a class="card" data-uid="${esc(m.uid)}" href="${esc(pathOfName(m.nick))}"><div class="pic"${pic}>${badge}</div><div class="tx"><b>${esc(m.nick)}</b><span>${esc(meta)}</span></div></a>`;
@@ -27741,7 +27807,7 @@
             zurueck: async (p, info) => { if (info && info.mod) { await apiPost('group/moderator/promote', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 }); return 'wieder Moderator'; } return 'nichts zu tun'; } },
         ],
       });
-      if (typeof W.__scPopTest === 'function') W.__scPopTest({ popAufraeumen, Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo });   // nur für die Tests
+      if (typeof W.__scPopTest === 'function') W.__scPopTest({ popAufraeumen, Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo, xxlPlaceholder, xxlPhDateien });   // nur für die Tests
       if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }

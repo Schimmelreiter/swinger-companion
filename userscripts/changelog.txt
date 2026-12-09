@@ -1,6 +1,18 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.12 (09.12.2026)
+- JOYclub ClubMail: keine eigene Zeile „nicht anschreibbar …“ mehr im Kopf – JOYclub zeigt den Grund schon statt der
+  Eingabezeile.
+- JOYclub „Meine Events“ mobil: AWO-Pille ohne Zeitpunkt (steht im Tooltip).
+- JOYclub „Mitglieder“: ausgeblendete Mitglieder verschwinden ganz (vorher blieb ein leerer Rahmen mit Altersmarke).
+- Fickliste JOYclub am PC: erscheint in der Seite unter der Menüleiste statt über der ganzen Seite (App/schmal unverändert).
+- Poppen mobil: „Freunde“ und die XXL-Liste als eigene Reiter unter „Entdecken“ (lagen über „Sparks“/„Popsters“);
+  auf der XXL-Seite Suchfilter zuklappbar über der Liste, Liste in voller Breite; nach dem Verlassen der XXL-Seite
+  lädt die Seite neu, damit Popsters wieder Ergebnisse zeigt.
+- Poppen XXL-Liste: Profile ohne Bild zeigen poppens Platzhalter (Frau, Mann, Paar, TS, TV) – die alten Adressen gab es
+  nicht mehr, die Kästen blieben leer.
+
 0.14.11 (08.12.2026)
 - JOYclub „Meine Events“ (mobile Kartenliste): der AWO-Faktor steht jetzt auch auf den sichtbaren Karten, in einer eigenen
   Zeile unter Teilnehmerzahl und Geschlechterverteilung (bisher nur in den zugeklappten Detail-Containern). Die Werte aus
