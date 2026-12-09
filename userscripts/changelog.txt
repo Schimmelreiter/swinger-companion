@@ -39,6 +39,8 @@ Neueste Version oben.
   Scan-Zusammenfassung erscheint sofort am Scan-Ende, das Blockieren läuft danach still weiter; Pfeiltasten führen durch
   die Fickliste (Fire TV); JOYclub-Moppel-Scan schreibt gebündelt (alle 25 Profile) statt je Profil; Texte zur
   niedrigsten Stufe ohne BMI auf der EroNity-Quallen-Seite und in den Einstellungen.
+- test4: „x Moppel neu vermessen“ zählt nur noch, was dieses Gerät selbst vermessen hat (vorher kamen Vermessungen
+  anderer Geräte über Home Assistant mit hinzu).
 - Speicher: verwaiste Fickliste-Kopien aus der Zeit vor Format 3 werden gelöscht, die API-Zeitleiste auf 14 Tage und
   1500 Einträge, die Beispiele je Abfrage auf 6 gekürzt.
 

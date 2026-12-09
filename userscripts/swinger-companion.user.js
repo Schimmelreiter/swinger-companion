@@ -2504,13 +2504,15 @@
       const wl = s.whitelist || {};
       return (wl.names || []).filter((x) => { const e = typeof x === 'string' ? { n: x } : x || {}; return !e.pf || e.pf === pf; }).length + (wl.prefixes || []).length;
     }
-    const schnappschuss = (pf) => ({ z: (((SC.gm(K_Z, {}) || {})[pf]) || {}).ignoriert || 0, wl: wlAnzahl(pf) });
+    // 0.15 (test3): „vermessen“ zählt nur, was dieses Exemplar selbst vermessen hat (faktMerken); der Blick auf fig.at zählte
+    //  auch Vermessungen anderer Geräte mit, die währenddessen über Home Assistant ankamen
+    const schnappschuss = (pf) => { const p = ((SC.gm(K_Z, {}) || {})[pf]) || {}; return { z: p.ignoriert || 0, wl: wlAnzahl(pf), v: p.vermessen || 0 }; };
     function vermessenSeit(pf, seit) {
       try { return Object.entries(SC.F3.view().konto || {}).filter(([id, k]) => id.startsWith(pf + ':') && k && k.fig && (k.fig.at || 0) >= seit).length; } catch (e) { return 0; }
     }
     function statistik(pf, beginn, snap, { abgebrochen = false } = {}) {
       const z = schnappschuss(pf), v = snap || z;
-      const st = { ignoriert: Math.max(0, z.z - v.z), whitelist: Math.max(0, z.wl - v.wl), vermessen: vermessenSeit(pf, beginn) };
+      const st = { ignoriert: Math.max(0, z.z - v.z), whitelist: Math.max(0, z.wl - v.wl), vermessen: typeof v.v === 'number' ? Math.max(0, z.v - v.v) : vermessenSeit(pf, beginn) };
       if (!SC.Regeln.isOn()) st.inaktiv = true;
       if (abgebrochen) st.abgebrochen = true;
       return st;
@@ -2679,6 +2681,7 @@
       if (fig && fig.kb) v.kb = String(fig.kb).slice(0, 40);
       ch.push({ unit: U('konto', id, 'fig'), value: v });
       merkenF3(ch);
+      zaehlen(pf, 'vermessen');
       return id;
     }
     // Einstufung durch das eigene Ich (nur wenn sie sich geändert hat)
