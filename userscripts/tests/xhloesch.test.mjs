@@ -43,3 +43,51 @@ test('xHamster: Remove conversation → eigene Rückfrage, dann nur ausblenden (
   assert.deepEqual(await page.evaluate(() => window.__erg), [['Remove conversation', 'hide'], ['Clear all messages', 'everyone']]);
   await ctx.close();
 });
+
+// 0.15: Profilmenü – Swinger-Companion-Block direkt unter „My Profile“, Creator-Einträge als eigener Abschnitt vor „Edit profile“
+const li = (t, href = '#') => `<li class="user-dropdown-item with-icon"><a class="user-dropdown-link" href="${href}"><span class="xh-icon"><svg class="i"></svg></span>${t}</a></li>`;
+const sep = '<li class="user-dropdown-item separator"></li>';
+const MENU = `<html><head></head><body><div class="user-dropdown"><ul>
+  <li class="user-dropdown-item"><a class="user-dropdown-link profile-link" href="/users/ich">My Profile</a></li>
+  ${li('Creator Dashboard')}${li('Videos')}${li('Short videos')}${li('Galleries')}${sep}${li('Favorites')}${li('Posts')}${sep}
+  ${li('Co-performers')}${li('Content protection')}${li('Referral program')}${sep}${li('Edit profile', '/my/edit/profile')}${li('Log out')}
+</ul></div></body></html>`;
+
+test('xHamster 0.15: Profilmenü umsortiert (PC)', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', html: MENU, init: 'window.__scTest = (SC) => { window.__SC = SC; };' });
+  assert.ok(await waitFor(page, () => !!window.__SC));
+  // das Menü entsteht bei xHamster erst beim Öffnen: eine Änderung im DOM löst den Umbau aus
+  assert.ok(await waitFor(page, () => { document.body.appendChild(document.createElement('i')); return !!document.querySelector('.user-dropdown .xhsc-dd'); }));
+  await wait(300);
+  const r = await page.evaluate(() => [...document.querySelectorAll('.user-dropdown > ul > li')].map((x) => x.matches('.separator') ? '—' : (x.textContent || '').trim()));
+  const i = (t) => r.findIndex((x) => x === t || x.startsWith(t));
+  assert.equal(r[0], 'My Profile');
+  assert.equal(r[1], '—');
+  assert.equal(r[2], 'Swinger Companion');
+  assert.ok(i('Fickliste') > 2 && i('Fickliste') < i('Videos'), r.join(' | '));
+  assert.ok(i('Creator Dashboard') > i('Posts') && i('Creator Dashboard') < i('Edit profile'), r.join(' | '));
+  assert.ok(i('Referral program') < i('Edit profile') && r[i('Edit profile') - 1] === '—', r.join(' | '));
+  assert.ok(!r.some((x, k) => x === '—' && r[k + 1] === '—'), 'keine doppelten Trennlinien: ' + r.join(' | '));
+  await ctx.close();
+});
+
+// 0.15: mobiles Seitenmenü (Kästen statt Trennlinien, Aufbau nach dem Bild vom 09.12.2026)
+const zeile = (t, href = '#') => `<a class="row-x" href="${href}"><span class="ic"><svg viewBox="0 0 20 20"><path d="M0 0"/></svg></span><span class="t">${t}</span></a>`;
+const kasten = (...z) => `<div class="card-x">${z.join('')}</div>`;
+const MOBIL = `<html><head></head><body><nav class="root-62b54 opened-62b54"><div class="kopf"><a href="/users/ich">Ich</a><span>My Profile</span></div>
+  <div class="karten">${kasten(zeile('Requests'), zeile('Messages'), zeile('Notifications'))}${kasten(zeile('Upload'))}
+  ${kasten(zeile('Creator Dashboard'), zeile('Videos'), zeile('Short videos'), zeile('Galleries'), zeile('GIFs'), zeile('Co-performers'))}
+  ${kasten(zeile('Subscriptions'), zeile('Watch History'))}${kasten(zeile('Friends'), zeile('Favorites'))}${kasten(zeile('Edit profile', '/my/edit/profile'), zeile('Log out'))}</div></nav></body></html>`;
+
+test('xHamster 0.15: mobiles Seitenmenü umsortiert', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', html: MOBIL, init: 'window.__scTest = (SC) => { window.__SC = SC; };' });
+  assert.ok(await waitFor(page, () => !!window.__SC));
+  assert.ok(await waitFor(page, () => { document.body.appendChild(document.createElement('i')); return !!document.querySelector('nav .xhsc-mm'); }));
+  const r = await page.evaluate(() => [...document.querySelectorAll('nav .karten > *')].filter((k) => k.style.display !== 'none').map((k) => [...k.querySelectorAll('a .t, a')].filter((x) => x.matches('.t') || !x.querySelector('.t')).map((x) => x.textContent.trim()).filter(Boolean).join(',')));
+  assert.ok(/Fickliste/.test(r[0]), r.join(' | '));
+  assert.equal(r[1], 'Requests,Messages,Notifications');
+  assert.ok(r.includes('Videos,Short videos,Galleries,GIFs'), r.join(' | '));
+  const c = r.indexOf('Creator Dashboard,Co-performers');
+  assert.ok(c > 0 && r[c + 1] === 'Edit profile,Log out', r.join(' | '));
+  await ctx.close();
+});

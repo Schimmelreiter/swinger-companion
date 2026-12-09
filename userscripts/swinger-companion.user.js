@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.19
+// @version      0.15.0
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2619,6 +2619,8 @@
     function fakt(pf, uid, jetzt = SC.now()) {
       try {
         const k = SC.F3.view().konto[kid(pf, uid)];
+        // 0.15: ein leeres p (JOYclub bis 0.15: Steckbrief nicht gefunden) gilt nicht als vermessen
+        if (k && k.fig && Array.isArray(k.fig.p) && !k.fig.p.length) return null;
         return k && k.fig && jetzt - (k.fig.at || 0) < FAKT_TAGE * 864e5 ? k.fig : null;
       } catch (e) { return null; }
     }
@@ -3238,7 +3240,7 @@
       };
       const apiJsonish = (s) => typeof s === 'string' && /^\s*[[{]/.test(s) && (() => { try { JSON.parse(s); return true; } catch (e) { return false; } })();
       let apiArrMax = 50; // Listen auf so viele Einträge kürzen (Code-Listen bleiben auswertbar)
-      const API_EX_MAX = 12, API_EX_BYTES = 20000;
+      const API_EX_MAX = 6, API_EX_BYTES = 20000;   // 0.15: 6 statt 12 Beispiele (Speicher)
       // Beispiel schwärzen und auf ~20 KB begrenzen (erst Listen kürzer, dann abschneiden)
       function apiRedactCap(v) {
         let r = apiRedact(v), j = JSON.stringify(r) || '';
@@ -3351,7 +3353,7 @@
           GM_setValue(K_API_LOG, log);
         }
         if (apiTl) {
-          const tl = (GM_getValue(K_API_TL, []) || []).concat(apiTl.filter((x) => x.ts > clr)).sort((a, b) => a.ts - b.ts).slice(-3000);
+          const tl = (GM_getValue(K_API_TL, []) || []).concat(apiTl.filter((x) => x.ts > clr)).sort((a, b) => a.ts - b.ts).slice(-1500);   // 0.15: 1500 statt 3000
           apiTl = null;
           GM_setValue(K_API_TL, tl);
         }
@@ -11422,9 +11424,19 @@
       }
       let figBusy = false;
       async function figFetchOne(c) {
-        const r = await jfetch(c.url);
-        if (!r.ok || !r.doc) throw new Error(`HTTP ${r.status}`);
-        const persons = figPersonsFromDoc(r.doc);
+        // 0.15: Steckbrief aus GraphQL (das HTML des Profils hat ihn nicht mehr); ohne erkennbare ID wie bisher aus dem HTML
+        const uid = (/\/profile\/(\d+)\./.exec(c.path || c.url || '') || [])[1];
+        let persons;
+        if (uid) {
+          const sed = await joySedCard(uid);
+          if (!sed) throw new Error('Steckbrief nicht lesbar');
+          const g = c.type === 'Frau' ? '2' : c.type === 'Mann' ? '1' : '';
+          persons = sed.map((x) => ({ g, h: x.h || 'UNKNOWN', w: x.w || 'UNKNOWN' }));
+        } else {
+          const r = await jfetch(c.url);
+          if (!r.ok || !r.doc) throw new Error(`HTTP ${r.status}`);
+          persons = figPersonsFromDoc(r.doc);
+        }
         const acc = getAccounts();
         const rec = Object.assign({ first: isoDay(new Date()), name: c.name, url: c.url, type: c.type }, acc[c.path] || {});
         rec.fig = { ts: Date.now(), persons: persons.length ? persons : [{ g: '', h: 'UNKNOWN', w: 'UNKNOWN' }] };
@@ -12841,6 +12853,17 @@
       }
       // Personen der Steckbriefe → Format-3-Tatsache (g: '1' Mann, '2' Frau)
       const joyFig = (persons) => ({ at: Date.now(), p: persons.map((p) => ({ h: +p.h || undefined, w: +p.w || undefined, g: p.g === '2' ? 'w' : p.g === '1' ? 'm' : '' })) });
+      // 0.15: Größe und Gewicht kommen nicht mehr mit dem HTML des Profils (JOYclub baut den Steckbrief jetzt im Browser aus
+      //  GraphQL) – darum blieben alle Vermessungen leer und die Quallen-Liste auch. Jetzt direkt aus der Schnittstelle, die
+      //  auch die Profilseite fragt; das ist kein Profilbesuch. → [{ h, w }] (Person, Partner), null bei Fehler
+      const SED_Q = 'query scSedCard($userId: Int!) { profileDescription { byUserId(userId: $userId) { __typename ... on ProfileDescription { properties { __typename ... on UserProperties { individualProperties { height weight } individualPropertiesPartner { height weight } } } } } } }';
+      async function joySedCard(uid) {
+        const r = await api2('POST', '/graph/', { operationName: 'scSedCard', query: SED_Q, variables: { userId: Number(uid) } });
+        const pd = r && r.data && r.data.profileDescription && r.data.profileDescription.byUserId;
+        const pr = pd && pd.properties;
+        if (!pr || pr.__typename !== 'UserProperties') return null;
+        return [pr.individualProperties, pr.individualPropertiesPartner].filter(Boolean).map((x) => ({ h: +x.height || undefined, w: +x.weight || undefined }));
+      }
       async function joyMoppelScan(ctx) {
         const kand = await joyMoppelKandidaten(ctx);
         const s = SC.Regeln.load(), eigen = joyEigen();
@@ -12854,19 +12877,21 @@
         }
         const fr = freundIds();
         await ctx.tief(offen, async (k) => {
-          const r = await jfetch(k.url);
-          if (!r.ok || !r.doc) return;
-          const persons = figPersonsFromDoc(r.doc);
+          const sed = await joySedCard(k.uid).catch(() => null);
+          if (!sed) return;   // nicht lesbar: nichts merken, der nächste Lauf versucht es wieder
+          const g = k.gk === 'w' ? '2' : k.gk === 'm' ? '1' : '';
+          const persons = sed.map((x) => ({ g, h: x.h || 'UNKNOWN', w: x.w || 'UNKNOWN' }));
           // auch ins bisherige Gedächtnis (Figur-Modus der Mitgliedersuche)
           const acc = getAccounts();
           acc[k.path] = Object.assign({ first: isoDay(new Date()), name: k.nick, url: k.url, type: JOY_TYP[k.gk] }, acc[k.path] || {},
             { fig: { ts: Date.now(), persons: persons.length ? persons : [{ g: '', h: 'UNKNOWN', w: 'UNKNOWN' }] } });
           gmSet(K_ACCOUNTS, acc);
-          const fig = joyFig(persons);
+          // ohne Angaben ein leerer Eintrag je Person (gilt als vermessen); ein leeres p hieße „nicht vermessen“
+          const fig = joyFig(persons.length ? persons : [{ g: '' }]);
           SC.Scans.faktMerken('joyclub', { uid: k.uid, nick: k.nick, url: k.url, typ: JOY_TYP[k.gk] }, fig);
           const [st, b] = stufe(fig);
           if (st >= 0) SC.Scans.einstufungMerken(ctx.ich, 'joyclub', k.uid, st, b);
-          await sleep(rand(1200, 2400));
+          await sleep(rand(400, 900));   // 0.15: nur noch eine Schnittstellen-Abfrage je Profil
         }, { freund: (k) => fr.has(k.uid) });
         return { kandidaten: kand.length, vermessen: offen.length };
       }
@@ -29074,9 +29099,38 @@
       d.id = 'xhsc-prof';
       d.style.cssText = 'font:12.5px/1.4 system-ui,sans-serif;color:#ccc;margin:4px 0 6px';
       d.innerHTML = `<div>${bits.join(' · ')}</div>`;
+      d.style.setProperty('display', 'none', 'important');   // 0.15: Info-Zeile im Kopf ausgeblendet (Wunsch); bleibt als Marke
       h.after(d);
       if (cl.white === 'ich') return;
+      try { xhPillen(p, cl, h); } catch (e) { console.warn('[xHamster-SC] Pillen', e); }
       flStateLine(p);
+    }
+    // 0.15: Pillen in „Personal information“ (PC) bzw. unter dem Profilkopf (mobil, dort gibt es den Block nicht):
+    //  Altersstufe, Status in der Fickliste, Whitelist
+    function xhPillen(p, cl, h) {
+      if (document.getElementById('xhsc-pillen')) return;
+      const pille = (text, bg, fg = '#fff', titel = '') => `<span class="xhsc-pille" title="${esc(titel)}" style="display:inline-block;padding:2px 10px;border-radius:12px;font:600 12.5px/1.6 system-ui,sans-serif;background:${bg};color:${fg};white-space:nowrap">${esc(text)}</span>`;
+      const teile = [];
+      if (cl.label) teile.push(pille(cl.label, cl.ignore ? '#e53935' : (STAGE_COL[cl.stage] || '#555'), '#fff', 'Altersstufe'));
+      let st = '';
+      try { const s0 = SC.FL.statusVon('xhamster', p.id) || {}; st = s0[SC.FL.ichFuer('xhamster')] || Object.values(s0)[0] || ''; } catch (e) { st = ''; }
+      if (st && SC.FL.ST[st]) teile.push(pille(SC.FL.ST[st].label, '#6a1b9a', '#fff', 'Fickliste'));
+      if (cl.white && cl.white !== 'ich' && !(st && /fickliste/i.test(cl.white))) teile.push(pille(cl.white, '#1565c0', '#fff', 'ausgenommen'));
+      if (!teile.length) return;
+      const pc = document.querySelector('.personal-info-block .content-container');
+      const box = document.createElement('div');
+      box.id = 'xhsc-pillen';
+      if (pc) {
+        box.className = 'info-row xhsc-pillen';
+        box.innerHTML = `<div class="label">Swinger Companion:</div><div class="value" style="display:flex;flex-wrap:wrap;gap:6px">${teile.join('')}</div>`;
+        const mehr = pc.querySelector(':scope > .content-container-more');
+        const rows = [...pc.querySelectorAll(':scope > .info-row')];
+        if (rows.length) rows[rows.length - 1].after(box); else if (mehr) mehr.before(box); else pc.appendChild(box);
+      } else {
+        box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px';
+        box.innerHTML = teile.join('');
+        h.after(box);
+      }
     }
     // 0.13: Profil der Fickliste besucht – Angaben und Archiv (Format 3, SC.FL.profilBesucht)
     function flStateLine(p) {
@@ -29147,6 +29201,8 @@
     const xhProfilSeite = () => /^\/users\/(profiles\/)?[^/]+\/?$/.test(location.pathname);
     SC.FL.plattform('xhamster', {
       name: 'xHamster',
+      // 0.15: im Profil in der mittleren Spalte (PC), mobil in der einen Spalte (div.main-wrap); sonst der Hauptbereich
+      listeZiel: () => document.querySelector('.center-column') || document.querySelector('div.main-wrap') || document.querySelector('main, [role="main"]'),
       ich: () => { const m = me(); return m ? { uid: m.id, nick: m.nick } : null; },
       profil: () => {
         if (!xhProfilSeite()) return null;
@@ -29177,10 +29233,24 @@
         if (!inv || !proto) return;
         wrap = document.createElement('div');
         wrap.className = 'xhsc-fl-btn';
-        wrap.style.cssText = 'display:inline-flex';
-        const cls = String(proto.className).replace(/\S*(growButton|disabled|active)\S*/g, '').replace(/\S*primary-\S*/g, (x) => x.replace('primary-', 'secondary-'));
-        wrap.innerHTML = `<button type="button" class="${esc(cls)}"><span class="xhsc-fl-ico" style="display:inline-flex;align-items:center"></span></button>`;
+        // 0.15: wie die Symbol-Knöpfe daneben (Häkchen, Brief): deren Klasse, Größe und Abstand; nicht schrumpfen
+        const ikon = [...ctr.querySelectorAll('button, a')].find((b) => b !== grow && !b.closest('.xhsc-fl-btn') && b.querySelector('svg') && !(b.textContent || '').trim());
+        const vorbild = ikon || proto;
+        wrap.style.cssText = 'display:inline-flex;flex:none;align-items:stretch';
+        const cls = ikon ? String(ikon.className).replace(/\S*(disabled|active)\S*/g, '')
+          : String(proto.className).replace(/\S*(growButton|disabled|active)\S*/g, '').replace(/\S*primary-\S*/g, (x) => x.replace('primary-', 'secondary-'));
+        wrap.innerHTML = `<button type="button" class="${esc(cls)}"><span class="xhsc-fl-ico" style="display:inline-flex;align-items:center;justify-content:center"></span></button>`;
         inv.after(wrap);
+        try {
+          const r = vorbild.getBoundingClientRect(), bt = wrap.querySelector('button');
+          if (r.width && r.height) { bt.style.minWidth = Math.round(ikon ? r.width : r.height) + 'px'; bt.style.minHeight = Math.round(r.height) + 'px'; }
+          bt.style.flex = 'none';
+          // Abstand wie zwischen den Knöpfen von xHamster
+          let geschwister = vorbild; while (geschwister.parentElement && geschwister.parentElement !== wrap.parentElement) geschwister = geschwister.parentElement;
+          const cs = geschwister && geschwister.parentElement === wrap.parentElement ? getComputedStyle(geschwister) : null;
+          if (cs && parseFloat(cs.marginLeft)) wrap.style.marginLeft = cs.marginLeft;
+          if (cs && parseFloat(cs.marginRight)) wrap.style.marginRight = cs.marginRight;
+        } catch (e) { /* egal */ }
         wrap.querySelector('button').addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); SC.FL.menu(wrap.querySelector('button'), 'xhamster'); });
       }
       flBtnRender(wrap);
@@ -30872,8 +30942,9 @@
     };
     // Nutzer-Menü von xHamster: eigene Einträge vor „Edit profile“ (wird bei jedem Öffnen neu aufgebaut)
     function ddInsert() {
+      try { xhMobilMenue(); } catch (e) { console.warn('[xHamster-SC] Seitenmenü', e); }
       const ul = document.querySelector('.user-dropdown > ul');
-      if (!ul || ul.querySelector('.xhsc-dd')) return;
+      if (!ul || ul.querySelector('.xhsc-dd') || ul.closest('nav') && ul.closest('nav').querySelector('.xhsc-mm')) return;
       const edit = [...ul.querySelectorAll('a[href]')].find((a) => /\/my\/edit\/profile\/?$/.test(a.getAttribute('href') || ''));
       const anchor = edit ? edit.closest('li') : null;
       const linkCls = (ul.querySelector('a.user-dropdown-link:not(.profile-link)') || {}).className || 'user-dropdown-link';
@@ -30908,8 +30979,96 @@
         });
         frag.appendChild(li);
       }
-      if (anchor) { const prev = anchor.previousElementSibling; (prev && prev.matches('li.separator') ? prev : anchor).before(frag); }
+      // 0.15: der Block steht ganz oben, direkt unter „My Profile“ (vorher vor „Edit profile“); die Creator-Einträge bekommen
+      //  einen eigenen Abschnitt vor der Trennlinie über „Edit profile“
+      const profil = [...ul.children].find((li) => li.querySelector('a.profile-link')) || null;
+      if (profil) { sep(); profil.after(frag); }
+      else if (anchor) { const prev = anchor.previousElementSibling; (prev && prev.matches('li.separator') ? prev : anchor).before(frag); }
       else ul.appendChild(frag);
+      xhCreatorAbschnitt(ul, anchor);
+      xhTrennlinienAufraeumen(ul);
+    }
+    const XH_CREATOR = /^(creator dashboard|co-performers|content protection|referral program)$/i;
+    // Creator-Einträge (PC: li im Aufklappmenü) in einen eigenen Abschnitt vor die Trennlinie über „Edit profile“
+    function xhCreatorAbschnitt(ul, edit) {
+      if (!edit || ul.querySelector('.xhsc-creator')) return;
+      const lis = [...ul.children].filter((li) => !li.classList.contains('xhsc-dd') && XH_CREATOR.test((li.textContent || '').replace(/\s+/g, ' ').trim()));
+      if (!lis.length) return;
+      const vor = edit.previousElementSibling && edit.previousElementSibling.matches('li.separator') ? edit.previousElementSibling : edit;
+      const trenn = document.createElement('li'); trenn.className = 'user-dropdown-item separator xhsc-creator';
+      vor.before(trenn, ...lis);
+      if (vor === edit) { const t2 = document.createElement('li'); t2.className = 'user-dropdown-item separator xhsc-creator'; edit.before(t2); }
+    }
+    // doppelte Trennlinien und Trennlinien ganz oben/unten entfernen (nach dem Umsortieren)
+    function xhTrennlinienAufraeumen(ul) {
+      let vorher = true;   // am Anfang: keine Trennlinie
+      for (const li of [...ul.children]) {
+        const t = li.matches('li.separator');
+        if (t && vorher) { li.remove(); continue; }
+        vorher = t;
+      }
+      const letzte = ul.lastElementChild;
+      if (letzte && letzte.matches('li.separator')) letzte.remove();
+    }
+    // 0.15: mobiles Seitenmenü (nav … opened; Kästen statt Trennlinien): Swinger-Companion-Kasten direkt unter „My Profile“,
+    //  Creator-Einträge in einen eigenen Kasten vor dem mit „Edit profile“. Aufbau nach dem Bild des Seitenmenüs; die Zeilen
+    //  und Kästen werden aus vorhandenen geklont, damit sie wie xHamsters eigene aussehen.
+    function xhMobilMenue() {
+      const nav = [...document.querySelectorAll('nav')].find((n) => !n.closest('.user-dropdown') && /Creator Dashboard|Watch History/i.test(n.textContent || '') && n.querySelector('a[href*="/my/edit/profile"]'));
+      if (!nav || nav.querySelector('.xhsc-mm')) return;
+      const anker = (re) => [...nav.querySelectorAll('a')].find((a) => re.test((a.textContent || '').replace(/\s+/g, ' ').trim()));
+      const zeile = (a) => { let r = a; while (r.parentElement && r.parentElement !== nav && r.parentElement.querySelectorAll('a').length === 1) r = r.parentElement; return r; };
+      const vorlage = anker(/^Videos$/i) || anker(/^Galleries$/i);
+      if (!vorlage) return;
+      const vZeile = zeile(vorlage), vKasten = vZeile.parentElement;
+      // eigene Einträge, die ein älterer Stand oder ddInsert hier abgelegt hat, entfernen
+      nav.querySelectorAll('.xhsc-dd').forEach((x) => x.remove());
+      // 1. Swinger-Companion-Kasten
+      const kasten = vKasten.cloneNode(false);
+      kasten.classList.add('xhsc-mm');
+      const kopf = document.createElement('div');
+      kopf.textContent = 'Swinger Companion';
+      kopf.style.cssText = 'padding:10px 16px 2px;font:600 11px/1.3 system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;opacity:.6';
+      kasten.appendChild(kopf);
+      for (const x of ACTIONS) {
+        if (x.g !== 'fl' || (x.dd && !x.dd())) continue;
+        const z = vZeile.cloneNode(true);
+        const a = z.matches('a') ? z : z.querySelector('a');
+        a.setAttribute('href', '#');
+        // Beschriftung: das Blatt-Element mit dem Text der Vorlage
+        const blatt = [...z.querySelectorAll('*')].filter((e) => !e.children.length && (e.textContent || '').trim() === vorlage.textContent.trim())[0];
+        const text = x.ddLabel ? x.ddLabel() : x.label();
+        if (blatt) blatt.textContent = text; else a.append(text);
+        const svg = z.querySelector('svg');
+        if (svg) { svg.setAttribute('viewBox', ICON_VB[x.icon] || '0 0 20 20'); svg.setAttribute('fill', 'currentColor'); svg.innerHTML = typeof ICONS[x.icon] === 'function' ? ICONS[x.icon]() : (ICONS[x.icon] || ''); }
+        a.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          // Seitenmenü schließen: xHamsters eigener Schließen-Knopf, sonst Escape
+          const zu = [...document.querySelectorAll('button, [role="button"]')].find((bt) => !nav.contains(bt) && /close|schlie/i.test((bt.getAttribute('aria-label') || '') + ' ' + (bt.className || '')));
+          try { if (zu) zu.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (er) { /* egal */ }
+          setTimeout(() => { try { x.fn(); } catch (er) { console.warn('[xHamster-SC]', er); } }, 80);
+        }, true);
+        kasten.appendChild(z);
+      }
+      // unter „My Profile“: vor den ersten Kasten nach dem Kopf (Requests/Messages/Notifications)
+      const req = anker(/^Requests$/i) || anker(/^Messages$/i) || vorlage;
+      const ebene = vKasten.parentElement;   // hier liegen die Kästen nebeneinander
+      let erster = req;
+      while (erster && erster.parentElement !== ebene) erster = erster.parentElement;
+      ebene.insertBefore(kasten, erster || vKasten);
+      // 2. Creator-Kasten vor dem Kasten mit „Edit profile“
+      const edit = nav.querySelector('a[href*="/my/edit/profile"]');
+      const creator = ['Creator Dashboard', 'Co-performers', 'Content protection', 'Referral program'].map((t) => anker(new RegExp('^' + t + '$', 'i'))).filter(Boolean).map(zeile);
+      if (edit && creator.length) {
+        let eKasten = zeile(edit);
+        while (eKasten && eKasten.parentElement !== ebene) eKasten = eKasten.parentElement;
+        const ck = creator[0].parentElement.cloneNode(false);
+        ck.classList.add('xhsc-creator');
+        ck.append(...creator);
+        if (eKasten) eKasten.before(ck); else ebene.appendChild(ck);
+      }
+      // leer gewordene Kästen ausblenden
+      for (const k of [...ebene.children]) if (k !== kasten && !k.querySelector('a') && !(k.textContent || '').trim()) k.style.display = 'none';
     }
 
     // Fehler 503 (Server überlastet): mit steigendem Abstand neu laden, das fängt sich von selbst
@@ -31365,11 +31524,14 @@
       body#thebody { display: flex !important; justify-content: center !important; align-items: flex-start !important; gap: 16px !important;
         margin: 0 auto !important; padding: 12px 16px !important; max-width: none !important; box-sizing: border-box !important; }
       #leftblock { flex: 1 1 1040px !important; width: auto !important; min-width: 0 !important; max-width: 1040px !important; margin: 0 !important; float: none !important; }
-      #widescreen0 { flex: 0 0 300px !important; width: 300px !important; max-width: 300px !important; min-width: 0 !important; overflow: hidden !important; float: none !important; position: static !important; margin: 0 !important; }
-      @media (max-width: 1699px) { #widescreen0 { display: none !important; } } /* 0.1.5: nur noch Erotikbilder, erst bei genug Platz */
+      /* 0.15: rechts erst „Video Clips“ (#widescreen1), dann „private Erotikbilder“ (#widescreen0). Wird es schmal, gehen zuerst
+         die Erotikbilder, dann die Video Clips, zuletzt links „Mitglieder online“ (#ern-links) */
+      #leftblock { order: 0 !important; }
+      #widescreen0 { order: 2 !important; flex: 0 0 300px !important; width: 300px !important; max-width: 300px !important; min-width: 0 !important; overflow: hidden !important; float: none !important; position: static !important; margin: 0 !important; }
+      @media (max-width: 2199px) { #widescreen0 { display: none !important; } }
       /* 0.1.4: die Bilder-Spalten der Seite (#widescreen1/2) nehmen dem Hauptbereich keinen Platz mehr weg: nur wenn genug Platz ist */
-      #widescreen1 { flex: 0 0 240px !important; width: 240px !important; float: none !important; margin: 0 !important; overflow: hidden !important; }
-      @media (max-width: 2199px) { #widescreen1 { display: none !important; } }
+      #widescreen1 { order: 1 !important; flex: 0 0 240px !important; width: 240px !important; float: none !important; margin: 0 !important; overflow: hidden !important; }
+      @media (max-width: 1699px) { #widescreen1 { display: none !important; } }
       /* 0.1.5: ganz links eine eigene Spalte: "Mitglieder online" und darunter "echte Amateure" (#widescreen2) */
       #ern-links { order: -1 !important; flex: 0 0 300px !important; width: 300px !important; display: flex !important; flex-direction: column !important; gap: 12px !important; }
       #ern-links > .ern-ol { background: #1b1c20 !important; border-radius: 10px !important; padding: 4px !important; overflow: hidden !important; }
@@ -31377,6 +31539,20 @@
       @media (max-width: 1100px) { #ern-links { display: none !important; } }
       #thebody div, #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
         background-color: transparent !important; border-color: #2e3036 !important; color: inherit; }
+      /* 0.15: nichts Durchsichtiges über dem Inhalt – Hinweise (Mouse-over), Altersabfrage und Cookie-Balken deckend und lesbar */
+      #thebody #ttttip, #thebody .jq_tt, #ttttip, .jq_tt { background: #24262b !important; color: #e4e4e7 !important; opacity: 1 !important;
+        border: 1px solid #4a4e57 !important; border-radius: 8px !important; box-shadow: 0 6px 20px rgba(0,0,0,.6) !important; padding: 6px 10px !important; }
+      #thebody #ttttip *, #ttttip * { color: #e4e4e7 !important; }
+      #thebody #adultcontentwarning_bg { background: rgba(10,11,13,.92) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+      #thebody #adultcontentwarning_box { background: #1f2125 !important; color: #e4e4e7 !important; border: 1px solid #4a4e57 !important; border-radius: 12px !important;
+        padding: 18px 22px !important; box-shadow: 0 10px 40px rgba(0,0,0,.7) !important; }
+      #thebody #adultcontentwarning_box .tellerror { background: #3a1517 !important; color: #ffb4ab !important; border: 1px solid #7a2a2e !important; border-radius: 8px !important; padding: 8px 12px !important; }
+      #thebody #wantcookies, #thebody .jummycookies { background: #1f2125 !important; color: #e4e4e7 !important; border-top: 1px solid #4a4e57 !important;
+        box-shadow: 0 -6px 24px rgba(0,0,0,.6) !important; opacity: 1 !important; }
+      #thebody #oktocookie, #thebody #oktosomecookie { display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        min-width: 140px !important; min-height: 40px !important; border-radius: 8px !important; cursor: pointer !important; font-weight: bold !important; }
+      #thebody #oktocookie { background: #f39c12 !important; color: #111 !important; }
+      #thebody #oktosomecookie { background: #3a3d44 !important; color: #fff !important; }
       #leftblock .content_site, #widescreen0 { background: #1b1c20 !important; border-radius: 10px !important; }
       #leftblock .content_box { background: #1f2125 !important; border-radius: 10px !important; padding: 10px 14px !important; }
       #thebody .navi_box, #thebody #horizontalnavigation, #thebody .footer_box { background: #1b1c20 !important; }
@@ -31825,6 +32001,45 @@
     // Seiten mit Mitgliederlisten: Knopf "Opa-Scan starten" (Mitgliedersuche: Opa mit Lupe)
     const OPA_SEITEN = { 'messages.php': 0, 'activity.php': 0, 'mygroups.php': 0, 'calendar.php': 0, 'ads.php': 0, 'online.php': 0, 'search.php': 1 };
 
+    // 0.15: Ansicht „Phone“ (S24 in JOY+): ohne Banner und Desktop-Navigation baut leiste() nichts ein – dann ein runder
+    //  Knopf unten rechts mit demselben Menü (Fickliste, Scan, Einstellungen; Opa-Symbol schaltet den Schutz).
+    //  Unten links bleibt frei (dort setzt JOY+ sein Zahnrad, solange es kein #ern-me findet).
+    const PHONE_CSS = `#ern-me.ern-phone .ern-dd a { display: block !important; padding: 10px 18px !important; color: #e4e4e7 !important; text-decoration: none !important; white-space: nowrap !important; font: 16px Roboto, Arial, sans-serif !important; }
+      #ern-me.ern-phone .ern-dd a.ern-sub { padding-left: 32px !important; color: #b8bac0 !important; font-size: 15px !important; }
+      #ern-me.ern-phone .ern-dd .ern-trenn { height: 1px !important; margin: 5px 0 !important; background: #3a3d44 !important; }
+      #ern-me.ern-phone .ern-opa-zahl { display: inline-flex !important; color: #f39c12 !important; fill: #f39c12 !important; }`;
+    function phoneMenue() {
+      if (!gm(K_ON, true) || document.getElementById('ern-me') || ausgeloggt() || !document.body) return;
+      const nick = ernIchNick();
+      const st = document.createElement('style'); st.textContent = PHONE_CSS; (document.head || document.documentElement).appendChild(st);
+      const me = document.createElement('div');
+      me.id = 'ern-me'; me.className = 'ern-phone';
+      me.style.cssText = 'position:fixed!important;right:12px!important;bottom:12px!important;top:auto!important;left:auto!important;display:flex!important;align-items:center!important;gap:12px!important;padding:6px 8px 6px 14px!important;border-radius:30px!important;background:#24262b!important;border:1px solid #4a4e57!important;box-shadow:0 6px 20px rgba(0,0,0,.6)!important;z-index:2147483000!important';
+      const ich = document.createElement('div');
+      ich.className = 'ern-ich'; ich.title = SC.pfPlus('eronity'); ich.setAttribute('role', 'button'); ich.tabIndex = 0;
+      ich.style.cssText = 'display:flex!important;align-items:center!important;justify-content:center!important;width:44px!important;height:44px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;font:bold 20px Roboto,Arial,sans-serif!important;cursor:pointer!important';
+      ich.textContent = (nick[0] || '?').toUpperCase();
+      me.appendChild(ich);
+      const menu = document.createElement('div');
+      menu.className = 'ern-dd';
+      menu.style.cssText = 'display:none!important;position:fixed!important;right:12px!important;min-width:240px!important;overflow-y:auto!important;background:#24262b!important;border:1px solid #4a4e57!important;border-radius:12px!important;padding:6px 0!important;box-shadow:0 8px 24px rgba(0,0,0,.6)!important;z-index:2147483000!important';
+      if (nick) menu.appendChild(link('mein Profil', 'profil.php?n=' + encodeURIComponent(nick)));
+      menu.appendChild(link('Einstellungen', 'settings.php'));
+      const raus = document.querySelector('a[href*="job=logout"], #button_logout_mobile');
+      if (raus && raus.getAttribute('href')) { menu.appendChild(Object.assign(document.createElement('div'), { className: 'ern-trenn' })); menu.appendChild(link('abmelden', raus.getAttribute('href'))); }
+      me.appendChild(menu);
+      const zeigen = () => {
+        const auf = me.classList.contains('ern-offen');
+        menu.style.setProperty('display', auf ? 'block' : 'none', 'important');
+        if (auf) { const r = me.getBoundingClientRect(); menu.style.setProperty('bottom', Math.round(innerHeight - r.top + 8) + 'px', 'important'); menu.style.setProperty('max-height', Math.round(r.top - 16) + 'px', 'important'); }
+      };
+      new MutationObserver(zeigen).observe(me, { attributes: true, attributeFilter: ['class'] });
+      const umschalten = (ev) => { ev.preventDefault(); ev.stopPropagation(); me.classList.toggle('ern-offen'); };
+      ich.addEventListener('click', umschalten);
+      ich.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') umschalten(ev); });
+      document.addEventListener('click', (ev) => { if (!me.contains(ev.target)) me.classList.remove('ern-offen'); });
+      document.body.appendChild(me);
+    }
     function opaPlatzhalter() {
       if (!gm(K_ON, true) || document.documentElement.dataset.ernOpa) return;
       const me = document.getElementById('ern-me');
@@ -32223,7 +32438,7 @@
       }
       return { liste, treffer: null, start: -1, schritt };
     }
-    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick }); } catch (e) { /* nur für die Tests */ }
+    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo }); } catch (e) { /* nur für die Tests */ }
     async function ignoreAbgleichen() {
       const liste = {};
       for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
@@ -32294,6 +32509,20 @@
       const st = w ? einstufen(w.typ, w.alter, quelle) : null;
       return st && st.sichtbar && st.stufe === 3 ? st : null;
     }
+    // 0.15: Push-Prüfung für die App (JOY+ filtert damit auch EroNity-Benachrichtigungen). absender = { nick, alter?, geschlecht? }
+    //  Alter und Typ aus dem Gedächtnis (Alle Mitglieder, Profile), sonst aus der Benachrichtigung; nichts wird abgerufen.
+    SC.Push.pruefer.eronity = async (a) => {
+      const nick = String((a && (a.nick || a.name)) || '').trim();
+      if (!nick) return { weg: false, grund: 'ohne Nick' };
+      if (schutzGrund(nick)) return { weg: false, grund: 'geschützt' };
+      const w = wissen(nick);
+      const typ = (w && w.typ) || typCode(Array.isArray(a.geschlecht) ? a.geschlecht.join(' ') : a.geschlecht);
+      const alter = w ? w.alter : (Array.isArray(a.alter) ? a.alter : [a.alter]).map(Number).filter((x) => x > 0);
+      if (!typ || !alter || !alter.length) return { weg: false, grund: 'Alter unbekannt' };
+      const st = einstufen(typ, alter, 'interaktionen');
+      if (!st || !st.sichtbar) return { weg: false, grund: 'nicht eingestuft' };
+      return st.stufe === 3 ? { weg: true, grund: 'höchste Stufe' } : { weg: false, grund: 'nicht höchste Stufe' };
+    };
     function ernKat() {
       const p = location.pathname;
       if (/^\/messages/.test(p)) return 'nachrichten';
@@ -32302,11 +32531,18 @@
       if (/search|amateure|online/i.test(p)) return 'suche';
       return 'sonst';
     }
+    // 0.15: Absender einer Nachricht. Das erste <a> der Titelzeile ist ein leerer Anker (name="anc…") – darum wurde bisher
+    //  nie ein Absender erkannt und keine Opa-Nachricht ausgeblendet oder gelöscht. Absender: Link mit Geschlechtsklasse.
+    function pnNick(box) {
+      const t = box && (box.querySelector('.pn_title') || box);
+      const a = t && (t.querySelector('a.mann, a.frau, a.paar, a.transsexuell, a.transvestit, a[data-ttip]') ||
+        [...t.querySelectorAll('a[href*="profil.php?n="]')].find((x) => x.textContent.trim()));
+      return a ? a.textContent.replace(/\s+/g, ' ').trim() : '';
+    }
     function ernAusblenden() {
       const kat = ernKat(), ein = [];
       for (const box of document.querySelectorAll('.single_pn_box')) {
-        const a = box.querySelector('.pn_title a');
-        const st = a && ernWeg(a.textContent.trim(), 'interaktionen');
+        const st = ernWeg(pnNick(box), 'interaktionen');
         ein.push({ el: box, gk: st && st.g, weg: !!st });
       }
       for (const it of document.querySelectorAll('.content_box .mod_userbox_item, .content_box .UniversialBox_type_user, a.ern-fan')) {
@@ -32334,12 +32570,12 @@
       try {
         const d = new DOMParser().parseFromString(await fetch('messages.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
         const out = new DOMParser().parseFromString(await fetch('messages_out.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
-        const geschrieben = new Set([...out.querySelectorAll('.pn_title a, a[href^="profil.php?n="]')].map((x) => nk(x.textContent.trim())));
+        const geschrieben = new Set([...out.querySelectorAll('.single_pn_box')].map((x) => nk(pnNick(x))).filter(Boolean));
         const tok = (d.querySelector('form[action="messages.php"] input[name="csrf_token"]') || {}).value;
         const weg = [];
         for (const box of d.querySelectorAll('.single_pn_box')) {
-          const ta = box.querySelector('.pn_title a'), cb = box.querySelector('[name="msgid[]"]');
-          const nick = ta ? ta.textContent.trim() : '';
+          const cb = box.querySelector('[name="msgid[]"]');
+          const nick = pnNick(box);
           if (!cb || !nick || geschrieben.has(nk(nick)) || !ernWeg(nick, 'interaktionen')) continue;
           weg.push(cb.value);
         }
@@ -32411,12 +32647,21 @@
     }
     async function opaScanStarten(modus, quellen = { alle: true }, still = false) {
       scanStopp = false;
-      const st = { running: true, still, modus, start: 0, seiten: 0, gesehen: 0, treffer: 0, at: Date.now(), tab: SC.TAB_ID, why: '',
-        alle: quellen.alle !== false, phase: quellen.alle !== false ? 'alle' : 'qu',
+      // 0.15: ein abgebrochener Lauf über „Alle Mitglieder“ (höchstens einen Tag alt) wird fortgesetzt, nicht neu begonnen;
+      //  seine Treffer bleiben (die meisten sind schon blockiert oder stehen auf der Warteliste)
+      const alt = scanStand();
+      const weiter = !!(alt && !alt.running && alt.why && alt.why !== 'fertig' && alt.alle !== false && alt.phase === 'alle' &&
+        quellen.alle !== false && (alt.start || 0) > 0 && Date.now() - (alt.at || 0) < 86400000);
+      const st = { running: true, still, modus, start: weiter ? alt.start : 0, seiten: weiter ? alt.seiten || 0 : 0, gesehen: weiter ? alt.gesehen || 0 : 0,
+        treffer: weiter ? alt.treffer || 0 : 0, max: weiter ? alt.max || 0 : 0, fortgesetzt: weiter, at: weiter ? alt.at : Date.now(), tab: SC.TAB_ID, why: '',
+        alle: quellen.alle !== false,
+        // 0.15: weitere Quellen (Interaktionen, Online-Liste, Events) zwischen „Alle Mitglieder“ und der Quallen-Suche
+        qn: (quellen.inter || quellen.online || quellen.events) ? { liste: ['inter', 'online', 'events'].filter((k) => quellen[k]), i: 0, gesehen: 0, treffer: 0, profile: 0, ohneAlter: 0, events: 0 } : null,
         qu: quellen.quallen ? { schritte: quSchritte(R.load(), still), i: 0, start: 0, cry: '', max: 0, gefunden: 0, neu: 0, mi: 0, gemessen: 0, mess: null } : null };
+      st.phase = st.alle ? 'alle' : st.qn ? 'qn' : 'qu';
       if (!still) { const m = SC.Scans.manuell('eronity'); st.man = { beginn: m.beginn, snap: m.snap }; }
       SC.gs(K_SCAN, st);
-      SC.gs(K_TREFFER, []);
+      if (!weiter) SC.gs(K_TREFFER, []);
       if (!still) ernLauf();
       try { await ignoreAbgleichen(); } catch (e) { /* weiter mit altem Stand */ }
       await schutzlistenAktuell(0);   // Fickliste und Kontakte frisch: die werden nie Treffer
@@ -32432,7 +32677,7 @@
       try {
         const s = R.load();
         let max = st.max || 0;
-        while (st.running && st.alle !== false && st.phase !== 'qu') {
+        while (st.running && st.alle !== false && st.phase === 'alle') {
           // angehalten (Knopf hier oder in einem anderen Tab, gespeicherter Stand gelöscht)? Erst prüfen, dann schreiben
           const jetzt = scanStand();
           if (scanStopp || !jetzt || !jetzt.running) { st.running = false; st.why = (jetzt && jetzt.why) || 'angehalten'; break; }
@@ -32448,15 +32693,19 @@
           if (!liste.length) break;
           const ign = ignoriert();
           const treffer = SC.gm(K_TREFFER, []) || [];
+          const neuT = [];
           for (const x of liste) {
             merken(x.nick, x.typ, x.alter);
             st.gesehen++;
             const e = einstufen(x.typ, String(x.alter).split('/').map(Number), 'suche', s);
-            if (!e || !e.ign || aufWhitelist(x.nick, s) || ign[nk(x.nick)]) continue;
-            treffer.push({ n: x.nick, t: x.typ, a: x.alter, l: e.label });
+            if (!e || !e.ign || aufWhitelist(x.nick, s) || ign[nk(x.nick)] || treffer.some((t) => nk(t.n) === nk(x.nick))) continue;
+            const t = { n: x.nick, t: x.typ, a: x.alter, l: e.label };
+            treffer.push(t); neuT.push(t);
             st.treffer++;
           }
           SC.gs(K_TREFFER, treffer);
+          // 0.15: Treffer gleich auf die Warteliste – das Blockieren beginnt sofort, ein Abbruch kostet nichts mehr
+          if (st.modus === 'block' && R.isOn()) inWarteliste(neuT, !!st.still);
           st.seiten++; st.start += 50;
           const neu = scanStand();
           if (neu && !neu.running) { st.running = false; st.why = neu.why || 'angehalten'; break; }
@@ -32464,16 +32713,24 @@
           await SC.sleep(1500 + Math.random() * 2000);
         }
         // Quallen-Suche als letzte Quelle (wie die XXL-Suche auf Poppen)
+        if (st.running && st.qn && st.phase !== 'qu') { st.phase = 'qn'; SC.gs(K_SCAN, st); await quellenPhase(st); }
         if (st.running && st.qu) { st.phase = 'qu'; SC.gs(K_SCAN, st); await quallenPhase(st); }
         if (st.running) { st.running = false; st.why = 'fertig'; }
         // 0.14.2: Blockieren ist der letzte Schritt des Scans (ohne Rückfrage); die Statistik kommt danach
         const weiterBlock = st.why === 'fertig' && st.modus === 'block' && R.isOn();
-        if (weiterBlock) setTimeout(() => blockStarten(SC.gm(K_TREFFER, []) || [], false, !!st.still, st.man || null).then((n) => { if (!n && st.man) ernFertig(st.man, `Fertig: ${st.gesehen} gesehen, ${st.treffer} Treffer.`); }), 500);
+        // 0.15: das Blockieren läuft schon seit der ersten Seite; am Ende nur noch den Rest einreihen und dem Lauf die
+        //  Statistik dieses Scans mitgeben (er beendet den Fortschritt, sobald die Warteliste leer ist)
+        if (weiterBlock) setTimeout(() => {
+          inWarteliste(SC.gm(K_TREFFER, []) || [], !!st.still);
+          const b = SC.gm(K_BST, null);
+          if (b && b.running) { b.man = st.man || null; b.still = !!st.still; SC.gs(K_BST, b); if (!bqLaeuft) blockLauf(); }
+          else if (st.man) ernFertig(st.man, `Fertig: ${st.gesehen} gesehen, ${st.treffer} Treffer.`);
+        }, 500);
         else if (st.man) setTimeout(() => ernFertig(st.man, `${st.why === 'fertig' ? 'Fertig' : 'Abgebrochen (' + st.why + ')'}: ${st.gesehen} gesehen, ${st.treffer} Treffer.`, st.why !== 'fertig'), 0);
         st.ende = Date.now();
         SC.gs(K_SCAN, st);
         SC.gs(K_MIT, mitglieder());
-        scanPanel(omaT(`Opa-Scan ${st.why}: ${st.gesehen} gesehen, ${st.treffer} Treffer`) + (st.qu ? ` · ${quallenName()}: ${st.qu.gefunden} gefunden (${st.qu.neu} neu), ${st.qu.gemessen} vermessen` : ''), true);
+        scanPanel(omaT(`Opa-Scan ${st.why}: ${st.gesehen} gesehen, ${st.treffer} Treffer`) + (st.qn ? ` · weitere Quellen: ${st.qn.gesehen} eingestuft, ${st.qn.treffer} Treffer, ${st.qn.profile} Profile nachgesehen${st.qn.events ? `, ${st.qn.events} Events` : ''}` : '') + (st.qu ? ` · ${quallenName()}: ${st.qu.gefunden} gefunden (${st.qu.neu} neu), ${st.qu.gemessen} vermessen` : ''), true);
       } catch (e) {
         st.running = false; st.why = 'Fehler: ' + e.message; SC.gs(K_SCAN, st);
         scanPanel('Opa-Scan abgebrochen: ' + e.message, true);
@@ -32517,6 +32774,207 @@
         out.push({ n: a.textContent.trim(), a: wert('Alter'), ort: wert('Stadt'), rg: wert('Region'), land: wert('Ort'), img: /\/content\//.test(img) ? img : '' });
       }
       return out;
+    }
+    // ---- 0.15: weitere Quellen des EroNity+-Scans. Keine dieser Seiten zeigt das Alter, nur Nick und Typ (Klasse des Links):
+    //  das Alter kommt aus dem Gedächtnis („Alle Mitglieder“, Profile); unbekannte Nicks werden einmal im Profil nachgesehen –
+    //  im von Hand gestarteten Scan immer, im Hintergrund nur mit „Tiefenscans auch sichtbar“ (EroNity zeigt Profilbesuche).
+    const K_EV = 'ern_events';   // { eventId: { awo (Prozent), n, at } } – AWO-Faktor über alle „Interessierten“
+    function typAusKlasse(el) {
+      const c = ' ' + String((el && el.className) || '').toLowerCase() + ' ';
+      return / paar /.test(c) ? 'p' : / transsexuell /.test(c) ? 'ts' : / transvestit /.test(c) ? 'tv' : / frau /.test(c) ? 'w' : / mann /.test(c) ? 'm' : '';
+    }
+    function nickAusLink(a) {
+      let n = String(a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!n) { try { n = decodeURIComponent((/[?&]n=([^&]+)/.exec(a.getAttribute('href') || '') || [])[1] || '').replace(/\+/g, ' ').trim(); } catch (e) { n = ''; } }
+      return n;
+    }
+    function nicksAus(wurzel, sel = 'a[href*="profil.php?n="]') {
+      const out = new Map();
+      for (const a of (wurzel ? wurzel.querySelectorAll(sel) : [])) {
+        const n = nickAusLink(a);
+        if (n && !out.has(nk(n))) out.set(nk(n), { nick: n, typ: typAusKlasse(a) });
+        else if (n && !out.get(nk(n)).typ) out.get(nk(n)).typ = typAusKlasse(a);
+      }
+      return [...out.values()];
+    }
+    const holen = async (u) => new DOMParser().parseFromString(await fetch(u, { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+    // Profil einmal aufrufen: Typ und Alter merken (wie beim Ansehen)
+    async function profilNachsehen(nick) {
+      const pd = await holen('profil.php?n=' + encodeURIComponent(nick));
+      const wert = (l) => { const y = [...pd.querySelectorAll('.content_box .labelfont')].find((z) => z.textContent.trim() === l); return y && y.nextElementSibling ? y.nextElementSibling.textContent.trim() : ''; };
+      const typ = typCode(wert('Geschlecht'));
+      const alter = (wert('Alter').match(/\d{2}/g) || []).join('/');
+      if (typ && alter) merken(nick, typ, alter);
+      return typ && alter ? { typ, alter: alter.split('/').map(Number) } : null;
+    }
+    async function interaktionenLesen() {
+      const out = [];
+      const pn = await holen('messages.php');
+      for (const box of pn.querySelectorAll('.single_pn_box')) {
+        const n = pnNick(box), a = box.querySelector('.pn_title a.mann, .pn_title a.frau, .pn_title a.paar, .pn_title a.transsexuell, .pn_title a.transvestit');
+        if (n) out.push({ nick: n, typ: typAusKlasse(a) });
+      }
+      await SC.sleep(800 + Math.random() * 800);
+      const fans = await holen('myfans.php');   // ohne Premium nur die neuesten 5 (EroNity)
+      for (const box of fans.querySelectorAll('.UniversialBox_type_user')) {
+        const a = box.querySelector('.UniversialBox_title a[href*="profil.php?n="]');
+        if (!a) continue;
+        const g = box.querySelector('.UniversialBox_title i[class*="gender"]');
+        const gc = g ? g.className : '';
+        out.push({ nick: nickAusLink(a), typ: /female/.test(gc) ? 'w' : /male/.test(gc) ? 'm' : '' });
+      }
+      await SC.sleep(800 + Math.random() * 800);
+      out.push(...nicksAus((await holen('activity.php')).querySelector('.content_box')));
+      return out;
+    }
+    async function onlineLesen() {
+      return nicksAus(await holen('online.php'), 'a.olist[href*="profil.php?n="]');
+    }
+    // Events: alle Seiten des Kalenders, je Event die „Interessierten Mitglieder“
+    async function eventIds() {
+      const ids = new Set();
+      for (let start = 0, seiten = 0; seiten < 30; seiten++, start += 10) {
+        const d = await holen('calendar.php' + (start ? '?start=' + start : ''));
+        const neu = [...d.querySelectorAll('a[href*="event.php?id="]')].map((a) => (/id=(\d+)/.exec(a.getAttribute('href')) || [])[1]).filter(Boolean);
+        const vorher = ids.size;
+        for (const id of neu) ids.add(id);
+        const weiter = [...d.querySelectorAll('a[href*="calendar.php?start="]')].some((a) => +((/start=(\d+)/.exec(a.getAttribute('href')) || [])[1] || 0) > start);
+        if (ids.size === vorher || !weiter) break;
+        await SC.sleep(1000 + Math.random() * 1000);
+      }
+      return [...ids];
+    }
+    async function eventGaeste(id) {
+      const d = await holen('event.php?id=' + encodeURIComponent(id));
+      const cb = d.querySelector('.content_box') || d.body;
+      const kopf = [...cb.querySelectorAll('h1, h2, h3, h4, h5, .UniversialBox_title, .boxtitle')].find((x) => /Interessierte/i.test(x.textContent));
+      let box = kopf;
+      for (let i = 0; i < 5 && box && !box.querySelector('a[href*="profil.php?n="]'); i++) box = box.parentElement;
+      return box ? nicksAus(box) : [];
+    }
+    // AWO wie bei JOYclub: je Gruppe erwartete Erscheinende nach Stufe, Anteil der Stufe 3, gewichtet (globale Regeln)
+    function ernAwo(gaeste, s = R.load()) {
+      const W = { m: 0, w: 1, p: 2 }, G = {};
+      for (const x of gaeste) {
+        const g = ['m', 'w', 'p'].find((k) => (s.groups[k].types || [k]).includes(x.typ));
+        if (!g || !x.alter || !x.alter.length) continue;
+        const st = R.einstufen({ gk: g, ages: x.alter }, 'party', s).stage || 1;
+        const q = ((s.awo && s.awo.quota && s.awo.quota[g]) || [0, 0, 0])[st - 1] / 100;
+        const o = G[g] || (G[g] = { exp: 0, exp3: 0 });
+        o.exp += q; if (st === 3) o.exp3 += q;
+      }
+      let wsum = 0, sum = 0;
+      for (const [g, o] of Object.entries(G)) { const w = ((s.awo && s.awo.weight) || [0, 0, 0])[W[g]] || 0; if (o.exp > 0) { wsum += w; sum += w * (o.exp3 / o.exp); } }
+      return wsum > 0 ? Math.round(sum / wsum * 1000) / 10 : null;
+    }
+    // AWO-Pille auf der Event-Seite (aus den Interessierten mit bekanntem Alter, ohne Abruf) und im Kalender (gespeichert)
+    function awoFarbe(p) {
+      if (p == null) return { bg: '#3a3d44', fg: '#fff' };
+      if (p < 10) return { bg: '#9ccc65', fg: '#000' };
+      if (p < 25) return { bg: '#43a047', fg: '#fff' };
+      if (p < 35) return { bg: '#fb8c00', fg: '#000' };
+      return { bg: '#e53935', fg: '#fff' };
+    }
+    function awoPille(awo, titel) {
+      const c = awoFarbe(awo), sp = document.createElement('span');
+      sp.className = 'ern-awo';
+      sp.textContent = `AWO ${awo == null ? '–' : String(awo).replace('.', ',') + ' %'}`;
+      sp.title = titel;
+      sp.style.cssText = `display:inline-block;margin-left:8px;padding:1px 8px;border-radius:10px;font:bold 12px/1.6 system-ui,sans-serif;background:${c.bg} !important;color:${c.fg} !important;vertical-align:middle`;
+      return sp;
+    }
+    function ernEventAwo() {
+      const p = location.pathname, ev = SC.gm(K_EV, {}) || {};
+      if (p === '/event.php') {
+        const id = new URLSearchParams(location.search).get('id');
+        const cb = document.querySelector('.content_box');
+        if (!id || !cb) return;
+        const kopf = [...cb.querySelectorAll('h1, h2, h3, h4, h5, .UniversialBox_title, .boxtitle')].find((x) => /Interessierte/i.test(x.textContent));
+        if (!kopf || kopf.querySelector('.ern-awo')) return;
+        let box = kopf;
+        for (let i = 0; i < 5 && box && !box.querySelector('a[href*="profil.php?n="]'); i++) box = box.parentElement;
+        const gaeste = box ? nicksAus(box) : [];
+        const mit = gaeste.map((x) => wissen(x.nick)).filter(Boolean).map((w) => ({ typ: w.typ, alter: w.alter }));
+        const awo = ernAwo(mit);
+        if (mit.length) { ev[id] = { awo, n: gaeste.length, bekannt: mit.length, at: Date.now() }; SC.gs(K_EV, ev); }
+        kopf.appendChild(awoPille(awo, `AWO-Faktor über ${mit.length} von ${gaeste.length} Interessierten mit bekanntem Alter`));
+      } else if (/^\/(calendar|myevents)\.php$/.test(p)) {
+        const gesehen = new Set();
+        for (const a of document.querySelectorAll('.content_box a[href*="event.php?id="]')) {
+          const id = (/id=(\d+)/.exec(a.getAttribute('href')) || [])[1];
+          if (!id || gesehen.has(id) || !a.textContent.trim()) continue;
+          gesehen.add(id);
+          const e = ev[id];
+          if (!e || a.dataset.ernAwo) continue;
+          a.dataset.ernAwo = '1';
+          a.after(awoPille(e.awo, `AWO-Faktor vom ${new Date(e.at).toLocaleString('de-DE')} (${e.bekannt} von ${e.n} Interessierten mit bekanntem Alter)`));
+        }
+      }
+    }
+    async function quellenPhase(st) {
+      const q = st.qn;
+      const s = R.load();
+      const sichtbar = !st.still || !!SC.Scans.einstellung('eronity').sichtbar;
+      let budget = st.still ? 100 : 400;   // Profilaufrufe je Lauf
+      const QUELLE = { inter: 'interaktionen', online: 'suche', events: 'party' };
+      const NAME = { inter: 'Interaktionen', online: 'Online-Liste', events: 'Events' };
+      const pruefen = async (x, quelle) => {
+        if (!x || !x.nick || schutzGrund(x.nick, s)) return null;
+        let w = wissen(x.nick);
+        if (!w && sichtbar && budget > 0) {
+          budget--; q.profile++;
+          try { w = await profilNachsehen(x.nick); } catch (e) { w = null; }
+          await SC.sleep(1500 + Math.random() * 2000);
+        }
+        if (!w) { q.ohneAlter++; return null; }
+        q.gesehen++; st.gesehen++;
+        const e = einstufen(w.typ || x.typ, w.alter, quelle, s);
+        return { typ: w.typ || x.typ, alter: w.alter, e };
+      };
+      const treffer = SC.gm(K_TREFFER, []) || [];
+      const ign = ignoriert();
+      const melden = (x, r) => {
+        if (!r || !r.e || !r.e.ign || ign[nk(x.nick)] || treffer.some((t) => nk(t.n) === nk(x.nick))) return;
+        const t = { n: x.nick, t: r.typ, a: r.alter.join('/'), l: r.e.label };
+        treffer.push(t); q.treffer++; st.treffer++;
+        SC.gs(K_TREFFER, treffer);
+        if (st.modus === 'block' && R.isOn()) inWarteliste([t], !!st.still);
+      };
+      while (q.i < q.liste.length) {
+        if (quHalt(st)) return;
+        const k = q.liste[q.i];
+        st.puls = Date.now(); SC.gs(K_SCAN, st);
+        scanPanel(`${NAME[k]} …`);
+        try {
+          if (k === 'events') {
+            if (!q.ids) { q.ids = await eventIds(); q.ei = 0; SC.gs(K_SCAN, st); }
+            const ev = SC.gm(K_EV, {}) || {};
+            while (q.ei < q.ids.length) {
+              if (quHalt(st)) return;
+              const id = q.ids[q.ei];
+              scanPanel(`Events: ${q.ei + 1} von ${q.ids.length} · ${q.gesehen} eingestuft · ${q.treffer} Treffer`);
+              const gaeste = await eventGaeste(id);
+              const mit = [];
+              for (const x of gaeste) { const r = await pruefen(x, 'party'); if (r) { mit.push(r); melden(x, r); } if (quHalt(st)) return; }
+              ev[id] = { awo: ernAwo(mit, s), n: gaeste.length, bekannt: mit.length, at: Date.now() };
+              SC.gs(K_EV, ev);
+              q.events++; q.ei++;
+              st.puls = Date.now(); SC.gs(K_SCAN, st);
+              await SC.sleep(1500 + Math.random() * 2000);
+            }
+          } else {
+            const liste = k === 'inter' ? await interaktionenLesen() : await onlineLesen();
+            let i = 0;
+            for (const x of liste) {
+              if (quHalt(st)) return;
+              if (++i % 25 === 0) { scanPanel(`${NAME[k]}: ${i} von ${liste.length} · ${q.treffer} Treffer`); st.puls = Date.now(); SC.gs(K_SCAN, st); }
+              melden(x, await pruefen(x, QUELLE[k]));
+            }
+          }
+        } catch (e) { console.warn('[EroNity-SC] Quelle', k, e); }
+        q.i++;
+        SC.gs(K_SCAN, st);
+      }
     }
     const quHalt = (st) => { const j = scanStand(); if (scanStopp || !j || !j.running) { st.running = false; st.why = (j && j.why) || 'angehalten'; return true; } return false; };
     async function quallenPhase(st) {
@@ -32706,6 +33164,28 @@
     }
     // still (0.14, Hintergrundscan): ohne Rückfrage und ohne Anzeige
     //  man (0.14.2): Lauf eines von Hand gestarteten Scans → ohne Rückfrage, am Ende dessen Statistik; → Anzahl in der Warteliste
+    // 0.15: Treffer in die Warteliste (K_BQ) einreihen und das Blockieren starten, falls es noch nicht läuft
+    function inWarteliste(neu, still = false) {
+      if (!neu || !neu.length || !R.isOn()) return 0;
+      const s0 = R.load(), ign = ignoriert();
+      const q = SC.gm(K_BQ, []) || [];
+      const da = new Set(q.map((x) => nk(x.n)));
+      let n = 0;
+      for (const x of neu) {
+        if (!x || !x.n || da.has(nk(x.n)) || ign[nk(x.n)] || aufWhitelist(x.n, s0) || !nochTreffer(x, s0)) continue;
+        q.push(x); da.add(nk(x.n)); n++;
+      }
+      if (!n) return 0;
+      SC.gs(K_BQ, q);
+      const b = SC.gm(K_BST, null);
+      if (b && b.running) { b.gesamt = (b.done || 0) + (b.fail || 0) + q.length; SC.gs(K_BST, b); if (!bqLaeuft && b.tab === SC.TAB_ID) blockLauf(); }
+      else {
+        SC.gs(K_BST, { running: true, still: !!still, man: null, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
+        bqStopp = false;
+        blockLauf();
+      }
+      return n;
+    }
     async function blockStarten(liste, einzeln, still = false, man = null) {
       await schutzlistenAktuell(0);
       const ign = ignoriert();
@@ -32733,6 +33213,13 @@
         blockLauf();
       } })]);
     }
+    // 0.15: den Stand schreiben, ohne die Statistik-Übergabe des Scans (man) oder eine größere Gesamtzahl zu überschreiben
+    function bstSchreiben(st) {
+      const cur = SC.gm(K_BST, null);
+      if (cur && cur.man && !st.man) st.man = cur.man;
+      if (cur && (cur.gesamt || 0) > (st.gesamt || 0)) st.gesamt = cur.gesamt;
+      SC.gs(K_BST, st);
+    }
     async function blockLauf() {
       if (bqLaeuft) return;
       let st = SC.gm(K_BST, null);
@@ -32744,13 +33231,20 @@
         while (true) {
           const jetzt = SC.gm(K_BST, null);
           if (bqStopp || !jetzt || !jetzt.running) { st.running = false; st.why = (jetzt && jetzt.why) || 'angehalten'; break; }
+          if (jetzt.man && !st.man) st.man = jetzt.man;                        // 0.15: Scan-Ende gibt seine Statistik mit
+          if ((jetzt.gesamt || 0) > (st.gesamt || 0)) st.gesamt = jetzt.gesamt;
           const q = SC.gm(K_BQ, []) || [];
-          if (!q.length) { st.running = false; st.why = 'fertig'; break; }
+          if (!q.length) {
+            // 0.15: solange der Scan läuft und blockieren soll, auf weitere Treffer warten statt aufzuhören
+            const sc = scanStand();
+            if (sc && sc.running && sc.modus === 'block' && !scanStopp) { st.puls = Date.now(); bstSchreiben(st); await SC.sleep(3000); continue; }
+            st.running = false; st.why = 'fertig'; break;
+          }
           if (!R.isOn() && !q[0].e) { st.running = false; st.why = 'angehalten (Opa-Schutz inaktiv)'; break; }   // 0.14.2: Warteliste bleibt stehen
           const x = q[0];
           // inzwischen geschützt (Fickliste, Kontakt, Whitelist)? auslassen
           if (aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { SC.gs(K_BQ, q.slice(1)); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
-          st.puls = Date.now(); SC.gs(K_BST, st);
+          st.puls = Date.now(); bstSchreiben(st);
           blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''} · ${x.n}`));
           let r;
           try { r = await blockiere(x.n); } catch (e) { r = { ok: false, msg: e.message, hart: true }; }
@@ -32760,11 +33254,11 @@
             if (r.hart || fehlerFolge >= 3 || st.done === 0) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; SC.gs(K_BQ, q); break; }
           }
           SC.gs(K_BQ, q.slice(1));
-          SC.gs(K_BST, st);
+          bstSchreiben(st);
           await SC.sleep(2000 + Math.random() * 3000);
         }
       } finally {
-        st.ende = Date.now(); SC.gs(K_BST, st); bqLaeuft = false;
+        st.ende = Date.now(); bstSchreiben(st); bqLaeuft = false;
         blockPanel(omaT(`Opa-Schutz: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''} – ${st.why}`), true);
         if (st.man) ernFertig(st.man, omaT(`${st.why === 'fertig' ? 'Fertig' : st.why}: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''}.`), st.why !== 'fertig');
         else if (/Fehler/.test(st.why)) toastErn(st.why);
@@ -32966,7 +33460,7 @@
         // 0.14.2: Zeilen, Schalter und Klapplisten wie im übrigen EroNity+-Einstellungsbereich (lesbar im dunklen Aufbau)
         const gA = sektion('Ausblenden', SC.Ausblenden.EINLEITUNG);
         const ernAuswahl = (opts, wert, fn) => { const sel = el('select', {}, ...opts.map(([v, t]) => el('option', { value: v, text: t, selected: v === wert }))); sel.addEventListener('change', () => { fn(sel.value); neu(); }); return sel; };
-        SC.Ausblenden.abschnitt('eronity', { titel: '', einleitung: false, draft: d, touch: neu, schalter: (an, fn) => schalter(an, 'an', fn), auswahl: ernAuswahl, zeile: (l, ctl, h) => gA.zeile(l, h, ctl) });
+        SC.Ausblenden.abschnitt('eronity', { titel: '', einleitung: false, draft: d, touch: neu, schalter: (an, fn) => schalter(an, '', fn), auswahl: ernAuswahl, zeile: (l, ctl, h) => gA.zeile(l, h, ctl) });   // 0.15: Schalter ohne festes „an“ daneben
         s.append(gA);
       }
 
@@ -33266,47 +33760,46 @@
       if (lv && (lv.aktiv() || lv.versteckt())) { lv.zeigen(); return; }
       const lst = scanStand(), bst = SC.gm(K_BST, null);
       if ((lst && lst.running && !lst.still) || (bst && bst.running && bst.man)) { ernLauf(); return; }
-      const stand = el('p', { class: 'ern-scan-stand' }, 'Blockiert: ', el('b', { text: '…' }), ' · Warteliste: ', el('b', { text: '0' }), ' · Vorgemerkt: ', el('b', { text: '–' }));
-      const gw = frage('Gruppen (Whitelist)', '… Gruppen, – verwaltet', true);
-      const gb = frage('Gruppen (Blacklist)', '… Gruppen, in denen du Mitglied bist', false);
+      const stand = el('p', { class: 'ern-scan-stand' }, 'Blockiert: ', el('b', { text: '…' }), ' · Warteliste: ', el('b', { text: String((SC.gm(K_BQ, []) || []).length) }), ' · Vorgemerkt: ', el('b', { text: '–' }));
       // 0.14.2: kein Probelauf mehr – Treffer werden gleich blockiert (bei inaktivem Opa-Schutz liest der Scan nur ein)
       const md = el('p', { class: 'ern-scan-stand', text: R.isOn() ? 'Treffer werden am Ende gleich blockiert.' : 'Opa-Schutz inaktiv: der Scan liest nur ein, blockiert wird nichts.' });
       const letzt = scanStand();
       const fAlle = frage('Alle Mitglieder', 'EroNity \u201eAlle Mitglieder\u201c: Alter steht in der Liste, keine Profilaufrufe', true);
+      const PROFIL = 'unbekannte Nicks: Profil einmal aufrufen';
+      const fIn = frage('Interaktionen', `Posteingang, Fans (ohne Premium die neuesten 5) und Ereignisse; ${PROFIL}`, false);
+      const fOn = frage('Online-Liste', `Wer gerade online ist; ${PROFIL}`, false);
+      const fEv = frage('Events', `„Interessierte“ aller Events im Kalender einstufen und den AWO-Faktor berechnen; ${PROFIL}`, false);
       // wie die XXL-Suche auf Poppen: nur für Moppel-Liebhaber; braucht den Körperbau-Filter (Konto mit RealityCheck)
       const fQu = moppelAn() ? frage(`${quallenName()}-Suche`, `Frauen und Paare mit Körperbau Mollig/Übergewichtig über die Mitgliedersuche${SC.gm('ern_vermessen', true) === false ? '' : ', danach selbst vermessen (BMI aus Grösse/Gewicht, ruft jedes Profil einmal auf)'}; Treffer in die ${quallenName()}-Liste`, true) : null;
       if (fQu) suchFilter().then((f) => { if (!f.koerper) { const i = fQu.querySelector('input'); i.checked = false; i.disabled = true; fQu.classList.add('ern-gesperrt'); fQu.querySelector('span').textContent = 'Mit diesem Konto ist der Körperbau-Filter gesperrt (EroNity gibt ihn nach einem RealityCheck frei).'; } }).catch(() => {});
       const hg = scanFenster(`<span style="display:flex;align-items:center;gap:10px">${OPA_SVG(28)}${SC.pfPlus('eronity')}-Scan</span>`, [
         stand,
         fAlle,
-        frage('Interaktionen', 'Posteingang, Fans und Ereignisse (kommt noch)', false, true),
-        frage('Online-Liste', 'Wer gerade online ist (kommt noch)', false, true),
-        frage('Events', 'Teilnehmer aller Events einlesen und einfärben, AWO-Faktor berechnen (kommt noch)', false, true),
+        // 0.15: neue Quellen; Gruppen entfallen (keine Gruppe ist Whitelist oder Blacklist)
+        fIn, fOn, fEv,
         // wie die XXL-Suche auf Poppen: nur für Moppel-Liebhaber, als letzte Quelle des Scans
         fQu,
-        gw, gb,
         letzt && letzt.ende ? el('p', { class: 'ern-scan-stand', text: `Letzter Lauf: ${new Date(letzt.ende).toLocaleString('de-DE')} \u00b7 ${letzt.why} \u00b7 ${letzt.gesehen} gesehen \u00b7 ${letzt.treffer} Treffer` }) : null,
+        // 0.15: ein abgebrochener Lauf über „Alle Mitglieder“ wird fortgesetzt
+        letzt && !letzt.running && letzt.why && letzt.why !== 'fertig' && letzt.alle !== false && letzt.phase === 'alle' && (letzt.start || 0) > 0 && Date.now() - (letzt.at || 0) < 86400000
+          ? el('p', { class: 'ern-scan-stand', text: `„Alle Mitglieder“ wird ab Seite ${(letzt.seiten || 0) + 1} fortgesetzt.` }) : null,
         md,
       ], SC.pfPlus('eronity') + '-Scan starten');
-      gw.classList.add('ern-gesperrt'); gw.querySelector('input').disabled = true; gw.querySelector('input').checked = false;
-      gb.classList.add('ern-gesperrt'); gb.querySelector('input').disabled = true;
       const startKn = hg.querySelector('.ern-scan-start');
       startKn.disabled = false; startKn.title = '';
       startKn.addEventListener('click', () => {
         const block = R.isOn();
         const alle = fAlle.querySelector('input').checked;
         const qu = !!fQu && fQu.querySelector('input').checked && !fQu.querySelector('input').disabled;
-        if (!alle && !qu) { toastErn('Bitte mindestens eine Quelle wählen'); return; }
+        const an = (f) => f.querySelector('input').checked;
+        const inter = an(fIn), online = an(fOn), events = an(fEv);
+        if (!alle && !qu && !inter && !online && !events) { toastErn('Bitte mindestens eine Quelle wählen'); return; }
         hg.remove();
-        opaScanStarten(block ? 'block' : 'dry', { alle, quallen: qu });
+        opaScanStarten(block ? 'block' : 'dry', { alle, quallen: qu, inter, online, events });
       });
       if (letzt && letzt.treffer) { const tk = el('button', { type: 'button', class: 'ern-s-btn ern-scan-ab', onclick: () => { hg.remove(); trefferPopup(); } }, `Treffer des letzten Laufs ansehen (${letzt.treffer})`); startKn.after(tk); }
       const z = await zahlenHolen();
       stand.querySelectorAll('b')[0].textContent = z.ign;
-      if (z.grp !== null) {
-        gw.querySelector('span').textContent = `${z.grp} Gruppen, – verwaltet`;
-        gb.querySelector('span').textContent = `${z.grp} Gruppen, in denen du Mitglied bist`;
-      }
     }
     // Suchfilter, die das Konto nicht setzen darf, sind auf EroNity "disabled" und tragen Tarnnamen (Klick oeffnet ein Hinweis-Popup).
     // Freigeschaltet wird mit einem RealityCheck (kein Premium noetig). Echte Namen mit RealityCheck (01.12.2026):
@@ -33701,8 +34194,40 @@
     }
 
     // ------------------------------------------------------------------ Start
+    // 0.15: Hinweise (#ttttip) schließen, wenn ihr Auslöser beim Umbau verschwand (dann kommt nie ein mouseleave), mit Esc,
+    //  Klick/Tippen daneben, Scrollen und wenn der Fokus weitergeht (Fire TV: Zurück heißt dort „Seite zurück“)
+    function tippZu() {
+      const t = document.getElementById('ttttip');
+      if (t && getComputedStyle(t).display !== 'none') t.style.display = 'none';
+    }
+    const HOVER = (() => { try { return matchMedia('(hover: hover)').matches; } catch (e) { return true; } })();
+    const aufTipp = (el) => !!(el && el.closest && el.closest('.jq_tt_trigger, #ttttip'));
+    function tippWache() {
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') tippZu(); }, true);
+      document.addEventListener('pointerdown', (e) => { if (!aufTipp(e.target)) tippZu(); }, true);
+      let mm = 0;
+      document.addEventListener('mousemove', (e) => { if (Date.now() - mm < 150) return; mm = Date.now(); if (!aufTipp(e.target)) tippZu(); }, { capture: true, passive: true });
+      document.addEventListener('focusout', (e) => {
+        if (aufTipp(e.target)) setTimeout(() => { if (!aufTipp(document.activeElement)) tippZu(); }, 0);
+      }, true);
+      window.addEventListener('scroll', tippZu, { passive: true });
+      window.addEventListener('pagehide', tippZu);
+    }
     function run() {
-      try { runInnen(); } finally { bereit(); }
+      try { tippWache(); } catch (e) { /* egal */ }
+      try { runInnen(); } finally {
+        // 0.15: erst einblenden, wenn auch die nachträglichen Umbauten (Schilder, Ausblenden) stehen und die Bilder ihre Größe
+        //  haben – sonst springen Knöpfe und Spalten nach dem Einblenden noch umher. Höchstens 1,2 s warten; das Netz von
+        //  2,5 s ab Skriptstart bleibt.
+        let fertig = false;
+        const einblenden = () => {
+          if (fertig) return; fertig = true;
+          try { schilderSetzen(); ernAusblenden(); omaTexte(); } catch (e) { /* egal */ }
+          tippZu(); bereit();
+        };
+        if (document.readyState === 'complete') einblenden();
+        else { window.addEventListener('load', einblenden, { once: true }); setTimeout(einblenden, 1200); }
+      }
     }
     function runInnen() {
       applyStyles();
@@ -33712,6 +34237,7 @@
       if (ausgeloggt()) { try { fusszeile(); } catch (e) { /* egal */ } return; }
       try { profilStatus(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { if (document.querySelector('.single_pn_box')) inbox(); } catch (e) { console.warn('[EroNity-SC]', e); }
+      try { phoneMenue(); } catch (e) { console.warn('[EroNity-SC] Phone', e); }
       try { opaPlatzhalter(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { eigeneSeite(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { ereignisse(); } catch (e) { console.warn('[EroNity-SC]', e); }
@@ -33719,6 +34245,7 @@
       try { fusszeile(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { omaTexte(); } catch (e) { /* egal */ }
       try { listeMerken(); schilderSetzen(); ernAusblenden(); } catch (e) { console.warn('[EroNity-SC]', e); }
+      try { ernEventAwo(); } catch (e) { console.warn('[EroNity-SC] AWO', e); }
       try { ignoreBeiBedarf(); } catch (e) { /* egal */ }
       schutzlistenAktuell().catch(() => {});
       try { const st = scanStand(); if (st && st.running) setTimeout(opaScanLauf, 1500); } catch (e) { /* egal */ }
@@ -33732,6 +34259,8 @@
       new MutationObserver(() => {
         if (styleEl && !styleEl.isConnected) applyStyles(); // die Seite baut <head> neu auf
         if (document.querySelector('.single_pn_box:not([data-ern])')) inbox();
+        // 0.15: Auslöser beim Umbau weg (nur mit Maus/Fokus; auf Touch öffnet ein Tippen den Hinweis ohne :hover)
+        if (HOVER && !document.querySelector('.jq_tt_trigger:hover, .jq_tt_trigger:focus')) tippZu();
         clearTimeout(schildTimer); schildTimer = setTimeout(() => { try { schilderSetzen(); ernAusblenden(); omaTexte(); } catch (e) { /* egal */ } }, 400);
       }).observe(document.documentElement, { childList: true, subtree: true });
     };
@@ -33996,7 +34525,38 @@
     };
   })();
 
+  // 0.15: Speicherpflege (Wunsch JOY+: der Skriptspeicher wird bei jeder Änderung ganz neu geschrieben). Einmal am Tag:
+  //  verwaiste Fickliste-Kopien aus der Zeit vor Format 3 löschen (kein Code liest sie mehr; nur wenn Format 3 Daten hat),
+  //  die API-Zeitleiste auf 14 Tage und höchstens 1500 Einträge und die Beispiele je Abfrage auf 6 kürzen.
+  SC.speicherPflege = function speicherPflege() {
+    const K = 'sc_speicherpflege_at';
+    if (SC.now() - (SC.gm(K, 0) || 0) < 864e5) return 0;
+    SC.gs(K, SC.now());
+    let n = 0;
+    try {
+      const f3 = SC.gm('sc_f3_units', null);
+      if (f3 && typeof f3 === 'object' && Object.keys(f3).length > 50) {
+        for (const k of ['sc_db_fick', 'sc_dbv_fick', 'sc_db_seq_fick', 'pop_ha_fick', 'vaf2_mir_fick']) {
+          if (SC.gm(k, undefined) !== undefined) { try { GM_deleteValue(k); n++; } catch (e) { /* egal */ } }
+        }
+      }
+      const tl = SC.gm('jaf_api_tl', null);
+      if (Array.isArray(tl)) {
+        const ab = SC.now() - 14 * 864e5, neu = tl.filter((x) => x && (x.ts || 0) >= ab).slice(-1500);
+        if (neu.length < tl.length) { SC.gs('jaf_api_tl', neu); n++; }
+      }
+      const log = SC.gm('jaf_api_log', null);
+      if (log && typeof log === 'object') {
+        let geaendert = false;
+        for (const e of Object.values(log)) if (e && Array.isArray(e.ex) && e.ex.length > 6) { e.ex = e.ex.sort((a, b) => (a.ts || 0) - (b.ts || 0)).slice(-6); geaendert = true; }
+        if (geaendert) { SC.gs('jaf_api_log', log); n++; }
+      }
+    } catch (e) { console.warn('[Swinger Companion] Speicherpflege', e); }
+    if (n) console.info(`[Swinger Companion] Speicherpflege: ${n} Schlüssel gelöscht oder gekürzt`);
+    return n;
+  };
   SC.aufraeumen();
+  if (window.top === window) setTimeout(() => { try { SC.speicherPflege(); } catch (e) { /* egal */ } }, 20000);
   try { SC.Regeln.umstellungVisuell(); } catch (e) { console.warn('[Swinger Companion] Umstellung visuelle Einstufung', e); }
   SC.F3.startAbgleich();   // 0.13: Fickliste Format 3 mit Home Assistant (nur im obersten Fenster)
   if (window.top === window) {

@@ -1,6 +1,33 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.15.0 (in Arbeit, Testfassung für JOY+)
+- EroNity: Nachrichten von Opas wurden nie erkannt (das erste <a> der Titelzeile ist ein leerer Anker) – jetzt werden sie
+  ausgeblendet bzw. gelesen und gelöscht. Beim Aufräumen zählten außerdem alle verlinkten Nicks der Seite als
+  „angeschrieben“; jetzt nur die Absender im Postausgang.
+- EroNity: Einstellungen › Ausblenden ohne festes „an“ neben den Schaltern.
+- EroNity: hängengebliebene Hinweise und Vorschaubilder schließen sich beim Umbau, mit Esc, Klick/Tippen daneben, Scrollen
+  und wenn der Fokus weitergeht (Fire TV).
+- EroNity: rechte Spalten getauscht („Video Clips“ vor „private Erotikbilder“); bei schmalem Bildschirm verschwinden erst
+  die Erotikbilder, dann die Video Clips, zuletzt „Mitglieder online“.
+- EroNity: Hinweise, Altersabfrage und Cookie-Balken deckend und lesbar.
+- EroNity: ruhiger Seitenaufbau – erst einblenden, wenn auch die nachträglichen Umbauten stehen (höchstens 1,2 s).
+- EroNity+-Scan: Treffer kommen sofort auf die Warteliste, das Blockieren beginnt während des Scans; ein abgebrochener Lauf
+  über „Alle Mitglieder“ wird fortgesetzt; „Warteliste“ zeigt die echte Zahl.
+- EroNity+-Scan: neue Quellen Interaktionen (Posteingang, Fans, Ereignisse), Online-Liste und Events (AWO-Faktor über alle
+  „Interessierten“, Pille auf der Event-Seite und im Kalender); die Gruppen-Punkte entfallen.
+- EroNity: Ansicht „Phone“ bekommt einen runden Menüknopf unten rechts (Fickliste, Scan, Einstellungen, Opa-Schutz).
+- EroNity: Push-Prüfung für JOY+ (__scApi.pushPruefen('eronity', …)).
+- xHamster: Swinger-Companion-Block im Profilmenü direkt unter „My Profile“, Creator-Einträge als eigener Abschnitt vor
+  „Edit profile“ – am PC und im mobilen Seitenmenü.
+- xHamster: Info-Zeile im Profilkopf ausgeblendet; dafür Pillen (Altersstufe, Fickliste, Whitelist) in „Personal
+  information“ bzw. mobil unter dem Profilkopf; Fickliste in der mittleren Spalte; Ficklisten-Knopf wie die Nachbarknöpfe.
+- JOYclub: Moppel-Scan – Größe und Gewicht kommen jetzt aus GraphQL (das HTML des Profils hat den Steckbrief nicht mehr;
+  alle bisherigen Vermessungen blieben leer und die Quallen-Liste auch). Kein Profilaufruf mehr; leer gebliebene
+  Vermessungen gelten als nicht vermessen und werden nachgeholt.
+- Speicher: verwaiste Fickliste-Kopien aus der Zeit vor Format 3 werden gelöscht, die API-Zeitleiste auf 14 Tage und
+  1500 Einträge, die Beispiele je Abfrage auf 6 gekürzt.
+
 0.14.19 (09.12.2026)
 - EroNity: kein Zähler mehr am Opa-Symbol in der Kopfleiste (die Zahl der Blockierten steht im Tooltip).
 

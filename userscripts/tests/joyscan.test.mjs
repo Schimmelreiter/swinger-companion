@@ -28,7 +28,13 @@ test('JOY+: Moppel-Kandidaten ohne Profilbesuch, vermessen nur Neue, Tatsache un
       return { json: { items, total_item_count: items.length, next_page: null } };
     }
     if (path === '/profile/get_urls') return { json: { status_code: 200, content: { profile_urls: [{ user_id: 101, profile_url: 'https://www.joyclub.de/profile/101.frau101.html' }, { user_id: 202, profile_url: 'https://www.joyclub.de/profile/202.paar202.html' }] } } };
-    if (path === '/profile/101.frau101.html') return { contentType: 'text/html', body: `<html><body>${sed(2, 40, 165, 130)}</body></html>` };
+    // 0.15: Steckbrief aus GraphQL (das HTML des Profils hat ihn nicht mehr)
+    if (req.url.startsWith('https://apiv2.joyclub.com/graph') && req.body && req.body.operationName === 'scSedCard') {
+      const id = req.body.variables.userId;
+      const pp = id === 101 ? { individualProperties: { height: 165, weight: 130 }, individualPropertiesPartner: null } : { individualProperties: { height: 170, weight: 72 }, individualPropertiesPartner: { height: 180, weight: 120 } };
+      return { json: { data: { profileDescription: { byUserId: { __typename: 'ProfileDescription', properties: Object.assign({ __typename: 'UserProperties' }, pp) } } } } };
+    }
+    if (path === '/profile/101.frau101.html') return { contentType: 'text/html', body: '<html><body>ohne Steckbrief</body></html>' };
     if (path === '/profile/202.paar202.html') return { contentType: 'text/html', body: `<html><body>${sed(2, 45, 170, 72)}${sed(1, 47, 180, 120)}</body></html>` };
     return null;
   };
@@ -62,6 +68,7 @@ test('JOY+: Moppel-Kandidaten ohne Profilbesuch, vermessen nur Neue, Tatsache un
   assert.equal(r.nick101, 'Frau101');
   assert.deepEqual(r.stufen, { 'joyclub:202': [0, 24.9], 'joyclub:101': [3, 47.8] }, 'als Mann zählt beim Paar die Frau');
   assert.equal(calls.filter((c) => c.path === '/profile/202.paar202.html').length, 0);
+  assert.equal(calls.filter((c) => /^\/profile\/\d+\./.test(c.path)).length, 0, '0.15: kein Profilaufruf mehr – der Steckbrief kommt aus GraphQL');
   // Suche: 150 km, Figur „Eher etwas mehr“, nur das gesuchte Geschlecht, Ort aus der Mitgliedersuche
   assert.equal(anfragen.length, 2);
   for (const q of anfragen) { assert.equal(q.distance, '150'); assert.equal(q.bmi, '3'); assert.equal(q.city, 'Teststadt'); assert.equal(q.age_min, '18'); }
