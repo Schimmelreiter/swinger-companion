@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.12
+// @version      0.14.13
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2053,8 +2053,8 @@
         if (!ich) { rows.replaceChildren(el('p', { class: 'leer', text: 'Keine eigene Person gewählt.' })); return; }
         const alle = F.fickliste(ich, V);
         const n = Object.fromEntries(ORDER.map((k) => [k, alle.filter((e) => e.status === k).length]));
+        // 0.14.13: ohne „Alle“-Pille – die Status-Pillen schalten einzeln
         chips.replaceChildren(
-          el('button', { class: an.size === ORDER.length ? 'an' : '', text: `Alle (${alle.length})`, onclick: () => { if (an.size === ORDER.length) an.clear(); else ORDER.forEach((k) => an.add(k)); malen(); } }),
           ...ORDER.map((k) => el('button', { class: an.has(k) ? 'an' : '', title: an.has(k) ? 'Ausblenden' : 'Einblenden', html: `${statusIcon(k, { size: 16, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { if (an.has(k)) an.delete(k); else an.add(k); malen(); } })));
         const ql = q.toLowerCase();
         const l2 = alle.filter((e) => an.has(e.status)).map((e) => {
@@ -13167,8 +13167,9 @@
         return li;
       }
       function closeMainMenu() {
-        const t = document.querySelector('button.menu_toggle[aria-expanded="true"]');
-        if (t) t.click();
+        // 0.14.13: am PC heißt der Knopf des Profilmenüs navigation_user_profile_toggle (mobil menu_toggle) – alle offenen schließen
+        for (const t of document.querySelectorAll('button[data-menu-toggle][aria-expanded="true"], button.menu_toggle[aria-expanded="true"]')) t.click();
+        try { if (document.activeElement && document.activeElement.closest('#navigation_user_profile_menu, .main_navigation_settings_menu')) document.activeElement.blur(); } catch (e) { /* egal */ }
       }
       function insertMenuEntries() {
         const menu = document.querySelector('ul.main_navigation_settings_menu');

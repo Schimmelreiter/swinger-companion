@@ -1,6 +1,11 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.13 (09.12.2026)
+- JOYclub am PC: das Profilmenü schließt sich nach „Fickliste“ (und den anderen eigenen Einträgen) wieder – geschlossen
+  wurde nur der mobile Menüknopf.
+- Fickliste: ohne „Alle“-Pille.
+
 0.14.12 (09.12.2026)
 - JOYclub ClubMail: keine eigene Zeile „nicht anschreibbar …“ mehr im Kopf – JOYclub zeigt den Grund schon statt der
   Eingabezeile.
