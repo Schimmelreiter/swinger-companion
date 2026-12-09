@@ -1,6 +1,12 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.15 (09.12.2026)
+- xHamster Nachrichten: „Remove conversation“ fragt wieder schlicht nach („Removes the conversation from the list“) und
+  blendet die Unterhaltung nur aus (xHamsters neue Option „Hide conversation from list“) – nichts wird gelöscht.
+  „Clear all messages“ fragt als „Clear conversation“ („Delete for everyone“) und löscht für alle. xHamsters neuer
+  Auswahldialog wird danach unsichtbar ausgefüllt und bestätigt.
+
 0.14.14 (09.12.2026)
 - JOYclub Quallen-Liste blieb leer: die Mitgliedersuche (apiv2 /members) verlangt inzwischen alle Ortsfelder, auch leere
   (zip: '') – ohne sie antwortete sie mit 404, der Moppel-Schritt brach ab. Profil-Links kommen jetzt direkt aus der Suche.

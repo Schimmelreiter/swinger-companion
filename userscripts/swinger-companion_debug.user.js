@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.14
+// @version      0.14.15
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -31090,6 +31090,68 @@
         el.after(...add);
       }
     }
+    // 0.14.15: „Remove conversation“ / „Clear all messages“ – xHamster fragt seit Dezember 2026 mit drei bzw. zwei Optionen
+    // (delete-scope self/everyone/hide). Gewünscht: eine schlichte eigene Rückfrage; „Remove“ blendet nur aus (hide),
+    // „Clear“ löscht für alle (everyone). xHamsters Dialog wird danach unsichtbar ausgefüllt und bestätigt.
+    const XH_LOESCH = {
+      'remove conversation': { titel: 'Remove conversation', text: 'Removes the conversation from the list', scope: 'hide', dialog: /^remove conversation$/i },
+      'clear all messages': { titel: 'Clear conversation', text: 'Delete for everyone', scope: 'everyone', dialog: /^clear all messages$/i },
+      'clear conversation': { titel: 'Clear conversation', text: 'Delete for everyone', scope: 'everyone', dialog: /^clear (all messages|conversation)$/i },
+    };
+    let xhLoeschDurch = false, xhLoeschOffen = null;   // { art, bis }
+    function xhLoeschFrage(art) {
+      return new Promise((res) => {
+        const hg = document.createElement('div');
+        hg.className = 'xhsc-loesch';
+        hg.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+        hg.innerHTML = `<div role="dialog" aria-modal="true" style="width:min(400px,calc(100vw - 32px));background:#1f1f1f;color:#fff;border-radius:12px;padding:20px 20px 16px;font:15px/1.4 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.6)">
+          <h3 style="margin:0 0 10px;font-size:20px;font-weight:700"></h3><p style="margin:0 0 18px;color:#cfcfcf"></p>
+          <div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" data-a="0" style="background:transparent;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Cancel</button>
+          <button type="button" data-a="1" style="background:#f2b705;color:#111;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Confirm</button></div></div>`;
+        hg.querySelector('h3').textContent = art.titel; hg.querySelector('p').textContent = art.text;
+        const zu = (v) => { hg.remove(); document.removeEventListener('keydown', taste, true); res(v); };
+        const taste = (e) => { if (e.key === 'Escape') { e.preventDefault(); zu(false); } };
+        hg.addEventListener('click', (e) => { const b = e.target.closest('button[data-a]'); if (b) zu(b.dataset.a === '1'); else if (e.target === hg) zu(false); });
+        document.addEventListener('keydown', taste, true);
+        document.body.appendChild(hg);
+        hg.querySelector('button[data-a="1"]').focus();
+      });
+    }
+    // xHamsters eigenen Dialog ausfüllen: Option wählen, „Confirm“ – solange er unsichtbar bleibt
+    function xhLoeschAusfuellen() {
+      const o = xhLoeschOffen;
+      if (!o) return;
+      if (Date.now() > o.bis) { xhLoeschOffen = null; return; }
+      for (const dlg of document.querySelectorAll('[class*="dialog-"], [role="dialog"]')) {
+        const h = dlg.querySelector('h3, h2, [class*="title-"]');
+        if (!h || !o.art.dialog.test((h.textContent || '').trim()) || !dlg.querySelector('input[name="delete-scope"]')) continue;
+        dlg.style.opacity = '0';
+        const r = dlg.querySelector(`input[name="delete-scope"][value="${o.art.scope}"]`);
+        if (!r) { dlg.style.opacity = ''; xhLoeschOffen = null; uiToast('xHamster bietet diese Option nicht mehr an – bitte selbst wählen.'); return; }
+        if (!r.checked) { (r.closest('label') || r).click(); if (!r.checked) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); } }
+        const ok = [...dlg.querySelectorAll('button')].find((b) => /^confirm$/i.test((b.textContent || '').trim()));
+        if (r.checked && ok) { xhLoeschOffen = null; setTimeout(() => ok.click(), 50); }
+        return;
+      }
+    }
+    function xhLoeschInstall() {
+      if (xhLoeschInstall.da) return; xhLoeschInstall.da = true;
+      document.addEventListener('click', (e) => {
+        if (xhLoeschDurch || e.target.closest('.xhsc-loesch')) return;
+        const el = e.target.closest('button, a, li, [role="menuitem"], [class*="item"]');
+        if (!el || el.closest('[class*="dialog-"]')) return;
+        const art = XH_LOESCH[(el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase()];
+        if (!art) return;
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        xhLoeschFrage(art).then((ja) => {
+          if (!ja || !el.isConnected) return;
+          xhLoeschOffen = { art, bis: Date.now() + 10000 };
+          xhLoeschDurch = true;
+          try { el.click(); } finally { xhLoeschDurch = false; }
+        });
+      }, true);
+      new MutationObserver(() => { if (xhLoeschOffen) xhLoeschAusfuellen(); }).observe(document.documentElement, { childList: true, subtree: true });
+    }
     // Nachrichten: Creator mit FapHouse-Fanclub lassen sich nur noch über FapHouse (kostenpflichtig) anschreiben
     // (initials.conversationCollection[].partner.isCreator + hasFapHouseFanClub). Markiert in der Liste und im offenen Chat.
     function xhChatFlags() {
@@ -31177,6 +31239,7 @@
       setInterval(() => recToHa(true).catch(() => {}), 30 * 60000);
       // 0.7.5: ungelesene Nachrichten und Benachrichtigungen an Home Assistant (nur bei Änderungen)
       if (window.top === window) { SC.haGrund('xhamster', 'msg', 'Zähler-Abfrage geplant, noch nicht gelaufen'); setTimeout(xhZaehler, 20000); setInterval(xhZaehler, 3 * 60000); }
+      try { xhLoeschInstall(); } catch (e) { /* egal */ }
       setInterval(() => { try { xhHeadIcon(); xhFriendsUi(); xhRetiredUi(); xhDeletedUi(); xhVideoAuthorUi(); xhChatFlags(); } catch (e) { /* nächstes Mal */ } }, 2000); setTimeout(() => { try { xhHeadIcon(); } catch (e) { /* egal */ } }, 500);
       recPage();
       collect();
