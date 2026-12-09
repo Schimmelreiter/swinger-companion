@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.15
+// @version      0.14.16
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -12785,13 +12785,15 @@
         const ort = await joyMoppelOrt();
         const out = new Map();
         for (const z of SC.Scans.moppelZiele(joyEigen() || 'm')) {
-          const spannen = [[18, z.bis]];
+          // 0.14.16: apiv2 nimmt age_max nur bis 70 (sonst 404 „Validation Failed“) – oben bei 70 kappen, 70 = „ab hier egal“
+          const spannen = [[18, Math.min(z.bis, 70)]];
           while (spannen.length && !ctx.stop()) {
             const [von, bis] = spannen.shift();
             let page = -1;
             for (let i = 0; i < 25 && !ctx.stop(); i++) {
               const q = new URLSearchParams(Object.assign({}, ort, { [JOY_SEEK[z.gk]]: 'true', age_min: String(von), age_max: String(bis),
                 distance: String(SC.Scans.MOPPEL_KM), bmi: '3', page: String(page) }));
+              if (bis >= 70) q.delete('age_max');
               const v = (await api2('GET', '/members?' + q)) || {};
               const items = Array.isArray(v.items) ? v.items : [];
               // JOYclub liefert höchstens 20 Seiten: zu viele Treffer → Altersspanne teilen

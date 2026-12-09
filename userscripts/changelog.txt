@@ -1,6 +1,10 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.14.16 (09.12.2026)
+- JOYclub Quallen-Liste: apiv2 /members nimmt age_max nur bis 70 (sonst 404) – die Moppel-Suche kappt bei 70 und lässt
+  age_max ab 70 weg. (Gefunden von JOY+.)
+
 0.14.15 (09.12.2026)
 - xHamster Nachrichten: „Remove conversation“ fragt wieder schlicht nach („Removes the conversation from the list“) und
   blendet die Unterhaltung nur aus (xHamsters neue Option „Hide conversation from list“) – nichts wird gelöscht.
