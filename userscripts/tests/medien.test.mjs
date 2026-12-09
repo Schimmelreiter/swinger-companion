@@ -215,3 +215,12 @@ test('xHamster mobil: Seitenleiste bekommt „Fickliste“ und „xHamster+-Eins
   assert.deepEqual(t, ['My Profile', 'Edit profile', 'Fickliste', 'xHamster+-Einstellungen', 'Log out']);
   await ctx.close();
 });
+
+test('Vorschauen: Videos und zu große Daten bleiben nicht im Tampermonkey-Speicher (0.14.18)', async () => {
+  const gross = 'data:image/jpeg;base64,' + 'A'.repeat(90000);
+  const b2 = await openPage(browser, { url: 'https://xhamster.com/', gm: { sc_m_t_aaa: 'data:image/jpeg;base64,AAAA', sc_m_t_bbb: 'data:video/mp4;base64,AAAA', sc_m_t_ccc: gross, sc_m_vorschau_check: 0 }, init: 'window.__scTest = (SC) => { window.__SC = SC; };' });
+  for (let i = 0; i < 50 && !(await b2.page.evaluate(() => !!window.__SC)); i++) await wait(100);
+  const r = await b2.page.evaluate(() => { window.__SC.gs('sc_m_vorschau_check', 0); const n = window.__SC.M.vorschauAufraeumen(); return [n, ['aaa', 'bbb', 'ccc'].map((k) => !!window.__SC.gm('sc_m_t_' + k, ''))]; });
+  assert.deepEqual(r, [2, [true, false, false]]);
+  await b2.ctx.close();
+});

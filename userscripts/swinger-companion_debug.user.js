@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.14.17
+// @version      0.14.18
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -992,9 +992,29 @@
       if (v) return v;
       const l = await lokal(sha);
       if (l && l.blob && /^image\//.test(l.type || '')) { try { const i = await bildInfo(l.blob); SC.gs(T_PRE + sha, i.thumb); return i.thumb; } catch (e) { /* weiter */ } }
-      try { const d = await ausHa(sha, THUMB); if (d) { SC.gs(T_PRE + sha, d); return d; } } catch (e) { /* ohne HA */ }
+      // 0.14.18: nur echte kleine Vorschaubilder merken – bei Videos lieferte HA die ganze Datei (bis mehrere MB je Stück),
+      // der Tampermonkey-Speicher wuchs über 64 MB und das Skript startete nicht mehr
+      try { const d = await ausHa(sha, THUMB); if (d && vorschauOk(d)) { SC.gs(T_PRE + sha, d); return d; } } catch (e) { /* ohne HA */ }
       return '';
     }
+    const VORSCHAU_MAX = 80000;
+    const vorschauOk = (d) => typeof d === 'string' && /^data:image\//.test(d) && d.length <= VORSCHAU_MAX;
+    // beim Start einmal je Tag: zu große oder falsche Vorschauen aus dem Tampermonkey-Speicher entfernen
+    function vorschauAufraeumen() {
+      try {
+        if (SC.now() - (SC.gm('sc_m_vorschau_check', 0) || 0) < 86400000) return 0;
+        SC.gs('sc_m_vorschau_check', SC.now());
+        let n = 0;
+        for (const k of GM_listValues()) {
+          if (!k.startsWith(T_PRE)) continue;
+          const v = SC.gm(k, '');
+          if (!vorschauOk(v)) { GM_deleteValue(k); n++; }
+        }
+        if (n) console.info(`[Swinger Companion] ${n} zu große Vorschauen aus dem Tampermonkey-Speicher entfernt`);
+        return n;
+      } catch (e) { return 0; }
+    }
+    setTimeout(vorschauAufraeumen, 5000);
     // Original als Objekt-URL – lokal, aus HA oder (ohne HA) über ein Fenster der Herkunftsseite
     async function originalUrl(sha, herkunft) {
       let l = await lokal(sha);
@@ -1130,7 +1150,7 @@
         if (!Number.isFinite(gesamt)) throw new Error('Video: Größe unbekannt');
       }
     }
-    return Object.freeze({ sammeln, aufnehmen, holen, hochladen, vorschauUrl, originalUrl, lokal, bildInfo, shaVon, videoHls, videoWaechter, hlsTeile, mp4Teile, mediumDatei });
+    return Object.freeze({ sammeln, aufnehmen, holen, hochladen, vorschauUrl, vorschauAufraeumen, originalUrl, lokal, bildInfo, shaVon, videoHls, videoWaechter, hlsTeile, mp4Teile, mediumDatei });
   })();
 
   // =====================================================================
