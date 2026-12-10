@@ -19579,12 +19579,21 @@ const __scGM = (() => {
     function buildEvilList() {
       const names = evilNames();
       const seenE = new Set();
-      const list = G.get('evil_ids', [])
+      const ids = G.get('evil_ids', []);
+      const list = ids
         .map((uid) => names[uid] || String(uid))
         .filter((e) => { const k = e.toLowerCase(); if (seenE.has(k)) return false; seenE.add(k); return true; })
         .sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
       const s = clone(S());
       if (same(s.expert.evil || [], list)) return;
+      // 0.15.2: Fehlen diesem Exemplar Nicks (frisch eingebaut, Gedächtnis leer), ersetzt es eine Liste mit Nicks
+      // nicht durch nackte IDs – sonst schreibt jedes neue Gerät die gemeinsame Einstellung um. Nachgeführt wird,
+      // sobald syncEvilNames die Nicks kennt.
+      const offen = ids.filter((uid) => !names[uid]).length;
+      if (offen && (s.expert.evil || []).some((e) => !/^\d+$/.test(String(e).trim()))) {
+        log(`Besonders böse Popsters: ${offen} Nicks noch unbekannt, Liste bleibt unverändert.`);
+        return;
+      }
       s.expert.evil = list;
       saveSettings(s);
     }
@@ -28084,7 +28093,7 @@ const __scGM = (() => {
             zurueck: async (p, info) => { if (info && info.mod) { await apiPost('group/moderator/promote', { cms_id: PRUEF_GRUPPE(), nickname: p.nick }, { _version: 2 }); return 'wieder Moderator'; } return 'nichts zu tun'; } },
         ],
       });
-      if (typeof W.__scPopTest === 'function') W.__scPopTest({ popAufraeumen, Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo, xxlPlaceholder, xxlPhDateien });   // nur für die Tests
+      if (typeof W.__scPopTest === 'function') W.__scPopTest({ popAufraeumen, buildEvilList, S, saveSettings, G, Footprint, grProbe, decideRequest, loadSecondHome, Me, Measure, Owner, profileHeaderInfo, xxlPlaceholder, xxlPhDateien });   // nur für die Tests
       if (S().expert.debug) W.__opaSchutz = { S, saveSettings, Members, Queue, Etappe, KV, DB, G, api, classify, Recorder, BL, Prio, G, refreshFriendsFavs, ingestUserInfo, getTpls, setTpls, openTemplates, translateSmileys, stripSmileys, tplImport, insertTemplate, bkMergeTemplate, tplTrash, tplRestore, seen, judge, openScanPopup, openScanProgress, openScanOrProgress, Scan, grEval, grDecide, grConflict, grDNF, grSetRules, grRules, grUsedFields, grEditorUi, grReqExtraLine, grProbe, grMetaLine, GR_FIELDS, grOptions, scanVisitors, scanInteractions, scanGroups, scanGroupsWhite, scanGroupsBlack, groupLead, refreshEvilFromBlockers, syncEvilNames, buildEvilList, fillBlockers, privacyBlockersUi, friendsUi, discoverMenuLink, friendsProfileSection, scanSearch, scanVisitors, Me, loadMe, ageWithMe, shiftLimits, myAgeNow, projection, limitsOf, SearchGuard, searchAll, grNormRules, grMoveKid, grRuns, grMainGroups, grOpsFor, grField, GrDone, gaProcessGroup, gaSplitNote, gaRemovedNote, gaKick, Resolver, idresSelfTest, resolveMissing, profileStateUi, pstateNote, scanXxl, xxlLoad, xxlFilter, measureGrid, xxlPageOn, scanEvents, evtToFick, tplImportFile, tplExportForFile, HandleStore, readTermFile, termShare, feedMark, sharedOwnerCheck, awoCalc, awoStage, awoBadges, chatSend, insertIntoChat, tplMergeAdd, tplGaps, Owner, evtMeetFrom, evtWhite, autoWhite, pkSelect, pkSlider, blockPageApi, mopOptions, VisAuto, mopSeek, mopPick, bodyInfo, mopStage, msgOf, MsgQ, Crypt, mirrorRun, mirrorRestore, TplSync, ichList, smileysToUnicode, avatarExpired, ingestBlocklist, XxlPics };
       log(`Version ${VERSION} bereit.`);
     }

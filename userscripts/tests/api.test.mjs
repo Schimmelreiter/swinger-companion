@@ -328,3 +328,25 @@ test('JOYclub „Meine Events“ mobil: AWO auf der sichtbaren Karte, eigene Zei
   assert.equal(await page.evaluate(() => document.querySelector('.line-one').textContent.includes('59 Teilnehmer') && !document.querySelector('.line-one .jaf-reg-awo')), true, 'Teilnehmerzeile unverändert');
   await ctx.close();
 });
+
+test('poppen: böse Popsters – fehlende Nicks ersetzen eine Nick-Liste nicht durch IDs', async () => {
+  const api = poppenApi({ 'user/session/info': () => sessionInfo('free') });
+  const gm = { ...POP_GM, vaf2_evil_ids: ['11', '22'], vaf2_evil_names: {} };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.poppen.de/', html: POP_HTML, gm, api, init: HOOK_POP });
+  assert.ok(await waitFor(page, () => !!window.__pop));
+  const r = await page.evaluate(() => {
+    const p = window.__pop, s = JSON.parse(JSON.stringify(p.S()));
+    s.expert.evil = ['Anna', 'Bert']; p.saveSettings(s);
+    p.buildEvilList();
+    const blieb = p.S().expert.evil.slice();
+    p.G.set('evil_names', { 11: 'Anna', 22: 'Bert' }); p.buildEvilList();
+    const mitNamen = p.S().expert.evil.slice();
+    const t = JSON.parse(JSON.stringify(p.S())); t.expert.evil = []; p.saveSettings(t);
+    p.G.set('evil_names', {}); p.buildEvilList();
+    return { blieb, mitNamen, leer: p.S().expert.evil.slice() };
+  });
+  assert.deepEqual(r.blieb, ['Anna', 'Bert'], 'Nick-Liste bleibt ohne bekannte Nicks');
+  assert.deepEqual(r.mitNamen, ['Anna', 'Bert']);
+  assert.deepEqual(r.leer, ['11', '22'], 'leere Liste darf mit IDs gefüllt werden');
+  await ctx.close();
+});
