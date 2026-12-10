@@ -16,6 +16,9 @@ Neueste Version oben.
   Mitglied auf der Seite eine große Liste (EroNity: Gedächtnis und Ignore-Liste; JOYclub: Ignore-Liste, Konten, Events;
   Poppen und xHamster ebenso) – auf dem Fire TV über 40 s je Seitenaufbau. Gelesenes gilt jetzt bis zum Ende des
   laufenden Schritts, auch JOYclubs zusammengesetzte Listen; Schreiben verwirft es.
+- Nach den Tests (test3): Die Opa-Leiste im EroNity-Profil zeigt „blockiert“ sofort nach dem Blockieren, die Pillen im
+  xHamster-Profil folgen einer Änderung in der Fickliste sofort (beides vorher erst nach dem Neuladen); ein Scan von Hand
+  gleicht die Ignore-Liste nur noch ab, wenn der letzte Abgleich älter als 30 Minuten ist (schnelleres Ablösen).
 - Moppel-Vermessung auf Poppen (XXL-Suche) und EroNity schreibt gebündelt wie auf JOYclub; die EroNity-Quallen-Suche
   stufte nach einer Regeländerung tausende Einträge mit je einem Schreibvorgang der großen Format-3-Daten neu ein.
 

@@ -29217,10 +29217,24 @@ const __scGM = (() => {
       h.after(d);
       if (cl.white === 'ich') return;
       try { xhPillen(p, cl, h); } catch (e) { console.warn('[xHamster-SC] Pillen', e); }
+      // 0.15.1: Status in der Fickliste geändert (hier oder in einem anderen Tab) – Pillen sofort neu, nicht erst nach dem
+      //  Neuladen
+      if (!xhPillenHoerer) {
+        xhPillenHoerer = true;
+        try {
+          SC.F3.beiAenderung(() => setTimeout(() => {
+            const alt = document.getElementById('xhsc-pillen');
+            if (!alt && !document.getElementById('xhsc-prof')) return;
+            if (alt) alt.remove();
+            try { xhPillen(p, classify(p), h); } catch (e) { console.warn('[xHamster-SC] Pillen', e); }
+          }, 0));
+        } catch (e) { /* egal */ }
+      }
       flStateLine(p);
     }
     // 0.15: Pillen in „Personal information“ (PC) bzw. unter dem Profilkopf (mobil, dort gibt es den Block nicht):
     //  Altersstufe, Status in der Fickliste, Whitelist
+    let xhPillenHoerer = false;
     function xhPillen(p, cl, h) {
       if (document.getElementById('xhsc-pillen')) return;
       try { const ich = me(); if (ich && String(ich.id) === String(p.id)) return; } catch (e) { /* egal */ }   // 0.15: nie im eigenen Profil
@@ -32309,6 +32323,19 @@ const __scGM = (() => {
           // Fickliste/Kontakte noch nicht bekannt (erster Besuch): nachsehen und bei Schutz neu zeichnen
           if (!wl && !ign) schutzlistenAktuell().then(() => { if (aufWhitelist(n)) location.reload(); }).catch(() => {});
           (h3.closest('.ern-kopf') || h3).after(l);
+          // 0.15.1: von Hand blockiert (Knopf hier, Warteliste oder ein anderer Tab) – die Leiste sofort umstellen statt erst
+          //  nach dem Neuladen
+          if (!ign) {
+            let umgestellt = false;
+            const umstellen = () => {
+              if (umgestellt || !ignoriert()[nk(n)]) return;
+              umgestellt = true;
+              while (l.childNodes.length > 1) l.lastChild.remove();
+              bk.style.setProperty('opacity', '.45', 'important'); bk.title = 'schon blockiert';
+              l.append(schild(OPA_FARBE.rot, 'blockiert'), Object.assign(document.createElement('span'), { textContent: 'steht auf Deiner EroNity-Ignore-Liste' }), bk, wlk);
+            };
+            try { GM_addValueChangeListener(K_IGN, () => setTimeout(umstellen, 0)); } catch (e) { /* egal */ }
+          }
           // Fickliste (0.13: gemeinsame Fickliste im Kern): Symbol, Stand und „Ficken? ▾“ (Menü des Kerns)
           // EroNity kennt "hatten schon Sex" (Beziehungsstatus Sexpartner) -> beim ersten Besuch als gefickt eintragen
           const gefickt = [...document.querySelectorAll('.content_box .h5box')].some((b) => /hatten schon Sex|haben schon miteinander gefickt/.test(b.textContent) && b.textContent.includes(nick));
@@ -32844,7 +32871,9 @@ const __scGM = (() => {
       SC.gs(K_SCAN, st);
       if (!weiter) SC.gs(K_TREFFER, []);
       if (!still) ernLauf();
-      try { await ignoreAbgleichen(); } catch (e) { /* weiter mit altem Stand */ }
+      // 0.15.1: die Ignore-Liste nur abgleichen, wenn der letzte Abgleich älter als 30 Minuten ist – bei mehreren tausend
+      //  Blockierten sind das viele Seiten, und das Skript trägt jede eigene Blockierung ohnehin selbst ein
+      try { if (Date.now() - (SC.gm('ern_ign_at', 0) || 0) > 30 * 60000) await ignoreAbgleichen(); } catch (e) { /* weiter mit altem Stand */ }
       await schutzlistenAktuell(0);   // Fickliste und Kontakte frisch: die werden nie Treffer
       opaScanLauf();
     }
