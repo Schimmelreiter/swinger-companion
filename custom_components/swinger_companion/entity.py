@@ -1,4 +1,10 @@
-"""Devices and the base of per-person entities (each person of the Fickliste is a device below the person entry)."""
+"""Devices and the base of per-person entities.
+
+0.25: Each person of the Fickliste is ONE device, shared by all own persons (config entries) that list her. Every own
+person adds its own entities to that device (Status, Anmerkung, Eigener Name, Letztes Treffen), named with the own
+person, e.g. "Status (SizeQueenAC)". Before 0.25 each own person had its own device per person, which left the same
+name two or three times and Home Assistant told them apart only by "_2".
+"""
 
 from __future__ import annotations
 
@@ -57,15 +63,26 @@ def person_device(entry) -> DeviceInfo:
 
 
 def fick_ident(entry, pid: str) -> tuple[str, str]:
+    """Kennung des Geräts bis 0.24 (ein Gerät je eigener Person und Person); nur noch zum Aufräumen."""
     return (DOMAIN, f"{entry.entry_id}_p_{pid}")
+
+
+PERSON_PRE = "person_"
+
+
+def person_ident(pid: str) -> tuple[str, str]:
+    """0.25: Kennung des gemeinsamen Geräts einer Person (für alle eigenen Personen gleich)."""
+    return (DOMAIN, f"{PERSON_PRE}{pid}")
 
 
 def fick_device(entry, p: dict[str, Any]) -> DeviceInfo:
     pfs = sorted({x.get("pf") for x in p.get("profiles") or [] if x.get("pf")})
     url = next((x.get("url") for x in p.get("profiles") or [] if x.get("url") and not x.get("dead")), None)
-    return DeviceInfo(identifiers={fick_ident(entry, p["id"])}, name=p["name"], manufacturer="Swinger Companion",
+    # 0.25: gemeinsames Gerät – kein via_device (es gehört nicht einer eigenen Person) und ein Name ohne den eigenen
+    #  Namen einer einzelnen eigenen Person (der steht in deren Entität „Eigener Name (…)“)
+    return DeviceInfo(identifiers={person_ident(p["id"])}, name=p.get("geraet") or p["name"], manufacturer="Swinger Companion",
                       model="Fickliste", model_id=", ".join(pfs) or None, configuration_url=url,
-                      via_device_id=_via(entry), entry_type=DeviceEntryType.SERVICE)
+                      entry_type=DeviceEntryType.SERVICE)
 
 
 @callback
@@ -73,14 +90,18 @@ def async_remove_stale_devices(hass: HomeAssistant, entry) -> None:
     """Persons no longer in the list: remove their devices (with their entities)."""
     reg = dr.async_get(hass)
     fick = entry.runtime_data.fick   # 0.23: Format 3
-    keep = {fick_ident(entry, p["id"])[1] for p in fick.persons}
-    names = {fick_ident(entry, p["id"])[1]: p["name"] for p in fick.persons}
+    keep = {person_ident(p["id"])[1] for p in fick.persons}
+    names = {person_ident(p["id"])[1]: p.get("geraet") or p["name"] for p in fick.persons}
     for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
         idents = {i for d, i in dev.identifiers if d == DOMAIN}
-        if any(i.startswith(f"{entry.entry_id}_p_") for i in idents) and not idents & keep:
+        # 0.25: Geräte bis 0.24 (eines je eigener Person) – ihre Entitäten hängen jetzt am gemeinsamen Gerät
+        if any(i.startswith(f"{entry.entry_id}_p_") for i in idents):
             reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
             continue
-        # own name set or changed: device follows ("Name (Nick)"), unless renamed by hand
+        if any(i.startswith(PERSON_PRE) for i in idents) and not idents & keep:
+            # nicht mehr auf der Fickliste dieser eigenen Person: nur sie verlässt das Gerät (es bleibt für die anderen)
+            reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
+            continue
         new = next((names[i] for i in idents if i in names), None)
         if new and dev.name != new:
             reg.async_update_device(dev.id, name=new)
@@ -118,6 +139,8 @@ class FickEntity(Entity):
         self.entry = entry
         self.pid = pid
         self._attr_translation_key = key
+        # 0.25: am gemeinsamen Gerät der Person steht je eigener Person eine Entität – ihr Name nennt sie
+        self._attr_translation_placeholders = {"ich": entry.title}
         self._attr_unique_id = f"{entry.entry_id}_p_{pid}_{key}"
         p = entry.runtime_data.fick.person(pid) or {"id": pid, "name": pid}
         self._attr_device_info = fick_device(entry, p)

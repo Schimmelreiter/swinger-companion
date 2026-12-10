@@ -5,6 +5,10 @@ set_status:
       selector:
         device:
           integration: swinger_companion
+    ich:
+      selector:
+        config_entry:
+          integration: swinger_companion
     status:
       required: true
       selector:
@@ -18,6 +22,10 @@ set_notes:
       selector:
         device:
           integration: swinger_companion
+    ich:
+      selector:
+        config_entry:
+          integration: swinger_companion
     notes:
       selector:
         text:
@@ -28,6 +36,10 @@ add_meet:
       required: true
       selector:
         device:
+          integration: swinger_companion
+    ich:
+      selector:
+        config_entry:
           integration: swinger_companion
     date:
       required: true
@@ -56,6 +68,10 @@ import_files:
       required: true
       selector:
         device:
+          integration: swinger_companion
+    ich:
+      selector:
+        config_entry:
           integration: swinger_companion
     path:
       required: true
