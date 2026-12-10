@@ -1,6 +1,14 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.15.1 (in Arbeit, Testfassung für JOY+)
+- Fickliste (Fire TV): Neu zeichnen nach einer Synchronisierung warf den Fokus aus der Liste; er bleibt jetzt an derselben
+  Stelle, das Steuerkreuz erreicht alle Filterknöpfe und Einträge.
+- EroNity: Ein Scan von Hand löst einen laufenden Hintergrundscan ab, statt bei „Starte …“ hängen zu bleiben.
+- EroNity: Beim Verlassen der Seite gibt sie Blockieren und Scan sofort frei (vorher übernahm die nächste Seite erst nach
+  30 s).
+- „Letzter Lauf“ (auch in der App) enthält die Zusammenfassung des Scans („Fertig: … gesehen, … Treffer …“).
+
 0.15.0 (09.12.2026, Zwischenversion – die Prüfungen auf dem Fire TV stehen noch aus)
 - EroNity: Nachrichten von Opas wurden nie erkannt (das erste <a> der Titelzeile ist ein leerer Anker) – jetzt werden sie
   ausgeblendet bzw. gelesen und gelöscht. Beim Aufräumen zählten außerdem alle verlinkten Nicks der Seite als

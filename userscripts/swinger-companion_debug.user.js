@@ -2088,7 +2088,15 @@
         if (st && await archivOeffnen(st.seite, k.pf)) return;
         eintragDialog({ ich, p: x.e.person, pf });
       }
+      // 0.15.1: neu zeichnen ersetzt die Knöpfe – den Fokus an derselben Stelle halten (Fire TV: sonst springt er nach
+      //  jeder Synchronisierung aus der Liste auf den Host)
+      const bedienbar = () => [...sr.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
       const malen = () => {
+        const akt = sr.activeElement, i = akt ? bedienbar().indexOf(akt) : -1;
+        malen0();
+        if (i >= 0 && !akt.isConnected) { const l = bedienbar(); const z = l[Math.min(i, l.length - 1)]; if (z) z.focus({ preventScroll: true }); }
+      };
+      const malen0 = () => {
         const V = F.view();
         ichWahl.replaceChildren(...Object.values(V.ich).map((i) => el('option', { value: i.id, selected: i.id === ich, text: i.name || i.id })));
         ichWahl.style.display = Object.keys(V.ich).length > 1 ? '' : 'none';
@@ -2528,7 +2536,8 @@
     const de = (t) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     function statText(pf, ich) {
       const l = letzter(pf, ich);
-      return l && l.stat ? `Letzter Lauf${l.ende ? ` (${de(l.ende)}${l.von ? ', ' + l.von : ''})` : ''}: ${statZeile(l.stat, pf)}` : '';
+      // 0.15.1: mit der Zusammenfassung der Plattform (z. B. „Fertig: … gesehen, … Treffer“), wenn sie eine mitgegeben hat
+      return l && l.stat ? `Letzter Lauf${l.ende ? ` (${de(l.ende)}${l.von ? ', ' + l.von : ''})` : ''}: ${l.zusammen ? l.zusammen + ' · ' : ''}${statZeile(l.stat, pf)}` : '';
     }
     // Ende eines Laufs an den Gastgeber melden (die App schickt daraus eine Push-Nachricht)
     function melden(pf, stat, still) {
@@ -2548,7 +2557,8 @@
         ende(o = {}) {
           if (fertig) return fertig;
           fertig = statistik(pf, beginn, snap, o);
-          merken(pf, ich, { beginn, ende: SC.now(), von: exemplar(), stat: fertig });
+          const z = o.text ? String(o.text).replace(/\s+/g, ' ').trim().slice(0, 400) : '';
+          merken(pf, ich, Object.assign({ beginn, ende: SC.now(), von: exemplar(), stat: fertig }, z ? { zusammen: z } : {}));
           melden(pf, fertig, false);
           return fertig;
         },
@@ -32718,7 +32728,7 @@
         } });
     }
     function ernFertig(man, text, abgebrochen = false) {
-      const stat = SC.Scans.manuell('eronity', man).ende({ abgebrochen });
+      const stat = SC.Scans.manuell('eronity', man).ende({ abgebrochen, text });
       (SC.ScanDialog.laufVon('eronity') || ernLauf(true)).fertig(SC.Scans.statZeile(stat, 'eronity'), text);
     }
     function scanPanel(text, fertig) {
@@ -32735,6 +32745,18 @@
         fertig ? el('a', { href: '#', text: '✕', onclick: (e) => { e.preventDefault(); p.remove(); } }) : null].filter(Boolean));
     }
     async function opaScanStarten(modus, quellen = { alle: true }, still = false) {
+      // 0.15.1: läuft schon ein Scan (meist der Hintergrundscan), wird er abgelöst – vorher hing der Scan von Hand bei
+      //  „Starte …“, weil der laufende Scan den gemeinsamen Stand am Ende überschrieb
+      const lauf = scanStand();
+      const fremdLaeuft = () => { const x = scanStand(); return !!(x && x.running && x.tab !== SC.TAB_ID && Date.now() - (x.puls || 0) < 30000); };
+      if (lauf && lauf.running && (scanLaeuft || fremdLaeuft())) {
+        if (still) return;   // ein Hintergrundscan verdrängt keinen laufenden Scan
+        ernLauf();
+        try { const lv = SC.ScanDialog.laufVon('eronity'); if (lv) lv.text(omaT('Der Hintergrundscan wird angehalten …')); } catch (e) { /* egal */ }
+        lauf.running = false; lauf.why = 'abgelöst (Scan von Hand)'; SC.gs(K_SCAN, lauf);
+        for (let i = 0; i < 120 && scanLaeuft; i++) await SC.sleep(500);
+        if (lauf.tab !== SC.TAB_ID) await SC.sleep(4000);
+      }
       scanStopp = false;
       // 0.15: ein abgebrochener Lauf über „Alle Mitglieder“ (höchstens einen Tag alt) wird fortgesetzt, nicht neu begonnen;
       //  seine Treffer bleiben (die meisten sind schon blockiert oder stehen auf der Warteliste)
@@ -34315,6 +34337,13 @@
       }, true);
       window.addEventListener('scroll', tippZu, { passive: true });
       window.addEventListener('pagehide', tippZu);
+      // 0.15.1: beim Verlassen der Seite den eigenen Puls zurücknehmen – die nächste Seite übernimmt Blockieren und Scan
+      //  dann sofort statt erst nach 30 s
+      window.addEventListener('pagehide', () => {
+        try {
+          for (const k of [K_BST, K_SCAN]) { const x = SC.gm(k, null); if (x && x.running && x.tab === SC.TAB_ID) { x.puls = 0; SC.gs(k, x); } }
+        } catch (e) { /* egal */ }
+      });
     }
     function run() {
       try { tippWache(); } catch (e) { /* egal */ }
