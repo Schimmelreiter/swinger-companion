@@ -29222,11 +29222,15 @@ const __scGM = (() => {
       if (!xhPillenHoerer) {
         xhPillenHoerer = true;
         try {
+          // 0.15.1 (test4): nicht mit dem Kopf von damals neu zeichnen (die mobile Seite baut ihn neu auf, und nach einem
+          //  Seitenwechsel wäre es ein anderes Profil) – Marke und Pillen entfernen, profileBox() baut beides aus der
+          //  aktuellen Seite neu auf
           SC.F3.beiAenderung(() => setTimeout(() => {
-            const alt = document.getElementById('xhsc-pillen');
-            if (!alt && !document.getElementById('xhsc-prof')) return;
-            if (alt) alt.remove();
-            try { xhPillen(p, classify(p), h); } catch (e) { console.warn('[xHamster-SC] Pillen', e); }
+            const pi = document.getElementById('xhsc-pillen'), pr = document.getElementById('xhsc-prof');
+            if (!pi && !pr) return;
+            if (pi) pi.remove();
+            if (pr) pr.remove();
+            try { profileBox(); } catch (e) { console.warn('[xHamster-SC] Pillen', e); }
           }, 0));
         } catch (e) { /* egal */ }
       }
@@ -32624,7 +32628,7 @@ const __scGM = (() => {
       }
       return { liste, treffer: null, start: -1, schritt };
     }
-    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo }); } catch (e) { /* nur für die Tests */ }
+    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo, einreihen }); } catch (e) { /* nur für die Tests */ }
     async function ignoreAbgleichen() {
       const liste = {};
       for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
@@ -33415,6 +33419,29 @@ const __scGM = (() => {
       }
       return n;
     }
+    // 0.15.1 (test4): in die bestehende Warteliste einreihen statt sie zu ersetzen – vorher löschte ein einzelnes Blockieren
+    //  aus dem Profil die ganze Warteliste (bei Konto 2 über 8.000 Einträge) und setzte die Zähler zurück. Einzelne
+    //  Blockierungen kommen nach vorn, ein laufender Stand wird mit seinen Zählern weitergeführt.
+    function einreihen(neu, { vorne = false, still = false, man = null } = {}) {
+      const alt = SC.gm(K_BQ, []) || [];
+      const neuK = new Set(neu.map((x) => nk(x.n))), altK = new Set(alt.map((x) => nk(x && x.n)));
+      const q = vorne ? [...neu, ...alt.filter((x) => x && !neuK.has(nk(x.n)))] : [...alt, ...neu.filter((x) => !altK.has(nk(x.n)))];
+      SC.gs(K_BQ, q);
+      const b = SC.gm(K_BST, null);
+      if (b && b.running) {
+        b.gesamt = (b.done || 0) + (b.fail || 0) + q.length;
+        if (man && !b.man) b.man = man;
+        if (!still && !man) b.still = false;   // von Hand: Fortschritt zeigen
+        SC.gs(K_BST, b);
+        const fremd = b.tab !== SC.TAB_ID && Date.now() - (b.puls || 0) < 30000;
+        if (!bqLaeuft && !fremd) { bqStopp = false; blockLauf(); }
+      } else {
+        SC.gs(K_BST, { running: true, still: !!still, man, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
+        bqStopp = false;
+        blockLauf();
+      }
+      return q.length;
+    }
     async function blockStarten(liste, einzeln, still = false, man = null) {
       await schutzlistenAktuell(0);
       const ign = ignoriert();
@@ -33424,10 +33451,7 @@ const __scGM = (() => {
       if (!R.isOn() && !einzeln) return 0;                  // 0.14.2: Opa-Schutz inaktiv → nichts blockieren
       if (!q.length) { if (!still && !man) toastErn('Niemand zu blockieren'); return 0; }
       if (still || man) {
-        SC.gs(K_BQ, q);
-        SC.gs(K_BST, { running: true, still: !!still, man, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
-        bqStopp = false;
-        blockLauf();
+        einreihen(q, { still, man });
         return q.length;
       }
       const std = (q.length * 3.75 / 3600);
@@ -33436,10 +33460,7 @@ const __scGM = (() => {
         el('p', { class: 'ern-s-intro', text: 'Zurücknehmen geht einzeln in der Ignore-Liste (Kontakte › Ignoriert).' }),
       ], [knopf('Abbrechen', { tun: () => zu() }), knopf('Blockieren', { rot: true, tun: () => {
         zu();
-        SC.gs(K_BQ, q.map((x) => (einzeln ? Object.assign({}, x, { e: 1 }) : x)));
-        SC.gs(K_BST, { running: true, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
-        bqStopp = false;
-        blockLauf();
+        einreihen(q.map((x) => (einzeln ? Object.assign({}, x, { e: 1 }) : x)), { vorne: !!einzeln });
       } })]);
     }
     // 0.15: den Stand schreiben, ohne die Statistik-Übergabe des Scans (man) oder eine größere Gesamtzahl zu überschreiben
@@ -33450,6 +33471,14 @@ const __scGM = (() => {
       if (cur && (cur.gesamt || 0) > (st.gesamt || 0)) st.gesamt = cur.gesamt;
       SC.gs(K_BST, st);
     }
+    // 0.15.1 (test4): den erledigten Eintrag aus der *aktuellen* Warteliste nehmen – zwischen Lesen und Schreiben liegt ein
+    //  Abruf von mehreren Sekunden, in dem der Scan oder ein Blockieren von Hand Einträge anhängt; q.slice(1) verlor sie
+    const ausWarteliste = (x) => {
+      const k = x && x.n ? nk(x.n) : null;
+      const cur = SC.gm(K_BQ, []) || [];
+      const i = cur.findIndex((y) => (k === null ? y === x || !y || !y.n : y && y.n && nk(y.n) === k));
+      if (i >= 0) { cur.splice(i, 1); SC.gs(K_BQ, cur); }
+    };
     async function blockLauf() {
       if (bqLaeuft) return;
       let st = SC.gm(K_BST, null);
@@ -33476,7 +33505,7 @@ const __scGM = (() => {
           const x = q[0];
           // inzwischen geschützt (Fickliste, Kontakt, Whitelist)? auslassen. 0.15: gekürzte Nicks („…“ aus „Alle Mitglieder“
           //  vor 0.15) lassen sich nicht blockieren – verwerfen statt die Warteliste anzuhalten
-          if (!x || !x.n || /\.\.\.$|…$/.test(x.n) || aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { SC.gs(K_BQ, q.slice(1)); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
+          if (!x || !x.n || /\.\.\.$|…$/.test(x.n) || aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { ausWarteliste(x); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
           st.puls = Date.now(); bstSchreiben(st);
           blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''}`));   // 0.15: ohne fremden Nick
           let r;
@@ -33488,9 +33517,9 @@ const __scGM = (() => {
             st.fail++; fehlerFolge++; st.fehler = r.msg;   // 0.15: ohne Nick (Anzeige)
             // 0.15: ein Mitglied, das EroNity nicht findet (umbenannt, gelöscht), wird verworfen; angehalten wird nur bei
             //  fehlendem Formular (abgemeldet) oder fünf Fehlern hintereinander – nicht mehr schon beim ersten
-            if (r.hart || fehlerFolge >= 5) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; SC.gs(K_BQ, q); break; }
+            if (r.hart || fehlerFolge >= 5) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; break; }
           }
-          SC.gs(K_BQ, q.slice(1));
+          ausWarteliste(x);
           bstSchreiben(st);
           await SC.sleep(2000 + Math.random() * 3000);
         }

@@ -19,6 +19,11 @@ Neueste Version oben.
 - Nach den Tests (test3): Die Opa-Leiste im EroNity-Profil zeigt „blockiert“ sofort nach dem Blockieren, die Pillen im
   xHamster-Profil folgen einer Änderung in der Fickliste sofort (beides vorher erst nach dem Neuladen); ein Scan von Hand
   gleicht die Ignore-Liste nur noch ab, wenn der letzte Abgleich älter als 30 Minuten ist (schnelleres Ablösen).
+- Nach den Tests (test4): Blockieren von Hand (Profil, Treffer-Liste) ersetzte die ganze Warteliste und setzte die
+  Zähler zurück – jetzt wird eingereiht (einzelne vorn, ohne Doppelte), ein laufender Stand behält seine Zähler. Das
+  Blockieren nimmt den erledigten Eintrag aus der aktuellen Warteliste, statt sie mit dem Stand von vor dem Abruf zu
+  überschreiben (Treffer, die währenddessen dazukamen, gingen verloren). xHamster: Die Pillen bauen sich nach einer
+  Änderung der Fickliste aus der aktuellen Seite neu auf (vorher verschwanden sie auf der mobilen Seite ganz).
 - Moppel-Vermessung auf Poppen (XXL-Suche) und EroNity schreibt gebündelt wie auf JOYclub; die EroNity-Quallen-Suche
   stufte nach einer Regeländerung tausende Einträge mit je einem Schreibvorgang der großen Format-3-Daten neu ein.
 

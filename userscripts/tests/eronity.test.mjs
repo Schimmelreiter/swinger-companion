@@ -115,3 +115,24 @@ test('eroNity 0.15: Phone-Ansicht bekommt ein Menü, Hinweise deckend, Spalten g
   assert.ok(+r.o1 < +r.o0, 'Video Clips vor den Erotikbildern');
   await ctx.close();
 });
+
+test('eroNity 0.15.1: Blockieren von Hand reiht vorn ein, statt die Warteliste zu ersetzen', async () => {
+  const gm = {
+    vaf2_settings: { on: { v: true, src: false } },
+    ern_block_queue: [{ n: 'A1', t: 'm', a: '70' }, { n: 'A2', t: 'm', a: '71' }, { n: 'Neu', t: 'm', a: '72' }],
+    // läuft in einem anderen Tab (frischer Puls): hier wird nichts abgerufen
+    ern_block_stand: { running: true, done: 349, fail: 12, start: 1, tab: 'anderer', puls: Date.now() + 600000, why: '', gesamt: 364 },
+  };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.eronity.com/start.php', gm, init: 'window.__scEroTest = (x) => { window.__ero = x; }; window.__scTest = (SC) => { window.__SC = SC; };' });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!window.__ero && !!window.__SC))) await wait(100);
+  const r = await page.evaluate(() => {
+    window.__ero.einreihen([{ n: 'Neu', t: 'm', a: '72', e: 1 }], { vorne: true });
+    return { q: window.__SC.gm('ern_block_queue', []).map((x) => x.n), st: window.__SC.gm('ern_block_stand', null) };
+  });
+  assert.deepEqual(r.q, ['Neu', 'A1', 'A2'], 'vorn, ohne Doppelte, die alte Warteliste bleibt');
+  assert.equal(r.st.done, 349, 'Zähler bleiben');
+  assert.equal(r.st.fail, 12);
+  assert.equal(r.st.gesamt, 349 + 12 + 3);
+  await ctx.close();
+});
