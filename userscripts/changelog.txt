@@ -12,6 +12,12 @@ Neueste Version oben.
   übernimmt Stand und Zähler; der Hinweis „Der Hintergrundscan wird angehalten …“ bleibt sichtbar, solange gewartet
   wird; ein abgelöster Lauf über „Alle Mitglieder“ wird aufgehoben und beim nächsten Lauf fortgesetzt, auch wenn
   dazwischen ein Scan ohne „Alle Mitglieder“ lief.
+- Ladezeit (alle Plattformen): Tampermonkey liefert bei jedem Lesen eine vollständige Kopie. Viele Stellen lasen je
+  Mitglied auf der Seite eine große Liste (EroNity: Gedächtnis und Ignore-Liste; JOYclub: Ignore-Liste, Konten, Events;
+  Poppen und xHamster ebenso) – auf dem Fire TV über 40 s je Seitenaufbau. Gelesenes gilt jetzt bis zum Ende des
+  laufenden Schritts, auch JOYclubs zusammengesetzte Listen; Schreiben verwirft es.
+- Moppel-Vermessung auf Poppen (XXL-Suche) und EroNity schreibt gebündelt wie auf JOYclub; die EroNity-Quallen-Suche
+  stufte nach einer Regeländerung tausende Einträge mit je einem Schreibvorgang der großen Format-3-Daten neu ein.
 
 0.15.0 (09.12.2026, Zwischenversion – die Prüfungen auf dem Fire TV stehen noch aus)
 - EroNity: Nachrichten von Opas wurden nie erkannt (das erste <a> der Titelzeile ist ein leerer Anker) – jetzt werden sie

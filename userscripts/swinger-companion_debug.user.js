@@ -31,7 +31,37 @@
 // @downloadURL  https://raw.githubusercontent.com/Schimmelreiter/swinger-companion/main/userscripts/swinger-companion_debug.user.js
 // ==/UserScript==
 
+// 0.15.1: Tampermonkey liefert bei jedem GM_getValue eine vollständige Kopie. Viele Stellen lesen je Mitglied auf der
+//  Seite eine große Liste (Ignore-Listen, Gedächtnis, Konten); auf dem Fire TV kostete das über 40 s je Seitenaufbau.
+//  Gelesenes gilt deshalb bis zum Ende des laufenden Tasks (setTimeout 0). Schreiben und Löschen verwerfen den Eintrag,
+//  eine Änderung aus einem anderen Tab (Value-Change-Listener) ebenso. Achtung: Innerhalb eines Tasks teilen sich alle
+//  Leser dasselbe Objekt – wer es verändert, muss es auch schreiben.
+const __scGM = (() => {
+  const roh = { get: GM_getValue, set: GM_setValue, del: GM_deleteValue };
+  const c = new Map();
+  let t = 0;
+  const leeren = () => { c.clear(); t = 0; };
+  return {
+    get(k, d) {
+      let v;
+      if (c.has(k)) v = c.get(k);
+      else {
+        v = roh.get(k);
+        c.set(k, v);
+        if (!t) t = setTimeout(leeren, 0);
+      }
+      return v === undefined ? d : v;
+    },
+    set(k, v) { c.delete(k); return roh.set(k, v); },
+    del(k) { c.delete(k); return roh.del(k); },
+    vergessen(k) { if (k === undefined) leeren(); else c.delete(k); },
+    // eine Änderung (auch aus einem anderen Tab) verwirft den Eintrag, bevor der Hörer liest
+    hoeren(k, fn) { return GM_addValueChangeListener(k, (...a) => { c.delete(k); return fn(...a); }); },
+  };
+})();
 (function () {
+  // eslint-disable-next-line no-shadow
+  const GM_getValue = __scGM.get, GM_setValue = __scGM.set, GM_deleteValue = __scGM.del, GM_addValueChangeListener = __scGM.hoeren;
   'use strict';
   // =====================================================================
   // Kern: gemeinsam für alle Seiten
@@ -48,8 +78,13 @@
     const VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
     const now = () => Date.now();
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const gm = (k, d) => { try { const v = GM_getValue(k, d); return v === undefined ? d : v; } catch (e) { return d; } };
+    // 0.15.1: GM_getValue liefert bei jedem Aufruf eine vollständige Kopie. Wer je Mitglied auf der Seite eine große Liste
+    //  liest (Ignore-Liste, Gedächtnis, Konten), kopiert so schnell über 100 MB (Fire TV: über 40 s Ladezeit). Gelesenes
+    //  gilt deshalb bis zum Ende des laufenden Tasks; Schreiben über gs() verwirft den Eintrag.
+    //  Der Zwischenspeicher sitzt in GM_getValue selbst (Anfang der Datei), damit er für alle Module gilt.
+    const gm = (k, d) => { try { const v = GM_getValue(k); return v === undefined ? d : v; } catch (e) { return d; } };
     const gs = (k, v) => { try { GM_setValue(k, v); } catch (e) { /* voll? */ } };
+    const gmVergessen = (k) => __scGM.vergessen(k);
     const TAB_ID = (() => {
       let t = '';
       try { t = sessionStorage.getItem('sc_tab_id') || ''; if (!t) { t = now().toString(36) + Math.random().toString(36).slice(2, 8); sessionStorage.setItem('sc_tab_id', t); } } catch (e) { t = now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -241,7 +276,7 @@
         try { s.start(); } catch (e) { console.error(`[Swinger Companion] ${s.titel}`, e); }
       }
     }
-    return { DEBUG: SC_DEBUG, W, VER, TAB_ID, now, sleep, gm, gs, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
+    return { DEBUG: SC_DEBUG, W, VER, TAB_ID, now, sleep, gm, gs, gmVergessen, b64, unb64, b64url, haKey, haPost, sha16, esc, stable, haUrl, haUrlSet, SH, STORES, VERSIONED, dbKey, verKey, tabelle, beiAenderung, seite, starten, haAdresse, haFrage, haMelden, haGrund, haStatus, namensLink, vorrangPf };
   })();
 
   // =====================================================================
@@ -4034,17 +4069,25 @@
         }
         return st;
       }
+      // 0.15.1: das zusammengesetzte Objekt gilt bis zum Ende des Tasks – getIgnored()/getAccounts() je Karte setzten
+      //  sonst jedes Mal alle Einträge neu zusammen (JSON.parse je Eintrag). Schreiben verwirft es.
+      const bigKurz = new Map();
+      let bigKurzT = 0;
       function bigGet(name, d) {
+        if (bigKurz.has(name)) return bigKurz.get(name);
         const st = bigLoad(name);
         if (st.idb) st.snap = MEM.gen;
         if (!st.strs.size) return d === undefined || d === null ? (d === null ? null : {}) : d;
         const o = {};
         for (const [k, v] of st.strs) o[k] = JSON.parse(v);
         if (st.idb) MEM.snaps.set(o, MEM.gen); // Stand dieses Objekts (für den Löschschutz in bigSet)
+        bigKurz.set(name, o);
+        if (!bigKurzT) bigKurzT = setTimeout(() => { bigKurz.clear(); bigKurzT = 0; }, 0);
         return o;
       }
       // replace = alles ersetzen (Wiederherstellen); sonst werden Einträge, die nach dem letzten Lesen dazukamen, nicht gelöscht
       function bigSet(name, m, replace = false, wal = true) {
+        bigKurz.delete(name);
         const st = bigLoad(name);
         m = m || {};
         const changed = [];
@@ -4071,6 +4114,7 @@
       // einzelne Einträge (ohne die ganze Liste zu bauen)
       function bigGet1(name, key) { const v = bigLoad(name).strs.get(key); return v === undefined ? undefined : JSON.parse(v); }
       function bigSet1(name, key, v) {
+        bigKurz.delete(name);
         const st = bigLoad(name);
         if (st.idb) {
           if (st.early) { console.warn('[Alter-Filter] Schreiben vor dem Laden verworfen:', name); return; }
@@ -4095,8 +4139,9 @@
         for (const k of st.strs.keys()) if (idOfKey(k) === id) return k;
         return '';
       }
-      const gmGet = (k, d) => (BIG_KEYS.includes(k) ? bigGet(k, d) : GM_getValue(k, d));
-      const gmSet = (k, v) => (BIG_KEYS.includes(k) ? bigSet(k, v) : GM_setValue(k, v));
+      // 0.15.1: über SC.gm/SC.gs – je Task zwischengespeichert (siehe dort)
+      const gmGet = (k, d) => (BIG_KEYS.includes(k) ? bigGet(k, d) : SC.gm(k, d));
+      const gmSet = (k, v) => (BIG_KEYS.includes(k) ? bigSet(k, v) : SC.gs(k, v));
       // ---------- Login-Seite (identity.joyclub.com): „Angemeldet bleiben“ setzen, nur mit vom Browser ausgefüllten Feldern klicken,
       // automatisch höchstens 1× je 30 min (gemeinsam mit dem Login aus einem laufenden Scan) ----------
       if (location.hostname === 'identity.joyclub.com') {
@@ -26472,8 +26517,9 @@
         }
         if (lim > 18) plan.push({ t, to: lim - 1 });
       }
-      let found = 0, measured = 0, queries = 0;
+      let found = 0, measured = 0, queries = 0, nPuffer = 0;
       const stageN = [0, 0, 0, 0];
+      SC.Scans.pufferAn();   // 0.15.1: Vermessungen gebündelt schreiben (Format-3-Daten sind groß)
       try {
         for (let pi = 0; pi < plan.length && !ctx.stop(); pi++) {
           const p = plan[pi];
@@ -26491,6 +26537,7 @@
               const sg = bi ? mopStage(bi.lo) : 1;
               if (sg >= 0) stageN[sg]++;
               popMoppelMerken(m, bi, sg);
+              if (++nPuffer >= 25) { nPuffer = 0; SC.Scans.pufferLeeren(); }
               if (info.known) { res.xxlKnown = (res.xxlKnown || 0) + 1; d.xxlKnown = 1; }
               else if (info.fresh) {
                 res.xxlNew = (res.xxlNew || 0) + 1; d.xxlNew = 1;
@@ -26502,7 +26549,7 @@
           });
           measured += st.measured; queries += st.queries;
         }
-      } finally { await SearchGuard.restore(); }
+      } finally { SC.Scans.pufferLeeren(true); await SearchGuard.restore(); }
       res.xxlFound = found; res.xxlMeasured = measured; res.xxl1 = stageN[1]; res.xxl2 = stageN[2]; res.xxl3 = stageN[3]; res.xxlQueries = queries;
       ctx.outer && ctx.outer(1, 1);
       return res;
@@ -31603,8 +31650,8 @@
     if (window.top !== window) return;
     const K_HIDE = 'ern_hide';      // [{ sel, page ('' = alle Seiten), label, at }]
     const K_ON = 'ern_design_on';   // Design an/aus
-    const gm = (k, d) => { try { const v = GM_getValue(k); return v === undefined ? d : v; } catch (e) { return d; } };
-    const gs = (k, v) => { try { GM_setValue(k, v); } catch (e) { /* egal */ } };
+    const gm = SC.gm;   // 0.15.1: je Task zwischengespeichert
+    const gs = SC.gs;
     const page = () => location.pathname.replace(/\/+$/, '') || '/';
     const esc = SC.esc;
 
@@ -32353,7 +32400,7 @@
             await new Promise((r) => setTimeout(r, 2000));
             let noch = false;
             for (const st of seiten) if (ignoreEintraege(await ignoreSeite(st)).some((e) => nk(e.nick) === nk(nick))) noch = true;
-            if (!noch) { const ign = ignoriert(); delete ign[nk(nick)]; SC.gs(K_IGN, ign); return true; }
+            if (!noch) { const ign = ignoriert(); delete ign[nk(nick)]; SC.gs(K_IGN, ign); kurzWeg(K_IGN); return true; }
           }
           return false;
         }
@@ -32384,6 +32431,20 @@
       if (/mann/.test(t)) return 'm';
       return '';
     }
+    // ---- 0.15.1: Zwischenspeicher für einen Durchlauf. GM_getValue liefert jedes Mal eine vollständige Kopie; je Nick
+    //  die Ignore-Liste (bis mehrere hundert KB), die Fickliste-Nicks, die Kontakte und die Regeln zu lesen, kostete auf
+    //  dem Fire TV bei rund 100 Nicks über 40 s. Gültig bis zum nächsten Task (setTimeout 0); Schreiben leert ihn.
+    const kurzCache = new Map();
+    let kurzT = 0;
+    function kurz(k, fn) {
+      if (kurzCache.has(k)) return kurzCache.get(k);
+      const v = fn();
+      kurzCache.set(k, v);
+      if (!kurzT) kurzT = setTimeout(() => { kurzCache.clear(); kurzT = 0; }, 0);
+      return v;
+    }
+    const kurzWeg = (k) => { kurzCache.delete(k); };
+    const regeln = () => kurz('regeln', () => R.load());
     // ---- Gedächtnis
     let mitCache = null;
     const mitglieder = () => mitCache || (mitCache = SC.gm(K_MIT, {}) || {});
@@ -32404,9 +32465,9 @@
       const jahre = Math.floor((heute() - e[2]) / 365.25);   // seitdem gealtert
       return { typ: e[0], alter: alter.map((a) => a + jahre), tag: e[2] };
     }
-    const ignoriert = () => SC.gm(K_IGN, {}) || {};
+    const ignoriert = () => kurz(K_IGN, () => SC.gm(K_IGN, {}) || {});
     // ---- Einstufung nach den gemeinsamen Regeln
-    function einstufen(typ, alter, quelle, s = R.load()) {
+    function einstufen(typ, alter, quelle, s = regeln()) {
       const g = ['m', 'w', 'p'].find((k) => (s.groups[k].types || [k]).includes(typ));
       if (!g || !alter || !alter.length) return null;
       const G = s.groups[g];
@@ -32419,18 +32480,18 @@
     }
     // Nie einstufen oder blockieren (wie auf xHamster „immer ausgenommen“): ich selbst, Whitelist, Kontakte (Freundschaft)
     // und alle Personen der Fickliste (auch mit gleichem Nick auf einer anderen Plattform)
-    function aufNamensliste(nick, s = R.load()) {
+    function aufNamensliste(nick, s = regeln()) {
       const n = nk(nick);
       return !!n && !!R.aufWhitelist(nick, 'eronity', s);      // 0.10.0: je Plattform (Kern)
     }
-    function schutzGrund(nick, s = R.load()) {
+    function schutzGrund(nick, s = regeln()) {
       const n = nk(nick);
       if (!n) return '';
       if (n === nk(ichNick())) return 'Du selbst';
       if (aufNamensliste(nick, s)) return 'Whitelist';
-      if ((SC.gm('ern_fl_nicks', {}) || {})[n]) return 'Fickliste';
-      if ((SC.gm('ern_kontakte', {}) || {})[n]) return 'Kontakt';
-      if (p6Nicks()[n]) return 'P6';
+      if (kurz('ern_fl_nicks', () => SC.gm('ern_fl_nicks', {}) || {})[n]) return 'Fickliste';
+      if (kurz('ern_kontakte', () => SC.gm('ern_kontakte', {}) || {})[n]) return 'Kontakt';
+      if (kurz('p6', p6Nicks)[n]) return 'P6';
       return '';
     }
     // P6 Companion (eigenes Userscript): seine markierten EroNity-Nicks stehen im localStorage der Seite
@@ -32456,7 +32517,7 @@
         m[nk(n)] = 1;
         if (k.pf === 'eronity') st[nk(n)] = s0;
       }
-      SC.gs('ern_fl_nicks', m); SC.gs('ern_fl_nicks_at', Date.now());
+      SC.gs('ern_fl_nicks', m); SC.gs('ern_fl_nicks_at', Date.now()); kurzWeg('ern_fl_nicks');
       flStatusTeilen(st);
       return m;
     }
@@ -32469,7 +32530,7 @@
         if (!neu.length || !d.querySelector('.content_box a[href*="mycontacts.php"][href*="start="]')) break;
         await SC.sleep(800);
       }
-      SC.gs('ern_kontakte', m); SC.gs('ern_kontakte_at', Date.now());
+      SC.gs('ern_kontakte', m); SC.gs('ern_kontakte_at', Date.now()); kurzWeg('ern_kontakte');
       return m;
     }
     async function schutzlistenAktuell(max = 10 * 60000) {
@@ -32540,7 +32601,7 @@
     async function ignoreAbgleichen() {
       const liste = {};
       for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
-      SC.gs(K_IGN, liste);
+      SC.gs(K_IGN, liste); kurzWeg(K_IGN);
       SC.gs('ern_ign_at', Date.now());
       return liste;
     }
@@ -33158,7 +33219,14 @@
       // 0.14: Tatsachen gelten eine Woche, auch wenn ein anderes Exemplar sie geholt hat (Format 3)
       const frisch = (k) => (db[k].vm && Date.now() - db[k].vm < SC.Scans.FAKT_TAGE * 864e5) || !!SC.Scans.fakt('eronity', k);
       if (!q.mess) { q.mess = Object.keys(db).filter((k) => !frisch(k)); q.mi = 0; SC.gs(K_SCAN, st); }
-      for (const k of Object.keys(db)) if (!q.mess.includes(k)) ernMoppelGeteilt(k, db[k]);
+      // 0.15.1: gebündelt schreiben (eine Änderung der Stufen-Regeln traf sonst tausende Einträge mit je einem
+      //  Schreibvorgang der großen Format-3-Daten) und q.mess als Menge prüfen statt je Eintrag die Liste zu durchsuchen
+      SC.Scans.pufferAn();
+      let nPuffer = 0;
+      try {
+      const inMess = new Set(q.mess);
+      for (const k of Object.keys(db)) if (!inMess.has(k)) ernMoppelGeteilt(k, db[k]);
+      SC.Scans.pufferLeeren();
       while (q.mi < q.mess.length) {
         if (quHalt(st)) return;
         st.puls = Date.now(); SC.gs(K_SCAN, st);
@@ -33176,12 +33244,14 @@
             ernMoppelMerken(k, x, hs.map((h, i) => ({ h: +h, w: +ws[i] || undefined })), wert('Körperbau'));
           } catch (e) { /* nächstes Profil */ }
           if (q.mi % 5 === 4) SC.gs(K_QU, db);
+          if (++nPuffer >= 25) { nPuffer = 0; SC.Scans.pufferLeeren(); }
         }
         q.mi++;
         SC.gs(K_SCAN, st);
         await SC.sleep(1500 + Math.random() * 2000);
       }
       SC.gs(K_QU, db);
+      } finally { SC.Scans.pufferLeeren(true); }
     }
     // 0.14: Gedächtnis in Format 3 – Größe/Gewicht als Tatsache, Stufe je eigenem Ich
     const ERN_TYP = { w: 'Frau', p: 'Paar', m: 'Mann' };
@@ -33277,7 +33347,7 @@
       if (!ok) return { ok: false, msg: meldung.replace(/\s+/g, ' ').trim().slice(0, 160) || 'nicht in der Liste' };
       // 0.10.1: „Mitglied bereits auf deiner Ignoreliste“ kommt ebenfalls als Erfolg (tellok) – eigener Fall
       const schon = /bereits auf deiner Ignoreliste/i.test(meldung);
-      const ign = ignoriert(); ign[nk(nick)] = { nick, at: Date.now(), von: 'eronity-sc' }; SC.gs(K_IGN, ign);
+      const ign = ignoriert(); ign[nk(nick)] = { nick, at: Date.now(), von: 'eronity-sc' }; SC.gs(K_IGN, ign); kurzWeg(K_IGN);
       if (schon) SC.Dbg.add('eronity', 'Blocken', { nick: '(Profil)', ergebnis: 'war schon blockiert' });
       return schon ? { ok: true, schon: true } : { ok: true };
     }
