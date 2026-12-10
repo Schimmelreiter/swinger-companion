@@ -1,7 +1,7 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
-0.15.2 (in Arbeit, Testfassung für JOY+)
+0.15.2 (10.12.2026)
 - Moppel-Vermessung gilt 14 statt 7 Tage.
 - „Letzter Lauf“ behält die Zusammenfassung („Fertig: …“), auch wenn ein Hintergrundlauf auf einen Scan von Hand wartet
   und danach endet (EroNity).
@@ -24,6 +24,8 @@ Neueste Version oben.
   Einstellungen überschreiben, z. B. die visuelle Einstufung).
 - JOYclub: „Partys synchronisieren“ holt die Liste eines anderen eigenen Kontos aus Home Assistant; Export und Zwischenablage
   entfallen (ohne Home Assistant bleibt das Einfügen). Braucht die Integration ab 0.25.1.
+- Poppen: Ein frisch eingebautes Exemplar ersetzt die „Besonders bösen Popsters“ nicht mehr durch nackte IDs, solange
+  es die Nicks noch nicht kennt.
 
 0.15.1 (10.12.2026)
 - Fickliste (Fire TV): Neu zeichnen nach einer Synchronisierung warf den Fokus aus der Liste; er bleibt jetzt an derselben
