@@ -12,6 +12,10 @@ Neueste Version oben.
 - EroNity: Scan-Fenster wieder deckend (eine Regel der Seitengestaltung machte es durchsichtig).
 - JOYclub: Alters-Pille auf „Profilbesuche & Likes“ oben rechts, in Abstand, Größe und Form wie die Pillen der Seite, jetzt
   auch auf „Matches“, „Mag ich“ und „Besuchte Profile“ (dort nur Anzeige, kein Scan).
+- JOYclub mobil: Die Quallen-Liste bleibt direkt unter der Fickliste, auch wenn die Seite das Menü neu aufbaut.
+- EroNity: „Abbrechen“, während ein Scan von Hand auf das Ende des Hintergrundscans wartet, verhindert jetzt den Start;
+  die Vorbereitung der Vermessung prüft in Häppchen auf Anhalten (vorher bis zu einer Minute Wartezeit).
+- Fenster „Partys synchronisieren“ passt auf dem Smartphone in den sichtbaren Bereich.
 - JOYclub: „Partys synchronisieren“ holt die Liste eines anderen eigenen Kontos aus Home Assistant; Export und Zwischenablage
   entfallen (ohne Home Assistant bleibt das Einfügen). Braucht die Integration ab 0.25.1.
 

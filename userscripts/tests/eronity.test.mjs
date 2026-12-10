@@ -175,11 +175,14 @@ test('eroNity 0.15.2: Scan-Fenster deckend (die Regel für durchsichtige Seitenb
     window.__SC.ScanDialog.lauf({ pf: 'eronity', titel: 'Test', abbrechen: () => {} });
     await new Promise((res) => setTimeout(res, 300));
     const bg = (sel) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).backgroundColor : null; };
-    return { hg: bg('.sc-sd-hg'), box: bg('.sc-sd'), bahn: bg('.sc-sd-bahn'), seite: bg('#thebody .content_box') };
+    const p = document.createElement('div'); p.className = 'ern-pop-hg'; p.innerHTML = '<div class="ern-pop">x</div>'; document.body.append(p);
+    return { hg: bg('.sc-sd-hg'), box: bg('.sc-sd'), bahn: bg('.sc-sd-bahn'), seite: bg('#thebody .content_box'), ernHg: bg('.ern-pop-hg'), ernPop: bg('.ern-pop') };
   });
   assert.equal(r.seite, 'rgba(0, 0, 0, 0)', 'die Regel greift auf der Seite');
   assert.equal(r.box, 'rgb(31, 32, 35)');
   assert.equal(r.hg, 'rgba(0, 0, 0, 0.6)');
   assert.equal(r.bahn, 'rgb(58, 59, 62)');
+  assert.equal(r.ernPop, 'rgb(36, 38, 43)', 'EroNity-eigenes Auswahlfenster bleibt deckend (0.15.2-test1)');
+  assert.equal(r.ernHg, 'rgba(0, 0, 0, 0.6)');
   await ctx.close();
 });

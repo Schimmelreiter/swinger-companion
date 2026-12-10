@@ -7367,7 +7367,8 @@ const __scGM = (() => {
       }
       // Popup-Grundgerüst (dunkler Kasten in der Bildschirmmitte)
       const POPUP_BOX_CSS = 'background:#1d2023;color:#fff;font:14px/1.5 system-ui,sans-serif;padding:18px 20px;border-radius:10px;' +
-        'max-width:440px;width:calc(100% - 32px);max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+        'max-width:440px;width:calc(100% - 32px);max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+      // 0.15.2 (test1): 100dvh – auf dem Smartphone ist 100vh höher als der sichtbare Bereich, der Titel war oben angeschnitten
       const opaIconSvg = (h = 22) => `<svg viewBox="0 0 640 1280" width="${Math.round(h * 0.58)}" height="${h}" style="fill:currentColor;flex:none" aria-hidden="true">` +
         `${nickG()}</svg>`;
 
@@ -13409,6 +13410,10 @@ const __scGM = (() => {
             if (fl) fl.after(li); else menu.appendChild(li);
           }
           if (!figCfg().on) menu.querySelector('.jaf-menu-qu')?.remove();
+          // 0.15.2: die Quallen-Liste gehört direkt unter die Fickliste – baut die Seite das Menü neu auf (mobil), landete sie
+          //  sonst ganz unten bei „Hilfe & Support“
+          { const fl = menu.querySelector('.jaf-menu-fl'), qu = menu.querySelector('.jaf-menu-qu');
+            if (fl && qu && fl.nextElementSibling !== qu) fl.after(qu); }
           if (!menu.querySelector('.jaf-menu-on')) {
             // 0.8.0: Hauptschalter „Opa-Schutz aktiv“ (global, wie im Profil-Menü auf Poppen)
             const on = SC.Regeln.load().on !== false;
@@ -21013,6 +21018,7 @@ const __scGM = (() => {
         const s = G.get('scan_state', null);
         if (s && s.running && !s.done && now() - (s.ts || s.at || 0) > 6 * 3600000) {
           s.running = false; s.stopped = true; s.why = 'unterbrochen'; G.set('scan_state', s);
+          console.info('[Swinger Companion] Poppen: Scan ohne Herzschlag seit über 6 h gilt als unterbrochen');
         }
         return s;
       },
@@ -31749,9 +31755,11 @@ const __scGM = (() => {
       #ern-links > .ern-ol { background: #1b1c20 !important; border-radius: 10px !important; padding: 4px !important; overflow: hidden !important; }
       #ern-links #widescreen2 { display: block !important; width: auto !important; float: none !important; margin: 0 !important; position: static !important; background: #1b1c20 !important; border-radius: 10px !important; overflow: hidden !important; }
       @media (max-width: 1100px) { #ern-links { display: none !important; } }
-      #thebody div:not([class^="sc-"]):not([class*=" sc-"]), #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
+      #thebody div, #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
         background-color: transparent !important; border-color: #2e3036 !important; color: inherit; }
-      /* 0.15.2: gemeinsame Fenster des Skripts (Scan-Fenster usw.) deckend – die Regel darüber machte sie durchsichtig */
+      /* 0.15.2: gemeinsame Fenster des Skripts (Scan-Fenster usw.) deckend – die Regel darüber machte sie durchsichtig.
+         Bewusst als eigene Regeln mit #thebody (höhere Gewichtung) und nicht als :not() in der Regel darüber: :not() hebt
+         deren Gewichtung über die der EroNity-eigenen Fenster (.ern-pop), die dann durchsichtig wurden (0.15.2-test1) */
       #thebody .sc-sd-hg { background-color: rgba(0,0,0,.6) !important; }
       #thebody .sc-sd { background-color: #1f2023 !important; }
       #thebody .sc-sd .sc-sd-q { background-color: #2a2b2e !important; }
@@ -32878,6 +32886,7 @@ const __scGM = (() => {
       const st = SC.gm(K_SCAN, null);
       if (st && st.running && Date.now() - (st.puls || st.at || 0) > LAUF_ALT) {
         st.running = false; st.why = 'unterbrochen'; SC.gs(K_SCAN, st);
+        console.info('[Swinger Companion] EroNity: Scan ohne Puls seit über 6 h gilt als unterbrochen');
       }
       return st;
     }
@@ -32916,13 +32925,21 @@ const __scGM = (() => {
       const fremdLaeuft = () => { const x = scanStand(); return !!(x && x.running && x.tab !== SC.TAB_ID && Date.now() - (x.puls || 0) < 30000); };
       if (lauf && lauf.running && (scanLaeuft || fremdLaeuft())) {
         if (still) return;   // ein Hintergrundscan verdrängt keinen laufenden Scan
+        scanStopp = false;   // 0.15.2: „Abbrechen“ während des Wartens zählt (vorher danach zurückgesetzt)
         ernLauf();
         // 0.15.1 (test2): den Hinweis während des Wartens immer wieder setzen – das Fenster schreibt sonst „Starte …“ darüber
         const hinweis = () => { try { const lv = SC.ScanDialog.laufVon('eronity'); if (lv) lv.text(omaT('Der Hintergrundscan wird angehalten …')); } catch (e) { /* egal */ } };
         hinweis();
         lauf.running = false; lauf.why = 'abgelöst (Scan von Hand)'; SC.gs(K_SCAN, lauf);
-        for (let i = 0; i < 120 && scanLaeuft; i++) { await SC.sleep(500); if (i % 2) hinweis(); }
-        if (lauf.tab !== SC.TAB_ID) for (let i = 0; i < 8; i++) { await SC.sleep(500); hinweis(); }
+        for (let i = 0; i < 120 && scanLaeuft && !scanStopp; i++) { await SC.sleep(500); if (i % 2) hinweis(); }
+        if (lauf.tab !== SC.TAB_ID) for (let i = 0; i < 8 && !scanStopp; i++) { await SC.sleep(500); hinweis(); }
+        // 0.15.2 (test1): während des Wartens abgebrochen → nicht mehr starten
+        if (scanStopp) {
+          scanStopp = false;
+          const lv = SC.ScanDialog.laufVon('eronity');
+          if (lv) lv.fertig('', 'Abgebrochen, bevor der Scan begann.');
+          return;
+        }
       }
       scanStopp = false;
       // 0.15: ein abgebrochener Lauf über „Alle Mitglieder“ (höchstens einen Tag alt) wird fortgesetzt, nicht neu begonnen;
@@ -33327,14 +33344,27 @@ const __scGM = (() => {
       if (SC.gm('ern_vermessen', true) === false) return;
       // 0.14: Tatsachen gelten FAKT_TAGE lang, auch wenn ein anderes Exemplar sie geholt hat (Format 3)
       const frisch = (k) => (db[k].vm && Date.now() - db[k].vm < SC.Scans.FAKT_TAGE * 864e5) || !!SC.Scans.fakt('eronity', k);
-      if (!q.mess) { q.mess = Object.keys(db).filter((k) => !frisch(k)); q.mi = 0; SC.gs(K_SCAN, st); }
+      // 0.15.2 (test1): bei zehntausenden Einträgen in Häppchen, mit Prüfung auf Anhalten – sonst wartete ein Scan von Hand
+      //  bis zu einer Minute auf das Ende dieses Hintergrundlaufs
+      if (!q.mess) {
+        const alle = Object.keys(db), mess = [];
+        for (let i = 0; i < alle.length; i++) {
+          if (!frisch(alle[i])) mess.push(alle[i]);
+          if (i % 500 === 499) { if (quHalt(st)) return; await SC.sleep(0); }
+        }
+        q.mess = mess; q.mi = 0; SC.gs(K_SCAN, st);
+      }
       // 0.15.1: gebündelt schreiben (eine Änderung der Stufen-Regeln traf sonst tausende Einträge mit je einem
       //  Schreibvorgang der großen Format-3-Daten) und q.mess als Menge prüfen statt je Eintrag die Liste zu durchsuchen
       SC.Scans.pufferAn();
       let nPuffer = 0;
       try {
       const inMess = new Set(q.mess);
-      for (const k of Object.keys(db)) if (!inMess.has(k)) ernMoppelGeteilt(k, db[k]);
+      { const alle = Object.keys(db);
+        for (let i = 0; i < alle.length; i++) {
+          if (!inMess.has(alle[i])) ernMoppelGeteilt(alle[i], db[alle[i]]);
+          if (i % 500 === 499) { if (quHalt(st)) return; await SC.sleep(0); }
+        } }
       SC.Scans.pufferLeeren();
       while (q.mi < q.mess.length) {
         if (quHalt(st)) return;
