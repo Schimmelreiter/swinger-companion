@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.15.1
+// @version      0.15.2
 // @description  Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -2483,7 +2483,7 @@ const __scGM = (() => {
     const PFS = ['joyclub', 'poppen', 'eronity', 'xhamster'];
     const INTERVALLE = [[6, 'alle 6 Stunden'], [12, 'alle 12 Stunden'], [24, 'täglich'], [0, 'nie']];
     const WARTEN = 30 * 60000;           // auf einen anderswo begonnenen Scan so lange warten
-    const FAKT_TAGE = 7;                 // Größe/Gewicht gelten so lange
+    const FAKT_TAGE = 14;                // Größe/Gewicht gelten so lange (0.15.2: 14 statt 7 Tage)
     const K_STAND = 'sc_scans_stand', K_LOCK = 'sc_scans_lock', K_SPERRE = 'sc_scans_sperre';
     const K_LAUF = 'sc_scans_lauf';      // { <pf>: { ich, beginn, fertig: [Schritte], at } } – Wiederaufnahme nach Seitenwechsel
     const LAUF_MAX = 6 * 3600000;        // ein länger unterbrochener Lauf gilt als abgebrochen
@@ -2684,7 +2684,7 @@ const __scGM = (() => {
 
     // ---------- Moppel-Gedächtnis in Format 3 ----------
     const kid = (pf, uid) => SC.FL.kontoId(pf, uid);
-    // Tatsachen eines Kontos, wenn höchstens eine Woche alt (sonst null → neu aufrufen)
+    // Tatsachen eines Kontos, wenn höchstens FAKT_TAGE alt (sonst null → neu aufrufen)
     function fakt(pf, uid, jetzt = SC.now()) {
       try {
         const k = SC.F3.view().konto[kid(pf, uid)];
@@ -2803,7 +2803,7 @@ const __scGM = (() => {
       laufStand(pf, { ich, beginn, snap, fertig: [...fertig], at: SC.now() });
       let stopp = false, fehler = null;
       const ctx = {
-        pf, ich, bedarf, still: true, beginn,
+        pf, ich, bedarf, still: true, beginn, zusammen: '',
         stop: () => stopp || !erlaubt(),
         abbrechen: () => { stopp = true; },
         unsichtbar: (fn) => unsichtbar(pf, a, fn),
@@ -2823,7 +2823,10 @@ const __scGM = (() => {
       finally {
         clearInterval(puls);
         stat = statistik(pf, beginn, snap, { abgebrochen: !!fehler || stopp });
-        merken(pf, ich, { beginn, ende: SC.now(), von: exemplar(), stat });
+        // 0.15.2: Zusammenfassung der Plattform (z. B. „Fertig: … gesehen, … Treffer“) auch beim Hintergrundlauf – er
+        //  wartet auch auf einen Scan von Hand und schrieb danach seinen Stand ohne sie über den des Scans von Hand
+        const z = ctx.zusammen ? String(ctx.zusammen).replace(/\s+/g, ' ').trim().slice(0, 400) : '';
+        merken(pf, ich, Object.assign({ beginn, ende: SC.now(), von: exemplar(), stat }, z ? { zusammen: z } : {}));
         melden(pf, stat, true);
         laufStand(pf, null);
         lock(pf, false);
@@ -3018,7 +3021,7 @@ const __scGM = (() => {
       hg.innerHTML = `<div class="sc-sd" role="dialog" aria-modal="true" style="--sc-akzent:${s.akzent};--sc-text:${s.text};--sc-rund:${s.rund};--sc-font:${s.font}">
         <header>${o.icon || ''}<span>${esc(o.titel)}</span></header>
         <section><p class="sc-sd-stand" data-r="text">Starte …</p>
-          <div style="height:8px;border-radius:4px;background:#3a3b3e;overflow:hidden;margin:0 0 12px"><div data-r="balken" style="height:100%;width:0;background:var(--sc-akzent);transition:width .3s"></div></div>
+          <div class="sc-sd-bahn" style="height:8px;border-radius:4px;background:#3a3b3e;overflow:hidden;margin:0 0 12px"><div data-r="balken" style="height:100%;width:0;background:var(--sc-akzent);transition:width .3s"></div></div>
           <p class="sc-sd-hinweis" data-r="stat" style="display:none"></p></section>
         <footer data-r="knoepfe"></footer></div>`;
       const box = hg.querySelector('.sc-sd'), $ = (r) => box.querySelector(`[data-r="${r}"]`);
@@ -8781,14 +8784,50 @@ const __scGM = (() => {
         closeBgPopup();
         bgBar2(null);
         bgTitle('Partys synchronisieren', false);
-        bgUi('', 'Partys dieses Kontos exportieren oder die Liste eines anderen Kontos übernehmen.', null, '');
         bgPopup().querySelector('.jaf-bg-barwrap').style.display = 'none';
         bgBody(null);
-        bgButtons([
-          { label: 'Exportieren', fn: () => psExport() },
-          { label: 'Importieren', fn: () => psImport() },
-          { label: 'Abbrechen', fn: closeBgPopup, focus: true },
-        ]);
+        // 0.15.2: die Liste eines anderen eigenen Kontos kommt aus Home Assistant (jedes Konto meldet seine Partys ohnehin
+        //  dorthin) – kein Export und keine Zwischenablage mehr. Ohne Home Assistant bleibt das Einfügen einer Liste.
+        if (!SC.haAdresse(SC.haUrl())) {
+          bgUi('', 'Ohne Home Assistant: Liste eines anderen Kontos einfügen (dort „Exportieren“).', null, '');
+          bgButtons([{ label: 'Exportieren', fn: () => psExport() }, { label: 'Importieren', fn: () => psImport() }, { label: 'Abbrechen', fn: closeBgPopup, focus: true }]);
+          return;
+        }
+        psAusHa();
+      }
+      // Partylisten der eigenen Konten aus Home Assistant (kind „partys“) → Auswahl des Kontos → psChoose
+      async function psAusHa() {
+        bgUi('', 'Hole die Partylisten Deiner Konten aus Home Assistant …', null, '');
+        bgButtons([{ label: 'Abbrechen', fn: closeBgPopup, focus: true }]);
+        let konten;
+        try {
+          const r = await SC.haFrage(SC.haUrl(), { kind: 'partys', platform: 'joyclub' });
+          if (!r || !r.ok || !Array.isArray(r.konten)) throw new Error((r && r.error) || 'keine Antwort (Integration aktuell?)');
+          konten = r.konten;
+        } catch (e) {
+          bgUi('Home Assistant nicht erreichbar', e.message || String(e), null, '');
+          bgButtons([{ label: 'Liste einfügen', fn: () => psImport() }, { label: 'Schließen', fn: closeBgPopup, focus: true }]);
+          return;
+        }
+        if (!document.getElementById('jaf-bg-popup')) return;
+        const ich = ownAccount();
+        const andere = konten.filter((k) => String(k.uid || '') !== String(ich.id || '') && norm(k.nick || '') !== norm(ich.name || ''));
+        if (!andere.length) {
+          bgUi('Kein anderes Konto', 'Home Assistant kennt kein anderes eigenes JOYclub-Konto mit Partys.', null, '');
+          bgButtons([{ label: 'Schließen', fn: closeBgPopup, focus: true }]);
+          return;
+        }
+        bgUi('Liste übernehmen von …', 'Stand und Vollständigkeit laut Home Assistant. Ein Konto meldet seine Partys, wenn es im Browser oder in der App auf JOYclub unterwegs ist.', null, '');
+        const tage = (t) => (t ? Math.floor((Date.now() - t) / 86400000) : null);
+        bgButtons([...andere.map((k) => {
+          const nA = (k.events || []).filter((e) => e.status === 'Angemeldet').length, n = (k.events || []).length, alt = tage(k.at);
+          const hint = !k.at ? 'noch nie gemeldet – erst einmal mit diesem Konto JOYclub öffnen'
+            : `Stand ${fmtTs(k.at)}${alt >= 1 ? ` (vor ${alt} ${alt === 1 ? 'Tag' : 'Tagen'})` : ''} · ${n} Partys, ${nA} angemeldet${k.complete ? '' : ' · ⚠ unvollständig'}`;
+          return { label: k.nick || k.title || '?', hint, fn: () => {
+            if (!n) { bgUi('Keine Partys', `${k.nick || '?'}: in Home Assistant stehen keine kommenden Partys.`, null, ''); bgButtons([{ label: 'Zurück', fn: () => psAusHa() }, { label: 'Schließen', fn: closeBgPopup, focus: true }]); return; }
+            psChoose({ format: PS_FORMAT, v: 1, account: k.nick || k.title || '', accountId: k.uid || '', ts: k.at || Date.now(), unvollstaendig: !k.complete, events: k.events });
+          } };
+        }), { label: 'Abbrechen', fn: closeBgPopup, focus: true }]);
       }
       async function psExport() {
         bgBody(null);
@@ -8836,7 +8875,7 @@ const __scGM = (() => {
         if (!same) rememberOwnAccount(String(d.accountId || ''), d.account || '');
         bgUi(`Liste von ${d.account || '?'} vom ${fmtTs(d.ts)}`,
           `${evs.length} kommende Partys: ${nA} angemeldet (inkl. Warteliste), ${evs.length - nA} vorgemerkt`, null,
-          same ? '⚠ Die Liste stammt aus diesem Konto.' : '');
+          [same ? '⚠ Die Liste stammt aus diesem Konto.' : '', d.unvollstaendig ? '⚠ Der Stand in Home Assistant ist unvollständig – Abmelden und „nicht mehr merken“ nur mit Vorsicht.' : ''].filter(Boolean).join('\n'));
         bgBody(null);
         const go = (opt) => () => psPrepare(opt, evs);
         bgButtons([
@@ -20928,7 +20967,7 @@ const __scGM = (() => {
     // Zwischenstand der gerade laufenden Quelle (judge und XXL zählen hier mit; am Ende der Quelle zählt deren Ergebnis)
     var scanLive = null;   // var: judge kann theoretisch vor dieser Zeile laufen
     function scanLiveAdd(r) { if (scanLive && r) addRes(scanLive, r); }
-    const scanActive = () => { const s = G.get('scan_state', null); return !!(s && s.running); };
+    const scanActive = () => { const s = Scan.live(); return !!(s && s.running); };   // 0.15.2: mit Prüfung auf veraltete Läufe
 
     function statsHtml(total) {
       return `<span>Mitglieder gelesen</span><b>${fmtN(total.total)}</b><span>Über der Grenze</span><b>${fmtN(total.hits)}</b>` +
@@ -20958,7 +20997,14 @@ const __scGM = (() => {
     // ---------- Hintergrund-Scan (ein Tab führt, andere zeigen nur an; Übernahme bei Tab-Schließung) ----------
     const Scan = {
       running: false, stopFlag: false, still: false,   // still (0.14): Hintergrundscan, keine Meldungen
-      live() { return G.get('scan_state', null); },
+      // 0.15.2: ein Lauf ohne Herzschlag seit 6 Stunden gilt als unterbrochen – sonst übernahm ein Tab ihn Tage später
+      live() {
+        const s = G.get('scan_state', null);
+        if (s && s.running && !s.done && now() - (s.ts || s.at || 0) > 6 * 3600000) {
+          s.running = false; s.stopped = true; s.why = 'unterbrochen'; G.set('scan_state', s);
+        }
+        return s;
+      },
       patch(p) { const s = { ...(this.live() || {}), ...p, ts: now(), tab: TAB_ID }; G.set('scan_state', s); Bus.emit('scan', s); return s; },
       async start(keys) {
         if (this.running || scanActive()) { if (!this.still) toast('Es läuft bereits ein Scan.'); return; }
@@ -31692,8 +31738,14 @@ const __scGM = (() => {
       #ern-links > .ern-ol { background: #1b1c20 !important; border-radius: 10px !important; padding: 4px !important; overflow: hidden !important; }
       #ern-links #widescreen2 { display: block !important; width: auto !important; float: none !important; margin: 0 !important; position: static !important; background: #1b1c20 !important; border-radius: 10px !important; overflow: hidden !important; }
       @media (max-width: 1100px) { #ern-links { display: none !important; } }
-      #thebody div, #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
+      #thebody div:not([class^="sc-"]):not([class*=" sc-"]), #thebody td, #thebody th, #thebody table, #thebody form, #thebody nav, #thebody section {
         background-color: transparent !important; border-color: #2e3036 !important; color: inherit; }
+      /* 0.15.2: gemeinsame Fenster des Skripts (Scan-Fenster usw.) deckend – die Regel darüber machte sie durchsichtig */
+      #thebody .sc-sd-hg { background-color: rgba(0,0,0,.6) !important; }
+      #thebody .sc-sd { background-color: #1f2023 !important; }
+      #thebody .sc-sd .sc-sd-q { background-color: #2a2b2e !important; }
+      #thebody .sc-sd .sc-sd-bahn { background-color: #3a3b3e !important; }
+      #thebody .sc-sd [data-r="balken"] { background-color: var(--sc-akzent) !important; }
       /* 0.15: nichts Durchsichtiges über dem Inhalt – Hinweise (Mouse-over), Altersabfrage und Cookie-Balken deckend und lesbar */
       #thebody #ttttip, #thebody .jq_tt, #ttttip, .jq_tt { background: #24262b !important; color: #e4e4e7 !important; opacity: 1 !important;
         border: 1px solid #4a4e57 !important; border-radius: 8px !important; box-shadow: 0 6px 20px rgba(0,0,0,.6) !important; padding: 6px 10px !important; }
@@ -32628,7 +32680,7 @@ const __scGM = (() => {
       }
       return { liste, treffer: null, start: -1, schritt };
     }
-    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo, einreihen }); } catch (e) { /* nur für die Tests */ }
+    try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo, einreihen, scanStand: () => scanStand(), bstNeu: (o, n) => bstNeu(o, n) }); } catch (e) { /* nur für die Tests */ }
     async function ignoreAbgleichen() {
       const liste = {};
       for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
@@ -32808,7 +32860,16 @@ const __scGM = (() => {
     // ---- Opa-Scan über „Alle Mitglieder“ (Probelauf; Blockieren erst nach Freigabe)
     let scanLaeuft = false;
     let scanStopp = false;   // Stopp-Knopf in diesem Tab
-    function scanStand() { return SC.gm(K_SCAN, null); }
+    // 0.15.2: ein Lauf ohne Puls seit 6 Stunden gilt als unterbrochen (Tab oder App ohne Abmeldung beendet) – sonst
+    //  setzte ein Hintergrundlauf ihn Tage später fort; „Alle Mitglieder“ setzt danach trotzdem an der alten Seite fort
+    const LAUF_ALT = 6 * 3600000;
+    function scanStand() {
+      const st = SC.gm(K_SCAN, null);
+      if (st && st.running && Date.now() - (st.puls || st.at || 0) > LAUF_ALT) {
+        st.running = false; st.why = 'unterbrochen'; SC.gs(K_SCAN, st);
+      }
+      return st;
+    }
     // 0.14.2: Fortschritt im gemeinsamen Aufbau (In den Hintergrund / Abbrechen, am Ende Statistik und Schließen)
     function ernLauf(versteckt = false) {
       return SC.ScanDialog.lauf({ pf: 'eronity', titel: SC.pfPlus('eronity') + '-Scan', icon: OPA_SVG(28), versteckt,
@@ -32865,7 +32926,7 @@ const __scGM = (() => {
       const weiter = !!alt;
       if (quellen.alle !== false) SC.gs(K_SCAN_ALLE, null);
       const st = { running: true, still, modus, start: weiter ? alt.start : 0, seiten: weiter ? alt.seiten || 0 : 0, gesehen: weiter ? alt.gesehen || 0 : 0,
-        treffer: weiter ? alt.treffer || 0 : 0, max: weiter ? alt.max || 0 : 0, fortgesetzt: weiter, at: weiter ? alt.at : Date.now(), tab: SC.TAB_ID, why: '',
+        treffer: weiter ? alt.treffer || 0 : 0, max: weiter ? alt.max || 0 : 0, fortgesetzt: weiter, at: weiter ? alt.at : Date.now(), puls: Date.now(), tab: SC.TAB_ID, why: '',
         alle: quellen.alle !== false,
         // 0.15: weitere Quellen (Interaktionen, Online-Liste, Events) zwischen „Alle Mitglieder“ und der Quallen-Suche
         qn: (quellen.inter || quellen.online || quellen.events) ? { liste: ['inter', 'online', 'events'].filter((k) => quellen[k]), i: 0, gesehen: 0, treffer: 0, profile: 0, ohneAlter: 0, events: 0 } : null,
@@ -32934,9 +32995,12 @@ const __scGM = (() => {
         const weiterBlock = st.why === 'fertig' && st.modus === 'block' && R.isOn();
         // 0.15 (test2): Zusammenfassung mit den weiteren Quellen und der Dauer; das Blockieren hängt seine Zahlen an
         const min = Math.max(1, Math.round((Date.now() - (st.at || Date.now())) / 60000));
-        const zusammen = `${st.why === 'fertig' ? 'Fertig' : 'Abgebrochen (' + st.why + ')'}: ${st.gesehen} gesehen, ${st.treffer} Treffer` +
-          (st.qn ? ` · weitere Quellen: ${st.qn.gesehen} eingestuft, ${st.qn.treffer} Treffer, ${st.qn.profile} Profile nachgesehen${st.qn.ohneAlter ? `, ${st.qn.ohneAlter} ohne Alter` : ''}${st.qn.events ? `, ${st.qn.events} Events` : ''}` : '') +
-          ` · ${min} min.`;
+        // 0.15.2: auch die Quallen-Suche nennen; „0 gesehen, 0 Treffer“ nur, wenn „Alle Mitglieder“ wirklich lief
+        const teile = [];
+        if (st.alle !== false || st.gesehen || st.treffer) teile.push(`${st.gesehen} gesehen, ${st.treffer} Treffer`);
+        if (st.qn) teile.push(`${teile.length ? 'weitere Quellen: ' : ''}${st.qn.gesehen} eingestuft, ${st.qn.treffer} Treffer, ${st.qn.profile} Profile nachgesehen${st.qn.ohneAlter ? `, ${st.qn.ohneAlter} ohne Alter` : ''}${st.qn.events ? `, ${st.qn.events} Events` : ''}`);
+        if (st.qu) teile.push(`${quallenName()}: ${st.qu.gefunden || 0} gefunden (${st.qu.neu || 0} neu), ${st.qu.gemessen || 0} vermessen`);
+        const zusammen = `${st.why === 'fertig' ? 'Fertig' : 'Abgebrochen (' + st.why + ')'}: ${teile.join(' · ') || 'nichts gelesen'} · ${min} min.`;
         // 0.15: das Blockieren läuft schon seit der ersten Seite; am Ende nur noch den Rest einreihen und dem Lauf die
         //  Statistik dieses Scans mitgeben (er beendet den Fortschritt, sobald die Warteliste leer ist)
         // 0.15 (test3): die Zusammenfassung sofort zeigen und speichern; das Blockieren läuft danach still weiter und
@@ -32949,6 +33013,7 @@ const __scGM = (() => {
         }, 500);
         else if (st.man) setTimeout(() => ernFertig(st.man, zusammen, st.why !== 'fertig'), 0);
         st.ende = Date.now();
+        st.zusammen = zusammen;   // 0.15.2: für „Letzter Lauf“ eines Hintergrundlaufs, der auf diesen Scan gewartet hat
         SC.gs(K_SCAN, st);
         SC.gs(K_MIT, mitglieder());
         scanPanel(omaT(`Opa-Scan ${st.why}: ${st.gesehen} gesehen, ${st.treffer} Treffer`) + (st.qn ? ` · weitere Quellen: ${st.qn.gesehen} eingestuft, ${st.qn.treffer} Treffer, ${st.qn.profile} Profile nachgesehen${st.qn.events ? `, ${st.qn.events} Events` : ''}` : '') + (st.qu ? ` · ${quallenName()}: ${st.qu.gefunden} gefunden (${st.qu.neu} neu), ${st.qu.gemessen} vermessen` : ''), true);
@@ -33247,9 +33312,9 @@ const __scGM = (() => {
         SC.gs(K_SCAN, st);
         await SC.sleep(1500 + Math.random() * 2000);
       }
-      // selbst vermessen: jedes Profil einmal (erneut nach 90 Tagen)
+      // selbst vermessen: jedes Profil einmal (erneut nach FAKT_TAGE, 0.15.2: 14 Tage)
       if (SC.gm('ern_vermessen', true) === false) return;
-      // 0.14: Tatsachen gelten eine Woche, auch wenn ein anderes Exemplar sie geholt hat (Format 3)
+      // 0.14: Tatsachen gelten FAKT_TAGE lang, auch wenn ein anderes Exemplar sie geholt hat (Format 3)
       const frisch = (k) => (db[k].vm && Date.now() - db[k].vm < SC.Scans.FAKT_TAGE * 864e5) || !!SC.Scans.fakt('eronity', k);
       if (!q.mess) { q.mess = Object.keys(db).filter((k) => !frisch(k)); q.mi = 0; SC.gs(K_SCAN, st); }
       // 0.15.1: gebündelt schreiben (eine Änderung der Stufen-Regeln traf sonst tausende Einträge mit je einem
@@ -33323,6 +33388,9 @@ const __scGM = (() => {
             await opaScanStarten(R.isOn() ? 'block' : 'dry', { alle: ctx.bedarf.includes('Blockieren'), quallen: ctx.bedarf.includes('Vermessen') }, true);
           } else if (st0 && st0.running) opaScanLauf();
           while (!ctx.stop()) { const st = scanStand(); if (!st || !st.running) break; await SC.sleep(5000); }
+          // 0.15.2: die Zusammenfassung des Scans (auch eines Scans von Hand, auf den dieser Lauf gewartet hat)
+          const st1 = scanStand();
+          if (st1 && st1.zusammen && (st1.ende || 0) >= ctx.beginn) ctx.zusammen = st1.zusammen;
         });
         if (ctx.bedarf.includes('Aufräumen')) await ctx.schritt('Aufräumen', async () => {
           // erst blockieren lassen (Warteliste des Scans), dann aufräumen
@@ -33413,11 +33481,21 @@ const __scGM = (() => {
       const b = SC.gm(K_BST, null);
       if (b && b.running) { b.gesamt = (b.done || 0) + (b.fail || 0) + q.length; SC.gs(K_BST, b); if (!bqLaeuft && b.tab === SC.TAB_ID) blockLauf(); }
       else {
-        SC.gs(K_BST, { running: true, still: !!still, man: null, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
+        SC.gs(K_BST, bstNeu({ still: !!still, man: null }, q.length));
         bqStopp = false;
         blockLauf();
       }
       return n;
+    }
+    // 0.15.2: neuer Blockier-Stand – ein unterbrochener Lauf (nicht „fertig“, z. B. angehalten nach einem Fehler beim ersten
+    //  Laden ohne Anmeldung, jünger als 24 h) wird mit seinen Zählern weitergeführt; sonst begannen sie nach einer
+    //  Neuinstallation der App wieder bei 0
+    function bstNeu(o, offen) {
+      const alt = SC.gm(K_BST, null);
+      const weiter = !!(alt && !alt.running && alt.why && alt.why !== 'fertig' && Date.now() - (alt.ende || alt.puls || alt.start || 0) < 86400000);
+      const done = weiter ? alt.done || 0 : 0, fail = weiter ? alt.fail || 0 : 0;
+      return Object.assign({ running: true, done, fail, start: weiter ? alt.start || Date.now() : Date.now(), tab: SC.TAB_ID, why: '', gesamt: done + fail + offen },
+        weiter ? { fortgesetzt: true } : {}, o);
     }
     // 0.15.1 (test4): in die bestehende Warteliste einreihen statt sie zu ersetzen – vorher löschte ein einzelnes Blockieren
     //  aus dem Profil die ganze Warteliste (bei Konto 2 über 8.000 Einträge) und setzte die Zähler zurück. Einzelne
@@ -33436,7 +33514,7 @@ const __scGM = (() => {
         const fremd = b.tab !== SC.TAB_ID && Date.now() - (b.puls || 0) < 30000;
         if (!bqLaeuft && !fremd) { bqStopp = false; blockLauf(); }
       } else {
-        SC.gs(K_BST, { running: true, still: !!still, man, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: q.length });
+        SC.gs(K_BST, bstNeu({ still: !!still, man }, q.length));
         bqStopp = false;
         blockLauf();
       }
@@ -34537,7 +34615,7 @@ const __scGM = (() => {
         const fremd = bs && bs.running && bs.tab !== SC.TAB_ID && Date.now() - (bs.puls || 0) < 30000;
         if (bs && bs.running) setTimeout(blockLauf, 2500);
         else if (wq.length && R.isOn() && !fremd) {
-          SC.gs(K_BST, { running: true, still: true, man: null, done: 0, fail: 0, start: Date.now(), tab: SC.TAB_ID, why: '', gesamt: wq.length });
+          SC.gs(K_BST, bstNeu({ still: true, man: null }, wq.length));   // 0.15.2: Zähler eines unterbrochenen Laufs bleiben
           bqStopp = false;
           setTimeout(blockLauf, 2500);
         }

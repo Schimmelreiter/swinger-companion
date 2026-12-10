@@ -118,7 +118,7 @@ test('Moppel-Ziele: Gegengeschlecht und Paare, bis unter die Blockiergrenze', as
   assert.equal(r.km, 150);
 });
 
-test('Moppel-Gedächtnis: Tatsache eine Woche gültig, Einstufung je Ich nur bei Änderung', async () => {
+test('Moppel-Gedächtnis: Tatsache 14 Tage gültig, Einstufung je Ich nur bei Änderung', async () => {
   const r = await page.evaluate(() => {
     const S = window.__SC.Scans, F = window.__SC.F3;
     const jetzt = Date.now();
@@ -129,7 +129,7 @@ test('Moppel-Gedächtnis: Tatsache eine Woche gültig, Einstufung je Ich nur bei
     const e1 = S.einstufungMerken('i:a', 'joyclub', '77', S.moppelStufe(bmiM), bmiM);
     const e2 = S.einstufungMerken('i:a', 'joyclub', '77', S.moppelStufe(bmiM), bmiM);
     return { k: { nick: k.nick, pf: k.pf, fig: k.fig.p }, bmiM, bmiW, bmi, stufe: S.moppelStufe(bmiM), e1, e2,
-      frisch: !!S.fakt('joyclub', '77'), alt: !!S.fakt('joyclub', '77', jetzt + 8 * 864e5),
+      frisch: !!S.fakt('joyclub', '77'), noch: !!S.fakt('joyclub', '77', jetzt + 13 * 864e5), alt: !!S.fakt('joyclub', '77', jetzt + 15 * 864e5),
       liste: S.einstufungen('i:a', 'joyclub').map((x) => [x.uid, x.s, x.bmi, x.nick]) };
   });
   assert.deepEqual(r.k, { nick: 'Test77', pf: 'joyclub', fig: [{ h: 180, w: 80, g: 'm' }, { h: 160, w: 118, g: 'w' }] });
@@ -138,7 +138,7 @@ test('Moppel-Gedächtnis: Tatsache eine Woche gültig, Einstufung je Ich nur bei
   assert.equal(r.bmi, 46.1, 'ohne eigenes Geschlecht die höchste');
   assert.equal(r.stufe, 3);
   assert.deepEqual([r.e1, r.e2], [true, false]);
-  assert.deepEqual([r.frisch, r.alt], [true, false]);
+  assert.deepEqual([r.frisch, r.noch, r.alt], [true, true, false]);
   assert.deepEqual(r.liste, [['77', 3, 46.1, 'Test77']]);
   assert.equal(Object.keys(store.sc_f3_pend || {}).some((u) => u === 'f3/ich/i:a/moppel/joyclub:77'), true, 'geht an Home Assistant');
 });
@@ -284,4 +284,16 @@ test('Fortschritt im Scan-Aufbau: In den Hintergrund, Abbrechen, am Ende Statist
   assert.deepEqual(r.nachher, { knoepfe: ['Schließen'], stat: '2 neu blockiert', aktiv: false });
   assert.ok(r.weg);
   assert.equal(r.frei, null);
+});
+
+test('0.15.2: Hintergrundlauf übernimmt die Zusammenfassung der Plattform in „Letzter Lauf“', async () => {
+  const r = await page.evaluate(async () => {
+    const Sc = window.__SC.Scans;
+    Sc.plattform('eronity', { aktiv: () => true, ich: () => null, bedarf: () => ['Blockieren'], async lauf(ctx) { ctx.zusammen = 'Fertig:   5 gesehen,\n 1 Treffer · 1 min.'; } });
+    const stat = await Sc.starten('eronity');
+    return { stat: !!stat && !stat.fehler, l: Sc.letzter('eronity', null), text: Sc.statText('eronity', null) };
+  });
+  assert.ok(r.stat);
+  assert.equal(r.l.zusammen, 'Fertig: 5 gesehen, 1 Treffer · 1 min.');
+  assert.match(r.text, /^Letzter Lauf \(.*\): Fertig: 5 gesehen, 1 Treffer · 1 min\. · 0 neu blockiert/);
 });

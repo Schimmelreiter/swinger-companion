@@ -136,3 +136,50 @@ test('eroNity 0.15.1: Blockieren von Hand reiht vorn ein, statt die Warteliste z
   assert.equal(r.st.gesamt, 349 + 12 + 3);
   await ctx.close();
 });
+
+test('eroNity 0.15.2: veralteter Scan gilt als unterbrochen, unterbrochenes Blockieren behält seine Zähler', async () => {
+  const gm = { vaf2_settings: { on: { v: false, src: false } } };
+  const { page, ctx } = await openPage(browser, { url: 'https://www.eronity.com/start.php', gm, init: 'window.__scEroTest = (x) => { window.__ero = x; }; window.__scTest = (SC) => { window.__SC = SC; };' });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!window.__ero && !!window.__SC))) await wait(100);
+  const r = await page.evaluate(() => {
+    const SC = window.__SC, E = window.__ero, h = 3600000, jetzt = Date.now();
+    const out = {};
+    SC.gs('ern_oscan', { running: true, phase: 'alle', alle: true, start: 500, at: jetzt - 20 * h, puls: jetzt - 7 * h, tab: 'weg' });
+    const a = E.scanStand(); out.alt = [a.running, a.why];
+    SC.gs('ern_oscan', { running: true, phase: 'alle', alle: true, start: 500, at: jetzt - 20 * h, puls: jetzt - 60000, tab: 'anderer' });
+    const b = E.scanStand(); out.frisch = [b.running, b.why || ''];
+    SC.gs('ern_block_stand', { running: false, why: 'angehalten nach Fehler: Formular nicht gefunden', done: 584, fail: 3, start: 42, ende: jetzt - h });
+    const c = E.bstNeu({ still: true, man: null }, 10); out.weiter = [c.done, c.fail, c.start, c.gesamt, !!c.fortgesetzt, c.running];
+    SC.gs('ern_block_stand', { running: false, why: 'fertig', done: 584, fail: 3, start: 42, ende: jetzt - h });
+    const d = E.bstNeu({ still: true, man: null }, 10); out.fertig = [d.done, d.fail, d.gesamt];
+    SC.gs('ern_block_stand', { running: false, why: 'angehalten', done: 584, fail: 3, start: 42, ende: jetzt - 30 * h });
+    const e = E.bstNeu({ still: true, man: null }, 10); out.alt2 = [e.done, e.gesamt];
+    return out;
+  });
+  assert.deepEqual(r.alt, [false, 'unterbrochen'], 'Puls 7 h alt: unterbrochen');
+  assert.deepEqual(r.frisch, [true, ''], 'Puls frisch: läuft weiter');
+  assert.deepEqual(r.weiter, [584, 3, 42, 597, true, true], 'unterbrochen, 1 h alt: Zähler bleiben');
+  assert.deepEqual(r.fertig, [0, 0, 10], 'fertig: neuer Lauf');
+  assert.deepEqual(r.alt2, [0, 10], 'älter als 24 h: neuer Lauf');
+  await ctx.close();
+});
+
+test('eroNity 0.15.2: Scan-Fenster deckend (die Regel für durchsichtige Seitenblöcke trifft es nicht)', async () => {
+  const html = '<html><head></head><body id="thebody"><div class="content_box">Inhalt</div></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.eronity.com/start.php', html, gm: {}, init: 'window.__scTest = (SC) => { window.__SC = SC; };' });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!window.__SC))) await wait(100);
+  await wait(1500);
+  const r = await page.evaluate(async () => {
+    window.__SC.ScanDialog.lauf({ pf: 'eronity', titel: 'Test', abbrechen: () => {} });
+    await new Promise((res) => setTimeout(res, 300));
+    const bg = (sel) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).backgroundColor : null; };
+    return { hg: bg('.sc-sd-hg'), box: bg('.sc-sd'), bahn: bg('.sc-sd-bahn'), seite: bg('#thebody .content_box') };
+  });
+  assert.equal(r.seite, 'rgba(0, 0, 0, 0)', 'die Regel greift auf der Seite');
+  assert.equal(r.box, 'rgb(31, 32, 35)');
+  assert.equal(r.hg, 'rgba(0, 0, 0, 0.6)');
+  assert.equal(r.bahn, 'rgb(58, 59, 62)');
+  await ctx.close();
+});
