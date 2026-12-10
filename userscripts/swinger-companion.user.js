@@ -2525,6 +2525,14 @@ const __scGM = (() => {
       if (ich) { try { const i = SC.F3.view().ich[ich]; geteilt = (i && i.scan && i.scan[pf]) || null; } catch (e) { /* egal */ } }
       return juenger(lokal, geteilt);
     }
+    // 0.15.2 (test2): eigenes Ich dieses Exemplars, wenn die Seite das angemeldete Konto (noch) nicht zeigt – das zuletzt
+    //  hier gescannte; sonst meldete __scApi.scanStand „noch keiner“, obwohl ein Stand da ist
+    function zuletztIch(pf) {
+      const st = (SC.gm(K_STAND, {}) || {})[pf] || {};
+      let best = null, t = -1;
+      for (const [k, v] of Object.entries(st)) if (k !== '-' && v && (v.ende || v.beginn || 0) > t) { best = k; t = v.ende || v.beginn || 0; }
+      return best;
+    }
     function merken(pf, ich, wert) {
       const st = SC.gm(K_STAND, {}) || {};
       (st[pf] || (st[pf] = {}))[ich || '-'] = wert;
@@ -2901,7 +2909,7 @@ const __scGM = (() => {
       return box;
     }
 
-    return Object.freeze({ PFS, get NAME() { return Object.fromEntries(PFS.map((p) => [p, SC.pfPlus(p)])); }, name, INTERVALLE, WARTEN, FAKT_TAGE, MOPPEL_KM, einstellung, setzen, plan, juenger, letzter, merken, gesperrt, sperre, beiSperre,
+    return Object.freeze({ PFS, get NAME() { return Object.fromEntries(PFS.map((p) => [p, SC.pfPlus(p)])); }, name, INTERVALLE, WARTEN, FAKT_TAGE, MOPPEL_KM, einstellung, setzen, plan, juenger, letzter, zuletztIch, merken, gesperrt, sperre, beiSperre,
       unsichtbar, tief, moppelZiele, moppelStufe, bmiAus, fakt, faktMerken, einstufungMerken, pufferAn, pufferLeeren, einstufungen, plattform, pruefen, standText, abschnitt, exemplar,
       zaehlen, schnappschuss, statistik, statZeile, statText, melden, manuell, starten,
       // 0.14.14: Tiefenscan auch für den sichtbaren Scan (gleiche Sichtbarkeits-Regeln wie im Hintergrund)
@@ -2914,7 +2922,7 @@ const __scGM = (() => {
       SC.W.__scApi = Object.freeze({
         version: 1,
         scanStarten: (pf) => SC.Scans.starten(pf),
-        scanStand: (pf) => { const ich = SC.FL.ichFuer(pf) || null; const l = SC.Scans.letzter(pf, ich); return { stand: SC.Scans.standText(pf, ich), letzter: l ? Object.assign({}, l) : null, text: SC.Scans.statText(pf, ich) }; },
+        scanStand: (pf) => { const ich = SC.FL.ichFuer(pf) || SC.Scans.zuletztIch(pf) || null; const l = SC.Scans.letzter(pf, ich); return { stand: SC.Scans.standText(pf, ich), letzter: l ? Object.assign({}, l) : null, text: SC.Scans.statText(pf, ich) }; },
         opaSchutz: (an) => { if (typeof an === 'boolean') SC.Regeln.setOn(an); return SC.Regeln.isOn(); },
         pushPruefen: (pf, kat, absender) => SC.Push.pruefen(pf, kat, absender),
         clubmailZaehler: (n) => (typeof SC.clubmailZaehler === 'function' ? SC.clubmailZaehler(n) : Promise.resolve(null)),   // 0.14.10
@@ -11100,7 +11108,8 @@ const __scGM = (() => {
           } else box.appendChild(b);
           if (d.focus) focusEl = b;
         }
-        if (focusEl) setTimeout(() => focusEl.focus(), 0);
+        // 0.15.2 (test2): ohne Scrollen – sonst schob der Fokus auf den letzten Knopf die Box nach unten und der Titel war weg
+        if (focusEl) setTimeout(() => { try { focusEl.focus({ preventScroll: true }); } catch (e) { focusEl.focus(); } const bx = focusEl.closest('.jaf-bg-box'); if (bx) bx.scrollTop = 0; }, 0);
       }
       const bgStopButton = () => ({ label: 'Abbrechen', focus: true, fn: () => {
         if (bgScan) { bgScan.stop = true; bgPopup().querySelector('.jaf-bg-step').textContent = 'Wird nach dem aktuellen Schritt abgebrochen …'; }
@@ -34005,7 +34014,7 @@ const __scGM = (() => {
       #thebody .ern-fl-zeile img { width: 52px !important; height: 52px !important; border-radius: 6px !important; object-fit: cover !important; background: #2a2d33 !important; }
       #thebody .ern-fl-zeile .ern-s-grau { display: block !important; }
       #thebody .ern-fl-zeile .ern-fl-datum { text-align: right !important; font-weight: 700 !important; }
-      #thebody .ern-pop-hg { position: fixed !important; inset: 0 !important; z-index: 99998 !important; background: rgba(0,0,0,.6) !important; display: flex !important; align-items: center !important; justify-content: center !important; }
+      #thebody .ern-pop-hg { position: fixed !important; inset: 0 !important; z-index: 2147483100 !important; background: rgba(0,0,0,.6) !important; display: flex !important; align-items: center !important; justify-content: center !important; }
       #thebody .ern-pop { background: #24262b !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; border-radius: 10px !important; width: min(560px, 92vw) !important; max-height: 85vh !important;
         overflow: auto !important; box-shadow: 0 12px 40px rgba(0,0,0,.6) !important; font: 15px/1.45 Roboto, Arial, sans-serif !important; }
       #thebody .ern-pop > header { display: flex !important; align-items: center !important; justify-content: space-between !important; padding: 12px 16px !important; border-bottom: 1px solid #3a3d44 !important; font: 700 18px Roboto, Arial, sans-serif !important; }
