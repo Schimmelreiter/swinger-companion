@@ -55,7 +55,7 @@ from .const import (
     F3M_URL,
 )
 from .data import PersonData, decrypt, encrypt, parse_part, parse_pic, pic_rel, sign
-from .entity import async_move_to_fickliste, async_person_device, async_remove_stale_devices
+from .entity import PERSON_PRE, async_move_to_fickliste, async_person_device, async_remove_stale_devices
 from .konto import Konto
 from .sync import CalendarSync
 from . import video_parts
@@ -324,6 +324,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _target(call: ServiceCall) -> tuple[SCConfigEntry, str]:
         dev = dr.async_get(hass).async_get(call.data["device_id"])
         for ident in (i for d, i in (dev.identifiers if dev else set()) if d == DOMAIN):
+            if ident.startswith(PERSON_PRE):
+                # 0.25: gemeinsames Gerät – die eigene Person aus „ich“, sonst die einzige, die die Person führt
+                pid = ident[len(PERSON_PRE):]
+                kand = [e for e in hass.config_entries.async_loaded_entries(DOMAIN)
+                        if e.entry_id in dev.config_entries and e.runtime_data.fick.person(pid)]
+                if call.data.get("ich"):
+                    kand = [e for e in kand if call.data["ich"] in (e.entry_id, e.title)]
+                if len(kand) == 1:
+                    return kand[0], pid
+                if len(kand) > 1:
+                    raise ServiceValidationError(translation_domain=DOMAIN, translation_key="which_own_person")
+                continue
             if "_p_" in ident:
                 eid, pid = ident.split("_p_", 1)
                 entry = hass.config_entries.async_get_entry(eid)
@@ -384,7 +396,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return {"added": len(res["added"]), "upgraded": len(res["upgraded"]), "videos": sum(a["type"].startswith("video/") for a in res["added"]),
                 "duplicates": res["duplicates"], "skipped": res["skipped"]}
 
-    dev = {vol.Required("device_id"): cv.string}
+    dev = {vol.Required("device_id"): cv.string, vol.Optional("ich"): cv.string}
     hass.services.async_register(DOMAIN, "import_files", import_files, schema=vol.Schema({**dev, vol.Required("path"): cv.string}),
                                  supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "set_status", set_status, schema=vol.Schema({**dev, vol.Required("status"): vol.In(STATUS_OPTIONS)}))
@@ -442,7 +454,9 @@ async def async_changed(hass: HomeAssistant, entry: SCConfigEntry, pid: str, **k
 async def async_remove_config_entry_device(hass: HomeAssistant, entry: SCConfigEntry, device: dr.DeviceEntry) -> bool:
     """Devices of persons that are no longer in the list may be removed by hand."""
     ids = {i for d, i in device.identifiers if d == DOMAIN}
-    return not any(i == f"{entry.entry_id}_p_{p['id']}" for i in ids for p in entry.runtime_data.fick.persons) and entry.entry_id not in ids
+    pids = {p["id"] for p in entry.runtime_data.fick.persons}
+    return (not any(i == f"{entry.entry_id}_p_{pid}" or i == f"{PERSON_PRE}{pid}" for i in ids for pid in pids)
+            and entry.entry_id not in ids)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
@@ -475,6 +489,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SCConfigEntry) -> bool:
                            _handle_webhook, allowed_methods=["POST"], local_only=False)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_move_to_fickliste(hass, entry)
+    # 0.25: ein gemeinsames Gerät je Person – alte Geräte (eines je eigener Person) weg, Entitäts-IDs einmal angleichen
+    async_remove_stale_devices(hass, entry)
+    async_ids_angleichen(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_reload))
     # Abruf durch Home Assistant (Pull) im Hintergrund starten: ein Fehler dort hält den Eintrag nicht auf
     for k in rt.konten.values():
@@ -1000,3 +1017,33 @@ def async_umzug_f3(hass: HomeAssistant, entry: SCConfigEntry) -> None:
             neu_id = ereg.async_get_entity_id(dom, DOMAIN, neu_ident + uid[len(alt_ident):])
             if neu_id and neu_id != geloescht.entity_id and ereg.async_get(geloescht.entity_id) is None:
                 ereg.async_update_entity(neu_id, new_entity_id=geloescht.entity_id)
+
+
+@callback
+def async_ids_angleichen(hass: HomeAssistant, entry: SCConfigEntry) -> None:
+    """0.25: Entitäts-IDs der Fickliste einmal an Gerät und Namen angleichen (Verlauf bleibt).
+
+    Bis 0.24 hatte jede eigene Person ein eigenes Gerät je Person; gleiche Namen unterschied Home Assistant nur mit
+    „_2“, „_3“. Jetzt hängen die Entitäten aller eigenen Personen am gemeinsamen Gerät der Person und tragen die eigene
+    Person im Namen, z. B. „Status (SizeQueenAC)“ → ``select.<person>_status_sizequeenac``. Von Hand vergebene IDs
+    (ohne den alten Namen der Person am Anfang) bleiben; die Umstellung läuft je Eintrag nur einmal.
+    """
+    if entry.data.get("ids_v25"):
+        return
+    from homeassistant.util import slugify  # noqa: PLC0415
+
+    ereg, dreg = er.async_get(hass), dr.async_get(hass)
+    ich = slugify(entry.title)
+    for ent in er.async_entries_for_config_entry(ereg, entry.entry_id):
+        if not ent.unique_id.startswith(f"{entry.entry_id}_p_") or not ent.device_id:
+            continue
+        dev = dreg.async_get(ent.device_id)
+        if dev is None or not any(d == DOMAIN and i.startswith(PERSON_PRE) for d, i in dev.identifiers):
+            continue   # noch nicht am gemeinsamen Gerät (die Plattform legt es beim ersten Zeichnen an)
+        key = ent.unique_id.rsplit("_", 1)[-1] if ent.translation_key is None else ent.translation_key
+        basis = {"status": "status", "notes": "anmerkung", "alias": "eigener_name", "fick_last_meet": "letztes_treffen"}.get(key or "", slugify(key or ""))
+        ziel = f"{ent.domain}.{slugify(dev.name_by_user or dev.name or '')}_{basis}_{ich}"
+        if ent.entity_id == ziel or ereg.async_get(ziel) is not None or not hass.states.async_available(ziel):
+            continue
+        ereg.async_update_entity(ent.entity_id, new_entity_id=ziel)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "ids_v25": True})

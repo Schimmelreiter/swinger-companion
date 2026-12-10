@@ -152,7 +152,7 @@
         "name": "Letzte Übertragung"
       },
       "fick_last_meet": {
-        "name": "Letztes Treffen"
+        "name": "Letztes Treffen ({ich})"
       },
       "nachrichten": {
         "name": "Ungelesene Nachrichten"
@@ -169,7 +169,7 @@
     },
     "select": {
       "status": {
-        "name": "Status",
+        "name": "Status ({ich})",
         "state": {
           "none": "Kein Status",
           "want": "Will ich ficken",
@@ -181,10 +181,10 @@
     },
     "text": {
       "notes": {
-        "name": "Anmerkung"
+        "name": "Anmerkung ({ich})"
       },
       "alias": {
-        "name": "Eigener Name"
+        "name": "Eigener Name ({ich})"
       }
     },
     "calendar": {
@@ -207,6 +207,9 @@
     },
     "bad_folder": {
       "message": "Diesen Ordner gibt es nicht oder Home Assistant darf ihn nicht lesen (erlaubt: unterhalb des Konfigurationsordners oder in allowlist_external_dirs)."
+    },
+    "which_own_person": {
+      "message": "Diese Person steht auf der Fickliste mehrerer eigener Personen: bitte wählen, wessen Liste (Feld „Eigene Person“)."
     }
   },
   "services": {
@@ -221,6 +224,10 @@
         "status": {
           "name": "Status",
           "description": "none, want, done, no oder never."
+        },
+        "ich": {
+          "name": "Eigene Person",
+          "description": "Nur nötig, wenn die Person auf mehreren Ficklisten steht: wessen Fickliste."
         }
       }
     },
@@ -235,6 +242,10 @@
         "notes": {
           "name": "Anmerkung",
           "description": "Neuer Text; leer entfernt die Anmerkung."
+        },
+        "ich": {
+          "name": "Eigene Person",
+          "description": "Nur nötig, wenn die Person auf mehreren Ficklisten steht: wessen Fickliste."
         }
       }
     },
@@ -269,6 +280,10 @@
         "note": {
           "name": "Notiz",
           "description": "Optionale Notiz zu diesem Treffen."
+        },
+        "ich": {
+          "name": "Eigene Person",
+          "description": "Nur nötig, wenn die Person auf mehreren Ficklisten steht: wessen Fickliste."
         }
       }
     },
@@ -283,6 +298,10 @@
         "path": {
           "name": "Ordner",
           "description": "Ordner auf dem Home-Assistant-Rechner, z. B. /config/swinger_companion/import/alex."
+        },
+        "ich": {
+          "name": "Eigene Person",
+          "description": "Nur nötig, wenn die Person auf mehreren Ficklisten steht: wessen Fickliste."
         }
       }
     },

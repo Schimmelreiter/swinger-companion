@@ -152,7 +152,7 @@
         "name": "Last transfer"
       },
       "fick_last_meet": {
-        "name": "Last meeting"
+        "name": "Last meeting ({ich})"
       },
       "nachrichten": {
         "name": "Unread messages"
@@ -169,7 +169,7 @@
     },
     "select": {
       "status": {
-        "name": "Status",
+        "name": "Status ({ich})",
         "state": {
           "none": "No status",
           "want": "Want to fuck",
@@ -181,10 +181,10 @@
     },
     "text": {
       "notes": {
-        "name": "Note"
+        "name": "Note ({ich})"
       },
       "alias": {
-        "name": "Own name"
+        "name": "Own name ({ich})"
       }
     },
     "calendar": {
@@ -207,6 +207,9 @@
     },
     "bad_folder": {
       "message": "This folder does not exist or Home Assistant may not read it (allowed: below the configuration folder or in allowlist_external_dirs)."
+    },
+    "which_own_person": {
+      "message": "This person is on the Fickliste of several own persons: choose whose list (field \"Own person\")."
     }
   },
   "services": {
@@ -221,6 +224,10 @@
         "status": {
           "name": "Status",
           "description": "none, want, done, no or never."
+        },
+        "ich": {
+          "name": "Own person",
+          "description": "Only needed when the person is on several own persons' Fickliste: whose list."
         }
       }
     },
@@ -235,6 +242,10 @@
         "notes": {
           "name": "Note",
           "description": "New text; empty removes the note."
+        },
+        "ich": {
+          "name": "Own person",
+          "description": "Only needed when the person is on several own persons' Fickliste: whose list."
         }
       }
     },
@@ -269,6 +280,10 @@
         "note": {
           "name": "Note",
           "description": "Optional note on this meeting."
+        },
+        "ich": {
+          "name": "Own person",
+          "description": "Only needed when the person is on several own persons' Fickliste: whose list."
         }
       }
     },
@@ -283,6 +298,10 @@
         "path": {
           "name": "Folder",
           "description": "Folder on the Home Assistant host, e.g. /config/swinger_companion/import/alex."
+        },
+        "ich": {
+          "name": "Own person",
+          "description": "Only needed when the person is on several own persons' Fickliste: whose list."
         }
       }
     },

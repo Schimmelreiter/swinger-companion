@@ -39,6 +39,15 @@ def _meet_at(t: dict[str, Any]) -> str:
     return f"{d}T{z if len(z) == 5 else '00:00'}"
 
 
+
+def _geraetename(nick: str, rec: dict, konten: list) -> str:
+    """0.25: Gerätename einer Person; ein Konto mit mehreren Personen (Paar) bekommt „(Er)“/„(Sie)“."""
+    paar = any(len(k.get("personen") or []) > 1 for k in konten)
+    typ = str(rec.get("typ") or "").lower()
+    if paar and typ in ("mann", "frau"):
+        return f"{nick} ({'Er' if typ == 'mann' else 'Sie'})"
+    return nick
+
 class F3Liste:
     """Fickliste einer eigenen Person aus dem Format-3-Bestand des Abgleichs (``SyncHub``)."""
 
@@ -98,6 +107,9 @@ class F3Liste:
         last = meets[-1] if meets else None
         p: dict[str, Any] = {
             "id": pid, "nick": nick, "alias": alias, "name": f"{alias} ({nick})" if alias else nick,
+            # 0.25: Name des gemeinsamen Geräts – ohne den eigenen Namen einer eigenen Person; bei einem Paar-Konto
+            #  unterscheiden „(Er)“/„(Sie)“ die beiden Personen
+            "geraet": _geraetename(nick, rec, konten),
             "status": e.get("status"), "status_at": (e.get("_ts") or {}).get("status"),
             "notes_full": notiz, "notes": notiz[:NOTES_MAX] + ("…" if len(notiz) > NOTES_MAX else ""),
             "type": rec.get("typ") or erstes.get("typ") or "",
