@@ -9441,7 +9441,7 @@ const __scGM = (() => {
         try {
           if (isProfilePage()) { relabelProfile(); updateProfileSliderBadges(); }
           if (isEventPage() || isGroupMembersPage()) relabelCards();
-          if (currentListPage() || isMemberSearchPage() || myJoyPage()) relabelSearchCards();
+          if (currentListPage() || isMemberSearchPage() || myJoyAnzeige()) relabelSearchCards();
         } catch (e) { /* weiter */ }
       }, 2000);
 
@@ -12277,6 +12277,14 @@ const __scGM = (() => {
         return out;
       }
       const myJoyPage = () => MYJOY[cleanPath(location.pathname)] || null;
+      // 0.15.2: weitere Reiter von „Profilbesuche & Likes“ – nur zum Markieren der Karten (Alters-Pille, Rahmen), keine
+      //  Quelle für Scan oder Warteliste (Matches, „Mag ich“ und „Besuchte Profile“ sind eigene Kontakte bzw. Likes)
+      const MYJOY_ANZEIGE = {
+        '/my_joy/voting/match': { src: 'Likes', key: 'Matches', label: 'Matches', tab: 'Matches', path: '/my_joy/voting/match/', nurAnzeige: true },
+        '/my_joy/voting/fav': { src: 'Likes', key: 'MagIch', label: 'Mag ich', tab: 'Mag ich', path: '/my_joy/voting/fav/', nurAnzeige: true },
+        '/my_joy/visits': { src: 'Besucher', key: 'Besucht', label: 'Besuchte Profile', tab: 'Besuchte Profile', path: '/my_joy/visits/', nurAnzeige: true },
+      };
+      const myJoyAnzeige = () => myJoyPage() || MYJOY_ANZEIGE[cleanPath(location.pathname)] || null;
       const K_MJ = 'jaf_myjoy'; // { Besucher: { lastDay, ts }, Likes: { lastDay, ts } } – letzter vollständiger Scan
       const WEEKDAYS = ['sonntag', 'montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag'];
       function badgeDay(txt, now = new Date()) {
@@ -12325,7 +12333,7 @@ const __scGM = (() => {
       }
       // Karten markieren wie Gästelisten (Farbe nach Alter, rotes X bei Ignorierten, Popup per Klick)
       function decorateMyJoy() {
-        const pg = myJoyPage();
+        const pg = myJoyAnzeige();
         if (!pg) return;
         const cards = readMyJoyCards();
         if (!cards.length) return;
@@ -12334,7 +12342,7 @@ const __scGM = (() => {
         const sigKey = `${pg.src}|${cards.length}`;
         if (window.__jafMjSeen !== sigKey) {
           window.__jafMjSeen = sigKey;
-          try { recordAccounts(cards.filter((c) => c.path && c.ages.length)); noteSighting(cards.filter((c) => c.path && c.day), pg.src); } catch (e) { /* egal */ }
+          try { recordAccounts(cards.filter((c) => c.path && c.ages.length)); if (!pg.nurAnzeige) noteSighting(cards.filter((c) => c.path && c.day), pg.src); } catch (e) { /* egal */ }
           try { piNote(cards.filter((c) => c.path && c.gender).map((c) => ({ id: c.id || idOf(c.path), name: c.name, type: c.type, ages: c.ages, el: c.card })), pg.src === 'Likes'); } catch (e) { /* egal */ }
         }
         mjFillAges(cards);
@@ -12356,7 +12364,10 @@ const __scGM = (() => {
               if (!b) { b = document.createElement('div'); b.className = 'jaf-badge'; cell.appendChild(b); }
               const extra = [g.ages.join('+') || '?', st.color === COLORS.red ? st.txt : ''].filter(Boolean).join(' · ');
               b.textContent = extra + (blk ? ' · ignoriert' : '');
-              b.style.cssText = 'position:absolute;top:6px;left:6px;z-index:5;font:bold 11px system-ui;padding:2px 6px;border-radius:3px;pointer-events:none;' +
+              // 0.15.2: oben rechts (oben links steht „Neu“, unten links bei „Besuchte Profile“ eine eigene Pille der Seite),
+              //  Abstand, Höhe und Form wie die Pillen von JOYclub (12 px vom Rand, 24 px hoch, rund, 12 px Schrift)
+              b.style.cssText = 'position:absolute;top:12px;right:12px;left:auto;z-index:5;box-sizing:border-box;height:24px;padding:2px 8px;border-radius:16px;' +
+                'font:700 12px/20px JC-ProximaNovaSoft,Verdana,Arial,sans-serif;white-space:nowrap;pointer-events:none;' +
                 `background:${st.color};color:${st.fg || (st.color === COLORS.white ? '#000' : '#fff')}`;
             }
             const x = cell.querySelector(':scope > .jaf-x');

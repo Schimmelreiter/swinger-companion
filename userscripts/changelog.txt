@@ -10,6 +10,8 @@ Neueste Version oben.
 - EroNity: Ein unterbrochenes Blockieren (z. B. angehalten, weil die Seite beim ersten Laden nicht angemeldet war) wird mit
   seinen Zählern fortgesetzt, statt neu bei 0 zu beginnen.
 - EroNity: Scan-Fenster wieder deckend (eine Regel der Seitengestaltung machte es durchsichtig).
+- JOYclub: Alters-Pille auf „Profilbesuche & Likes“ oben rechts, in Abstand, Größe und Form wie die Pillen der Seite, jetzt
+  auch auf „Matches“, „Mag ich“ und „Besuchte Profile“ (dort nur Anzeige, kein Scan).
 - JOYclub: „Partys synchronisieren“ holt die Liste eines anderen eigenen Kontos aus Home Assistant; Export und Zwischenablage
   entfallen (ohne Home Assistant bleibt das Einfügen). Braucht die Integration ab 0.25.1.
 
