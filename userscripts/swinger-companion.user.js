@@ -32319,6 +32319,7 @@
     const K_MIT = 'ern_mitglieder';
     const K_IGN = 'ern_ignoriert';
     const K_SCAN = 'ern_oscan';
+    const K_SCAN_ALLE = 'ern_oscan_alle';   // 0.15.1: abgebrochener Lauf über „Alle Mitglieder“, bis er fortgesetzt wird
     const K_TREFFER = 'ern_oscan_treffer';
     const K_BLOCK_FREI = 'ern_block_frei';   // 0.8.15: freigegeben (Probelauf-Treffer am 01.12.2026 geprüft); false = gesperrt
     const QUELLEN_E = [['interaktionen', 'Interaktionen', 'Posteingang, Fans, Ereignisse'], ['party', 'Events', ''], ['gruppen', 'Gruppen', ''], ['suche', 'Mitgliedersuche', 'auch „Alle Mitglieder“ und Online-Liste']];
@@ -32752,17 +32753,25 @@
       if (lauf && lauf.running && (scanLaeuft || fremdLaeuft())) {
         if (still) return;   // ein Hintergrundscan verdrängt keinen laufenden Scan
         ernLauf();
-        try { const lv = SC.ScanDialog.laufVon('eronity'); if (lv) lv.text(omaT('Der Hintergrundscan wird angehalten …')); } catch (e) { /* egal */ }
+        // 0.15.1 (test2): den Hinweis während des Wartens immer wieder setzen – das Fenster schreibt sonst „Starte …“ darüber
+        const hinweis = () => { try { const lv = SC.ScanDialog.laufVon('eronity'); if (lv) lv.text(omaT('Der Hintergrundscan wird angehalten …')); } catch (e) { /* egal */ } };
+        hinweis();
         lauf.running = false; lauf.why = 'abgelöst (Scan von Hand)'; SC.gs(K_SCAN, lauf);
-        for (let i = 0; i < 120 && scanLaeuft; i++) await SC.sleep(500);
-        if (lauf.tab !== SC.TAB_ID) await SC.sleep(4000);
+        for (let i = 0; i < 120 && scanLaeuft; i++) { await SC.sleep(500); if (i % 2) hinweis(); }
+        if (lauf.tab !== SC.TAB_ID) for (let i = 0; i < 8; i++) { await SC.sleep(500); hinweis(); }
       }
       scanStopp = false;
       // 0.15: ein abgebrochener Lauf über „Alle Mitglieder“ (höchstens einen Tag alt) wird fortgesetzt, nicht neu begonnen;
-      //  seine Treffer bleiben (die meisten sind schon blockiert oder stehen auf der Warteliste)
-      const alt = scanStand();
-      const weiter = !!(alt && !alt.running && alt.why && alt.why !== 'fertig' && alt.alle !== false && alt.phase === 'alle' &&
-        quellen.alle !== false && (alt.start || 0) > 0 && Date.now() - (alt.at || 0) < 86400000);
+      //  seine Treffer bleiben (die meisten sind schon blockiert oder stehen auf der Warteliste).
+      // 0.15.1 (test2): ein Scan ohne „Alle Mitglieder“ überschreibt den gemeinsamen Stand – der abgebrochene Lauf wird dafür
+      //  vorher in K_SCAN_ALLE aufgehoben und beim nächsten Lauf über „Alle Mitglieder“ von dort fortgesetzt
+      const fortsetzbar = (a) => !!(a && !a.running && a.why && a.why !== 'fertig' && a.alle !== false && a.phase === 'alle' &&
+        (a.start || 0) > 0 && Date.now() - (a.at || 0) < 86400000);
+      const vorher = scanStand();
+      if (fortsetzbar(vorher)) SC.gs(K_SCAN_ALLE, vorher);
+      const alt = quellen.alle !== false ? [vorher, SC.gm(K_SCAN_ALLE, null)].find(fortsetzbar) || null : null;
+      const weiter = !!alt;
+      if (quellen.alle !== false) SC.gs(K_SCAN_ALLE, null);
       const st = { running: true, still, modus, start: weiter ? alt.start : 0, seiten: weiter ? alt.seiten || 0 : 0, gesehen: weiter ? alt.gesehen || 0 : 0,
         treffer: weiter ? alt.treffer || 0 : 0, max: weiter ? alt.max || 0 : 0, fortgesetzt: weiter, at: weiter ? alt.at : Date.now(), tab: SC.TAB_ID, why: '',
         alle: quellen.alle !== false,
@@ -33247,6 +33256,7 @@
     const K_BST = 'ern_block_stand';    // { running, done, fail, start, puls, tab, why, fehler }
     let bqLaeuft = false;
     let bqStopp = false;
+    let seiteWeg = false;   // 0.15.1 (test2): pagehide – ein danach abgebrochener Abruf ist kein Fehler
     async function blockiere(nick) {
       const h = await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text());
       const d = new DOMParser().parseFromString(h, 'text/html');
@@ -33372,6 +33382,9 @@
           blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''}`));   // 0.15: ohne fremden Nick
           let r;
           try { r = await blockiere(x.n); } catch (e) { r = { ok: false, msg: e.message, hart: true }; }
+          // 0.15.1 (test2): die Seite wird gerade verlassen (Neuladen) – der abgebrochene Abruf zählt nicht, der Stand bleibt
+          //  „läuft“ (Puls 0), die nächste Seite übernimmt ihn samt Zählern
+          if (seiteWeg) break;
           if (r.ok) { st.done++; fehlerFolge = 0; SC.Scans.zaehlen('eronity', 'ignoriert'); } else {
             st.fail++; fehlerFolge++; st.fehler = r.msg;   // 0.15: ohne Nick (Anzeige)
             // 0.15: ein Mitglied, das EroNity nicht findet (umbenannt, gelöscht), wird verworfen; angehalten wird nur bei
@@ -33383,6 +33396,7 @@
           await SC.sleep(2000 + Math.random() * 3000);
         }
       } finally {
+        if (seiteWeg) { st.running = true; st.puls = 0; st.tab = ''; bstSchreiben(st); bqLaeuft = false; return; }   // eslint-disable-line no-unsafe-finally
         st.ende = Date.now(); bstSchreiben(st); bqLaeuft = false;
         blockPanel(omaT(`Opa-Schutz: ${st.done} blockiert${st.fail ? `, ${st.fail} Fehler` : ''} – ${st.why}`), true);
         if (st.man) ernFertig(st.man, (st.scanText ? st.scanText + ' ' : '') + omaT(`Blockieren ${st.why === 'fertig' ? 'fertig' : st.why}: ${st.done} blockiert${st.fail ? `, ${st.fail} nicht gefunden` : ''}.`), !!/Fehler/.test(st.why));
@@ -34339,7 +34353,14 @@
       window.addEventListener('pagehide', tippZu);
       // 0.15.1: beim Verlassen der Seite den eigenen Puls zurücknehmen – die nächste Seite übernimmt Blockieren und Scan
       //  dann sofort statt erst nach 30 s
+      // aus dem Zurück-Cache wiederhergestellt: die Seite lebt doch weiter
+      window.addEventListener('pageshow', (e) => {
+        if (!e.persisted) return;
+        seiteWeg = false;
+        try { const bs = SC.gm(K_BST, null); if (bs && bs.running) setTimeout(blockLauf, 2500); } catch (err) { /* egal */ }
+      });
       window.addEventListener('pagehide', () => {
+        seiteWeg = true;
         try {
           for (const k of [K_BST, K_SCAN]) { const x = SC.gm(k, null); if (x && x.running && x.tab === SC.TAB_ID) { x.puls = 0; SC.gs(k, x); } }
         } catch (e) { /* egal */ }

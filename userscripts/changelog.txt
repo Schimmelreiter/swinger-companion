@@ -8,6 +8,10 @@ Neueste Version oben.
 - EroNity: Beim Verlassen der Seite gibt sie Blockieren und Scan sofort frei (vorher übernahm die nächste Seite erst nach
   30 s).
 - „Letzter Lauf“ (auch in der App) enthält die Zusammenfassung des Scans („Fertig: … gesehen, … Treffer …“).
+- Nach den Fire-TV-Tests (test2): Neu laden während des Blockierens zählt nicht mehr als Fehler, die nächste Seite
+  übernimmt Stand und Zähler; der Hinweis „Der Hintergrundscan wird angehalten …“ bleibt sichtbar, solange gewartet
+  wird; ein abgelöster Lauf über „Alle Mitglieder“ wird aufgehoben und beim nächsten Lauf fortgesetzt, auch wenn
+  dazwischen ein Scan ohne „Alle Mitglieder“ lief.
 
 0.15.0 (09.12.2026, Zwischenversion – die Prüfungen auf dem Fire TV stehen noch aus)
 - EroNity: Nachrichten von Opas wurden nie erkannt (das erste <a> der Titelzeile ist ein leerer Anker) – jetzt werden sie
