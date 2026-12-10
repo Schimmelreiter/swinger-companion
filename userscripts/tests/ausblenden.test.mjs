@@ -468,3 +468,18 @@ test('JOY+ 0.15.2: Alters-Pille oben rechts wie die Pillen der Seite, auch auf M
     await ctx.close();
   }
 });
+
+test('JOY+ 0.15.2: Abgleich – ein neu gesehenes Einstellungs-Blatt gilt als alt und überschreibt HA nicht', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/', gm: {}, init: HOOK, api: () => null });
+  assert.ok(await waitFor(page, () => !!window.__joy && !!window.__joy.syFirstTs));
+  const r = await page.evaluate(() => {
+    const f = window.__joy.syFirstTs, jetzt = Date.now();
+    return { cfgNeu: f('cfg/joyclub/GROUPS/m/visual', false, false), cfgInit: f('cfg/general/on', true, true),
+      ign: f('ign/joyclub/x', { ts: 1790000000000 }, false), sonst: f('white/joyclub/y', {}, false) >= jetzt };
+  });
+  assert.equal(r.cfgNeu, 1, 'nicht „jetzt“ – sonst gewinnt ein alter lokaler Stand gegen HA');
+  assert.equal(r.cfgInit, 1);
+  assert.equal(r.ign, 1790000000000);
+  assert.equal(r.sonst, true);
+  await ctx.close();
+});

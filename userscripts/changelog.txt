@@ -19,6 +19,9 @@ Neueste Version oben.
 - EroNity mobil: Auswahlfenster des Scans liegt über der Kopfzeile der Seite.
 - Fenster „Partys synchronisieren“: Der Fokus auf den letzten Knopf scrollt die Box nicht mehr nach unten (Titel blieb weg).
 - __scApi.scanStand: nimmt das zuletzt hier gescannte eigene Ich, wenn die Seite das angemeldete Konto noch nicht zeigt.
+- JOYclub-Abgleich der Einstellungen: Ein Einstellungs-Blatt, das ein Exemplar zum ersten Mal sieht oder das lokal
+  verschwindet, gilt als alt und überschreibt Home Assistant nicht mehr (vorher konnte ein alter lokaler Stand neuere
+  Einstellungen überschreiben, z. B. die visuelle Einstufung).
 - JOYclub: „Partys synchronisieren“ holt die Liste eines anderen eigenen Kontos aus Home Assistant; Export und Zwischenablage
   entfallen (ohne Home Assistant bleibt das Einfügen). Braucht die Integration ab 0.25.1.
 

@@ -17233,9 +17233,14 @@ const __scGM = (() => {
       }
       // Zeitpunkt einer Einheit, die das Skript zum ersten Mal sieht: beim ersten Abgleich gilt der Stand als alt
       // (HA kennt ihn aus der bisherigen Übertragung schon); Einträge der Ignorierliste/Ausnahmen haben ihren eigenen Zeitpunkt
+      // 0.15.2 (test2): eine Einstellung, die dieses Exemplar zum ersten Mal sieht, gilt immer als alt (Zeitpunkt 1). Sie
+      //  entsteht fast nie durch eine Eingabe, sondern weil der lokale Stand eine neue Form bekommt (Werkswerte, Gruppen,
+      //  Namen). Mit „jetzt“ überschrieb ein Exemplar mit altem Stand die neueren Einstellungen in HA (10.12. 20:42:59:
+      //  17 Blätter von cfg/joyclub, danach baute HA den ganzen Abschnitt neu – die visuelle Einstufung war aus).
       function syFirstTs(u, v, init) {
         if (u.startsWith('ign/') && Number(v && v.ts) > 1e11) return Number(v.ts);
         if (u.startsWith('white/')) { const t = Date.parse(v && v.since); if (Number.isFinite(t)) return t; }
+        if (u.startsWith('cfg/')) return 1;
         return init ? 1 : Date.now();
       }
       // Stände aus HA übernehmen: { unit: { v, del } }
@@ -17289,7 +17294,9 @@ const __scGM = (() => {
             const ts = old && old[0] !== '-' ? t0 : old ? Math.max(t0, old[1] + 1) : syFirstTs(u, v, init);
             st.units[u] = [fp, ts]; st.pend[u] = ts;
           }
-          for (const [u, old] of Object.entries(st.units)) if (!(u in cur) && old[0] !== '-') { st.units[u] = ['-', Math.max(t0, old[1] + 1)]; st.pend[u] = st.units[u][1]; }
+          // 0.15.2 (test2): ein verschwundenes Einstellungs-Blatt (neue Form des lokalen Stands) löscht nichts in HA – es gilt
+          //  als alt; HA schickt seinen Wert zurück
+          for (const [u, old] of Object.entries(st.units)) if (!(u in cur) && old[0] !== '-') { st.units[u] = ['-', u.startsWith('cfg/') ? 1 : Math.max(t0, old[1] + 1)]; st.pend[u] = st.units[u][1]; }
           GM_setValue(K_SYNC, Object.assign({}, st, { lock: Date.now() }));
           // 2. schicken und abholen, gebündelt
           for (let round = 0, more = true; round < 40; round++) {
@@ -17535,7 +17542,7 @@ const __scGM = (() => {
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder, syFirstTs });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
