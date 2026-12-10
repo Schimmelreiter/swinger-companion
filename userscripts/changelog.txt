@@ -1,7 +1,7 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
-0.15.1 (in Arbeit, Testfassung für JOY+)
+0.15.1 (10.12.2026)
 - Fickliste (Fire TV): Neu zeichnen nach einer Synchronisierung warf den Fokus aus der Liste; er bleibt jetzt an derselben
   Stelle, das Steuerkreuz erreicht alle Filterknöpfe und Einträge.
 - EroNity: Ein Scan von Hand löst einen laufenden Hintergrundscan ab, statt bei „Starte …“ hängen zu bleiben.
