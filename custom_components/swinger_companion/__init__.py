@@ -85,6 +85,29 @@ class Runtime:
             self.kstore.async_delay_save(lambda: {k: v.as_dict() for k, v in (self.konten or {}).items()}, 2)
 
 
+PARTY_STATUS_TEXT = {"registered": "Angemeldet", "waitlist": "Angemeldet", "bookmarked": "Vorgemerkt"}
+
+
+def partylisten(konten: list[Any], platform: str) -> list[dict[str, Any]]:
+    """0.25.1: kommende Partys aller eigenen Konten einer Seite (alle Personen des Haushalts) für „Partys synchronisieren“
+    im Skript: je Konto Nick, Stand (ms) und ob er vollständig ist, die Partys wie im früheren Export (Datum TT.MM.JJJJ)."""
+    out: list[dict[str, Any]] = []
+    for k in konten:
+        if k.platform != platform:
+            continue
+        staende = [s for s in (k.push, k.pull) if s is not None]
+        at = max((s.at for s in staende), default=None)
+        events = [{
+            "id": t.event_id, "url": t.url, "name": t.title, "location": t.location or t.city,
+            "date": dt_util.as_local(t.start).strftime("%d.%m.%Y %H:%M"),
+            "status": PARTY_STATUS_TEXT.get(t.status, "Angemeldet"),
+        } for t in sorted((k.data or {}).values(), key=lambda t: t.start)]
+        out.append({"uid": str(k.options.get(CONF_UID) or ""), "nick": str(k.options.get(CONF_NICK) or ""), "title": k.title,
+                    "at": int(at.timestamp() * 1000) if at else 0, "complete": bool(staende) and bool(k.last_update_success),
+                    "events": events})
+    return out
+
+
 def alle_konten(hass: HomeAssistant) -> list[Konto]:
     """Alle Konten aller geladenen Einträge (für den Kalender-Abgleich)."""
     out: list[Konto] = []
@@ -584,6 +607,10 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request: web.Req
         return web.json_response(encrypt(key, ans))
     if payload.get("kind") == "sync":
         return web.json_response(encrypt(key, _handle_sync(hass, entry, payload)))
+    if payload.get("kind") == "partys":
+        # 0.25.1: Partylisten der eigenen Konten (Skript „Partys synchronisieren“ ohne Export/Zwischenablage)
+        pf = str(payload.get("platform") or "joyclub")
+        return web.json_response(encrypt(key, {"ok": True, "konten": partylisten(alle_konten(hass), pf)}))
     if payload.get("kind") == "awocheck":
         res = hass.data[DOMAIN]["awo_checks"].add(entry.entry_id, payload, source="script")
         return web.json_response(encrypt(key, {"ok": False} if res is None else {"ok": True, **res}))
