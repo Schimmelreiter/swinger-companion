@@ -20999,9 +20999,9 @@ const __scGM = (() => {
       // 0.17: nur Anzeige im gemeinsamen Aufbau (keine Warteliste, kein Ausblenden)
       { re: /^\/top100/, src: 'Suche', auto: null, nurAnzeige: true },
       { re: /^\/favourite/, src: 'Suche', auto: null, nurAnzeige: true },
+      { re: /^\/friends/, src: 'Suche', auto: null, nurAnzeige: true },
       { re: /^\/connection\/flirts/, src: 'Likes', auto: null, nurAnzeige: true },
       { re: /^\/search\/dating/, src: 'Suche', auto: null, nurAnzeige: true },
-      { re: /^\/$/, src: 'Suche', auto: null, nurAnzeige: true },
     ];
     const pageSource = () => PAGE_SOURCES.find((p) => p.re.test(location.pathname)) || null;
     const POP_KAT = { Besucher: 'besucher', Likes: 'likes', Sticker: 'likes', Nachrichten: 'nachrichten', Suche: 'suche', Gruppen: 'gruppen', Events: 'gaeste' };
@@ -21010,8 +21010,10 @@ const __scGM = (() => {
     // Karten mit Profil-Link einsammeln
     function cardsOn(root = document) {
       const out = new Map();
-      for (const a of root.querySelectorAll('a[href^="/p/"]')) {
-        if (a.closest('header, .vaf-ov, #vaf-fick-sec, [data-vaf-skip]')) continue;
+      // 0.17 (test2): in einer Unterhaltung sind Nachrichten und Systemzeilen keine Karten (die Spalte macht chatSpalte())
+      const imChat = /^\/inbox\/p\//.test(location.pathname);
+      for (const a of (imChat ? [] : root.querySelectorAll('a[href^="/p/"]'))) {
+        if (a.closest('header, .vaf-ov, #vaf-fick-sec, [data-vaf-skip], .ant-drawer, .ant-collapse')) continue;
         const card = a.closest('.ant-list-item, [data-item-id], .ant-card, [data-index]');
         if (!card || out.has(card)) continue;
         const nick = (a.getAttribute('title') || a.textContent || '').trim() || slugOf(a.getAttribute('href'));
@@ -21246,7 +21248,7 @@ const __scGM = (() => {
       // Spalte: nächster Vorfahre der Infozeile mit einem großen Bild
       let spalte = meta.parentElement;
       for (let k = 0; k < 8 && spalte && !([...spalte.querySelectorAll('img')].some((i) => i.getBoundingClientRect().width >= 80)); k++) spalte = spalte.parentElement;
-      if (!spalte || spalte.__scSig === sig) return;
+      if (!spalte || (spalte.__scSig === sig && (!leafText(document, /^Hervorheben$/) || document.querySelector('.sc-chat-fick')))) return;
       spalte.__scSig = sig;
       const img = [...spalte.querySelectorAll('img')].sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
       const box = rundBild(img);
@@ -21264,9 +21266,10 @@ const __scGM = (() => {
         zeile.after(g);
       }
       // „Fickliste“ unter „Aktionen“
-      const her = leafText(spalte, /^Hervorheben$/);
-      let reihe = her;
-      for (let k = 0; k < 6 && reihe && reihe.parentElement && reihe.parentElement.children.length < 2; k++) reihe = reihe.parentElement;
+      // 0.17 (test2): „Aktionen“ ist ein aufklappbarer Abschnitt (mobil in der Schublade) – Eintrag als Menüpunkt (li) klonen
+      const her = leafText(document, /^Hervorheben$/);
+      let reihe = her && her.closest('li, [role="menuitem"]');
+      if (!reihe) { reihe = her; for (let k = 0; k < 6 && reihe && reihe.parentElement && reihe.parentElement.children.length < 2; k++) reihe = reihe.parentElement; }
       if (reihe && uid) {
         reihe.parentElement.querySelector(':scope > .sc-chat-fick')?.remove();
         const n = reihe.cloneNode(true);
@@ -23501,7 +23504,7 @@ const __scGM = (() => {
     // ---------- Profilseite: Knopf (Menü des Kerns), Angaben und Archiv ----------
     const profileNick = () => (/^\/p\/([^/]+)\/?$/.exec(location.pathname) || [])[1];
     function profileHeaderInfo() {
-      const send = [...document.querySelectorAll('main button')].find((b) => norm(b.textContent) === 'nachricht senden');
+      const send = [...document.querySelectorAll('main button, main a')].find((b) => /^nachricht( senden)?$/.test(norm(b.textContent)));   // 0.17: mobil nur „Nachricht“
       const box = send && send.closest('main > *, main');
       // 0.13.16: mobil liegt der Nick nicht im Block mit „Nachricht senden“, sondern in main h1 > span; Typ, Alter und Ort
       // stehen dort in der h1 hinter dem Nick (nicht in ganz main suchen: zuerst käme die Kopfzeile des eigenen Kontos)
@@ -23610,7 +23613,7 @@ const __scGM = (() => {
         let uid = uidFromAvatar(pi.avatar);
         let m = uid ? await Members.get(uid) : await Members.byNick(pi.nick);
         if (m && !uid) uid = m.uid;
-        if (!uid) return;
+        if (!uid) { try { profilDeko(pi, m, ''); } catch (e) { warn('Profil: Aufbau', e); } return; }   // 0.17: Aufbau auch ohne bekannte uid
         popProfil = { slug, uid: String(uid), nick: pi.nick, url: 'https://www.poppen.de' + pathOfName(pi.nick), typ: (/(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)/.exec(pi.desc) || [])[1] || '' };
         if (!document.body.dataset.vafProfileSeen || document.body.dataset.vafProfileSeen !== uid) {
           document.body.dataset.vafProfileSeen = uid;
@@ -23644,12 +23647,15 @@ const __scGM = (() => {
       const farb = (visual || c.white) && c.gk ? SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) }) : null;
       const w = SC.Karte.wissen('poppen', uid);
       const main = document.querySelector('main') || document.body;
-      const img = main.querySelector('img[alt]');
+      const inKopfzeile0 = (e) => { for (let x = e; x && x !== main; x = x.parentElement) { const p = getComputedStyle(x).position; if (p === 'sticky' || p === 'fixed') return true; } return false; };
+      const img = [...main.querySelectorAll('img')].filter((i) => !inKopfzeile0(i)).sort((x, y) => y.getBoundingClientRect().width - x.getBoundingClientRect().width)[0];
       const box = rundBild(img);
       if (box) SC.Karte.ring(box, farb && (c.white ? farb.alter : farb.rahmen), { weiss: !!c.white, z: POP_Z.pillen });
-      const h1 = main.querySelector('h1');
-      const nameEl = (h1 && [...h1.querySelectorAll('span')].find((e) => !e.children.length && norm(e.textContent) === norm(pi.nick))) ||
-        [...main.querySelectorAll('[class*="ellipsis"]')].find((e) => norm(e.textContent) === norm(pi.nick));
+      // 0.17 (test2): Name und Infozeile gibt es zweimal – in der eingeklappten Kopfzeile (sticky, erscheint beim Scrollen) und
+      //  im sichtbaren Namensblock; genommen wird der Block außerhalb klebender/absoluter Kopfzeilen
+      const inKopfzeile = (e) => { for (let x = e; x && x !== main; x = x.parentElement) { const p = getComputedStyle(x).position; if (p === 'sticky' || p === 'fixed') return true; } return false; };
+      const kandidaten = [...main.querySelectorAll('span, div, h1, h2')].filter((e) => !e.children.length && norm(e.textContent) === norm(pi.nick) && !inKopfzeile(e));
+      const nameEl = kandidaten[0] || null;
       if (nameEl) {
         nameEl.parentElement.querySelector(':scope > .sc-prof-pillen')?.remove();
         const pl = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick), c.white ? SC.Karte.pille('Whitelist', '#fff', '#000', c.white) : null].filter(Boolean);
@@ -23661,8 +23667,10 @@ const __scGM = (() => {
           nameEl.after(g);
         }
       }
-      const desc = [...main.querySelectorAll('div,span')].find((e) => !e.children.length && /\d+\s*Jahre/.test(e.textContent) && !e.closest('.sc-pille'));
-      const zeile = desc ? desc.parentElement : null;
+      // Infozeile im selben Block wie der Name (der nächste Vorfahre des Namens mit „… Jahre“)
+      let blk = nameEl;
+      for (let k = 0; k < 5 && blk && !/\d+\s*Jahre/.test(blk.textContent || ''); k++) blk = blk.parentElement;
+      const zeile = blk ? [...blk.querySelectorAll('span, div')].find((e) => /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)?\s*·?\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/.test(e.textContent || '') && !e.closest('.sc-pille') && ![...e.children].some((c) => /\d+\s*Jahre/.test(c.textContent || '') && c.tagName !== 'A')) : null;
       if (zeile) {
         SC.Karte.alterImText(zeile, farb, c.reason || c.label || '');
         SC.Karte.wortErsetzen(zeile, visual ? popStufenWort(c, s) : '');
@@ -23677,8 +23685,10 @@ const __scGM = (() => {
       const st = (l && l.st) || '';
       if (b && b.dataset.st === st && b.isConnected) return;
       if (!b) {
-        const speichern = [...(bar.parentElement || bar).querySelectorAll('button')].find((x) => norm(x.textContent) === 'speichern');
-        const tpl = speichern || [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
+        // 0.17 (test2): „Speichern“ ist ein Link (gespeichert: „Gespeichert“), der Knopf kommt dahinter; Vorlage bleibt ein Knopf
+        const main = document.querySelector('main') || document.body;
+        const speichern = [...main.querySelectorAll('a, button')].filter((x) => /^(speichern|gespeichert)$/.test(norm(x.textContent))).find((x) => { for (let e = x; e && e !== main; e = e.parentElement) { const ps = getComputedStyle(e).position; if (ps === 'sticky' || ps === 'fixed') return false; } return true; });
+        const tpl = [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
         b = tpl.cloneNode(false);
         b.id = 'vaf-fick-btn';
         b.className = tpl.className.replace(/ant-btn-primary|ant-btn-color-primary|ant-btn-variant-solid/g, '') + ' ant-btn-default ant-btn-variant-outlined';
