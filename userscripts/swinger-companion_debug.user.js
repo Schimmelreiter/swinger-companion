@@ -21233,16 +21233,19 @@ const __scGM = (() => {
       const mm = /^\/inbox\/p\/([^/?#]+)/.exec(location.pathname);
       if (!mm) return;
       const slug = decodeURIComponent(mm[1]);
-      const meta = leafText(document, /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)\s*·\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/);
+      let meta = leafText(document, /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)\s*·\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/);
+      // schon umgebaut (Geschlechtswort ersetzt, Alter als Pille): an der ersetzten Stelle weitermachen
+      if (!meta) { const w0 = document.querySelector('.ant-drawer .sc-wort, main .sc-wort'); if (w0 && /Jahre/.test(w0.parentElement.textContent || '')) meta = w0; }
       if (!meta) return;
+      const metaText = meta.classList && meta.classList.contains('sc-wort') ? (meta.dataset.alt || '') + ' · ' + meta.parentElement.textContent : meta.textContent;
       const m = await Members.byNick(slug);
-      const x = { ...(m || {}), nick: slug, ages: (m && m.ages && m.ages.length ? m.ages : agesFromText(meta.textContent)), g: (m && m.g && m.g.length ? m.g : genderFromText(meta.textContent)) };
+      const x = { ...(m || {}), nick: slug, ages: (m && m.ages && m.ages.length ? m.ages : agesFromText(metaText)), g: (m && m.g && m.g.length ? m.g : genderFromText(metaText)) };
       const s = S();
       const c = classify(x, 'Nachrichten', s);
       const visual = !!(c.gk && s.on !== false && s.groups[c.gk].visual);
       const farb = (visual || c.white) && c.gk ? SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) }) : null;
       const uid = (m && m.uid) || '';
-      if (uid) popProfil = { slug, uid: String(uid), nick: (m && m.nick) || slug, url: 'https://www.poppen.de' + pathOfName((m && m.nick) || slug), typ: (/(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)/.exec(meta.textContent) || [])[1] || '' };
+      if (uid) popProfil = { slug, uid: String(uid), nick: (m && m.nick) || slug, url: 'https://www.poppen.de' + pathOfName((m && m.nick) || slug), typ: (/(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)/.exec(metaText) || [])[1] || '' };
       const w = SC.Karte.wissen('poppen', uid);
       const sig = [slug, farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick].join('|');
       // Spalte: nächster Vorfahre der Infozeile mit einem großen Bild
@@ -23517,11 +23520,15 @@ const __scGM = (() => {
       let nick = nameEl ? nameEl.textContent.trim() : '';
       if (!nick && h1Nick && passt(h1Nick.textContent.trim())) nick = h1Nick.textContent.trim();
       if (!nick) nick = slug;
-      let desc = box && [...box.querySelectorAll('div,span')].find((e) => e.children.length === 0 && /\d+\s*Jahre/.test(e.textContent));
-      desc = desc ? desc.textContent : '';
+      // 0.17: die Infozeile kann schon umgebaut sein (Alter als Pille, Geschlechtswort ersetzt) – Originaltext lesen
+      const orig = (el) => { const c = el.cloneNode(true); c.querySelectorAll('.sc-wort').forEach((w) => w.replaceWith(document.createTextNode(w.dataset.alt || w.textContent))); c.querySelectorAll('.sc-prof-pillen, .sc-chat-pillen').forEach((x) => x.remove()); return c.textContent; };
+      const zeileVon = (root) => root && [...root.querySelectorAll('div,span')].find((e) => /\d+\s*Jahre/.test(e.textContent) && !e.classList.contains('sc-alter-txt') &&
+        ![...e.children].some((c) => /\d+\s*Jahre/.test(c.textContent || '') && !c.classList.contains('sc-alter-txt') && c.tagName !== 'A'));
+      let desc = zeileVon(box);
+      desc = desc ? orig(desc) : '';
       if (!desc && h1) {   // Blatt in der h1 mit „… Jahre“, unabhängig vom Nick
-        const blatt = [...h1.querySelectorAll('*')].find((x) => x !== h1Nick && !x.children.length && /\d+\s*Jahre/.test(x.textContent));
-        const rest = blatt ? blatt.textContent : h1.textContent.replace(h1Nick ? h1Nick.textContent : '', '');
+        const blatt = zeileVon(h1);
+        const rest = blatt ? orig(blatt) : orig(h1).replace(h1Nick ? h1Nick.textContent : '', '');
         if (/\d+\s*Jahre/.test(rest)) desc = rest.replace(/\s+/g, ' ').trim();
       }
       const img = document.querySelector('main img[alt]');
