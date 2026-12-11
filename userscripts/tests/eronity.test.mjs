@@ -113,28 +113,26 @@ test('eroNity 0.15: Absender einer Nachricht, Opa erkannt, Push-Prüfung, Event-
 
 // 0.15: Ansicht „Phone“ ohne Banner und Desktop-Navigation – runder Knopf unten rechts mit dem Menü des Skripts;
 //  Hinweise (#ttttip) und Cookie-Balken deckend; rechte Spalten getauscht
-test('eroNity 0.15: Phone-Ansicht bekommt ein Menü, Hinweise deckend, Spalten getauscht', async () => {
+test('eroNity 0.15/0.17: Phone-Ansicht bekommt die Leiste unten, Hinweise deckend, Spalten getauscht', async () => {
   const html = '<html><head></head><body id="thebody"><nav class="mobmenu"><a href="profil.php?n=Ich">Mein Profil</a><a href="logout.php?job=logout">Logout</a></nav>' +
     '<div id="leftblock"><div class="content_box"><p>Inhalt</p></div></div><div id="widescreen0">Erotikbilder</div><div id="widescreen1">Video Clips</div>' +
     '<div id="ttttip" class="jq_tt" style="display:block">Medien</div></body></html>';
   const { page, ctx } = await openPage(browser, { url: 'https://www.eronity.com/start.php', html, init: 'window.__scEroTest = (x) => { window.__ero = x; };' });
   const t0 = Date.now();
-  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!document.querySelector('#ern-me.ern-phone .ern-dd')))) await wait(100);
+  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!document.querySelector('#sc-ern-leiste')))) await wait(100);
   const r = await page.evaluate(() => {
-    const me = document.querySelector('#ern-me.ern-phone');
-    const texte = me ? [...me.querySelectorAll('.ern-dd a')].map((a) => a.textContent.trim()) : [];
+    const nav = document.querySelector('#sc-ern-leiste');
     const cs = (sel, p) => getComputedStyle(document.querySelector(sel))[p];
-    return { da: !!me, fixiert: me && getComputedStyle(me).position, texte, tipBg: cs('#ttttip', 'backgroundColor'), o0: cs('#widescreen0', 'order'), o1: cs('#widescreen1', 'order') };
+    return { da: !!nav, fixiert: nav && getComputedStyle(nav).position, tipBg: cs('#ttttip', 'backgroundColor'), o0: cs('#widescreen0', 'order'), o1: cs('#widescreen1', 'order') };
   });
-  // test2: das Menü klappt nach oben auf und liegt ganz im Bild
-  await page.evaluate(() => document.querySelector('#ern-me.ern-phone .ern-ich').click());
+  // die Fläche öffnet über der Leiste und liegt ganz im Bild; „Ich“ hat die Einstellungen
+  await page.evaluate(() => document.querySelector('#sc-ern-leiste').children[4].click());
   await wait(200);
-  const lage = await page.evaluate(() => { const r = document.querySelector('#ern-me.ern-phone .ern-dd').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: r.height, ih: innerHeight }; });
-  assert.ok(lage.h > 60 && lage.top >= 0 && lage.bottom <= lage.ih, JSON.stringify(lage));
-  assert.ok(r.da, 'Menü-Knopf vorhanden');
+  const lage = await page.evaluate(() => { const f = document.getElementById('sc-ern-flaeche'); const r = f.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: r.height, ih: innerHeight, texte: [...f.querySelectorAll('a')].map((a) => a.textContent.trim()) }; });
+  assert.ok(lage.h > 60 && lage.top >= 0 && lage.bottom <= lage.ih - 60, JSON.stringify(lage));
+  assert.ok(r.da, 'Leiste vorhanden');
   assert.equal(r.fixiert, 'fixed');
-  assert.ok(r.texte.includes('Fickliste'), r.texte.join('|'));
-  assert.ok(r.texte.some((t) => /Einstellungen/.test(t)), r.texte.join('|'));
+  assert.ok(lage.texte.some((t) => /Einstellungen/.test(t)), lage.texte.join('|'));
   assert.notEqual(r.tipBg, 'rgba(0, 0, 0, 0)', 'Hinweis nicht durchsichtig');
   assert.ok(+r.o1 < +r.o0, 'Video Clips vor den Erotikbildern');
   await ctx.close();
@@ -208,5 +206,39 @@ test('eroNity 0.15.2: Scan-Fenster deckend (die Regel für durchsichtige Seitenb
   assert.equal(r.bahn, 'rgb(58, 59, 62)');
   assert.equal(r.ernPop, 'rgb(36, 38, 43)', 'EroNity-eigenes Auswahlfenster bleibt deckend (0.15.2-test1)');
   assert.equal(r.ernHg, 'rgba(0, 0, 0, 0.6)');
+  await ctx.close();
+});
+
+// 0.17: Ansicht „Phone“ – Leiste unten statt rundem Knopf, Menüs als Fläche, Erkennungszeichen für die App
+test('eroNity Phone: Leiste unten mit fünf Einträgen, Menü „Mitglieder“ mit Fickliste, Marke für die App', async () => {
+  const html = '<html><head><meta charset="utf-8"></head><body><div id="thebody"><nav class="mobmenu"><a href="profil.php?n=Mein%20Name">Mein Profil</a><a href="start.php?job=logout">abmelden</a></nav>' +
+    '<div id="horizontalbuttons">≡</div><div class="content_box">Inhalt</div></div></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.eronity.com/activity.php', html });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 10000 && !(await page.evaluate(() => !!document.getElementById('sc-ern-leiste')))) await wait(150);
+  const r = await page.evaluate(async () => {
+    const nav = document.getElementById('sc-ern-leiste');
+    const texte = [...nav.children].map((a) => a.textContent.trim());
+    const aktiv = nav.querySelector('a.sc-aktiv')?.textContent.trim();
+    nav.children[3].click();
+    await new Promise((r) => setTimeout(r, 50));
+    const fl = document.getElementById('sc-ern-flaeche');
+    const auf = fl.classList.contains('sc-auf'), eintraege = [...fl.querySelectorAll('a')].map((a) => a.textContent.trim());
+    nav.children[4].click();
+    await new Promise((r) => setTimeout(r, 50));
+    const ich = [...fl.querySelectorAll('a')].map((a) => a.textContent.trim());
+    return { texte, aktiv, auf, eintraege, ich, slot: !!document.getElementById('sc-ern-ich-app'), marke: document.documentElement.dataset.scErnLeiste,
+      hamburger: getComputedStyle(document.getElementById('horizontalbuttons')).display, alterKnopf: !!document.querySelector('#ern-me:not(.ern-leiste-marke)') };
+  });
+  assert.deepEqual(r.texte.slice(0, 4), ['Start', 'Medien', 'Postfach', 'Mitglieder']);
+  assert.match(r.texte[4], /Ich$/);   // Initiale + „Ich“
+  assert.equal(r.aktiv, 'Start');
+  assert.equal(r.auf, true);
+  assert.ok(r.eintraege.includes('Fickliste') && r.eintraege.includes('Mitglieder-Suche (Amateure)') && r.eintraege.includes('Chat'));
+  assert.ok(r.ich.includes('Mein Profil ansehen') && r.ich.includes('Kontakte') && r.ich.at(-1) === 'abmelden');
+  assert.equal(r.slot, true);
+  assert.equal(r.marke, '1');
+  assert.equal(r.hamburger, 'none');
+  assert.equal(r.alterKnopf, false);
   await ctx.close();
 });

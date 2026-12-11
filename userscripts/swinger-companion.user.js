@@ -20642,11 +20642,21 @@ const __scGM = (() => {
     }
     // 0.17 (Plan C): Posteingang – Ring ums Bild, Alter als kleine Pille unten mittig auf dem Bild, Moppel/Fickliste hinter dem
     //  Nick; kein Zeilenrahmen. Poppens eigenes Team bleibt unmarkiert.
+    // rundes Bild für den Ring: das Bild selbst, wenn es abgerundet ist, sonst das nächste abgerundete Elternelement gleicher Größe
+    function rundBild(img) {
+      if (!img) return null;
+      let e = img;
+      const w = img.getBoundingClientRect().width;
+      for (let k = 0; k < 4 && e; k++, e = e.parentElement) {
+        if (parseFloat(getComputedStyle(e).borderRadius) > 0 && Math.abs(e.getBoundingClientRect().width - w) < 6) return e;
+      }
+      return img;
+    }
     function inboxDeko(x, info, m) {
       const c = info && info.c;
       const nameEl = x.card.querySelector('span[title]');
       const img = x.card.querySelector('img');
-      const box = img ? (img.closest('[class*="avatar"], [class*="Avatar"]') || img.parentElement) : null;
+      const box = rundBild(img);
       const team = /community|poppen[- ]?team|support/i.test(x.nick || '');
       const farb = info && !team ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !(c && c.white) && !!((m && m.blk && !m.unblk) || (c && c.ignore)) }) : null;
       const w = team ? { moppel: 0, fick: '' } : SC.Karte.wissen('poppen', x.uid);
@@ -20656,7 +20666,7 @@ const __scGM = (() => {
       x.card.__scSig = sig;
       if (box) {
         SC.Karte.ring(box, farb && (c && c.white ? farb.alter : farb.rahmen), { weiss: !!(c && c.white), z: POP_Z.pillen });
-        const wrap = box.parentElement || box;
+        const wrap = box.parentElement || box;   // Posteingang: div mit position:relative um das Bild
         const ap = farb && ages ? SC.Karte.pille(ages, farb.alter, farb.alterText, (info && info.text) || '') : null;
         if (ap) { ap.style.setProperty('height', '16px'); ap.style.setProperty('padding', '0 6px'); ap.style.setProperty('font-size', '11px', 'important'); }
         SC.Karte.stapel(wrap, [ap], { ecke: 'um', abstand: -6, klasse: 'sc-st-alter', z: POP_Z.pillen });
@@ -21030,8 +21040,7 @@ const __scGM = (() => {
       const visual = s.on !== false && s.groups[c.gk].visual;
       if (!visual && !c.white) return false;
       const farb = SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) });
-      const img = row && row.querySelector('img');
-      const box = img ? (img.closest('[class*="avatar"], [class*="Avatar"]') || img.parentElement) : null;
+      const box = rundBild(row && row.querySelector('img'));
       if (box) SC.Karte.ring(box, c.white ? farb.alter : farb.rahmen, { weiss: !!c.white, z: POP_Z.pillen });
       const w = SC.Karte.wissen('poppen', x.uid);
       const pillen = [SC.Karte.pille(x.ages.join('/'), farb.alter, farb.alterText, c.reason || c.label), SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
@@ -33257,8 +33266,129 @@ const __scGM = (() => {
       document.addEventListener('click', (ev) => { if (!me.contains(ev.target)) me.classList.remove('ern-offen'); });
       document.body.appendChild(me);
     }
+    // 0.17 (Plan docs/eronity-mobil-0.17.md): Ansicht „Phone“ – feste Leiste unten wie bei Popcorn statt des runden Knopfs
+    //  und EroNitys Hamburger-Menü: Start (Ereignisse) · Medien · Postfach · Mitglieder · Ich; die Menüs öffnen als Fläche
+    //  über der Leiste. Erkennungszeichen für Apps: html[data-sc-ern-leiste] und #sc-ern-leiste; im Menü „Ich“ ein leerer
+    //  Platz #sc-ern-ich-app für einen Eintrag der App. Ein unsichtbares #ern-me bleibt, bis die App das neue Zeichen kennt.
+    const LEISTE_ICO = {
+      start: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 11h3v9h6v-6h2v6h6v-9h3z"/></svg>',
+      medien: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v8.6l4-4 3 3 3-3 4 4V7zm10.5 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>',
+      mitglieder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm8 1a3 3 0 1 1 0-6 3 3 0 0 1 0 6zM1 20c0-3.3 3.6-6 8-6s8 2.7 8 6v1H1zm17 1v-1c0-1.6-.6-3-1.7-4.1 3.4.3 6.7 2 6.7 4.1v1z"/></svg>',
+    };
+    const LEISTE_PHONE_CSS = `
+      #sc-ern-leiste{position:fixed!important;left:0!important;right:0!important;bottom:0!important;height:64px!important;z-index:2147482000!important;display:flex!important;
+        background:#1f2125!important;border-top:1px solid #33363c!important;font:12px Roboto,Arial,sans-serif!important;box-sizing:border-box!important;padding-bottom:env(safe-area-inset-bottom)!important}
+      #sc-ern-leiste > a{flex:1 1 0!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;
+        color:#c8cad0!important;text-decoration:none!important;position:relative!important;background:none!important;border:0!important;min-width:0!important}
+      #sc-ern-leiste > a svg{width:24px!important;height:24px!important;fill:currentColor!important}
+      #sc-ern-leiste > a.sc-aktiv, #sc-ern-leiste > a.sc-offen{color:#f5a623!important}
+      #sc-ern-leiste .sc-zahl{position:absolute!important;top:6px!important;left:calc(50% + 6px)!important;min-width:18px!important;height:18px!important;padding:0 5px!important;box-sizing:border-box!important;
+        border-radius:9px!important;background:#e53935!important;color:#fff!important;font:700 11px/18px Roboto,Arial,sans-serif!important;text-align:center!important}
+      #sc-ern-leiste .sc-ini{width:26px!important;height:26px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;
+        justify-content:center!important;font:700 14px Roboto,Arial,sans-serif!important}
+      #sc-ern-flaeche{position:fixed!important;left:0!important;right:0!important;bottom:64px!important;max-height:calc(100vh - 80px)!important;overflow-y:auto!important;z-index:2147481999!important;
+        background:#24262b!important;border-top:1px solid #4a4e57!important;border-radius:14px 14px 0 0!important;padding:6px 0 10px!important;box-shadow:0 -8px 24px rgba(0,0,0,.5)!important;display:none!important}
+      #sc-ern-flaeche.sc-auf{display:block!important}
+      #sc-ern-flaeche .sc-abs{padding:12px 18px 4px!important;font:700 12px Roboto,Arial,sans-serif!important;letter-spacing:.02em!important;color:#9a9ca3!important}
+      #sc-ern-flaeche .sc-abs.sc-plus{color:#f5c542!important}
+      #sc-ern-flaeche a, #sc-ern-flaeche .sc-zeile{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;color:#e4e4e7!important;text-decoration:none!important;
+        font:16px Roboto,Arial,sans-serif!important;background:none!important;border:0!important}
+      #sc-ern-flaeche a:active, #sc-ern-flaeche a:focus{background:#2f3238!important;outline:none!important}
+      #sc-ern-flaeche .sc-ico{display:inline-flex!important;width:22px!important;justify-content:center!important;color:#c8cad0!important}
+      #sc-ern-flaeche .sc-ico svg{width:20px!important;height:20px!important;fill:currentColor!important}
+      #sc-ern-flaeche .sc-kopf{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;border-bottom:1px solid #33363c!important}
+      #sc-ern-flaeche .sc-kopf .sc-ini{width:44px!important;height:44px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;justify-content:center!important;font:700 20px Roboto,Arial,sans-serif!important}
+      #sc-ern-flaeche .sc-kopf b{display:block!important;color:#fff!important;font:700 17px Roboto,Arial,sans-serif!important}
+      #sc-ern-flaeche .sc-kopf a{padding:0!important;font-size:14px!important;color:#f5a623!important}
+      #sc-ern-flaeche .sc-schalter{margin-left:auto!important;width:40px!important;height:22px!important;border-radius:11px!important;background:#555!important;position:relative!important;flex:none!important}
+      #sc-ern-flaeche .sc-schalter::after{content:""!important;position:absolute!important;top:3px!important;left:3px!important;width:16px!important;height:16px!important;border-radius:50%!important;background:#fff!important}
+      #sc-ern-flaeche .sc-schalter.sc-an{background:#f5a623!important}
+      #sc-ern-flaeche .sc-schalter.sc-an::after{left:21px!important}
+      #horizontalbuttons, .navbar-toggle, #mobmenu_toggle{display:none!important}
+      body{padding-bottom:72px!important}`;
+    function phoneLeiste() {
+      if (!gm(K_ON, true) || ausgeloggt() || !document.body || document.getElementById('sc-ern-leiste')) return false;
+      if (document.getElementById('ern-me')) return false;   // breite Ansicht: leiste() hat das Banner-Menü gebaut
+      const nick = ernIchNick();
+      const st = document.createElement('style'); st.textContent = LEISTE_PHONE_CSS; (document.head || document.documentElement).appendChild(st);
+      document.documentElement.dataset.scErnLeiste = '1';
+      const marke = document.createElement('div'); marke.id = 'ern-me'; marke.className = 'ern-phone ern-leiste-marke'; marke.hidden = true; marke.style.setProperty('display', 'none', 'important');
+      document.body.appendChild(marke);
+      const datei = location.pathname.replace(/^\//, '') || 'start.php';
+      const raus = (document.querySelector('a[href*="job=logout"], #button_logout_mobile') || {}).getAttribute?.('href') || 'start.php?job=logout';
+      const zahl = (() => {
+        const m = (document.querySelector('.head1 .infobox_message a, a[href="messages.php"] .badge, .infobox_message')?.textContent || '').match(/\d+/);
+        return m ? +m[0] : 0;
+      })();
+      const flaeche = document.createElement('div'); flaeche.id = 'sc-ern-flaeche';
+      const nav = document.createElement('nav'); nav.id = 'sc-ern-leiste'; nav.setAttribute('aria-label', 'EroNity');
+      const knopf = (text, ico, href, aktiv) => {
+        const a = document.createElement('a'); a.href = href || '#';
+        a.innerHTML = ico; a.appendChild(Object.assign(document.createElement('span'), { textContent: text }));
+        if (aktiv) a.classList.add('sc-aktiv');
+        return a;
+      };
+      const zeile = (text, href, ico = '', tun = null) => {
+        const a = document.createElement('a'); a.href = href || '#';
+        const i = document.createElement('span'); i.className = 'sc-ico'; i.innerHTML = ico; a.appendChild(i);
+        a.appendChild(Object.assign(document.createElement('span'), { textContent: text }));
+        if (tun) a.addEventListener('click', (e) => { e.preventDefault(); zu(); tun(); });
+        return a;
+      };
+      const abs = (text, plus) => Object.assign(document.createElement('div'), { className: 'sc-abs' + (plus ? ' sc-plus' : ''), textContent: text });
+      const gehe = (ziel) => () => { location.href = ziel; };
+      const plus = SC.pfPlus('eronity');
+      const MENUES = {
+        medien: () => [zeile('Videos', 'videos.php'), zeile('Fotos', 'galleries.php'), zeile('Mein Album', 'album.php'), zeile('Meine Medien', 'uploader.php')],
+        mitglieder: () => {
+          const l = [abs(plus, true), zeile('Fickliste', '#', FL_SVG(18, true), gehe(SEITE_FL))];
+          if (moppelAn()) l.push(zeile(quallenName() + '-Liste', '#', QUALLE_SVG(18), gehe(SEITE_QU)));
+          if (SC.hostErlaubt('massenScans')) l.push(zeile(plus + '-Scan', '#', SC.scanSymbol('eronity', 18), opaScanFrage));
+          l.push(abs('EroNity'), zeile('Mitglieder-Suche (Amateure)', 'search.php'), zeile('Online', 'online.php'), zeile('Gruppen', 'mygroups.php'), zeile('Chat', 'chats.php'));
+          return l;
+        },
+        ich: () => {
+          const kopf = document.createElement('div'); kopf.className = 'sc-kopf';
+          kopf.innerHTML = `<span class="sc-ini">${SC.esc((nick[0] || '?').toUpperCase())}</span><span><b>${SC.esc(nick || '')}</b></span>`;
+          if (nick) kopf.lastChild.appendChild(Object.assign(document.createElement('a'), { href: 'profil.php?n=' + encodeURIComponent(nick), textContent: 'Mein Profil ansehen' }));
+          const opa = zeile(omaT('Opa-Schutz'), '#', OPA_SVG(18, ' style="fill:currentColor"'));
+          const sw = document.createElement('span'); sw.className = 'sc-schalter' + (R.isOn() ? ' sc-an' : ''); opa.appendChild(sw);
+          opa.addEventListener('click', (e) => { e.preventDefault(); R.setOn(!R.isOn()); sw.classList.toggle('sc-an', R.isOn()); toastErn(omaT(R.isOn() ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt')); setTimeout(() => location.reload(), 900); });
+          const esE = SC.einstellungenLink('eronity', plus + '-Einstellungen');
+          const app = document.createElement('div'); app.id = 'sc-ern-ich-app';
+          return [kopf, abs(plus, true), opa, zeile(esE.label, '#', OPA_STIFT_SVG(16), esE.oeffnen || gehe(SEITE_OPA)), app,
+            abs('EroNity'), zeile('Kontakte', 'mycontacts.php'), zeile('Ereignisse', 'activity.php'), zeile('Kalender', 'calendar.php'), zeile('Gesuche', 'ads.php'),
+            zeile('Motto', 'challenges.php'), zeile('Einstellungen', 'settings.php'), zeile('Premium', 'prostatus.php'), zeile('Hilfe', 'faq.php'), zeile('abmelden', raus)];
+        },
+      };
+      let offen = '';
+      const zu = () => { offen = ''; flaeche.classList.remove('sc-auf'); nav.querySelectorAll('a.sc-offen').forEach((x) => x.classList.remove('sc-offen')); };
+      const auf = (name, a) => (e) => {
+        e.preventDefault();
+        if (offen === name) { zu(); return; }
+        zu(); offen = name; a.classList.add('sc-offen');
+        flaeche.replaceChildren(...MENUES[name]());
+        flaeche.classList.add('sc-auf');
+        try { if (SC.host || matchMedia('(pointer: coarse)').matches) setTimeout(() => flaeche.querySelector('a')?.focus({ preventScroll: true }), 50); } catch (x) { /* egal */ }
+      };
+      const ist = (...l) => l.includes(datei);
+      const kStart = knopf('Start', LEISTE_ICO.start, 'activity.php', ist('activity.php', 'start.php'));
+      const kMedien = knopf('Medien', LEISTE_ICO.medien, '#', ist('videos.php', 'galleries.php', 'album.php', 'uploader.php', 'videoalbum.php'));
+      const kPost = knopf('Postfach', BRIEF_SVG, 'messages.php', ist('messages.php', 'pn.php'));
+      if (zahl) kPost.appendChild(Object.assign(document.createElement('span'), { className: 'sc-zahl', textContent: String(zahl) }));
+      const kMitgl = knopf('Mitglieder', LEISTE_ICO.mitglieder, '#', ist('search.php', 'online.php', 'mygroups.php', 'chats.php'));
+      const kIch = knopf('Ich', `<span class="sc-ini">${SC.esc((nick[0] || '?').toUpperCase())}</span>`, '#', ist('settings.php', 'mycontacts.php', 'calendar.php', 'ads.php', 'challenges.php', 'faq.php', 'prostatus.php') || /^profil\.php/.test(datei) && new URLSearchParams(location.search).get('n') === nick);
+      kMedien.addEventListener('click', auf('medien', kMedien));
+      kMitgl.addEventListener('click', auf('mitglieder', kMitgl));
+      kIch.addEventListener('click', auf('ich', kIch));
+      nav.append(kStart, kMedien, kPost, kMitgl, kIch);
+      document.addEventListener('click', (e) => { if (offen && !flaeche.contains(e.target) && !nav.contains(e.target)) zu(); });
+      document.addEventListener('keydown', (e) => { if (offen && (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack')) { e.preventDefault(); zu(); } }, true);
+      document.body.append(flaeche, nav);
+      return true;
+    }
     function opaPlatzhalter() {
-      if (!gm(K_ON, true) || document.documentElement.dataset.ernOpa) return;
+      if (!gm(K_ON, true) || document.documentElement.dataset.ernOpa || document.documentElement.dataset.scErnLeiste) return;
       const me = document.getElementById('ern-me');
       if (!me) return;
       document.documentElement.dataset.ernOpa = '1';
@@ -35862,7 +35992,7 @@ const __scGM = (() => {
       if (ausgeloggt()) { try { fusszeile(); } catch (e) { /* egal */ } return; }
       try { profilStatus(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { if (document.querySelector('.single_pn_box')) inbox(); } catch (e) { console.warn('[EroNity-SC]', e); }
-      try { phoneMenue(); } catch (e) { console.warn('[EroNity-SC] Phone', e); }
+      try { if (!phoneLeiste()) phoneMenue(); } catch (e) { console.warn('[EroNity-SC] Phone', e); }   // 0.17: Leiste unten
       try { opaPlatzhalter(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { eigeneSeite(); } catch (e) { console.warn('[EroNity-SC]', e); }
       try { ereignisse(); } catch (e) { console.warn('[EroNity-SC]', e); }
