@@ -655,8 +655,10 @@ const __scGM = (() => {
     else if (pf === 'eronity') logo = `<svg viewBox="0 0 58 75" width="${size}" height="${size}" style="display:block;fill:currentColor" aria-hidden="true"><path d="${SC.ERONITY_FIGUR}"/></svg>`;
     else {
       let src = '';
-      try { const l = [...document.querySelectorAll('link[rel~="icon"]')].sort((a, b) => (parseInt(b.sizes && b.sizes.value, 10) || 0) - (parseInt(a.sizes && a.sizes.value, 10) || 0))[0]; src = l ? l.href : location.origin + '/favicon.ico'; } catch (e) { src = ''; }
-      logo = `<img src="${SC.esc(src)}" width="${size}" height="${size}" alt="" style="display:block;border-radius:4px">`;
+      // 0.16: Poppen – das freigestellte Logo oben links statt des App-Symbols (Herz auf schwarzem Quadrat)
+      try { const lg = pf === 'poppen' ? document.querySelector('a[href="/"] img[src*="logo"]') : null; if (lg && lg.src) src = lg.src; } catch (e) { /* weiter */ }
+      if (!src) try { const l = [...document.querySelectorAll('link[rel~="icon"]')].sort((a, b) => (parseInt(b.sizes && b.sizes.value, 10) || 0) - (parseInt(a.sizes && a.sizes.value, 10) || 0))[0]; src = l ? l.href : location.origin + '/favicon.ico'; } catch (e) { src = ''; }
+      logo = `<img src="${SC.esc(src)}" width="${size}" height="${size}" alt="" style="display:block;border-radius:${pf === 'poppen' ? 0 : 4}px;object-fit:contain">`;
     }
     return `<span class="sc-scan-symbol" style="position:relative;display:inline-block;width:${size}px;height:${size}px;flex:none;vertical-align:middle">${logo}${lupe}</span>`;
   };
