@@ -5,7 +5,15 @@ Gesammelte Wünsche für 0.17.0. Umsetzung erst nach Haukes „Leg los“.
 1. Poppen: gemeinsamer Aufbau von Rahmen und Pillen auf allen Seiten, siehe `poppen-layout-0.17.md`.
 2. EroNity mobil: Leiste unten wie bei Popcorn statt zwei Menüs, siehe `eronity-mobil-0.17.md`.
    - Mit dem App-Chat ein neues Merkmal „Skript aktiv“ statt `#ern-me` vereinbaren.
-3. Offene Punkte aus der Planung:
+3. Haushalt ohne Sonderbehandlung (Hauke 11.12.: „Keine Sonderbehandlung für Haushaltsmitglieder!“):
+   - Sie werden normal eingestuft: Alterspille, Opa/Oma-Bezeichnung, Ring und Pille in Stufenfarbe, rot, wenn das Alter
+     über „Ignorieren ab“ liegt.
+   - Gekennzeichnet werden sie nur wie jede Whitelist: äußerer Rahmen weiß.
+   - Das betrifft alle Plattformen. Bisher war die ClubMail die Ausnahme: dort seit 0.16.0 weißer Ring und keine Alterspille
+     (`clubMailZeichnen` mit `eigen`, `c.eigen` in der Schleife).
+   - Prüfen, wo sonst „Haushalt“ als Sonderfall gezeichnet wird, z. B. das EroNity-Schild „Haushalt“ und `guestStyle`.
+   - Bleibt: nie ignorieren, nie blockieren, eine Sperre beim Abgleich aufheben (das ist Schutz, kein Aussehen).
+4. Offene Punkte aus der Planung:
    - Poppen Kontaktanzeigen: Woher kommt der Autor?
    - Poppen Gruppen und Startseite: Ring wird abgeschnitten?
    - Poppen Events: Liste „Interessiert“ an einem Event mit Interessierten prüfen.
