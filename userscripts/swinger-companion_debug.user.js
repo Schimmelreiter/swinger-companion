@@ -642,6 +642,26 @@ const __scGM = (() => {
   });
 
   // =====================================================================
+  // Kern: Symbol des Plattform+-Scans (0.16) – Logo der Plattform mit Lupe unten rechts
+  //  JOYclub: das Herz der Seite (joyicons), xHamster/Poppen: das Seitensymbol (favicon), EroNity: die Figur aus dem Banner
+  // =====================================================================
+  SC.ERONITY_FIGUR = 'M28.9 71.4C32.3 69 36 60.4 36 54.8C36 50.5 35.4 49.4 27.2 38.8C22.4 32.6 17.6 27.4 16.6 27.2C15.1 26.9 15 27.1 16 29C17 30.8 16.9 31.2 15.1 31.7C14 32 13.3 32.6 13.6 33.1C13.9 33.6 13.7 34 13.2 34C12.2 34 9 30.7 9 29.6C9 29.2 7.6 26.8 5.8 24.3C3.2 20.4 2.6 18.5 2.2 12.5C1.8 5.8 2 5.1 4.1 3.6C8.6 0.5 12.4 2 17.1 8.7C18.5 10.8 18.9 10.8 31 9.9C37.9 9.4 45.4 8.7 47.7 8.4C51 7.9 52.2 8.2 53.9 9.9C55.1 11.1 56 13 56 14.2C56 16.6 51.8 27.6 48.1 34.7C46.8 37.3 46 40.8 46 43.8C46 47 45.1 50.8 43.4 54.5C41.2 59.2 40.9 60.7 41.9 62.2C43.1 64.2 42.3 72.3 41 71.5C40.5 71.2 39.9 71.6 39.7 72.2C39.4 72.9 39.1 72.4 39.1 71.1L39 68.6L37 70.8C35.5 72.4 33.8 73 30.7 73C26.6 73 26.6 73 28.9 71.4ZM36.5 40.8C36 37.5 36.5 34.6 38.8 28.2C40.4 23.6 41.3 19.7 40.8 19.4C39.4 18.5 32 24 32 25.9C32 26.9 31.5 28.1 31 28.6C30.3 29.3 30.7 31.4 32.5 35.1C33.8 38.1 35 41.2 35 42.1C35 43.6 35.8 45 36.7 45C36.9 45 36.8 43.1 36.5 40.8Z';
+  SC.scanSymbol = (pf, size = 20) => {
+    const lupe = `<svg viewBox="0 0 32 32" width="${Math.round(size * 0.62)}" height="${Math.round(size * 0.62)}" style="position:absolute;right:-${Math.round(size * 0.12)}px;bottom:-${Math.round(size * 0.1)}px" aria-hidden="true">` +
+      '<circle cx="12" cy="12" r="8" fill="none" stroke="#fff" stroke-width="7"/><path d="M18 18l9 9" stroke="#fff" stroke-width="9" stroke-linecap="round"/>' +
+      '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M18 18l9 9" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>';
+    let logo = '';
+    if (pf === 'joyclub') logo = `<span class="joyicons joyicons-herz" style="font-size:${size}px;line-height:1;display:block" aria-hidden="true"></span>`;
+    else if (pf === 'eronity') logo = `<svg viewBox="0 0 58 75" width="${size}" height="${size}" style="display:block;fill:currentColor" aria-hidden="true"><path d="${SC.ERONITY_FIGUR}"/></svg>`;
+    else {
+      let src = '';
+      try { const l = [...document.querySelectorAll('link[rel~="icon"]')].sort((a, b) => (parseInt(b.sizes && b.sizes.value, 10) || 0) - (parseInt(a.sizes && a.sizes.value, 10) || 0))[0]; src = l ? l.href : location.origin + '/favicon.ico'; } catch (e) { src = ''; }
+      logo = `<img src="${SC.esc(src)}" width="${size}" height="${size}" alt="" style="display:block;border-radius:4px">`;
+    }
+    return `<span class="sc-scan-symbol" style="position:relative;display:inline-block;width:${size}px;height:${size}px;flex:none;vertical-align:middle">${logo}${lupe}</span>`;
+  };
+
+  // =====================================================================
   // Kern: Rahmen und Pillen für Karten aller Plattformen (0.16) – ein Aussehen überall
   //  Farbregel: Alterspille und Rahmen in der Farbe der Altersstufe; der Rahmen wird nur für die Whitelist weiß
   //  (und rot, wenn das Mitglied ignoriert/blockiert ist). Moppel-Stufen in Grüntönen (je fetter, desto kräftiger),
@@ -715,7 +735,33 @@ const __scGM = (() => {
       } catch (e) { /* ohne Wissen */ }
       return out;
     }
-    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, rahmen, stapel, wissen, textFarbe });
+    // „61 Jahre“ (auch „45/47 Jahre“, „61“ allein mit nurZahl) im Text eines Elements als Pille; farb = null stellt zurück
+    function alterImText(root, farb, titel = '', { muster = /\b\d{2}(?:\s*[/+&|]\s*\d{2})?\s*Jahre\b/ } = {}) {
+      if (!root) return null;
+      let p = root.querySelector('.sc-alter-txt');
+      if (!farb) { if (p) p.replaceWith(document.createTextNode(p.textContent)); return null; }
+      if (!p) {
+        const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = tw.nextNode())) {
+          if (n.parentElement && n.parentElement.closest('.sc-pille, .sc-stapel')) continue;
+          const m = muster.exec(n.nodeValue);
+          if (!m) continue;
+          const rest = n.splitText(m.index);
+          rest.splitText(m[0].length);
+          p = document.createElement('span');
+          p.className = 'sc-alter-txt';
+          p.textContent = rest.nodeValue;
+          rest.replaceWith(p);
+          break;
+        }
+        if (!p) return null;
+      }
+      p.style.cssText = `${PILLE};height:18px;padding:0 7px;background:${farb.alter}!important;color:${farb.alterText}!important`;
+      p.title = titel;
+      return p;
+    }
+    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, rahmen, stapel, wissen, textFarbe, alterImText });
   })();
 
   // =====================================================================
@@ -7478,30 +7524,7 @@ const __scGM = (() => {
         });
       }
 
-      // 0.16: „61 Jahre“ (auch „45/47 Jahre“) im Text einer Karte als Pille in der Stufenfarbe; farb = null stellt zurück
-      function alterTextPille(root, farb, titel = '') {
-        let p = root.querySelector('.sc-alter-txt');
-        if (!farb) { if (p) p.replaceWith(document.createTextNode(p.textContent)); return; }
-        if (!p) {
-          const re = /\b\d{2}(?:\s*[/+&]\s*\d{2})?\s*Jahre\b/;
-          const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          let n;
-          while ((n = tw.nextNode())) {
-            const m = re.exec(n.nodeValue);
-            if (!m) continue;
-            const rest = n.splitText(m.index);
-            rest.splitText(m[0].length);
-            p = document.createElement('span');
-            p.className = 'sc-alter-txt';
-            p.textContent = rest.nodeValue;
-            rest.replaceWith(p);
-            break;
-          }
-          if (!p) return;
-        }
-        p.style.cssText = `${SC.Karte.PILLE};height:18px;padding:0 7px;background:${farb.alter}!important;color:${farb.alterText}!important`;
-        p.title = titel;
-      }
+      const alterTextPille = (root, farb, titel) => SC.Karte.alterImText(root, farb, titel);
       // Grund aus dem Protokoll (= Text, den das Skript in die Profilnotiz schreibt)
       function logNoteText(e) {
         if (!e || !e.ts) return '';
@@ -13736,7 +13759,7 @@ const __scGM = (() => {
         if (menu) {
           if (!menu.querySelector('.jaf-menu-scan')) {
             const pv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit');
-            const li = menuLi('jaf-menu-scan', opaLupeSvg(20), SC.pfPlus('joyclub') + '-Scan', '#', () => { closeMainMenu(); comboOpen(); });
+            const li = menuLi('jaf-menu-scan', SC.scanSymbol('joyclub', 20), SC.pfPlus('joyclub') + '-Scan', '#', () => { closeMainMenu(); comboOpen(); });
             if (pv) pv.closest('li').before(li);
             else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
@@ -20471,6 +20494,20 @@ const __scGM = (() => {
       if (jg && (blocked || c.white || c.near)) text += ` (Jg. ${jg})`;
       return { color, text, dark: color === COLORS.white || color === COLORS[2], c };
     }
+    // 0.16: Karte im gemeinsamen Aufbau – Rahmen um die Karte, „NN Jahre“ als Pille, Moppel/Fickliste oben rechts im Bild
+    function poppenKarte(x, info, m) {
+      const c = info && info.c;
+      const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!((m && m.blk && !m.unblk) || (c && c.ignore)) }) : null;
+      const w = SC.Karte.wissen('poppen', x.uid);
+      const sig = [farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick, info && info.text].join('|');
+      if (x.card.__scSig === sig) return;
+      x.card.__scSig = sig;
+      SC.Karte.rahmen(x.card, farb && farb.rahmen, { radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear) });
+      SC.Karte.alterImText(x.host, farb, info ? info.text : '');
+      const img = x.card.querySelector('img');
+      const bildBox = img ? (img.closest('.ant-avatar, [class*="avatar"], [class*="image"], picture') || img.parentElement) : x.card;
+      SC.Karte.stapel(bildBox, [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)], { ecke: 'or', abstand: 6 });
+    }
     function putMark(host, info, cls = 'vaf-mark') {
       if (!host) return;
       let b = host.querySelector(':scope > .' + cls);
@@ -20714,7 +20751,8 @@ const __scGM = (() => {
           if (m && (!x.g || !x.g.length)) x.g = m.g || [];
           if (x.uid && x.ages.length && !x.inbox && (!m || !m.ageAt || m.ageAt !== isoDay(new Date()))) m = await seen(x, ps.src);
           const info = markInfo(x, ps.src, m);
-          putMark(x.inbox ? x.card : x.host, info);
+          if (x.inbox) putMark(x.card, info);
+          else { putMark(x.host, null); poppenKarte(x, info, m); }   // 0.16: gemeinsamer Aufbau
           const c = info && info.c;
           weg.push({ el: x.card, gk: c && c.gk, weg: !!(c && c.gk && s.on !== false && s.groups[c.gk].visual && c.stage === 3 && !c.white && !c.unclear && !(x.uid && fl.has(String(x.uid)))) });
           if (auto && info && info.c.ignore && !(m && m.blk && !m.unblk) && !autoDone.has(x.nick)) {
@@ -22398,7 +22436,7 @@ const __scGM = (() => {
         item.before(mk('vaf-pm-fick', 'Fickliste', () => goHash('fickliste'), fickIcon(1, 18)));
         // 0.8.15: „Quallen-Liste“ (XXL-Seite unter Entdecken) direkt hinter der Fickliste, nur für Moppel-Liebhaber
         if (mopOn()) item.before(mk('vaf-pm-xxl', `${xxlName()}-Liste`, () => { location.href = XXL_PATH + '#' + XXL_HASH; }, `<span style="display:inline-flex;font-size:18px">${xxlIconSvg(mopSeek())}</span>`));
-        item.before(mk('vaf-pm-scan', SC.pfPlus('poppen') + '-Scan', () => openScanPopup(), oldManSvg(1)));
+        item.before(mk('vaf-pm-scan', SC.pfPlus('poppen') + '-Scan', () => openScanPopup(), SC.scanSymbol('poppen', 18)));   // 0.16: Seitensymbol mit Lupe
         const esP = SC.einstellungenLink('poppen', SC.pfPlus('poppen') + '-Einstellungen');
         item.after(mk('vaf-pm-conf', esP.label, esP.oeffnen || (() => goHash('opa-schutz')), oldManPenSvg()));
         // Schalter vor „Unsichtbar“
@@ -28446,6 +28484,20 @@ const __scGM = (() => {
   // Seitenmodul xHamster
   // =====================================================================
   SC.seite('xhamster', 'xHamster', (host) => /(^|\.)xhamster\.com$/.test(host), function () {
+    // 0.16: Länder-Unterdomain (z. B. ge.xhamster.com) → zurück auf xhamster.com. Leitet xHamster gleich wieder um,
+    // nicht noch einmal versuchen (höchstens zweimal in zehn Minuten, dann bleibt die Seite, wo sie ist)
+    if (window.top === window && /^[a-z0-9-]+\.xhamster\.com$/i.test(location.hostname) && !/^www\./i.test(location.hostname)) {
+      let n = [];
+      try { n = (JSON.parse(sessionStorage.getItem('sc_xh_heim') || '[]') || []).filter((t) => Date.now() - t < 600000); } catch (e) { n = []; }
+      if (n.length < 2) {
+        try { sessionStorage.setItem('sc_xh_heim', JSON.stringify(n.concat(Date.now()))); } catch (e) { /* egal */ }
+        // die Unterdomain ist die Sprache der Seite (Cookie „lang“ für .xhamster.com) – auf Englisch stellen, sonst leitet
+        // xHamster gleich wieder auf die Länder-Unterdomain um
+        try { document.cookie = 'lang=en; domain=.xhamster.com; path=/; max-age=31536000; secure; samesite=lax'; } catch (e) { /* egal */ }
+        location.replace('https://xhamster.com' + location.pathname + location.search + location.hash);
+        return;
+      }
+    }
     const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     let zaehlerAt = 0;   // 0.7.11: zuletzt Zähler von der Seite selbst gesehen (früh deklariert, ingest läuft ab Seitenstart)
     const VER = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -29511,6 +29563,25 @@ const __scGM = (() => {
         // 0.14.1: Ausblenden (höchste Stufe, visuelle Einstufung an; Whitelist und Fickliste bleiben)
         const ab = !!(c.visual && c.stage === 3 && !c.white && !(p.id && SC.FL.uidsMitStatus('xhamster').has(String(p.id))));
         it.dataset.scAb = ab ? c.gk : '-';
+        // 0.16: Karten der Dating-Suche im gemeinsamen Aufbau – Rahmen um die Karte, Pillen unten rechts im Bild
+        // (Alter in der Stufenfarbe, Moppel-Stufe, Ficklisten-Status)
+        if (it.matches('a[class*="userCard-"]')) {
+          const inner = it.querySelector('.user-card-inner, [class*="userCardInner-"]') || it;
+          const av = it.querySelector('[class*="avatarMain-"]') || inner;
+          const w = SC.Karte.wissen('xhamster', p.id);
+          if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
+          const farb = c.visual && c.stage ? SC.Karte.farben(c.stage, { weiss: !!c.white, rot: !!c.ignore }) : null;
+          const sig = [farb && farb.rahmen, farb && farb.alter, p.age, w.moppel, w.fick].join('|');
+          if (it.__scSig !== sig) {
+            it.__scSig = sig;
+            SC.Karte.rahmen(inner, farb && farb.rahmen, { radius: '8px' });
+            SC.Karte.stapel(av, [farb && p.age != null ? SC.Karte.pille(String(p.age), farb.alter, farb.alterText, c.white ? c.white : c.label || '') : null,
+              SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)], { ecke: 'ur', abstand: 8 });
+          }
+          it.style.display = ''; it.style.opacity = '';
+          if (c.ignore) { if (opa().hide && src === 'suche') it.style.display = 'none'; else { it.style.opacity = '.35'; it.title = `${c.label}: ${c.reason}`; } }
+          continue;
+        }
         const html = [badgeHtml(p, c), mopBadge(p)].filter(Boolean).join(' · ');
         if (!html) continue;
         const b = document.createElement('div');
@@ -31706,7 +31777,7 @@ const __scGM = (() => {
       // 0.8.15: „Quallen-Liste“ (Moppel-Suche) direkt hinter der Fickliste, nur für Moppel-Liebhaber
       { g: 'fl', icon: 'xxl', label: () => `${(rules().moppel.labels || [])[5] || 'XXL'}-Liste`, fn: () => { location.href = mopUrl(mopCountries()[0] || ''); }, dd: () => !!rules().moppel.on, tm: false },
       // 0.8.15: Profil-Menü wie auf Poppen – ein Scan-Eintrag (Probelauf oder Blockieren wählt das Popup), Schutz mit Stift, Schalter
-      { g: 'fl', icon: 'figur', label: () => SC.pfPlus('xhamster') + '-Scan', fn: scanWahl, dd: () => !running() && SC.hostErlaubt('massenScans') },
+      { g: 'fl', icon: 'xhscan', label: () => SC.pfPlus('xhamster') + '-Scan', fn: scanWahl, dd: () => !running() && SC.hostErlaubt('massenScans') },
       { g: 'fl', icon: 'figurStift', label: () => SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen').label, ddLabel: () => SC.einstellungenLink('xhamster', SC.pfPlus('xhamster') + '-Einstellungen').label, fn: () => (SC.einstellungenLink('xhamster', '').oeffnen || setOpen)() },
       { g: 'fl', icon: 'schutz', label: () => `${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus'}`, fn: () => { R.setOn(!mainOn()); rulesCache = null; uiToast(`${OW()}-Schutz ${mainOn() ? 'aktiv' : 'aus – nichts wird automatisch blockiert'}`); }, tm: false },
       { g: 'fl', icon: 'stop', label: () => `■ Anhalten (${OW()}-Scan, Scan-Lauf, Aktionstest)`, ddLabel: () => 'Anhalten', fn: stopAll, dd: running },
@@ -31741,6 +31812,9 @@ const __scGM = (() => {
       fick: () => `<path d="${SC.Gfx.FL_D}"/>`,
       xxl: () => XXL_ICON[mopSeek() === 'm' ? 'm' : 'w'].replace(/__ID__/g, 'xhsc-xxlm' + (xxlIconN++)),
       figur: () => owFigure(),
+      // 0.16: Seitensymbol (favicon) mit Lupe unten rechts
+      xhscan: () => { let src = ''; try { const l = document.querySelector('link[rel~="icon"][sizes="48x48"], link[rel~="icon"]'); src = l ? l.href : ''; } catch (e) { src = ''; }
+        return `<image href="${esc(src)}" x="0" y="0" width="18" height="18"/><circle cx="14" cy="14" r="3.6" fill="none" stroke="#fff" stroke-width="3"/><path d="M16.6 16.6l2.6 2.6" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/><circle cx="14" cy="14" r="3.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16.6 16.6l2.6 2.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`; },
       // Opa/Oma mit Stift unten rechts (wie „Opa-Schutz“ auf Poppen)
       figurStift: () => `${owFigure()}<svg x="330" y="760" width="400" height="400" viewBox="0 0 25 24" overflow="visible"><path d="${PEN_PATH}" fill="none" stroke="#1f1f1f" stroke-width="5" stroke-linejoin="round"/><path d="${PEN_PATH}"/></svg>`,
       // Schalter-Symbol wie auf Poppen: aus = Figur im Kreis, an = Figur im Kreis mit Schrägstrich
@@ -32804,7 +32878,7 @@ const __scGM = (() => {
       const b = document.createElement('a');
       b.href = '#';
       b.className = 'ern-opa-btn';
-      b.innerHTML = lupe ? OPA_LUPE_SVG(18) : OPA_SVG(18);
+      b.innerHTML = lupe ? SC.scanSymbol('eronity', 18) : OPA_SVG(18);   // 0.16: Figur aus dem Banner mit Lupe
       b.appendChild(Object.assign(document.createElement('span'), { textContent: text }));
       b.addEventListener('click', (e) => { e.preventDefault(); (/^Opa-Scan/.test(text) ? opaScanFrage : muster)(); });
       return b;
