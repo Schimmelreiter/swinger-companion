@@ -168,3 +168,12 @@ def test_dedupe_stored() -> None:
         {"pf": "joyclub", "name": "Wild_X", "url": "https://www.joyclub.de/profile/5.wild_x.html", "dead": False},
         {"pf": "joyclub", "name": "Wild_X", "url": "", "dead": False}]}]})
     assert len(d.persons[0]["profiles"]) == 1
+
+
+def test_f3_medium_auswahl_und_eintrag_kontakt():
+    """0.26: Auswahl-Felder der Videos bleiben erhalten, Telegram/Telefon je Eintrag."""
+    from custom_components.swinger_companion import f3
+    v = f3.check("f3/konto/xhamster:1/medium/xhamster-v9", {"art": "video", "src": "", "vid": "9", "wahl": True, "nein": "x", "freunde": True, "vorschlag": True})
+    assert v["wahl"] is True and v["freunde"] is True and v["vorschlag"] is True and "nein" not in v
+    assert f3.check("f3/eintrag/i:a/p:b/telegram", "https://t.me/Name") == "https://t.me/Name"
+    assert f3.check("f3/eintrag/i:a/p:b/tel", [{"nr": "+49 177 1", "art": "WhatsApp"}])[0]["nr"] == "+49 177 1"

@@ -809,7 +809,7 @@ const __scGM = (() => {
       `person/(${P})`, `person/(${P})/(typ|ext|ich)`, `person/(${P})/(medium/${MK})`, `person/(${P})/(medium/${MK}/personen)`, `person/(${P})/(tel|anschrift|kommentar)`,
       `konto/(${K})`, `konto/(${K})/(pf|uid|nick|typ|url|tot|thumb|fig)`, `konto/(${K})/(person/${P})`,
       `konto/(${K})/(medium/${MK})`, `konto/(${K})/(medium/${MK}/personen)`, `konto/(${K})/(stand/[0-9]{1,16})`,
-      `eintrag/(${I}/${P})`, `eintrag/(${I}/${P})/(status|name|notiz|fremdMedien)`, `eintrag/(${I}/${P})/(medien/${K})`,
+      `eintrag/(${I}/${P})`, `eintrag/(${I}/${P})/(status|name|notiz|fremdMedien|tel|telegram)`, `eintrag/(${I}/${P})/(medien/${K})`,
       `eintrag/(${I}/${P})/(verlauf/[0-9]{1,16})`,
       `treffen/(${T})`, `treffen/(${T})/(ich|konto|datum|zeit|wo|club|link|notiz)`, `treffen/(${T})/(person/${P})`,
       `bezug/(${P}\\|${P})`, `bezug/(${P}\\|${P})/(art|text)`,

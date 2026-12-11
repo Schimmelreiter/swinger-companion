@@ -63,6 +63,8 @@ _UNITS: list[tuple[re.Pattern[str], str]] = [(re.compile(f"^f3/{rx}$"), kind) fo
     (f"eintrag/({_I}/{_P})/name", "str60"),
     (f"eintrag/({_I}/{_P})/notiz", "notiz"),
     (f"eintrag/({_I}/{_P})/fremdMedien", "bool"),
+    (f"eintrag/({_I}/{_P})/tel", "tel"),                  # 0.26: je eigener Person (nicht gemeinsam sichtbar)
+    (f"eintrag/({_I}/{_P})/telegram", "str120"),          # 0.26: https://t.me/<name>
     (f"eintrag/({_I}/{_P})/medien/{_K}", "modus"),
     (f"eintrag/({_I}/{_P})/verlauf/[0-9]{{1,16}}", "str200"),
     (f"treffen/({_T})", "rec"),
@@ -177,6 +179,10 @@ def check(unit: str, value: Any) -> Any:
             out["dhash"] = value["dhash"]
         if isinstance(value.get("px"), int) and not isinstance(value.get("px"), bool) and value["px"] > 0:
             out["px"] = value["px"]
+        # 0.26: Videos nur nach Auswahl (Userscript 0.16) – vorgeschlagen, ausgewählt, verworfen, nur für Freunde
+        for k in ("vorschlag", "wahl", "nein", "freunde"):
+            if value.get(k) is True:
+                out[k] = True
         return out
     if kind == "tel":
         if not isinstance(value, list) or len(value) > 10:
