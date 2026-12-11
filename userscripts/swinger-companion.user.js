@@ -34004,6 +34004,22 @@ const __scGM = (() => {
       return { status: r.status, url: r.url, doc: new DOMParser().parseFromString(await r.text(), 'text/html') };
     };
     const ernGehoert = (d, nick) => [...d.querySelectorAll('.content_box h1 a[href^="profil.php?n="]')].some((a) => nk(a.textContent) === nk(nick));
+    // 0.16: Bilder in voller Größe – die Galerie zeigt nur Vorschaubilder (360 px) und nicht alle Bilder; jedes Bild hat
+    // eine eigene Seite (image.php?crygid=…), dort steht es als img.pic in voller Größe, mit Links zu den Nachbarbildern.
+    // Videos: uservideos.php gibt es nicht mehr (Umleitung aufs Profil, dessen Video-Links fremde Videos der Seitenleiste
+    // sind) – bis ein Profil mit eigenen Videos den richtigen Weg zeigt, sammelt das Skript keine EroNity-Videos.
+    const K_GAL_GROSS = 'ern_gal_gross';   // { <Galerie-ID>: Zeitpunkt } – in voller Größe gelesen
+    // einmalig: die bisher „gesammelten“ EroNity-Videos stammen aus der Seitenleiste fremder Profile – Einträge entfernen
+    setTimeout(() => {
+      try {
+        if (window.top !== window || SC.gm('ern_vid_bereinigt', false)) return;
+        const ch = [];
+        for (const ko of Object.values(SC.F3.view().konto)) if (ko.pf === 'eronity') for (const m of ko.medien || []) if (/^eronity-v/.test(m.k)) ch.push({ unit: `f3/konto/${ko.id}/medium/${m.k}`, deleted: true });
+        if (ch.length) SC.F3.aendern(ch, `script ${SC.VER} eronity`);
+        SC.gs('ern_vid_bereinigt', true);
+        if (ch.length) SC.Dbg.add('eronity', 'Fremde Videos entfernt', { anzahl: ch.length }, true);
+      } catch (e) { /* nächster Seitenaufruf */ }
+    }, 25000);
     async function ernMedien(k) {
       const nick = k.nick || k.uid, items = [];
       const gids = new Set();
@@ -34011,22 +34027,47 @@ const __scGM = (() => {
       const erste = (await ernDoc('amateurpics.php?n=' + encodeURIComponent(nick))).doc;
       sammle(erste);
       for (const u of [...new Set([...erste.querySelectorAll('.content_box a[href*="amateurpics.php"][href*="start="]')].map((a) => a.getAttribute('href')))].slice(0, 30)) { await SC.sleep(1200 + Math.random() * 1500); sammle((await ernDoc(u)).doc); }
-      const have = new Set((k.medien || []).map((m) => m.k));
+      const vorhanden = new Map((k.medien || []).map((m) => [m.k, m]));
+      const gross = SC.gm(K_GAL_GROSS, {}) || {};
+      const ersetzen = [];
       for (const gid of gids) {
-        if ([...have].some((x) => x.startsWith('eronity-' + gid + '-'))) continue;
+        if (gross[gid]) continue;
         await SC.sleep(1200 + Math.random() * 1500);
         const d = (await ernDoc('gallery.php?id=' + gid)).doc;
         if (!ernGehoert(d, nick)) continue;
-        [...d.querySelectorAll('.content_box img.thumbnailingallery')].forEach((im, i) => {
-          const src = im.getAttribute('src') || '';
-          if (/\/content\/galleries\/|pic\.php\?pic=/.test(src)) items.push({ k: 'eronity-' + gid + '-' + (i + 1), src: new URL(src, location.origin).href });
-        });
-      }
-      const vs = (await ernDoc('uservideos.php?n=' + encodeURIComponent(nick))).doc;
-      for (const vid of [...new Set([...vs.querySelectorAll('.content_box a[href*="video.php?id="]')].map((a) => (/[?&]id=(\d+)/.exec(a.getAttribute('href')) || [])[1]).filter(Boolean))]) {
-        if (!have.has('eronity-v' + vid)) items.push({ k: 'eronity-v' + vid, art: 'video', vid, src: new URL('video.php?id=' + vid, location.origin).href });
+        // Einzelbildseiten der Galerie: von den Vorschaubildern aus, dann über die Nachbar-Links (höchstens 80)
+        const offen = [...new Set([...d.querySelectorAll('.content_box a[href*="image.php?crygid="]')].map((a) => a.getAttribute('href')))];
+        const gesehen = new Set(), bilder = new Map();
+        while (offen.length && gesehen.size < 80) {
+          const u = offen.shift();
+          if (gesehen.has(u)) continue;
+          gesehen.add(u);
+          await SC.sleep(900 + Math.random() * 1200);
+          const sd = (await ernDoc(u)).doc;
+          const pic = sd.querySelector('img.pic');
+          const src = pic && pic.getAttribute('src');
+          const nr = src && (/-(\d+)\.(?:jpe?g|png|webp)(?:[?#]|$)/i.exec(src) || [])[1];
+          if (nr && /\/content\/galleries\//.test(src)) bilder.set(nr, new URL(src, location.origin).href);
+          for (const a of sd.querySelectorAll('a[href*="image.php?crygid="]')) { const h = a.getAttribute('href'); if (!gesehen.has(h)) offen.push(h); }
+        }
+        for (const [nr, src] of bilder) {
+          const key = 'eronity-' + gid + '-' + nr, alt = vorhanden.get(key);
+          if (!alt) items.push({ k: key, src });
+          else if (!alt.px || alt.px <= 400 * 400) ersetzen.push({ key, src });   // bisher nur das Vorschaubild (360 × 360)
+        }
+        if (bilder.size) { gross[gid] = Date.now(); SC.gs(K_GAL_GROSS, gross); }
       }
       if (items.length) await SC.M.sammeln('eronity', k.id, items, { max: 300 });
+      // Vorschaubilder durch die großen Bilder ersetzen
+      for (const x of ersetzen) {
+        try {
+          const r = await SC.M.aufnehmen(await SC.M.holen(x.src));
+          const v = Object.assign({}, vorhanden.get(x.key), { src: x.src, sha: r.sha, at: Date.now() });
+          if (r.px) v.px = r.px; if (r.dhash) v.dhash = r.dhash;
+          delete v.k; delete v.personen;
+          SC.F3.aendern([{ unit: `f3/konto/${k.id}/medium/${x.key}`, value: v }], `script ${SC.VER} eronity`);
+        } catch (e) { console.warn('[Swinger Companion] EroNity: großes Bild', x.key, e.message || e); }
+      }
     }
     if (window.top === window) {
       SC.FL.lebendWaechter('eronity', {
