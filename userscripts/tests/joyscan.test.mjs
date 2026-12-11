@@ -125,7 +125,7 @@ test('0.15.3: Quallen-Liste als Karten in der Seite – Bild, Alter, Ort, Entfer
   const r = await page.evaluate(() => {
     const sr = document.getElementById('jaf-qu-liste').shadowRoot;
     const k = [...sr.querySelectorAll('.karte')].map((a) => ({ href: a.getAttribute('href'), nick: a.querySelector('.nick').textContent, info: a.querySelector('.info').textContent,
-      ort: a.querySelector('.ort').textContent, img: a.querySelector('.bild').dataset.src || '', alter: a.querySelector('.alter').hidden ? '' : a.querySelector('.alter').textContent, bmi: a.querySelector('.bmi').textContent }));
+      ort: a.querySelector('.ort').textContent, img: a.querySelector('.bild').dataset.src || '', alter: a.querySelector('.alter').hidden ? '' : a.querySelector('.alter').textContent, bmi: a.querySelector('.moppel').title }));
     return { k, seite: document.getElementById('seite').style.display, inMain: document.querySelector('main').firstElementChild.id, hash: location.hash,
       klein: sr.querySelector('.klein').textContent, kopfPos: getComputedStyle(sr.querySelector('.kopf')).position,
       ortMobil: (() => { const cs = getComputedStyle(sr.querySelector('.ort')); return [cs.whiteSpace, cs.webkitLineClamp || cs.getPropertyValue('-webkit-line-clamp')]; })() };
