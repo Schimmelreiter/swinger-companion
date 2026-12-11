@@ -417,9 +417,34 @@ const __scGM = (() => {
     // 0.10.0: Whitelist je Plattform. Einträge { n, pf? }: ohne „pf“ gelten sie überall (alle Einträge bis 0.9),
     // mit „pf“ nur auf dieser Plattform. Präfixe gelten weiter überall. Ergebnis: '' | 'Whitelist' | 'Whitelist (Präfix)'
     const WL_PF = { '': 'alle Plattformen', poppen: 'Poppen', xhamster: 'xHamster', eronity: 'EroNity' };
+    // 0.16: Haushalt – alle Konten aller Ichs (f3/ich/<id>/konten) und Konten, die nur Personen der Ichs gehören
+    // (Paarkonto); nie einstufen, ignorieren oder blockieren
+    let hhCache = null, hhV = null;
+    function haushalt() {
+      let V;
+      try { V = SC.F3.view(); } catch (e) { return { ids: new Set(), nicks: new Set() }; }
+      if (hhCache && hhV === V) return hhCache;
+      const ids = new Set(), nicks = new Set(), personen = new Set();
+      for (const i of Object.values(V.ich || {})) for (const k of i.konten || []) { ids.add(String(k)); const ko = V.konto[k]; if (ko) (ko.personen || []).forEach((x) => personen.add(x)); }
+      for (const ko of Object.values(V.konto || {})) {
+        if (ids.has(ko.id) || (ko.personen && ko.personen.length && ko.personen.every((x) => personen.has(x)))) {
+          ids.add(ko.id);
+          if (ko.nick) nicks.add(String(ko.nick).trim().toLowerCase());
+          const m = /^eronity:(.+)$/.exec(ko.id); if (m) nicks.add(m[1].toLowerCase());
+        }
+      }
+      for (const i of Object.values(V.ich || {})) if (i.name) nicks.add(String(i.name).trim().toLowerCase());
+      hhCache = { ids, nicks }; hhV = V;
+      return hhCache;
+    }
+    const imHaushalt = (nick, pf, uid) => {
+      const h = haushalt();
+      return (!!nick && h.nicks.has(String(nick).trim().toLowerCase())) || (!!uid && !!pf && h.ids.has(pf + ':' + uid));
+    };
     function aufWhitelist(nick, pf, s = load()) {
       const n = String(nick || '').trim().toLowerCase();
       if (!n) return '';
+      if (imHaushalt(n)) return 'Haushalt';
       const wl = s.whitelist || {};
       if ((wl.names || []).some((x) => { const e = typeof x === 'string' ? { n: x } : x || {}; return String(e.n || '').trim().toLowerCase() === n && (!e.pf || e.pf === pf); })) return 'Whitelist';
       if ((wl.prefixes || []).some((p) => p && n.startsWith(String(p).trim().toLowerCase()))) return 'Whitelist (Präfix)';
@@ -535,7 +560,7 @@ const __scGM = (() => {
       SC.gs('sc_umst_visuell', SC.now());
       return n;
     }
-    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
+    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, haushalt, imHaushalt, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
   })();
 
   // =====================================================================
@@ -959,6 +984,10 @@ const __scGM = (() => {
         da.add(it.k);
         const v = { art: it.art || 'bild', src: String(it.src || '').startsWith('https://') ? String(it.src).slice(0, 2000) : '', at: SC.now() };
         if (it.vid) v.vid = String(it.vid).slice(0, 120);
+        // 0.16: Vorschlag (nicht laden), ausgewählt (laden), nur für Freunde sichtbar
+        if (it.vorschlag) v.vorschlag = true;
+        if (it.wahl) v.wahl = true;
+        if (it.freunde) v.freunde = true;
         if (v.art === 'bild' && it.src) {
           try { const r = await aufnehmen(await holen(it.src)); v.sha = r.sha; if (r.px) v.px = r.px; if (r.dhash) v.dhash = r.dhash; } catch (e) { console.warn('[Swinger Companion] Medium', it.k, e.message); continue; }
         }
@@ -1114,20 +1143,24 @@ const __scGM = (() => {
     }
     // Wächter je Plattform: Videos der Fickliste ohne Datei der Reihe nach laden (nur oberstes Fenster, ein Tab je Plattform)
     //  laden(konto, medium) → { blob } (fertige Datei, z. B. MP4) | { teile } (HLS in Stücken) | null (nicht möglich)
-    function videoWaechter(pf, laden, { alle = 120000 } = {}) {
+    // 0.16: darf(m) – nur diese Videos laden (xHamster: nur ausgewählte); proTag – höchstens so viele Videos je Plattform
+    // in 24 Stunden (Schutz gegen eine Lawine, falls doch zu viele eingetragen sind); was nicht geht, steht im Rekorder
+    function videoWaechter(pf, laden, { alle = 120000, darf = () => true, proTag = 20 } = {}) {
       if (window.top !== window) return;
-      const K_TRY = 'sc_m_vid_' + pf, K_LOCK = 'sc_m_vid_lock_' + pf;
+      const K_TRY = 'sc_m_vid_' + pf, K_LOCK = 'sc_m_vid_lock_' + pf, K_TAG = 'sc_m_vid_tag_' + pf;
       let busy = false;
       const tick = async () => {
         if (busy || !SC.haAdresse(SC.haUrl())) return;
         const l = SC.gm(K_LOCK, null);
         if (l && l.tab !== SC.TAB_ID && SC.now() - l.at < 10 * 60000) return;
+        const tag = (SC.gm(K_TAG, []) || []).filter((t) => SC.now() - t < 864e5);
+        if (tag.length >= proTag) return;
         const tries = SC.gm(K_TRY, {}) || {};
         const V = F.view();
         let ziel = null;
         for (const k of Object.values(V.konto)) {
           if (k.pf !== pf || k.tot) continue;
-          for (const m of k.medien || []) if (m.art === 'video' && !m.sha && SC.now() - (tries[k.id + '|' + m.k] || 0) > 6 * 3600000) { ziel = { k, m }; break; }
+          for (const m of k.medien || []) if (m.art === 'video' && !m.sha && darf(m, k) && SC.now() - (tries[k.id + '|' + m.k] || 0) > 6 * 3600000) { ziel = { k, m }; break; }
           if (ziel) break;
         }
         if (!ziel) return;
@@ -1135,12 +1168,12 @@ const __scGM = (() => {
         tries[ziel.k.id + '|' + ziel.m.k] = SC.now(); SC.gs(K_TRY, tries);
         try {
           const q = await laden(ziel.k, ziel.m);
-          if (!q) return;
+          if (!q) { SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: 'keine Videoadresse gefunden' }); return; }
           let sha;
           if (q.blob) { sha = (await aufnehmen(q.blob)).sha; await hochladen(); }
           else if (q.teile) sha = await videoHls(q.teile);
-          if (sha) mediumDatei(ziel.k.id, ziel.m.k, sha);
-        } catch (e) { console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); }
+          if (sha) { mediumDatei(ziel.k.id, ziel.m.k, sha); tag.push(SC.now()); SC.gs(K_TAG, tag); }
+        } catch (e) { console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: String(e.message || e).slice(0, 160) }); }
         finally { busy = false; SC.gs(K_LOCK, null); }
       };
       setTimeout(tick, 30000);
@@ -4840,7 +4873,8 @@ const __scGM = (() => {
         _wIdCache = { t: Date.now(), set };
         return set;
       }
-      const isWhiteMember = (c, white = whiteList()) => white.includes(norm(c.name)) || whiteIds().has(idOf(c.path || c.url));
+      // 0.16: Konten des Haushalts zählen immer als Whitelist
+      const isWhiteMember = (c, white = whiteList()) => white.includes(norm(c.name)) || whiteIds().has(idOf(c.path || c.url)) || SC.Regeln.imHaushalt(c.name, 'joyclub', idOf(c.path || c.url));
       // allgemeiner Eintrag: Begründung + optional Party (VIP-Gast / Party-Freischaltung)
       function addWhiteEntry(m, reason, party) {
         if (inOwnWhite(m.name)) return;
@@ -4883,6 +4917,7 @@ const __scGM = (() => {
       function whiteReason(name) {
         const k = norm(name);
         const reasons = WHITELIST.filter((e) => norm(e.name) === k).map((e) => e.reason);
+        if (SC.Regeln.imHaushalt(name)) reasons.push('Haushalt');
         const d = getDynWhite()[k];
         if (d) reasons.push(...dynReasons(d));
         return reasons.join('; ');
@@ -5798,6 +5833,11 @@ const __scGM = (() => {
           const html = r.html;
           const list = parseIgnoreList(new DOMParser().parseFromString(html, 'text/html'));
           if (Object.keys(list).length || /user_ignore_name/.test(html)) saveIgnored(list);
+          // 0.16: Konten des Haushalts nie ignorieren – steht eins in der Liste, wird es entsperrt
+          for (const [path, info] of Object.entries(list)) {
+            if (!SC.Regeln.imHaushalt(info.name, 'joyclub', info.id)) continue;
+            try { const r = await bgUnignore(info.id); if (r && r.ok) { markUnblocked(path, info, 'Haushalt'); delete list[path]; SC.Dbg.add('joyclub', 'Haushalt entsperrt', { nick: info.name }, true); } } catch (x) { /* nächster Abgleich */ }
+          }
           return list;
         } catch (e) {
           console.warn('[Alter-Filter] Ignorierliste nicht abrufbar', e);
@@ -7048,6 +7088,7 @@ const __scGM = (() => {
         return doc2.getElementById('user_ignore_stop_' + id) ? { ok: false, msg: 'Entsperren fehlgeschlagen – steht noch auf der Ignorierliste' } : { ok: true, msg: 'entsperrt' };
       }
       async function bgIgnore(id, name) {
+        if (SC.Regeln.imHaushalt(name, 'joyclub', id)) return { ok: false, msg: 'Konto des Haushalts – wird nie ignoriert' };   // 0.16
         if (!CONFIG.DRY_RUN) {
           const a = await apiIgnore(id, true);
           if (a.ok) { ignoredSet(id, name, true); return { ok: true, msg: 'ignoriert (Schnittstelle)' }; }
@@ -9386,7 +9427,9 @@ const __scGM = (() => {
             const r = orig.getBoundingClientRect();
             const h = Math.round(r.height || +orig.getAttribute('height') || 16) || 16;
             orig.style.display = 'none';
-            orig.insertAdjacentHTML('afterend', OPA_ICON_SVG(Math.max(6, Math.round(h / 2)), h, icon === 'oma'));
+            // 0.16: das Geschlechtssymbol füllt seine Box nicht ganz – Opa/Oma auf etwa 80 % der Höhe, damit sie gleich groß wirken
+            const hh = Math.max(10, Math.round(h * 0.8));
+            orig.insertAdjacentHTML('afterend', OPA_ICON_SVG(Math.max(5, Math.round(hh / 2)), hh, icon === 'oma'));
             sr.querySelector('svg.jaf-opa-icon').setAttribute('data-k', icon);
           }
         } else if (orig) orig.style.display = '';
@@ -19133,6 +19176,7 @@ const __scGM = (() => {
 
     // Ein Mitglied blockieren (mit Notiz). Gibt 'ok' | 'bereits' | Fehlertext zurück
     async function blockOne(m, src, { note = true } = {}) {
+      if (R.imHaushalt(m.nick, 'poppen', m.uid)) return 'Konto des Haushalts – wird nie blockiert';   // 0.16
       const s = S();
       const when = new Date();
       const text = makeNote(m, src, when);
@@ -20816,6 +20860,13 @@ const __scGM = (() => {
       try { uids = await BL.uids(); } catch {}
       const total = uids ? uids.length : G.get('blocked_count', 0) || 0;
       const onList = uids ? new Set(uids) : new Set();
+      // 0.16: Konten des Haushalts nie blockieren – steht eins in der Liste, wird es entsperrt
+      for (const id of R.haushalt().ids) {
+        const m0 = /^poppen:(\d+)$/.exec(id);
+        if (!m0 || !onList.has(m0[1])) continue;
+        const ko = SC.F3.view().konto[id] || {};
+        try { await BL.del(m0[1], ko.nick || ''); onList.delete(m0[1]); SC.Dbg.add('poppen', 'Haushalt entsperrt', { nick: ko.nick || m0[1] }, true); } catch (e) { /* nächster Abgleich */ }
+      }
       let opa = 0, manual = 0, read = 0;
       ingestProg('lesen', 0, total);
       let list = [];
@@ -29241,8 +29292,9 @@ const __scGM = (() => {
       const take = (k, arr, pg) => {
         if (!Array.isArray(arr) || !arr.length) return;
         const ids = arr.map((u) => String(u.id));
-        const page = pg && pg.active > 1;
-        const cur = new Set(page ? lists[k] || [] : []);
+        // 0.16: eine Seite ergänzt nur (vorher ersetzte Seite 1 die Liste und Freunde ab Seite 2 fielen heraus);
+        // entfernt wird nur durch einen vollständigen Abgleich
+        const cur = new Set(lists[k] || []);
         ids.forEach((i) => cur.add(i));
         lists[k] = [...cur]; ch = true;
       };
@@ -29477,18 +29529,84 @@ const __scGM = (() => {
       const scan = gm('xh_m_scan', {}) || {};
       if (now() - (scan[kid] || 0) < 864e5) return;
       scan[kid] = now(); gs('xh_m_scan', scan);
+      // 0.16: alle Galerien und alle Shorts; Videos nur als Vorschlag (höchstens VID_VORSCHLAG): zuerst die „nur für Freunde“
+      // (ohne Anmeldung als icon "friends" markiert), dann die neuesten; geladen wird nur, was Du auswählst (wahl)
       const gals = await listPages(p.nick, 'photos', (ini) => (((ini.contentComponent || {}).items) || []).filter((g) => g && g.pageURL && !g.isBlurred));
       const pics = [];
-      for (const g of gals) { try { pics.push(...await galleryPhotos(g.pageURL)); } catch (e) { /* nächste Galerie */ } }
-      const shorts = await listPages(p.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id));
-      const vids = await listPages(p.nick, 'videos', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment'));
+      for (const g of gals) { try { pics.push(...(await galleryPhotos(g.pageURL)).map((x) => (g.privacy === 1 ? Object.assign(x, { freunde: true }) : x))); } catch (e) { /* nächste Galerie */ } }
+      const shorts = await listPages(p.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id), 60);
+      const vidPick = (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment');
+      let vids = [], ohneOk = true;
+      try { vids = await listPages(p.nick, 'videos', vidPick, 40, true); } catch (e) { ohneOk = false; }
+      if (!vids.length) { ohneOk = false; vids = await listPages(p.nick, 'videos', vidPick, 1); }
+      if (!ohneOk) recEvent('Medien: „nur für Freunde“ nicht feststellbar', { info: `${p.nick}: die neuesten Videos vorgeschlagen` });
+      const k0 = SC.F3.view().konto[kid] || {};
+      const alt = new Map((k0.medien || []).map((m) => [m.k, m]));
+      const nein = (v) => (alt.get('xhamster-v' + v.id) || {}).nein;
+      const fr = vids.filter((v) => v.icon === 'friends' && !nein(v));
+      const vor = fr.slice(0, VID_VORSCHLAG).concat(vids.filter((v) => v.icon !== 'friends' && !nein(v)).slice(0, Math.max(0, VID_VORSCHLAG - fr.length)));
+      const vorK = new Set(vor.map((v) => 'xhamster-v' + v.id));
       const n = await SC.M.sammeln('xhamster', kid, [
-        ...pics.map((x) => ({ k: x.k, src: x.src })),
-        ...shorts.map((v) => ({ k: 'xhamster-s' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '' })),
-        ...vids.map((v) => ({ k: 'xhamster-v' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '' })),
+        ...pics.map((x) => ({ k: x.k, src: x.src, freunde: x.freunde })),
+        ...shorts.map((v) => ({ k: 'xhamster-s' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '', wahl: true })),
+        ...vor.map((v) => ({ k: 'xhamster-v' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '', vorschlag: true, freunde: v.icon === 'friends' })),
       ], { max: 200 });
-      recEvent('Medien eingesammelt', { info: `${p.nick}: ${n} neu (${pics.length} Bilder, ${shorts.length} Shorts, ${vids.length} Videos)` });
+      // Aufräumen: frühere Video-Einträge ohne Datei und ohne Auswahl, die nicht mehr vorgeschlagen sind, fallen weg;
+      // geladene (mit Datei) bleiben – die räumt nur die Medien-Box auf Wunsch auf
+      const ch = [];
+      for (const m of k0.medien || []) {
+        if (!/^xhamster-v/.test(m.k) || m.sha || m.wahl || m.nein || vorK.has(m.k)) continue;
+        ch.push({ unit: `f3/konto/${kid}/medium/${m.k}`, deleted: true });
+      }
+      if (ch.length) SC.F3.aendern(ch, `script ${SC.VER} xhamster`);
+      recEvent('Medien eingesammelt', { info: `${p.nick}: ${n} neu (${pics.length} Bilder, ${shorts.length} Shorts, ${vor.length} von ${vids.length} Videos vorgeschlagen${ch.length ? `, ${ch.length} alte Vorschläge entfernt` : ''})` });
     }
+    // 0.16: Videoseite eines Kontos der Fickliste – Knopf „Zur Fickliste“ (ausgewählt: wird an Home Assistant geschickt)
+    function vidKnopf() {
+      if (!/^\/(videos|moments|shorts)\//.test(location.pathname)) return;
+      const vm = (initials() || {}).videoModel;
+      const au = vm && vm.author;
+      if (!au || !au.id) return;
+      const kid = 'xhamster:' + au.id, k = SC.F3.view().konto[kid];
+      const h1 = document.querySelector('main h1, h1');
+      if (!k || !h1) return;
+      const short = !/^\/videos\//.test(location.pathname);
+      const mk = (short ? 'xhamster-s' : 'xhamster-v') + vm.id;
+      const m = (k.medien || []).find((x) => x.k === mk) || {};
+      const an = !!(m.wahl || m.sha);
+      let b = document.getElementById('xhsc-vidwahl');
+      const sig = `${mk}|${an}|${!!m.sha}`;
+      if (b && b.dataset.sig === sig) return;
+      if (!b) { b = document.createElement('button'); b.id = 'xhsc-vidwahl'; b.type = 'button'; h1.after(b); }
+      b.dataset.sig = sig;
+      b.style.cssText = `display:inline-flex;align-items:center;gap:6px;margin:6px 0;padding:5px 12px;border-radius:999px;border:0;cursor:pointer;font:600 13px/1 sans-serif;color:#fff;background:${an ? '#8e24aa' : '#5a5f66'}`;
+      b.textContent = m.sha ? 'In der Fickliste ✓ (in Home Assistant)' : an ? 'In der Fickliste ✓ – wird geladen' : 'Zur Fickliste';
+      b.title = an ? 'Klick: wieder herausnehmen' : 'Klick: dieses Video in die Fickliste übernehmen und an Home Assistant schicken';
+      b.onclick = () => {
+        const v = Object.assign({}, m, { art: 'video', vid: String(vm.id), src: String(vm.pageURL || location.href).slice(0, 2000), at: m.at || now() });
+        delete v.k; delete v.personen;
+        if (an) { delete v.wahl; v.nein = true; delete v.vorschlag; } else { v.wahl = true; delete v.nein; delete v.vorschlag; }
+        // schon geladen: der Eintrag fällt weg (die Datei bleibt in Home Assistant), sonst „nicht mehr vorschlagen“
+        SC.F3.aendern([an && m.sha ? { unit: `f3/konto/${kid}/medium/${mk}`, deleted: true } : { unit: `f3/konto/${kid}/medium/${mk}`, value: v }], `script ${SC.VER} xhamster`);
+        b.dataset.sig = '';
+        setTimeout(vidKnopf, 50);
+      };
+    }
+    const VID_VORSCHLAG = 5;
+    // 0.16, einmalig: Elisa Dreams (xhamster:993152) – 600 ungefragt geladene Videos wurden am 11.12.2026 in HA gelöscht
+    // (Freigabe Hauke); ihre Einträge entfernen, die 5 neuesten bleiben
+    setTimeout(() => {
+      try {
+        if (window.top !== window || SC.gm('xh_bereinigt_993152', false)) return;
+        const kid = 'xhamster:993152', k = SC.F3.view().konto[kid];
+        if (!k) return;
+        const bleibt = new Set(['20935886', '20810742', '20701442', '20544953', '20377027'].map((x) => 'xhamster-v' + x));
+        const ch = (k.medien || []).filter((m) => /^xhamster-v/.test(m.k) && !bleibt.has(m.k)).map((m) => ({ unit: `f3/konto/${kid}/medium/${m.k}`, deleted: true }));
+        if (ch.length) SC.F3.aendern(ch, `script ${SC.VER} xhamster`);
+        SC.gs('xh_bereinigt_993152', true);
+        recEvent('Medien bereinigt', { info: `Elisa Dreams: ${ch.length} Video-Einträge entfernt` });
+      } catch (e) { /* nächster Seitenaufruf */ }
+    }, 20000);
     function archData(p, ini = initials() || {}, doc = document) {
       const dm = ini.displayUserModel || {};
       const details = [...doc.querySelectorAll('.user-details .details-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
@@ -29525,7 +29643,7 @@ const __scGM = (() => {
         if (hls) return { teile: (on) => SC.M.hlsTeile(hls[0].replace(/&amp;/g, '&'), on, ref) };
         if (mp4) return { teile: (on) => SC.M.mp4Teile(mp4[0].replace(/&amp;/g, '&'), on, ref) };
         return null;
-      });
+      }, { darf: (m) => m.wahl === true, proTag: 5 });   // 0.16: nur ausgewählte Videos, höchstens 5 am Tag
     }
 
     // =====================================================================
@@ -30219,9 +30337,10 @@ const __scGM = (() => {
     //    „unknown picture“ und das Skript versucht es eine Stunde später wieder.
     // =====================================================================
     const VURL_K = 'xh_vurl';        // { <Video-ID>: { u, at } } – zuletzt gesehene Videoliste (m3u8) je Video
-    async function getHtml(url) {
+    // 0.16: ohne = ohne Anmelde-Cookie (so sieht ein Fremder die Seite: „nur für Freunde“ ist dann markiert)
+    async function getHtml(url, ohne = false) {
       for (let n = 1; n <= 4; n++) {
-        const res = await W.fetch(url, { credentials: 'include' });
+        const res = await W.fetch(url, { credentials: ohne ? 'omit' : 'include' });
         if (res.status === 200) return res.text();
         if (res.status !== 503 && res.status !== 429) throw new Error(`${url}: ${res.status}`);
         await sleep(retryDelay(n));
@@ -30239,12 +30358,12 @@ const __scGM = (() => {
       return '';
     }
     // alle Seiten einer Liste eines Profils (videos, shorts, photos) → Einträge
-    async function listPages(nick, kind, pick, maxPages = 30) {
+    async function listPages(nick, kind, pick, maxPages = 30, ohne = false) {
       const base = `/users/${encodeURIComponent(nick.toLowerCase())}/${kind}`;
       let url = location.origin + base, page = 1;
       const out = [];
       while (url && page <= maxPages) {
-        const html = await getHtml(url);
+        const html = await getHtml(url, ohne);
         const ini = initialsOf(html);
         const items = ini ? pick(ini) : [];
         if (!items.length) break;
@@ -30356,6 +30475,11 @@ const __scGM = (() => {
         page++;
         if (page <= max) await sleep(1200 + Math.random() * 1200);
       } while (page <= max);
+      // 0.16: Konten des Haushalts nie blockieren – steht eins in der Liste, wird es entsperrt
+      for (const id of [...ids]) {
+        if (!R.imHaushalt((info[id] || {}).nick, 'xhamster', id)) continue;
+        try { const r = await blockUser(id, false); if (r && r.ok) { ids.delete(id); recEvent('Haushalt entsperrt', { info: (info[id] || {}).nick || id }); } } catch (e) { /* nächster Abgleich */ }
+      }
       const lists = gm(K.lists, {}) || {};
       const before = new Set(lists.blocked || []);
       // 0.8.15: Viele Einträge „verschwunden“ (01.12.: −374/−476 bei je ~460 Blocks zuvor)? Stichprobe: Profile der Verschwundenen
@@ -30864,16 +30988,23 @@ const __scGM = (() => {
     }
     const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
     async function blockUser(id, state = true) {
+      if (state && R.imHaushalt('', 'xhamster', id)) return { ok: false, rel: '', msg: 'Konto des Haushalts – wird nie blockiert', status: 0, text: '' };   // 0.16
       // 0.8.11: wie xHamster selbst (Rekorder 30.11.): itemState "changed"; mit "created" antwortet der Server inzwischen 404.
       // Scheitert das, einmal die kurze Form ohne Modell-Kennung (Profilseite) versuchen.
-      const bodies = [
-        [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'changed', entityModel: 'userModel', entityID: Number(id), state } } }],
-        [{ name: 'entityBlockModelSync', requestData: { model: { entityModel: 'userModel', entityID: Number(id), state } } }],
-      ];
+      // 0.16: die Seite selbst schickt (11.12.2026) wieder itemState "created" – alle drei Formen versuchen, die zuletzt
+      // erfolgreiche zuerst
+      const formen = {
+        changed: [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'changed', entityModel: 'userModel', entityID: Number(id), state } } }],
+        created: [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'created', entityModel: 'userModel', entityID: Number(id), state } } }],
+        kurz: [{ name: 'entityBlockModelSync', requestData: { model: { entityModel: 'userModel', entityID: Number(id), state } } }],
+      };
+      const zuerst = gm('xh_block_form', 'created');
+      const reihe = [zuerst, ...Object.keys(formen).filter((x) => x !== zuerst)];
       let r = null;
-      for (const body of bodies) {
-        r = await blockSend(body);
-        if (r.ok) break;
+      for (const f of reihe) {
+        if (!formen[f]) continue;
+        r = await blockSend(formen[f]);
+        if (r.ok) { if (f !== zuerst) gs('xh_block_form', f); break; }
       }
       if (r && r.ok && state && !r.schon) SC.Scans.zaehlen('xhamster', 'ignoriert');
       return r;
@@ -31814,7 +31945,7 @@ const __scGM = (() => {
       if (gm(K.scan, null)) setTimeout(scanTick, 2500);
       if (gm(K.act, null)) setTimeout(actTick, 2500);
       if (Date.now() - (gm('xh_accept', 0) || 0) < 120000) setTimeout(acceptPartner, 2500);
-      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); seitenleiste(); mopSort(); } catch (e) { /* egal */ } };
+      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); seitenleiste(); mopSort(); vidKnopf(); } catch (e) { /* egal */ } };
       navCss();
       // Nutzer-Menü: entsteht erst beim Öffnen – sofort ergänzen
       try { new MutationObserver(() => { try { ddInsert(); } catch (e) { /* egal */ } }).observe(document.body, { childList: true, subtree: true }); } catch (e) { /* egal */ }
@@ -32622,6 +32753,15 @@ const __scGM = (() => {
       SC.haMelden(SC.haUrl(), 'eronity', { nick }, 'konto', {}, { min: 0 }).then((r) => { if (r && r.ok) SC.gs('ern_ha_konto_at', Date.now()); }).catch(() => {});
     }, 15000);
     // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; EroNity kennt hier keine uid)
+    // 0.16: direkt über die Kennung begnadigen (Rückfrage öffnen, „Ja, begnadigen!“ schicken), ohne die Liste zu durchsuchen
+    async function begnadigeId(id) {
+      if (!/^\d+$/.test(String(id || ''))) return false;
+      const q = new DOMParser().parseFromString(await fetch('ignore.php?job=igdel&ignored_user=' + id, { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      const f = [...q.querySelectorAll('form')].find((x) => x.querySelector('input[name="ignored_user"]'));
+      if (!f || String(new FormData(f).get('ignored_user')) !== String(id)) return false;
+      const d = new DOMParser().parseFromString(await fetch(new URL(f.getAttribute('action') || 'ignore.php', location.href).href, { method: 'POST', body: new FormData(f), credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      return !!d.querySelector('.tellok');
+    }
     async function entblocke(nick) {
       const such = await ignoreAlle((e) => nk(e.nick) === nk(nick));
       for (const { del } of such.treffer ? [such.treffer] : []) {
@@ -32762,20 +32902,26 @@ const __scGM = (() => {
     }
     async function kontakteMerken() {
       const m = {};
+      let gefiltert = false;
       for (let start = 0, i = 0; i < 50; i++, start += 20) {
         const d = new DOMParser().parseFromString(await fetch('mycontacts.php' + (start ? '?start=' + start : ''), { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+        // 0.16: EroNity merkt sich Filter (Geschlecht, Status) – dann fehlen Kontakte; die bekannten bleiben geschützt
+        if (!i && [...d.querySelectorAll('input[name^="filter_"]')].some((x) => x.checked)) gefiltert = true;
         const neu = [...d.querySelectorAll('.content_box .UniversialBox_type_user .UniversialBox_title a[href^="profil.php"]')].map((a) => nk(a.textContent)).filter((n) => n && !m[n]);
         neu.forEach((n) => { m[n] = 1; });
         if (!neu.length || !d.querySelector('.content_box a[href*="mycontacts.php"][href*="start="]')) break;
         await SC.sleep(800);
       }
+      if (gefiltert) { Object.assign(m, SC.gm('ern_kontakte', {}) || {}); SC.Dbg.add('eronity', 'Kontakte gefiltert', { info: 'Filter auf „Kontakte“ aktiv – bekannte Kontakte bleiben geschützt' }); }
       SC.gs('ern_kontakte', m); SC.gs('ern_kontakte_at', Date.now()); kurzWeg('ern_kontakte');
       return m;
     }
+    // 0.16: „Kontakte“ geöffnet (auch nach Akzeptieren einer Anfrage): Schutzliste sofort neu lesen
+    if (window.top === window && /^\/mycontacts\.php$/.test(location.pathname)) setTimeout(() => kontakteMerken().catch(() => {}), 3000);
     async function schutzlistenAktuell(max = 10 * 60000) {
       const jobs = [];
       if (Date.now() - (SC.gm('ern_fl_nicks_at', 0) || 0) > max) jobs.push(flNicksMerken().catch(() => {}));
-      if (Date.now() - (SC.gm('ern_kontakte_at', 0) || 0) > Math.max(max, 6 * 3600000)) jobs.push(kontakteMerken().catch(() => {}));
+      if (Date.now() - (SC.gm('ern_kontakte_at', 0) || 0) > Math.max(max, 3600000)) jobs.push(kontakteMerken().catch(() => {}));
       await Promise.all(jobs);
     }
     // ---- Listen lesen: „Alle Mitglieder“ und andere Listen mit „Mann, 38“
@@ -32840,6 +32986,11 @@ const __scGM = (() => {
     async function ignoreAbgleichen() {
       const liste = {};
       for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
+      // 0.16: Konten des Haushalts nie ignorieren – steht eins in der Liste, wird es begnadigt
+      for (const e of Object.values(liste)) {
+        if (!R.imHaushalt(e.nick)) continue;
+        try { if (await begnadigeId(e.id)) { delete liste[nk(e.nick)]; SC.Dbg.add('eronity', 'Haushalt entsperrt', { nick: e.nick }, true); } } catch (x) { console.warn('[Swinger Companion] EroNity: Haushalt entsperren', x); }
+      }
       SC.gs(K_IGN, liste); kurzWeg(K_IGN);
       SC.gs('ern_ign_at', Date.now());
       return liste;
@@ -33607,6 +33758,7 @@ const __scGM = (() => {
     let bqStopp = false;
     let seiteWeg = false;   // 0.15.1 (test2): pagehide – ein danach abgebrochener Abruf ist kein Fehler
     async function blockiere(nick) {
+      if (R.imHaushalt(nick)) return { ok: false, msg: 'Konto des Haushalts – wird nie blockiert' };   // 0.16
       const h = await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text());
       const d = new DOMParser().parseFromString(h, 'text/html');
       const f = d.querySelector('.content_box form[action="ignore.php"], .content_box form');

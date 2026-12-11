@@ -417,9 +417,34 @@ const __scGM = (() => {
     // 0.10.0: Whitelist je Plattform. Einträge { n, pf? }: ohne „pf“ gelten sie überall (alle Einträge bis 0.9),
     // mit „pf“ nur auf dieser Plattform. Präfixe gelten weiter überall. Ergebnis: '' | 'Whitelist' | 'Whitelist (Präfix)'
     const WL_PF = { '': 'alle Plattformen', poppen: 'Poppen', xhamster: 'xHamster', eronity: 'EroNity' };
+    // 0.16: Haushalt – alle Konten aller Ichs (f3/ich/<id>/konten) und Konten, die nur Personen der Ichs gehören
+    // (Paarkonto); nie einstufen, ignorieren oder blockieren
+    let hhCache = null, hhV = null;
+    function haushalt() {
+      let V;
+      try { V = SC.F3.view(); } catch (e) { return { ids: new Set(), nicks: new Set() }; }
+      if (hhCache && hhV === V) return hhCache;
+      const ids = new Set(), nicks = new Set(), personen = new Set();
+      for (const i of Object.values(V.ich || {})) for (const k of i.konten || []) { ids.add(String(k)); const ko = V.konto[k]; if (ko) (ko.personen || []).forEach((x) => personen.add(x)); }
+      for (const ko of Object.values(V.konto || {})) {
+        if (ids.has(ko.id) || (ko.personen && ko.personen.length && ko.personen.every((x) => personen.has(x)))) {
+          ids.add(ko.id);
+          if (ko.nick) nicks.add(String(ko.nick).trim().toLowerCase());
+          const m = /^eronity:(.+)$/.exec(ko.id); if (m) nicks.add(m[1].toLowerCase());
+        }
+      }
+      for (const i of Object.values(V.ich || {})) if (i.name) nicks.add(String(i.name).trim().toLowerCase());
+      hhCache = { ids, nicks }; hhV = V;
+      return hhCache;
+    }
+    const imHaushalt = (nick, pf, uid) => {
+      const h = haushalt();
+      return (!!nick && h.nicks.has(String(nick).trim().toLowerCase())) || (!!uid && !!pf && h.ids.has(pf + ':' + uid));
+    };
     function aufWhitelist(nick, pf, s = load()) {
       const n = String(nick || '').trim().toLowerCase();
       if (!n) return '';
+      if (imHaushalt(n)) return 'Haushalt';
       const wl = s.whitelist || {};
       if ((wl.names || []).some((x) => { const e = typeof x === 'string' ? { n: x } : x || {}; return String(e.n || '').trim().toLowerCase() === n && (!e.pf || e.pf === pf); })) return 'Whitelist';
       if ((wl.prefixes || []).some((p) => p && n.startsWith(String(p).trim().toLowerCase()))) return 'Whitelist (Präfix)';
@@ -535,7 +560,7 @@ const __scGM = (() => {
       SC.gs('sc_umst_visuell', SC.now());
       return n;
     }
-    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
+    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, haushalt, imHaushalt, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
   })();
 
   // =====================================================================
@@ -4848,7 +4873,8 @@ const __scGM = (() => {
         _wIdCache = { t: Date.now(), set };
         return set;
       }
-      const isWhiteMember = (c, white = whiteList()) => white.includes(norm(c.name)) || whiteIds().has(idOf(c.path || c.url));
+      // 0.16: Konten des Haushalts zählen immer als Whitelist
+      const isWhiteMember = (c, white = whiteList()) => white.includes(norm(c.name)) || whiteIds().has(idOf(c.path || c.url)) || SC.Regeln.imHaushalt(c.name, 'joyclub', idOf(c.path || c.url));
       // allgemeiner Eintrag: Begründung + optional Party (VIP-Gast / Party-Freischaltung)
       function addWhiteEntry(m, reason, party) {
         if (inOwnWhite(m.name)) return;
@@ -4891,6 +4917,7 @@ const __scGM = (() => {
       function whiteReason(name) {
         const k = norm(name);
         const reasons = WHITELIST.filter((e) => norm(e.name) === k).map((e) => e.reason);
+        if (SC.Regeln.imHaushalt(name)) reasons.push('Haushalt');
         const d = getDynWhite()[k];
         if (d) reasons.push(...dynReasons(d));
         return reasons.join('; ');
@@ -5806,6 +5833,11 @@ const __scGM = (() => {
           const html = r.html;
           const list = parseIgnoreList(new DOMParser().parseFromString(html, 'text/html'));
           if (Object.keys(list).length || /user_ignore_name/.test(html)) saveIgnored(list);
+          // 0.16: Konten des Haushalts nie ignorieren – steht eins in der Liste, wird es entsperrt
+          for (const [path, info] of Object.entries(list)) {
+            if (!SC.Regeln.imHaushalt(info.name, 'joyclub', info.id)) continue;
+            try { const r = await bgUnignore(info.id); if (r && r.ok) { markUnblocked(path, info, 'Haushalt'); delete list[path]; SC.Dbg.add('joyclub', 'Haushalt entsperrt', { nick: info.name }, true); } } catch (x) { /* nächster Abgleich */ }
+          }
           return list;
         } catch (e) {
           console.warn('[Alter-Filter] Ignorierliste nicht abrufbar', e);
@@ -7056,6 +7088,7 @@ const __scGM = (() => {
         return doc2.getElementById('user_ignore_stop_' + id) ? { ok: false, msg: 'Entsperren fehlgeschlagen – steht noch auf der Ignorierliste' } : { ok: true, msg: 'entsperrt' };
       }
       async function bgIgnore(id, name) {
+        if (SC.Regeln.imHaushalt(name, 'joyclub', id)) return { ok: false, msg: 'Konto des Haushalts – wird nie ignoriert' };   // 0.16
         if (!CONFIG.DRY_RUN) {
           const a = await apiIgnore(id, true);
           if (a.ok) { ignoredSet(id, name, true); return { ok: true, msg: 'ignoriert (Schnittstelle)' }; }
@@ -9394,7 +9427,9 @@ const __scGM = (() => {
             const r = orig.getBoundingClientRect();
             const h = Math.round(r.height || +orig.getAttribute('height') || 16) || 16;
             orig.style.display = 'none';
-            orig.insertAdjacentHTML('afterend', OPA_ICON_SVG(Math.max(6, Math.round(h / 2)), h, icon === 'oma'));
+            // 0.16: das Geschlechtssymbol füllt seine Box nicht ganz – Opa/Oma auf etwa 80 % der Höhe, damit sie gleich groß wirken
+            const hh = Math.max(10, Math.round(h * 0.8));
+            orig.insertAdjacentHTML('afterend', OPA_ICON_SVG(Math.max(5, Math.round(hh / 2)), hh, icon === 'oma'));
             sr.querySelector('svg.jaf-opa-icon').setAttribute('data-k', icon);
           }
         } else if (orig) orig.style.display = '';
@@ -19141,6 +19176,7 @@ const __scGM = (() => {
 
     // Ein Mitglied blockieren (mit Notiz). Gibt 'ok' | 'bereits' | Fehlertext zurück
     async function blockOne(m, src, { note = true } = {}) {
+      if (R.imHaushalt(m.nick, 'poppen', m.uid)) return 'Konto des Haushalts – wird nie blockiert';   // 0.16
       const s = S();
       const when = new Date();
       const text = makeNote(m, src, when);
@@ -20824,6 +20860,13 @@ const __scGM = (() => {
       try { uids = await BL.uids(); } catch {}
       const total = uids ? uids.length : G.get('blocked_count', 0) || 0;
       const onList = uids ? new Set(uids) : new Set();
+      // 0.16: Konten des Haushalts nie blockieren – steht eins in der Liste, wird es entsperrt
+      for (const id of R.haushalt().ids) {
+        const m0 = /^poppen:(\d+)$/.exec(id);
+        if (!m0 || !onList.has(m0[1])) continue;
+        const ko = SC.F3.view().konto[id] || {};
+        try { await BL.del(m0[1], ko.nick || ''); onList.delete(m0[1]); SC.Dbg.add('poppen', 'Haushalt entsperrt', { nick: ko.nick || m0[1] }, true); } catch (e) { /* nächster Abgleich */ }
+      }
       let opa = 0, manual = 0, read = 0;
       ingestProg('lesen', 0, total);
       let list = [];
@@ -29249,8 +29292,9 @@ const __scGM = (() => {
       const take = (k, arr, pg) => {
         if (!Array.isArray(arr) || !arr.length) return;
         const ids = arr.map((u) => String(u.id));
-        const page = pg && pg.active > 1;
-        const cur = new Set(page ? lists[k] || [] : []);
+        // 0.16: eine Seite ergänzt nur (vorher ersetzte Seite 1 die Liste und Freunde ab Seite 2 fielen heraus);
+        // entfernt wird nur durch einen vollständigen Abgleich
+        const cur = new Set(lists[k] || []);
         ids.forEach((i) => cur.add(i));
         lists[k] = [...cur]; ch = true;
       };
@@ -30431,6 +30475,11 @@ const __scGM = (() => {
         page++;
         if (page <= max) await sleep(1200 + Math.random() * 1200);
       } while (page <= max);
+      // 0.16: Konten des Haushalts nie blockieren – steht eins in der Liste, wird es entsperrt
+      for (const id of [...ids]) {
+        if (!R.imHaushalt((info[id] || {}).nick, 'xhamster', id)) continue;
+        try { const r = await blockUser(id, false); if (r && r.ok) { ids.delete(id); recEvent('Haushalt entsperrt', { info: (info[id] || {}).nick || id }); } } catch (e) { /* nächster Abgleich */ }
+      }
       const lists = gm(K.lists, {}) || {};
       const before = new Set(lists.blocked || []);
       // 0.8.15: Viele Einträge „verschwunden“ (01.12.: −374/−476 bei je ~460 Blocks zuvor)? Stichprobe: Profile der Verschwundenen
@@ -30939,16 +30988,23 @@ const __scGM = (() => {
     }
     const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
     async function blockUser(id, state = true) {
+      if (state && R.imHaushalt('', 'xhamster', id)) return { ok: false, rel: '', msg: 'Konto des Haushalts – wird nie blockiert', status: 0, text: '' };   // 0.16
       // 0.8.11: wie xHamster selbst (Rekorder 30.11.): itemState "changed"; mit "created" antwortet der Server inzwischen 404.
       // Scheitert das, einmal die kurze Form ohne Modell-Kennung (Profilseite) versuchen.
-      const bodies = [
-        [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'changed', entityModel: 'userModel', entityID: Number(id), state } } }],
-        [{ name: 'entityBlockModelSync', requestData: { model: { entityModel: 'userModel', entityID: Number(id), state } } }],
-      ];
+      // 0.16: die Seite selbst schickt (11.12.2026) wieder itemState "created" – alle drei Formen versuchen, die zuletzt
+      // erfolgreiche zuerst
+      const formen = {
+        changed: [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'changed', entityModel: 'userModel', entityID: Number(id), state } } }],
+        created: [{ name: 'entityBlockModelSync', requestData: { model: { id: null, $id: uuid(), modelName: 'entityBlockModel', itemState: 'created', entityModel: 'userModel', entityID: Number(id), state } } }],
+        kurz: [{ name: 'entityBlockModelSync', requestData: { model: { entityModel: 'userModel', entityID: Number(id), state } } }],
+      };
+      const zuerst = gm('xh_block_form', 'created');
+      const reihe = [zuerst, ...Object.keys(formen).filter((x) => x !== zuerst)];
       let r = null;
-      for (const body of bodies) {
-        r = await blockSend(body);
-        if (r.ok) break;
+      for (const f of reihe) {
+        if (!formen[f]) continue;
+        r = await blockSend(formen[f]);
+        if (r.ok) { if (f !== zuerst) gs('xh_block_form', f); break; }
       }
       if (r && r.ok && state && !r.schon) SC.Scans.zaehlen('xhamster', 'ignoriert');
       return r;
@@ -32697,6 +32753,15 @@ const __scGM = (() => {
       SC.haMelden(SC.haUrl(), 'eronity', { nick }, 'konto', {}, { min: 0 }).then((r) => { if (r && r.ok) SC.gs('ern_ha_konto_at', Date.now()); }).catch(() => {});
     }, 15000);
     // 0.9.1: Prüfläufe der Debug-Version (Gegenkonto per Nick; EroNity kennt hier keine uid)
+    // 0.16: direkt über die Kennung begnadigen (Rückfrage öffnen, „Ja, begnadigen!“ schicken), ohne die Liste zu durchsuchen
+    async function begnadigeId(id) {
+      if (!/^\d+$/.test(String(id || ''))) return false;
+      const q = new DOMParser().parseFromString(await fetch('ignore.php?job=igdel&ignored_user=' + id, { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      const f = [...q.querySelectorAll('form')].find((x) => x.querySelector('input[name="ignored_user"]'));
+      if (!f || String(new FormData(f).get('ignored_user')) !== String(id)) return false;
+      const d = new DOMParser().parseFromString(await fetch(new URL(f.getAttribute('action') || 'ignore.php', location.href).href, { method: 'POST', body: new FormData(f), credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      return !!d.querySelector('.tellok');
+    }
     async function entblocke(nick) {
       const such = await ignoreAlle((e) => nk(e.nick) === nk(nick));
       for (const { del } of such.treffer ? [such.treffer] : []) {
@@ -32837,20 +32902,26 @@ const __scGM = (() => {
     }
     async function kontakteMerken() {
       const m = {};
+      let gefiltert = false;
       for (let start = 0, i = 0; i < 50; i++, start += 20) {
         const d = new DOMParser().parseFromString(await fetch('mycontacts.php' + (start ? '?start=' + start : ''), { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+        // 0.16: EroNity merkt sich Filter (Geschlecht, Status) – dann fehlen Kontakte; die bekannten bleiben geschützt
+        if (!i && [...d.querySelectorAll('input[name^="filter_"]')].some((x) => x.checked)) gefiltert = true;
         const neu = [...d.querySelectorAll('.content_box .UniversialBox_type_user .UniversialBox_title a[href^="profil.php"]')].map((a) => nk(a.textContent)).filter((n) => n && !m[n]);
         neu.forEach((n) => { m[n] = 1; });
         if (!neu.length || !d.querySelector('.content_box a[href*="mycontacts.php"][href*="start="]')) break;
         await SC.sleep(800);
       }
+      if (gefiltert) { Object.assign(m, SC.gm('ern_kontakte', {}) || {}); SC.Dbg.add('eronity', 'Kontakte gefiltert', { info: 'Filter auf „Kontakte“ aktiv – bekannte Kontakte bleiben geschützt' }); }
       SC.gs('ern_kontakte', m); SC.gs('ern_kontakte_at', Date.now()); kurzWeg('ern_kontakte');
       return m;
     }
+    // 0.16: „Kontakte“ geöffnet (auch nach Akzeptieren einer Anfrage): Schutzliste sofort neu lesen
+    if (window.top === window && /^\/mycontacts\.php$/.test(location.pathname)) setTimeout(() => kontakteMerken().catch(() => {}), 3000);
     async function schutzlistenAktuell(max = 10 * 60000) {
       const jobs = [];
       if (Date.now() - (SC.gm('ern_fl_nicks_at', 0) || 0) > max) jobs.push(flNicksMerken().catch(() => {}));
-      if (Date.now() - (SC.gm('ern_kontakte_at', 0) || 0) > Math.max(max, 6 * 3600000)) jobs.push(kontakteMerken().catch(() => {}));
+      if (Date.now() - (SC.gm('ern_kontakte_at', 0) || 0) > Math.max(max, 3600000)) jobs.push(kontakteMerken().catch(() => {}));
       await Promise.all(jobs);
     }
     // ---- Listen lesen: „Alle Mitglieder“ und andere Listen mit „Mann, 38“
@@ -32915,6 +32986,11 @@ const __scGM = (() => {
     async function ignoreAbgleichen() {
       const liste = {};
       for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
+      // 0.16: Konten des Haushalts nie ignorieren – steht eins in der Liste, wird es begnadigt
+      for (const e of Object.values(liste)) {
+        if (!R.imHaushalt(e.nick)) continue;
+        try { if (await begnadigeId(e.id)) { delete liste[nk(e.nick)]; SC.Dbg.add('eronity', 'Haushalt entsperrt', { nick: e.nick }, true); } } catch (x) { console.warn('[Swinger Companion] EroNity: Haushalt entsperren', x); }
+      }
       SC.gs(K_IGN, liste); kurzWeg(K_IGN);
       SC.gs('ern_ign_at', Date.now());
       return liste;
@@ -33682,6 +33758,7 @@ const __scGM = (() => {
     let bqStopp = false;
     let seiteWeg = false;   // 0.15.1 (test2): pagehide – ein danach abgebrochener Abruf ist kein Fehler
     async function blockiere(nick) {
+      if (R.imHaushalt(nick)) return { ok: false, msg: 'Konto des Haushalts – wird nie blockiert' };   // 0.16
       const h = await fetch('ignore.php', { credentials: 'same-origin' }).then((r) => r.text());
       const d = new DOMParser().parseFromString(h, 'text/html');
       const f = d.querySelector('.content_box form[action="ignore.php"], .content_box form');
