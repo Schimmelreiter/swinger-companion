@@ -30459,22 +30459,31 @@ const __scGM = (() => {
       gs(BYME_K, b);
     }
     // ganze Blockierliste lesen (/my/blocked-users, alle Seiten) → lists.blocked, Angaben je Person
-    async function blockSync(quiet = false) {
+    // 0.16: schnell = die Liste ist nach der Sperrzeit sortiert (neueste zuerst): nur lesen, bis eine Seite nichts Neues
+    // enthält; dann gilt der Rest als unverändert. Einmal am Tag (und von Hand) liest der Abgleich alles.
+    async function blockSync(quiet = false, { schnell = false } = {}) {
+      if (schnell && now() - (gm('xh_blocksync_voll_at', 0) || 0) > 864e5) schnell = false;
+      const bekannt = new Set((gm(K.lists, {}) || {}).blocked || []);
       const ids = new Set(), info = {};
-      let page = 1, max = 1;
+      let page = 1, max = 1, abgekuerzt = false;
       do {
         const ini = initialsOf(await getHtml(location.origin + '/my/blocked-users' + (page > 1 ? '/' + page : '')));
         if (!ini) throw new Error('Blockierliste nicht lesbar');
+        let neu = 0;
         for (const u of ini.blockedUsersCollection || []) {
           const p = personOf(u);
           if (!p || !p.id) continue;
+          if (!bekannt.has(p.id)) neu++;
           ids.add(p.id); info[p.id] = { nick: p.nick, bday: p.bday, g: p.gender, retired: p.retired };
         }
         max = Math.min(100, Number((ini.blockedUsersPaging || {}).maxPage) || 1);
         if (!quiet) uiStatus(`Blockierliste: Seite ${page} von ${max} · ${ids.size} Einträge`);
         page++;
+        if (schnell && !neu) { abgekuerzt = page <= max; break; }
         if (page <= max) await sleep(1200 + Math.random() * 1200);
       } while (page <= max);
+      if (abgekuerzt) { const alt = gm(BINFO_K, {}) || {}; for (const id of bekannt) { ids.add(id); if (!info[id] && alt[id]) info[id] = alt[id]; } }
+      else gs('xh_blocksync_voll_at', now());
       // 0.16: Konten des Haushalts nie blockieren – steht eins in der Liste, wird es entsperrt
       for (const id of [...ids]) {
         if (!R.imHaushalt((info[id] || {}).nick, 'xhamster', id)) continue;
@@ -30504,10 +30513,12 @@ const __scGM = (() => {
         if (unvollstaendig) for (const id of fehlend) { ids.add(id); if (!info[id] && altInfo[id]) info[id] = altInfo[id]; }
       }
       lists.blocked = [...ids]; gs(K.lists, lists);
+      const altI = gm(BINFO_K, {}) || {};
       gs(BINFO_K, info);
       const b = gm(BYME_K, {}) || {};
       let gone = 0;
-      for (const id of Object.keys(b)) if (!ids.has(id)) { delete b[id]; gone++; }
+      // 0.16: stillgelegte (vom Aufräumen entfernt) bleiben im Gedächtnis des Skripts – falls das Konto wiederkommt
+      for (const id of Object.keys(b)) if (!ids.has(id) && !(altI[id] && altI[id].retired)) { delete b[id]; gone++; }
       gs(BYME_K, b);
       gs('xh_blocksync_at', now());
       rulesCache = null;
@@ -31100,13 +31111,138 @@ const __scGM = (() => {
       recEvent('Opa-Scan gestartet', { info: `${mode} · ${plan.map((x) => x.gender + '≥' + x.minAge).join(', ')} · ${st.countries.join(',') || 'alle'}` });
       oscanRun();
     }
+    // =====================================================================
+    // 0.16: Aufräumen (Teil des xHamster+-Scans, von Hand und im Hintergrund höchstens einmal am Tag)
+    //  1. gelöschte Videos aus allen Favoriten-Listen (xHamsters eigenes „favorite/clear-deleted-videos“)
+    //  2. stillgelegte und gelöschte Konten aus Freunden, Abos, Abonnenten, Anfragen und Blockierten („Clear retired“)
+    //  3. Freundschaftsanfragen: Opas nach den Regeln ablehnen (und mit Opa-Schutz blockieren); Haushalt, Whitelist,
+    //     Fickliste bleiben; gelöschte Konten ablehnen
+    //  4. Freunde und Abos vollständig abgleichen (Ausnahmen der Einstufung)
+    // =====================================================================
+    const K_AUFR = 'xh_aufr';   // { at, ergebnis: { … } }
+    const XH_LISTEN = [
+      ['friends', 'friendsUsersCollectionFetch', { type: 'all' }, 'Freunde'],
+      ['subs', 'subscriptionsUsersCollectionFetch', {}, 'Abos'],
+      ['fans', 'subscribersUsersCollectionFetch', { type: 'all', includeFriends: 'false' }, 'Abonnenten'],
+      ['requests', 'requestsUsersCollectionFetch', {}, 'Anfragen'],
+      ['blocked', 'blockedUsersCollectionFetch', {}, 'Blockierte'],
+    ];
+    async function xapiHole(name, requestData) {
+      const u = location.origin + '/x-api?r=' + encodeURIComponent(JSON.stringify([{ name, requestData }])) + '&_=' + Math.random();
+      let res;
+      ownReq = true;
+      try { res = W.fetch(u, { credentials: 'include', headers: xapiHdr() }); } finally { ownReq = false; }
+      res = await res;
+      let j = null; try { j = await res.json(); } catch (e) { j = null; }
+      const x = Array.isArray(j) ? j[0] : null;
+      if (res.status !== 200 || !x) throw new Error(`${name}: HTTP ${res.status}`);
+      return { daten: Object.values(x.responseData || {}).filter((u2) => u2 && u2.id != null), paging: (x.extras || {}).paging || {} };
+    }
+    async function apiFront(pfad, body) {
+      let res;
+      ownReq = true;
+      try { res = W.fetch(location.origin + '/api/front/' + pfad, { method: 'POST', credentials: 'include', headers: xapiHdr(), body: JSON.stringify(body) }); } finally { ownReq = false; }
+      res = await res;
+      let j = null; try { j = await res.json(); } catch (e) { j = null; }
+      return { ok: res.status === 200, status: res.status, j };
+    }
+    // alle Seiten einer Liste (höchstens 200 Seiten) → Personen
+    async function xhListeAlle(name, extra, onSeite) {
+      const m = me();
+      if (!m) throw new Error('nicht angemeldet');
+      const out = [];
+      let page = 1, max = 1;
+      do {
+        const r = await xapiHole(name, Object.assign({ profileId: Number(m.id), page }, extra));
+        out.push(...r.daten);
+        max = Math.min(200, Number(r.paging.maxPages) || 1);
+        if (onSeite) onSeite(page, max);
+        page++;
+        if (page <= max) await sleep(700 + Math.random() * 700);
+      } while (page <= max);
+      return out;
+    }
+    async function xhAufraeumen({ still = false, nurAnzeigen = false } = {}) {
+      const m = me();
+      if (!m) throw new Error('nicht angemeldet');
+      const erg = { favoriten: null, retired: {}, anfragen: { gesehen: 0, abgelehnt: 0, blockiert: 0, geloescht: 0 }, freunde: 0, abos: 0 };
+      const text = (t) => { if (!still) xhLaufText(t); };
+      // 1. Favoriten
+      text('Favoriten: gelöschte Videos entfernen …');
+      if (!nurAnzeigen) {
+        const r = await apiFront('favorite/clear-deleted-videos', null);
+        erg.favoriten = r.ok ? 'gesäubert' : `HTTP ${r.status}`;
+      }
+      // 2. Clear retired je Liste (Gesamtzahl vorher/nachher, wo die Seite sie nennt)
+      for (const [k, name, extra, titel] of XH_LISTEN) {
+        text(`${titel}: stillgelegte Konten entfernen …`);
+        try {
+          const vor = await xapiHole(name, Object.assign({ profileId: Number(m.id), page: 1 }, extra));
+          if (!nurAnzeigen) {
+            await sleep(600);
+            const nach = await xapiHole(name, Object.assign({ profileId: Number(m.id), page: 1, action: 'ClearRetired' }, extra));
+            const a = Number(vor.paging.total), b = Number(nach.paging.total);
+            erg.retired[k] = Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, a - b) : '?';
+            // die entfernten stillgelegten Blockierten auch aus der eigenen Liste nehmen (sonst hält der nächste
+            // Abgleich ihr Fehlen für eine unvollständige Liste)
+            if (k === 'blocked') {
+              const bi = gm(BINFO_K, {}) || {}, l0 = gm(K.lists, {}) || {};
+              l0.blocked = (l0.blocked || []).filter((id) => !(bi[id] && bi[id].retired));
+              gs(K.lists, l0);
+            }
+          }
+        } catch (e) { erg.retired[k] = 'Fehler'; recEvent('Aufräumen: ' + titel, { info: String(e.message || e).slice(0, 160) }); }
+        await sleep(600);
+      }
+      // 3. Freundschaftsanfragen
+      text('Freundschaftsanfragen prüfen …');
+      const s = rules();
+      for (const u of await xhListeAlle('requestsUsersCollectionFetch', {})) {
+        const p = personOf(u);
+        if (!p || !p.id) continue;
+        erg.anfragen.gesehen++;
+        const c = classify(p, 'interaktionen', s);
+        const weg = p.retired || !p.url;
+        if (!weg && (c.white || !c.ignore || !mainOn())) continue;   // Opa-Schutz aus: nur gelöschte ablehnen
+        if (nurAnzeigen) { if (weg) erg.anfragen.geloescht++; else erg.anfragen.abgelehnt++; continue; }
+        const r = await apiFront('friends/friendship', { userId: Number(p.id), action: 'decline' });
+        if (!r.ok) { recEvent('Anfrage ablehnen fehlgeschlagen', { info: `${p.nick}: HTTP ${r.status}` }); continue; }
+        await apiFront('notifications/hide', { modelName: 'inviteModel', entityId: Number(p.id) }).catch(() => null);
+        if (weg) { erg.anfragen.geloescht++; continue; }
+        erg.anfragen.abgelehnt++;
+        { const b = await blockUser(p.id, true); if (b && b.ok) { erg.anfragen.blockiert++; bymeAdd(p, 'interaktionen'); const l0 = gm(K.lists, {}) || {}; l0.blocked = [...new Set([...(l0.blocked || []), p.id])]; gs(K.lists, l0); } }
+        await sleep(800 + Math.random() * 800);
+      }
+      // 4. Freunde und Abos vollständig (ersetzt die gespeicherten Listen)
+      text('Freunde und Abos abgleichen …');
+      const lists = gm(K.lists, {}) || {};
+      try { const f = await xhListeAlle('friendsUsersCollectionFetch', { type: 'all' }); lists.friends = f.filter((u) => !u.retired).map((u) => String(u.id)); erg.freunde = lists.friends.length; } catch (e) { erg.freunde = 'Fehler'; }
+      try { const a = await xhListeAlle('subscriptionsUsersCollectionFetch', {}); lists.subs = a.filter((u) => !u.retired).map((u) => String(u.id)); erg.abos = lists.subs.length; } catch (e) { erg.abos = 'Fehler'; }
+      gs(K.lists, lists); rulesCache = null;
+      gs('xh_listen_at', now());
+      if (!nurAnzeigen) gs(K_AUFR, { at: now(), ergebnis: erg });
+      recEvent('Aufräumen', { info: JSON.stringify(erg).slice(0, 300) });
+      return erg;
+    }
+    const aufrText = (e) => !e ? '' : [
+      e.favoriten ? `Favoriten ${e.favoriten}` : '',
+      `stillgelegte entfernt: ${XH_LISTEN.map(([k, , , t]) => `${t} ${e.retired[k] != null ? e.retired[k] : '–'}`).join(', ')}`,
+      `Anfragen: ${e.anfragen.gesehen} gesehen, ${e.anfragen.abgelehnt} abgelehnt${e.anfragen.blockiert ? ` (${e.anfragen.blockiert} blockiert)` : ''}, ${e.anfragen.geloescht} gelöschte`,
+      `${e.freunde} Freunde, ${e.abos} Abos`,
+    ].filter(Boolean).join(' · ');
     // ---- 0.14: Hintergrundscan xHamster+ (SC.Scans): Opa-Scan der Dating-Suche ohne Anzeige ----
     SC.Scans.plattform('xhamster', {
       aktiv: () => !!me(),
       ich: () => SC.FL.ichFuer('xhamster'),
-      bedarf: () => (rules().on !== false && oscanPlan().length ? ['Blockieren'] : []),
+      bedarf: () => ['Aufräumen', ...(rules().on !== false && oscanPlan().length ? ['Blockieren'] : [])],
       laeuft: () => { const st = gm(K.oscan, null); return !!(st && !st.still); },
       async lauf(ctx) {
+        // 0.16: Aufräumen höchstens einmal am Tag
+        await ctx.schritt('Aufräumen', async () => {
+          const au = gm(K_AUFR, null);
+          if (au && now() - au.at < 20 * 3600000) return;
+          try { await xhAufraeumen({ still: true }); } catch (e) { recEvent('Aufräumen (Hintergrund)', { info: String(e.message || e).slice(0, 160) }); }
+        });
         await ctx.schritt('Scan', async () => {
           if (!gm(K.oscan, null)) oscanStart('block', true, true); else oscanRun();
           while (!ctx.stop() && gm(K.oscan, null)) await sleep(5000);
@@ -31128,7 +31264,7 @@ const __scGM = (() => {
         const lockMine = () => { const l = gm('xh_oscan_lock', null); return !l || l.tab === TAB_ID || now() - l.at > 30000; };
         if (!lockMine()) { uiStatus(`${OW()}-Scan läuft in einem anderen Tab.`); return; }
         // 0.8.12: Blockierliste vorher abgleichen (älter als 1 h), sonst gelten von Hand Blockierte als Treffer
-        if (now() - (gm('xh_blocksync_at', 0) || 0) > 3600000) { uiStatus('Blockierliste wird abgeglichen …'); await blockSync(true).catch(() => null); }
+        if (now() - (gm('xh_blocksync_at', 0) || 0) > 3600000) { uiStatus('Blockierliste wird abgeglichen …'); await blockSync(true, { schnell: true }).catch(() => null); }
         for (;;) {
           let st = gm(K.oscan, null);
           if (!st) { uiStatus(`${OW()}-Scan angehalten.`); break; }
@@ -31356,13 +31492,28 @@ const __scGM = (() => {
       const lst = gm(K.oscan, null);
       if (lst && !lst.still) { xhLauf(); return; }
       const last = gm('xh_oscan_last', null);
+      const sel = Object.assign({ opa: true, aufr: true }, gm('xh_scan_sel', {}) || {});
+      const au = gm(K_AUFR, null);
       SC.ScanDialog.oeffnen({
         pf: 'xhamster', titel: SC.pfPlus('xhamster') + '-Scan', icon: `<svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>`,
         stand: `${last ? `Zuletzt von Hand: ${esc(new Date(last.at).toLocaleString('de-DE'))} · ${esc(last.seen)} gesehen · ${esc(last.hits)} Treffer · ${esc(last.done)} blockiert<br>` : ''}Hintergrundscan: ${esc(SC.Scans.standText('xhamster', SC.FL.ichFuer('xhamster')))}`,
-        zeilen: [],
+        // 0.16: zwei Teile – Opa-Scan der Dating-Suche und Aufräumen
+        zeilen: [
+          { k: 'opa', titel: `${OW()}-Scan`, sub: 'Dating-Suche nach den Regeln', an: sel.opa !== false },
+          { k: 'aufr', titel: 'Aufräumen', sub: `gelöschte Videos aus den Favoriten, stillgelegte Konten aus allen Listen, Anfragen von ${OWs()} ablehnen, Freunde und Abos abgleichen${au ? ` · zuletzt ${new Date(au.at).toLocaleString('de-DE')}` : ''}`, an: sel.aufr !== false },
+        ],
         hinweis: mainOn() ? `Treffer werden gleich blockiert (höchstens ${gm('xh_oscan_max', 200)} je Lauf).` : `${OW()}-Schutz inaktiv: der Scan liest nur ein, blockiert wird nichts.`,
         start: SC.pfPlus('xhamster') + '-Scan starten',
-        onStart: () => oscanStart('block', true),
+        onChange: (k, an) => { const x = Object.assign({}, gm('xh_scan_sel', {}) || {}); x[k] = an; gs('xh_scan_sel', x); },
+        onStart: async () => {
+          const x = Object.assign({ opa: true, aufr: true }, gm('xh_scan_sel', {}) || {});
+          if (x.aufr) {
+            const l = xhLauf();
+            try { const e = await xhAufraeumen(); l.text('Aufräumen: ' + aufrText(e)); } catch (e) { l.text('Aufräumen: ' + (e.message || e)); }
+            if (x.opa) await sleep(1500); else { l.fertig && l.fertig('', 'Aufräumen fertig: ' + aufrText(gm(K_AUFR, {}).ergebnis)); return; }
+          }
+          if (x.opa) oscanStart('block', true);
+        },
       });
     }
     // 0.14.2: Fortschritt im gemeinsamen Aufbau (In den Hintergrund / Abbrechen, am Ende Statistik und Schließen)
@@ -32918,7 +33069,7 @@ const __scGM = (() => {
       return m;
     }
     // 0.16: „Kontakte“ geöffnet (auch nach Akzeptieren einer Anfrage): Schutzliste sofort neu lesen
-    if (window.top === window && /^\/mycontacts\.php$/.test(location.pathname)) setTimeout(() => kontakteMerken().catch(() => {}), 3000);
+    if (window.top === window && /^\/mycontacts\.php$/.test(location.pathname)) setTimeout(() => kontakteMerken().then(() => (document.querySelector('a[href*="job=friend_no"]') ? ernAnfragen() : null)).catch(() => {}), 3000);
     async function schutzlistenAktuell(max = 10 * 60000) {
       const jobs = [];
       if (Date.now() - (SC.gm('ern_fl_nicks_at', 0) || 0) > max) jobs.push(flNicksMerken().catch(() => {}));
@@ -33697,8 +33848,41 @@ const __scGM = (() => {
         SC.Scans.einstufungMerken(SC.FL.ichFuer('eronity'), 'eronity', k, quStufe(x), x.bmi || null);
       } catch (e) { /* egal */ }
     }
+    // 0.16: Freundschaftsanfragen (Kasten oben auf „Kontakte“): Nick → Profil lesen → Opa nach den Regeln: „Ablehnen“ und,
+    // mit Opa-Schutz, blockieren; Haushalt, Whitelist, Fickliste, Kontakte, P6 bleiben; nicht mehr erreichbare ablehnen
+    async function ernAnfragen() {
+      const d = new DOMParser().parseFromString(await fetch('mycontacts.php', { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+      const erg = { gesehen: 0, abgelehnt: 0, blockiert: 0, weg: 0 };
+      const s = regeln();
+      for (const nein of d.querySelectorAll('a[href*="job=friend_no"]')) {
+        let box = nein.parentElement;
+        for (let i = 0; i < 4 && box && !box.querySelector('a[href*="profil.php?n="]'); i++) box = box.parentElement;
+        const a = box && box.querySelector('a[href*="profil.php?n="]');
+        const nick = a ? (a.textContent.trim() || decodeURIComponent((/[?&]n=([^&]+)/.exec(a.getAttribute('href')) || [])[1] || '')) : '';
+        if (!nick) continue;
+        erg.gesehen++;
+        if (schutzGrund(nick, s)) continue;
+        await SC.sleep(1200 + Math.random() * 1200);
+        const r = await ernDoc('profil.php?n=' + encodeURIComponent(nick));
+        const tot = r.status === 404 || r.status === 410 || !ernGehoert(r.doc, nick);
+        let opa = false;
+        if (!tot) {
+          const info = ernArchiv(nick, r.doc);
+          const st = info.typ && info.alter.length ? einstufen(info.typ, info.alter, 'interaktionen', s) : null;
+          opa = !!(st && st.ign) && R.isOn();   // Opa-Schutz aus: nichts ablehnen
+        }
+        if (!tot && !opa) continue;
+        await fetch(new URL(nein.getAttribute('href'), location.href).href, { credentials: 'same-origin' });
+        if (tot) { erg.weg++; continue; }
+        erg.abgelehnt++;
+        if (R.isOn()) { const b = await blockiere(nick).catch(() => null); if (b && b.ok) erg.blockiert++; }
+      }
+      SC.gs('ern_anfragen', { at: Date.now(), erg });
+      if (erg.abgelehnt || erg.weg) SC.Dbg.add('eronity', 'Anfragen geprüft', erg);
+      return erg;
+    }
     function ernBedarf() {
-      const b = [], s = R.load();
+      const b = ['Anfragen'], s = R.load();
       if (s.on !== false && ['m', 'w', 'p'].some((g) => s.groups[g] && s.groups[g].ignore)) b.push('Blockieren');
       if (moppelAn()) b.push('Vermessen');
       const ab = SC.Ausblenden.einstellung('eronity', s).nachrichten;
@@ -33722,6 +33906,7 @@ const __scGM = (() => {
           const st1 = scanStand();
           if (st1 && st1.zusammen && (st1.ende || 0) >= ctx.beginn) ctx.zusammen = st1.zusammen;
         });
+        if (ctx.bedarf.includes('Anfragen')) await ctx.schritt('Anfragen', async () => { try { await ernAnfragen(); } catch (e) { /* nächster Lauf */ } });
         if (ctx.bedarf.includes('Aufräumen')) await ctx.schritt('Aufräumen', async () => {
           // erst blockieren lassen (Warteliste des Scans), dann aufräumen
           for (let i = 0; i < 360 && !ctx.stop() && (SC.gm(K_BST, null) || {}).running; i++) await SC.sleep(5000);
