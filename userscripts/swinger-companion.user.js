@@ -13743,7 +13743,9 @@ const __scGM = (() => {
         .filter input[type=search] { flex: 1 1 160px; min-width: 120px; }
         .filter input[type=number] { width: 64px; }
         .filter .trenn { width: 1px; height: 22px; background: #3a3f45; }
-        .filter .zahl { font-size: 13px; opacity: .7; margin-left: auto; }
+        .fzeile { flex-basis: 100%; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+        .fzeile .zahl { font-size: 13px; opacity: .7; margin-left: auto; }
+        .filter[hidden] { display: none; }
         .kopf { flex-wrap: wrap; }
         .karte[hidden] { display: none; }
         @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; }
@@ -13798,6 +13800,10 @@ const __scGM = (() => {
         try { scrollTo(0, 0); } catch (e) { /* egal */ }
         const obenSetzen = () => { try { host.style.setProperty('--sc-top', oben() + 'px'); } catch (e) { /* egal */ } };
         requestAnimationFrame(obenSetzen); setTimeout(obenSetzen, 400); addEventListener('resize', obenSetzen);
+        // 0.17 (test3): auf Seiten, deren Menü nicht klebt (Startseite), rückt der Kopf beim Scrollen nach (sonst blieb ein Streifen frei)
+        let obenRaf = 0;
+        const beimScrollen = () => { if (!host.isConnected) { removeEventListener('scroll', beimScrollen); return; } if (!obenRaf) obenRaf = requestAnimationFrame(() => { obenRaf = 0; obenSetzen(); }); };
+        addEventListener('scroll', beimScrollen, { passive: true });
         try { host.style.setProperty('--sc-top', oben() + 'px'); const bg = getComputedStyle(document.body).backgroundColor; if (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) host.style.setProperty('--sc-hg', bg); } catch (e) { /* egal */ }
         // „Zurück“ aus einem Profil führt wieder auf die Liste: eigener Verlaufseintrag mit Marke im Hash
         if (location.hash !== QU_HASH) try { history.pushState(null, '', location.pathname + location.search + QU_HASH); } catch (e) { /* egal */ }
@@ -13844,8 +13850,17 @@ const __scGM = (() => {
         for (const [v, t] of [['stufe', 'Sortierung: Stufe'], ['bmi', 'BMI'], ['neu', 'zuletzt vermessen'], ['nick', 'Nick A–Z']]) { const o = mk('option', '', t); o.value = v; sort.append(o); }
         sort.value = F.sort; sort.addEventListener('change', () => { F.sort = sort.value; fMerk(); neu(); });
         const anzahl = mk('span', 'zahl', '');
-        filter.append(mk('span', 'trenn'), suche, zahlFeld('Alter ab', 'amin'), zahlFeld('bis', 'amax'), km, ver, sort, anzahl);
-        kopf.append(filter);
+        filter.append(mk('span', 'trenn'), suche, zahlFeld('Alter ab', 'amin'), zahlFeld('bis', 'amax'), km, ver, sort);
+        // 0.17 (test3): Filter hinter einem Knopf (Kopf war mobil ~336 px hoch; Fire TV brauchte 14× ↓ bis zur ersten Karte)
+        const fZeile = mk('div', 'fzeile');
+        const fKnopf = mk('button', 'chip', 'Filter'); fKnopf.type = 'button';
+        const fAktiv = () => (F.st.length < 3 ? 1 : 0) + (F.typ.length < 4 ? 1 : 0) + (F.q ? 1 : 0) + (F.amin || F.amax ? 1 : 0) + (F.km ? 1 : 0) + (F.ver ? 1 : 0);
+        const fBeschr = () => { const n = fAktiv(); fKnopf.textContent = `Filter${n ? ' (' + n + ')' : ''} ${F.offen ? '▴' : '▾'}`; fKnopf.classList.toggle('an', !!n); filter.hidden = !F.offen; };
+        fKnopf.addEventListener('click', () => { F.offen = !F.offen; fMerk(); fBeschr(); setTimeout(() => { try { host.style.setProperty('--sc-top', oben() + 'px'); } catch (e) { /* egal */ } }, 0); });
+        filter.addEventListener('click', () => setTimeout(fBeschr, 0)); filter.addEventListener('change', () => setTimeout(fBeschr, 0)); filter.addEventListener('input', () => setTimeout(fBeschr, 350));
+        fZeile.append(fKnopf, anzahl);
+        kopf.append(fZeile, filter);
+        fBeschr();
         const raster = mk('div', 'raster');
         sr.append(kopf, raster);
         try { scrollTo(0, 0); } catch (e) { /* egal */ }
@@ -21148,8 +21163,9 @@ const __scGM = (() => {
     //  Nick: Alter, Moppel, Fickliste. Kein Rahmen um die Zeile. false = nicht einstufbar (dann die alte Textmarke)
     function notifZeile(a) {
       let row = a;
-      for (let k = 0; k < 8 && row.parentElement; k++) { row = row.parentElement; if (row.querySelector('img') && /\d+\s*Jahre|·/.test(row.textContent || '')) break; }
-      return row;
+      for (let k = 0; k < 8 && row.parentElement; k++) { row = row.parentElement; if (row.querySelector('img') && /\d+\s*Jahre|·/.test(row.textContent || '')) return row; }
+      // ohne Bild in der Zeile: der Absatz um den Nick (Pillen dahinter, kein Ring)
+      return a.closest('p, li, [class]') || a.parentElement;
     }
     function notifDeko(a, nick, m) {
       const row = notifZeile(a);
@@ -21210,15 +21226,15 @@ const __scGM = (() => {
             }
           } catch {}
         }
-        // 0.17 (test1, mobil): dort ist der Nick ein <b> in der Zeile, ohne Profil-Link
-        for (const bEl of root.querySelectorAll('b')) {
+        // 0.17 (test1/test3, mobil): dort ist der Nick ein <b> bzw. <strong> in der Zeile, ohne Profil-Link (oft auch ohne Bild)
+        for (const bEl of root.querySelectorAll('b, strong')) {
           if (bEl.dataset.vafNotif || bEl.closest('a, .vaf-ov, #vaf-fick-sec, [data-vaf-skip], .sc-pille')) continue;
           const nick = (bEl.textContent || '').trim();
           if (!nick || nick.length > 40 || /\s/.test(nick)) continue;
           bEl.dataset.vafNotif = '1';
           if (norm(nick) === meL) continue;
           const row = notifZeile(bEl);
-          if (!row || !row.querySelector('img')) continue;
+          if (!row) continue;
           try { const m = await Members.byNick(nick); notifDeko(bEl, nick, m); } catch {}
         }
       }
