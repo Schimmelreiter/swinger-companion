@@ -451,19 +451,19 @@ test('Poppen-Messenger: Links öffnen einen neuen Tab, Unterhaltungswechsel und 
   await ctx.close();
 });
 
-test('JOY+ 0.15.2: Alters-Pille oben rechts wie die Pillen der Seite, auch auf Matches und „Besuchte Profile“ (ohne Scan-Knopf)', async () => {
+test('0.16: Mitgliederkarten im gemeinsamen Aufbau – Rahmen statt Schild, auch auf Matches und „Besuchte Profile“ (ohne Scan-Knopf)', async () => {
   const karte = (id, g, a) => `<li><j-member-card href="/profile/${id}.n${id}.html" universal-gender="${g}" user-name="N${id}" age="${a}"></j-member-card></li>`;
   const html = '<html><head></head><body data-session-user-id="9000"><main class="my_joy"><section class="my-joy-visits-view my_joy_view"><div class="header-options"></div>' +
     '<div class="card-grid-container"><ul class="card-grid-container-list">' + karte(11, 1, 63) + karte(12, 2, 30) + '</ul></div></section></main></body></html>';
   for (const url of ['https://www.joyclub.de/my_joy/visits/', 'https://www.joyclub.de/my_joy/voting/match/']) {
     const { page, ctx } = await openPage(browser, { url, html, gm: { sc_umst_visuell: 1, vaf2_settings: VISUELL }, init: HOOK, api: () => null });
-    assert.ok(await waitFor(page, () => document.querySelectorAll('.jaf-badge').length > 0), `Pille erscheint auf ${url}`);
+    assert.ok(await waitFor(page, () => document.querySelectorAll('li > .sc-rahmen').length > 0), `Rahmen erscheint auf ${url}`);
     const r = await page.evaluate(() => {
-      const b = document.querySelector('.jaf-badge'), s = getComputedStyle(b);
-      return { top: s.top, right: s.right, h: s.height, radius: s.borderRadius, font: s.fontSize, text: b.textContent, knopf: !!document.querySelector('.jaf-mj-btn') };
+      const f = document.querySelector('li > .sc-rahmen'), s = getComputedStyle(f);
+      return { inset: [s.top, s.left].join(' '), dicke: s.borderTopWidth, events: s.pointerEvents, schild: !!document.querySelector('.jaf-badge'), knopf: !!document.querySelector('.jaf-mj-btn') };
     });
-    assert.deepEqual([r.top, r.right, r.h, r.radius, r.font], ['12px', '12px', '24px', '16px', '12px'], url);
-    assert.match(r.text, /^\d\d/);
+    assert.deepEqual([r.inset, r.dicke, r.events], ['0px 0px', '3px', 'none'], url);
+    assert.equal(r.schild, false, 'kein altes Schild mehr');
     assert.equal(r.knopf, false, 'kein Scan-Knopf auf reinen Anzeige-Reitern');
     await ctx.close();
   }

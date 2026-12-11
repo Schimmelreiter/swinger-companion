@@ -1653,7 +1653,7 @@ const __scGM = (() => {
       const h = u.hostname.replace(/^www\./, ''), p = u.pathname;
       let m;
       if (/joyclub\.de$/.test(h) && (m = p.match(/\/profile\/(\d+)\.([^./]+)\.html/))) return { pf: 'joyclub', uid: m[1], nick: decodeURIComponent(m[2]), url: u.href };
-      if (/xhamster\.com$/.test(h) && (m = p.match(/^\/users\/(?:profiles\/)?([^/]+)/))) return { pf: 'xhamster', uid: 'u:' + await SC.sha16(u.origin + '/users/' + m[1].toLowerCase()), nick: decodeURIComponent(m[1]), url: u.href };
+      if (/xhamster\.com$/.test(h) && (m = p.match(/^\/users\/(?:profiles\/)?([^/]+)/))) return { pf: 'xhamster', uid: 'u:' + await SC.sha16('https://xhamster.com/users/' + m[1].toLowerCase()), nick: decodeURIComponent(m[1]), url: u.href };   // 0.16: Unterdomain egal
       if (/eronity\.com$/.test(h) && u.searchParams.get('n')) return { pf: 'eronity', uid: u.searchParams.get('n').toLowerCase(), nick: u.searchParams.get('n'), url: u.href };
       const pf = (h.split('.').slice(-2, -1)[0] || 'web').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'web';
       return { pf: /^[a-z]/.test(pf) && pf.length > 1 ? pf : 'web', uid: 'u:' + await SC.sha16(u.href), nick: decodeURIComponent(p.split('/').filter(Boolean).pop() || h), url: u.href };
@@ -29798,7 +29798,7 @@ const __scGM = (() => {
     if (window.top === window) {
       SC.FL.lebendWaechter('xhamster', {
         pruefen: async (k) => {
-          const url = /^https:\/\/xhamster\.com\//.test(k.url || '') ? k.url : `https://xhamster.com/users/profiles/${encodeURIComponent(String(k.nick || '').toLowerCase())}`;
+          const url = /^https:\/\/([a-z0-9-]+\.)*xhamster\.com\//.test(k.url || '') ? k.url : `https://xhamster.com/users/profiles/${encodeURIComponent(String(k.nick || '').toLowerCase())}`;
           let html;
           try { html = await getHtml(url); } catch (e) { return /: (404|410)$/.test(e.message) ? 'dead' : ''; }
           const ini = initialsOf(html);
@@ -29813,11 +29813,11 @@ const __scGM = (() => {
       });
       // Videos und Short Videos der Fickliste: Adresse aus der Videoseite (nur kurz gültig), Datei nach HA
       SC.M.videoWaechter('xhamster', async (k, m) => {
-        if (!/^https:\/\/xhamster\.com\//.test(m.src || '')) return null;
+        if (!/^https:\/\/([a-z0-9-]+\.)*xhamster\.com\//.test(m.src || '')) return null;
         const html = (await getHtml(m.src)).replace(/\\\//g, '/');
         const mp4 = /https:\/\/video\d*\.xhcdn\.com\/key=[^"'\s\\]+?\.mp4[^"'\s\\]*/.exec(html);
         const hls = /https:\/\/video[\w-]*\.xhcdn\.com\/[^"'\s\\]+?\.m3u8[^"'\s\\]*/.exec(html);
-        const ref = { Referer: 'https://xhamster.com/' };
+        const ref = { Referer: location.origin + '/' };
         if (hls) return { teile: (on) => SC.M.hlsTeile(hls[0].replace(/&amp;/g, '&'), on, ref) };
         if (mp4) return { teile: (on) => SC.M.mp4Teile(mp4[0].replace(/&amp;/g, '&'), on, ref) };
         return null;
@@ -30568,7 +30568,7 @@ const __scGM = (() => {
     }
     // ---------- an Home Assistant ----------
     function gmGet(url, type, headers) {
-      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url, responseType: type, timeout: 180000, headers: Object.assign({ Referer: 'https://xhamster.com/' }, headers || {}),
+      return new Promise((resolve, reject) => GM_xmlhttpRequest({ method: 'GET', url, responseType: type, timeout: 180000, headers: Object.assign({ Referer: (/xhamster\.com$/.test(location.hostname) ? location.origin : 'https://xhamster.com') + '/' }, headers || {}),
         onload: (x) => (x.status >= 200 && x.status < 300 ? resolve(x) : reject(new Error('HTTP ' + x.status))),
         onerror: () => reject(new Error('nicht erreichbar')), ontimeout: () => reject(new Error('Zeitüberschreitung')) }));
     }
@@ -30763,7 +30763,7 @@ const __scGM = (() => {
       let m;
       while ((m = re.exec(html))) {
         const row = m[0];
-        const u = /href="https:\/\/xhamster\.com\/users\/(?:profiles\/)?([^"/?#]+)/.exec(row);
+        const u = /href="https:\/\/(?:[a-z0-9-]+\.)*xhamster\.com\/users\/(?:profiles\/)?([^"/?#]+)/.exec(row);
         const cls = (/<div class="event ([^"]+)"/.exec(row) || [])[1] || '';
         if (u) out.push({ nick: decodeURIComponent(u[1]), cls });
       }
@@ -31242,7 +31242,7 @@ const __scGM = (() => {
     }
     // Link zur nächsten Ergebnisseite aus dem Seitenquelltext (Muster …/dating[/<land>]/<n+1>?…#result-block)
     function nextPageUrl(html, page) {
-      const re = /href="(https:\/\/xhamster\.com\/dating[^"]*)"/g;
+      const re = /href="(https:\/\/(?:[a-z0-9-]+\.)*xhamster\.com\/dating[^"]*)"/g;   // 0.16: auch Unterdomains (ge.xhamster.com)
       let m;
       while ((m = re.exec(html))) {
         const u = m[1].replace(/&amp;/g, '&');
