@@ -13786,13 +13786,17 @@ const __scGM = (() => {
             else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
           if (!menu.querySelector('.jaf-menu-fl')) {
-            const li = menuLi('jaf-menu-fl', flIcon('want', { size: 20, shadow: false }), 'Fickliste', '#', () => { closeMainMenu(); SC.FL.liste('joyclub'); });
+            // 0.16: Symbol weiß (Schriftfarbe des Menüs) wie die übrigen Einträge
+            const li = menuLi('jaf-menu-fl', `<svg viewBox="-4 -4 264 217" width="20" height="17" fill="currentColor" aria-hidden="true"><path d="${SC.Gfx.FL_D}"/></svg>`, 'Fickliste', '#', () => { closeMainMenu(); SC.FL.liste('joyclub'); });
             const scan = menu.querySelector('.jaf-menu-scan');
             if (scan) scan.before(li); else { const t = menu.querySelector('li.menu_title'); if (t) t.after(li); else menu.prepend(li); }
           }
           if (figCfg().on && !menu.querySelector('.jaf-menu-qu')) {
             const lb = ((SC.Regeln.load().moppel || {}).labels || [])[5] || 'Quallen';
-            const li = menuLi('jaf-menu-qu', opaLupeSvg(20), `${lb}-Liste`, '#', () => { closeMainMenu(); quallenListe(); });
+            // 0.16: Moppel-Figur ohne Lupe (wie die Quallen-Liste auf Poppen und xHamster), Geschlecht der Gesuchten
+            const quId = 'jaf-xxlm' + Math.random().toString(36).slice(2, 7);
+            const quIcon = `<svg viewBox="0 0 64 64" width="20" height="20" fill="currentColor" aria-hidden="true">${SC.Gfx.XXL_ICON[ownIsMan() ? 'w' : 'm'].replace(/__ID__/g, quId)}</svg>`;
+            const li = menuLi('jaf-menu-qu', quIcon, `${lb}-Liste`, '#', () => { closeMainMenu(); quallenListe(); });
             const fl = menu.querySelector('.jaf-menu-fl');
             if (fl) fl.after(li); else menu.appendChild(li);
           }
@@ -13811,7 +13815,10 @@ const __scGM = (() => {
           if (!menu.querySelector('.jaf-menu-schutz')) {
             const inv = [...menu.querySelectorAll('a[href]')].find((a) => pathOfHref(a) === '/edit/invisible');
             const es = SC.einstellungenLink('joyclub', SC.pfPlus('joyclub') + '-Einstellungen');
-            const li = menuLi('jaf-menu-schutz', opaIconSvg(18), es.label, es.oeffnen ? '#' : settingsUrl(), es.oeffnen);
+            // 0.16: Symbol wie auf Poppen – JOYclub-Herz mit dem Zahnrad von „Profil verwalten“ unten rechts
+            const esIcon = '<span style="position:relative;display:inline-block;width:20px;height:20px;vertical-align:middle"><span class="joyicons joyicons-herz" style="font-size:20px;line-height:1;display:block" aria-hidden="true"></span>' +
+              '<span class="glyphicons glyphicons-cogwheel" style="position:absolute;right:-5px;bottom:-5px;font-size:11px;line-height:1;text-shadow:0 0 2px #111,0 0 2px #111,0 0 2px #111" aria-hidden="true"></span></span>';
+            const li = menuLi('jaf-menu-schutz', esIcon, es.label, es.oeffnen ? '#' : settingsUrl(), es.oeffnen);
             if (inv) inv.closest('li').before(li); else menu.appendChild(li);
           }
         }
