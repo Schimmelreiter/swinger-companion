@@ -12622,7 +12622,7 @@ const __scGM = (() => {
             cell.querySelector(':scope > .jaf-badge')?.remove();
             host.style.outline = '';
             clubMailZeichnen(cmIt, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), w, g.ages.join('+'),
-              [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
+              [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '), { eigen: !!c.eigen });
           }
           if (host.__jafSig !== sig) {
             host.__jafSig = sig;
@@ -12659,17 +12659,18 @@ const __scGM = (() => {
       }
       // breit: Alterspillen in einer Spalte vor dem Datum (das Datum bekommt die Breite des breitesten); schmal (Handy):
       // die Pille direkt hinter den Symbolen, damit Nick, Datum und „Schließen“ Platz behalten
-      function clubMailZeichnen(it, farb, w, alter, titel) {
+      // 0.16 (test7): eigen = Konto des Haushalts – Ring weiß wie der Rahmen, keine Alterspille (keine Stufe)
+      function clubMailZeichnen(it, farb, w, alter, titel, { eigen = false } = {}) {
         SC.Karte.rahmen(it, farb && farb.rahmen, { radius: '12px' });
         const av = it.querySelector('j-avatar-image');
-        if (av) { if (getComputedStyle(av).display === 'inline') av.style.display = 'inline-block'; SC.Karte.rahmen(av, farb && farb.alter, { radius: '50%' }); }
+        if (av) { if (getComputedStyle(av).display === 'inline') av.style.display = 'inline-block'; SC.Karte.rahmen(av, farb && (eigen ? farb.rahmen : farb.alter), { radius: '50%' }); }
         const z1 = it.querySelector('.cm-conversation-list-item__line:not(.cm-conversation-list-item__line--description)');
         const z2 = it.querySelector('.cm-conversation-list-item__line--description');
         if (!z1) return;
         const meta = z1.querySelector(':scope > .cm-conversation-list-item__meta');
         it.querySelectorAll('.sc-cm-alter, .sc-cm-pillen').forEach((x) => x.remove());
         const breit = it.getBoundingClientRect().width >= 520;
-        if (farb && meta) {
+        if (farb && meta && !eigen) {
           const p = SC.Karte.pille(alter || '?', farb.alter, farb.alterText, titel);
           p.classList.add('sc-cm-alter');
           p.style.setProperty('margin', breit ? '0 8px 0 auto' : '0 0 0 6px', 'important');
