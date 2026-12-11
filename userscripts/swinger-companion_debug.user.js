@@ -13802,7 +13802,8 @@ const __scGM = (() => {
         requestAnimationFrame(obenSetzen); setTimeout(obenSetzen, 400); addEventListener('resize', obenSetzen);
         // 0.17 (test3): auf Seiten, deren Menü nicht klebt (Startseite), rückt der Kopf beim Scrollen nach (sonst blieb ein Streifen frei)
         let obenRaf = 0;
-        const beimScrollen = () => { if (!host.isConnected) { removeEventListener('scroll', beimScrollen); return; } if (!obenRaf) obenRaf = requestAnimationFrame(() => { obenRaf = 0; obenSetzen(); }); };
+        let obenNach = 0;
+        const beimScrollen = () => { if (!host.isConnected) { removeEventListener('scroll', beimScrollen); return; } if (!obenRaf) obenRaf = requestAnimationFrame(() => { obenRaf = 0; obenSetzen(); }); clearTimeout(obenNach); obenNach = setTimeout(obenSetzen, 180); setTimeout(obenSetzen, 450); };
         addEventListener('scroll', beimScrollen, { passive: true });
         try { host.style.setProperty('--sc-top', oben() + 'px'); const bg = getComputedStyle(document.body).backgroundColor; if (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) host.style.setProperty('--sc-hg', bg); } catch (e) { /* egal */ }
         // „Zurück“ aus einem Profil führt wieder auf die Liste: eigener Verlaufseintrag mit Marke im Hash
@@ -13926,7 +13927,7 @@ const __scGM = (() => {
           if (F.ver && v.verified === false) return false;
           return true;
         };
-        const zaehlen = () => { const sichtbar = [...raster.children].filter((k) => !k.hidden).length; anzahl.textContent = `${sichtbar}${pos < liste.length ? '+' : ''} von ${zeilen.length}`; };
+        const zaehlen = () => { const sichtbar = [...raster.children].filter((k) => !k.hidden).length; anzahl.textContent = pos < liste.length ? `${sichtbar} geladen · ${liste.length} passend von ${zeilen.length}` : `${sichtbar} von ${zeilen.length}`; };
         const nachFiltern = () => { for (const k of raster.children) k.hidden = !datenPasst(k.__v); zaehlen(); };
         const naechstes = async () => {
           if (laedt || pos >= liste.length || quOffen !== zu) return;
@@ -23693,7 +23694,7 @@ const __scGM = (() => {
       // Infozeile im selben Block wie der Name (der nächste Vorfahre des Namens mit „… Jahre“)
       let blk = nameEl;
       for (let k = 0; k < 5 && blk && !/\d+\s*Jahre/.test(blk.textContent || ''); k++) blk = blk.parentElement;
-      const zeile = blk ? [...blk.querySelectorAll('span, div')].find((e) => /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)?\s*·?\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/.test(e.textContent || '') && !e.closest('.sc-pille') && ![...e.children].some((c) => /\d+\s*Jahre/.test(c.textContent || '') && c.tagName !== 'A')) : null;
+      const zeile = blk ? [...blk.querySelectorAll('span, div')].find((e) => /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)?\s*·?\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/.test(e.textContent || '') && !e.closest('.sc-pille, .sc-alter-txt') && ![...e.children].some((c) => !c.classList.contains('sc-alter-txt') && /\d+\s*Jahre/.test(c.textContent || '') && c.tagName !== 'A')) : null;
       if (zeile) {
         SC.Karte.alterImText(zeile, farb, c.reason || c.label || '');
         SC.Karte.wortErsetzen(zeile, visual ? popStufenWort(c, s) : '');
@@ -23708,23 +23709,46 @@ const __scGM = (() => {
       const st = (l && l.st) || '';
       if (b && b.dataset.st === st && b.isConnected) return;
       if (!b) {
-        // 0.17 (test2): „Speichern“ ist ein Link (gespeichert: „Gespeichert“), der Knopf kommt dahinter; Vorlage bleibt ein Knopf
+        // 0.17 (test2): „Speichern“ ist ein Link (gespeichert: „Gespeichert“), der Knopf kommt dahinter
         const main = document.querySelector('main') || document.body;
         const speichern = [...main.querySelectorAll('a, button')].filter((x) => /^(speichern|gespeichert)$/.test(norm(x.textContent))).find((x) => { for (let e = x; e && e !== main; e = e.parentElement) { const ps = getComputedStyle(e).position; if (ps === 'sticky' || ps === 'fixed') return false; } return true; });
-        const tpl = [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
-        b = tpl.cloneNode(false);
+        if (speichern && speichern.tagName === 'A' && speichern.querySelector('svg')) {
+          // 0.17 (test5): wie „Speichern“ aufbauen (runder Symbolkreis + Beschriftung), nur der Kreis bekommt die Statusfarbe
+          b = speichern.cloneNode(true);
+          b.removeAttribute('href');
+          for (const at of [...b.attributes]) if (/^(data-|aria-)/.test(at.name)) b.removeAttribute(at.name);
+          b.style.cursor = 'pointer';
+          b.dataset.art = 'kreis';
+        } else {
+          const tpl = [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
+          b = tpl.cloneNode(false);
+          b.className = tpl.className.replace(/ant-btn-primary|ant-btn-color-primary|ant-btn-variant-solid/g, '') + ' ant-btn-default ant-btn-variant-outlined';
+          b.type = 'button';
+        }
         b.id = 'vaf-fick-btn';
-        b.className = tpl.className.replace(/ant-btn-primary|ant-btn-color-primary|ant-btn-variant-solid/g, '') + ' ant-btn-default ant-btn-variant-outlined';
-        b.type = 'button';
         b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); SC.FL.menu(b, 'poppen'); });
         (speichern || pi.send).after(b);
       }
       b.dataset.st = st;
       const farbe = st && SC.Karte.FICK[st];
+      const icon = fickIcon(st ? FSTATES[st].i : 0, 18);
+      b.title = 'Fickliste' + (st ? ' · ' + FSTATES[st].label : '') + ' – nur für dich sichtbar';
+      if (b.dataset.art === 'kreis') {
+        const svg = b.querySelector('svg, .sc-fick-ic');
+        const kreis = svg && svg.parentElement;
+        if (kreis) {
+          const t = document.createElement('span'); t.className = 'sc-fick-ic'; t.style.cssText = 'display:inline-flex'; t.innerHTML = icon;
+          svg.replaceWith(t);
+          if (farbe) { kreis.style.setProperty('background', farbe[0], 'important'); kreis.style.setProperty('color', farbe[1], 'important'); kreis.style.setProperty('border-color', farbe[0], 'important'); }
+          else { kreis.style.removeProperty('background'); kreis.style.removeProperty('color'); kreis.style.removeProperty('border-color'); }
+        }
+        const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        for (let n = tw.nextNode(); n; n = tw.nextNode()) if (/^(speichern|gespeichert|fickliste)$/i.test(n.nodeValue.trim())) { n.nodeValue = 'Fickliste'; break; }
+        return;
+      }
       if (farbe) { b.style.setProperty('background', farbe[0], 'important'); b.style.setProperty('color', farbe[1], 'important'); b.style.setProperty('border-color', farbe[0], 'important'); }
       else { b.style.removeProperty('background'); b.style.removeProperty('color'); b.style.removeProperty('border-color'); }
-      b.innerHTML = `<span>Fickliste${st ? ' · ' + esc(FSTATES[st].label) : ''}</span><span class="ant-btn-icon" style="display:inline-flex;margin-left:6px">${fickIcon(st ? FSTATES[st].i : 0, 18)}</span>`;
-      b.title = 'Fickliste – nur für dich sichtbar';
+      b.innerHTML = `<span>Fickliste${st ? ' · ' + esc(FSTATES[st].label) : ''}</span><span class="ant-btn-icon" style="display:inline-flex;margin-left:6px">${icon}</span>`;
     }
     SC.F3.beiAenderung(() => { const pi = document.getElementById('vaf-fick-btn') && profileHeaderInfo(); if (pi && pi.send) fickButton(pi); });
 
