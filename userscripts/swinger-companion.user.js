@@ -13698,8 +13698,12 @@ const __scGM = (() => {
 
       // ---- Quallen-Liste (Moppel-Gedächtnis aus Format 3, Hamburger-Menü) ----
       // 0.15.3: Quallen-Liste als Karten wie die Mitgliederliste (Bild, Alter, Ort, Entfernung), in der Seite statt im Popup
-      const QU_CSS = `:host { all: initial; display: block; font: 15px/1.35 JC-ProximaNovaSoft, system-ui, sans-serif; color: #fff; }
-        .kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding: 8px 0; position: sticky; top: var(--sc-top, 0px); z-index: 2; background: var(--sc-hg, #131518); }
+      // 0.17 (S24): nicht breiter als das Bild (rechte Spalte lief über den Rand, die Seite verschob sich), Kopf deckt auch nach oben
+      //  bis zur Leiste der Seite ab (sonst liefen Karten über dem klebenden Kopf durch); Pillen gestapelt oben rechts
+      //  (Alter, darunter die Moppel-Stufe in Grün ohne BMI – der BMI steht im Hinweis), statt links und rechts überlappend
+      const QU_CSS = `:host { all: initial; display: block; box-sizing: border-box; width: 100%; max-width: 100vw; overflow-x: clip; padding: 0 12px; font: 15px/1.35 JC-ProximaNovaSoft, system-ui, sans-serif; color: #fff; }
+        .kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 -12px 16px; padding: 8px 12px; position: sticky; top: var(--sc-top, 0px); z-index: 2; background: var(--sc-hg, #131518); }
+        .kopf::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--sc-top, 0px); background: var(--sc-hg, #131518); }
         h1 { font: 700 28px/1.2 JC-ProximaNovaSoft, system-ui, sans-serif; margin: 0 0 4px; }
         .stand { font-size: 13px; opacity: .7; }
         .zu { flex: none; border: 0; border-radius: 999px; background: #c71b1b; color: #fff; font: 700 15px system-ui, sans-serif; padding: 8px 18px; cursor: pointer; }
@@ -13708,9 +13712,8 @@ const __scGM = (() => {
         .karte { position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: #1f2124; color: inherit; text-decoration: none; }
         .bild { position: relative; aspect-ratio: 1 / 1; background: #2e3236; display: flex; align-items: center; justify-content: center; font-size: 56px; color: #6b7177; }
         .bild img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-        .pille { position: absolute; top: 12px; height: 24px; box-sizing: border-box; padding: 2px 8px; border-radius: 16px; font: 700 12px/20px JC-ProximaNovaSoft, system-ui, sans-serif; z-index: 1; }
-        .alter { left: 12px; }
-        .bmi { right: 12px; background: rgba(0,0,0,.72); color: #fff; }
+        .pillen { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; z-index: 1; max-width: calc(100% - 20px); }
+        .pille { height: 24px; box-sizing: border-box; padding: 2px 8px; border-radius: 16px; font: 700 12px/20px JC-ProximaNovaSoft, system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.45); }
         .text { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .nick { font-weight: 700; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .info, .ort, .klein { color: #b7bcc1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -13797,7 +13800,12 @@ const __scGM = (() => {
           a.href = z.url || `${location.origin}/profile/${uid}.${String(z.nick || 'x').toLowerCase()}.html`;
           const bild = mk('div', 'bild', zeichen(z.typ));
           const alter = mk('span', 'pille alter'); alter.hidden = true;
-          bild.append(alter, mk('span', 'pille bmi', `${lab(z.s)} · ${z.bmi ? String(z.bmi).replace('.', ',') : '?'}`));
+          const mp = mk('span', 'pille moppel', lab(z.s));
+          const mf = SC.Karte.MOPPEL[z.s] || ['#7cb342', '#000'];
+          mp.style.background = mf[0]; mp.style.color = mf[1];
+          mp.title = `BMI ${z.bmi ? String(z.bmi).replace('.', ',') : '?'}`;
+          const pl = mk('div', 'pillen'); pl.append(alter, mp);
+          bild.append(pl);
           const text = mk('div', 'text');
           const nick = mk('div', 'nick', z.nick || uid), info = mk('div', 'info', zeichen(z.typ)), ort = mk('div', 'ort', '');
           text.append(nick, info, ort, mk('div', 'klein', `vermessen ${de(z.fig && z.fig.at)}`));
