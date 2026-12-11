@@ -2282,14 +2282,29 @@ const __scGM = (() => {
       const bedienbar = () => [...sr.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
         .filter((x) => !x.disabled && x.offsetParent !== null);
       const merk = 'sc_fokus_' + schluessel;
-      setTimeout(() => {
+      // 0.17 (Fire TV, test1): gemerkt wird der Link des Elements (sonst die Stelle); wiederhergestellt wird mehrmals, bis es da
+      //  ist und den Fokus hält (die Seite baut nach „Zurück“ noch um und nahm ihn vorher mit – Fokus landete auf BODY)
+      let gemerkt = null;
+      try { gemerkt = schluessel ? JSON.parse(sessionStorage.getItem(merk) || 'null') : null; } catch (e) { gemerkt = null; }
+      const ziel = () => {
         const alle = bedienbar();
         let f = null;
-        try { const i = schluessel ? +sessionStorage.getItem(merk) : NaN; if (Number.isFinite(i) && i > 0 && alle[i]) f = alle[i]; } catch (e) { /* egal */ }
-        f = f || (typeof erst === 'function' ? erst() : erst) || alle[0];
-        if (f) { f.focus({ preventScroll: !!(f === alle[0]) }); if (f !== alle[0]) try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* egal */ } }
-      }, verzoegerung);
-      if (schluessel) sr.addEventListener('focusin', () => { try { sessionStorage.setItem(merk, String(bedienbar().indexOf(sr.activeElement))); } catch (e) { /* egal */ } });
+        if (gemerkt && gemerkt.href) f = alle.find((x) => x.getAttribute('href') === gemerkt.href) || null;
+        if (!f && gemerkt && gemerkt.i > 0 && alle[gemerkt.i]) f = alle[gemerkt.i];
+        return { f, alle };
+      };
+      let versuche = 0;
+      const setzen = () => {
+        if (!host.isConnected) return;
+        const { f: g, alle } = ziel();
+        const f = g || (!gemerkt || versuche >= 6 ? (typeof erst === 'function' ? erst() : erst) || alle[0] : null);
+        if (f && sr.activeElement !== f) { f.focus({ preventScroll: f === alle[0] }); if (f !== alle[0]) try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* egal */ } }
+        if (++versuche < 12 && (!f || sr.activeElement !== f || document.activeElement !== host || (gemerkt && !g))) setTimeout(setzen, 500);
+      };
+      setTimeout(setzen, verzoegerung);
+      if (schluessel) sr.addEventListener('focusin', () => {
+        try { const a = sr.activeElement; sessionStorage.setItem(merk, JSON.stringify({ href: (a && a.getAttribute && a.getAttribute('href')) || '', i: bedienbar().indexOf(a) })); } catch (e) { /* egal */ }
+      });
       host.addEventListener('keydown', (e) => {
         if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
         const akt = sr.activeElement;
@@ -13720,6 +13735,17 @@ const __scGM = (() => {
         .klein { font-size: 12px; opacity: .8; }
         .leer { opacity: .75; }
         .mehr { height: 1px; }
+        .filter { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+        .chip { border: 1px solid #4a4f55; background: transparent; color: #c9ced3; border-radius: 999px; padding: 6px 12px; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+        .chip.an { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+        .chip:focus-visible, .filter input:focus-visible, .filter select:focus-visible { outline: 3px solid #ffb74d; outline-offset: 2px; }
+        .filter input, .filter select { background: #1f2124; color: #fff; border: 1px solid #4a4f55; border-radius: 10px; padding: 6px 10px; font: 14px system-ui, sans-serif; }
+        .filter input[type=search] { flex: 1 1 160px; min-width: 120px; }
+        .filter input[type=number] { width: 64px; }
+        .filter .trenn { width: 1px; height: 22px; background: #3a3f45; }
+        .filter .zahl { font-size: 13px; opacity: .7; margin-left: auto; }
+        .kopf { flex-wrap: wrap; }
+        .karte[hidden] { display: none; }
         @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; }
           .text .nick { font-size: 16px; }
           .text .ort { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 2.7em; } }`;
@@ -13751,7 +13777,10 @@ const __scGM = (() => {
         const sr = host.attachShadow({ mode: 'open' });
         sr.append(mk('style', '', QU_CSS));
         const versteckt = [];
-        for (const k of [...ziel.children]) if (k !== host && k.tagName !== 'SCRIPT' && k.tagName !== 'STYLE' && k.style.display !== 'none') { versteckt.push([k, k.style.display]); k.style.display = 'none'; }
+        // 0.17 (S24): feste/klebende Leisten (mobil liegt JOYclubs Hauptmenü in <main>) bleiben stehen – sonst fehlte das Menü
+        //  und die Kopfzeile der Liste klebte an einer falschen Stelle
+        const leiste = (k) => { if (/^(NAV|HEADER)$/.test(k.tagName)) return true; const p = getComputedStyle(k).position; return p === 'sticky' || p === 'fixed' || !!k.querySelector('#main_navigation'); };
+        for (const k of [...ziel.children]) if (k !== host && k.tagName !== 'SCRIPT' && k.tagName !== 'STYLE' && k.style.display !== 'none' && !leiste(k)) { versteckt.push([k, k.style.display]); k.style.display = 'none'; }
         ziel.prepend(host);
         // Unterkante fester/klebender Leisten oben (mobil: #main_navigation ist sticky) – die eigene Kopfzeile klebt darunter
         const oben = () => {
@@ -13766,6 +13795,9 @@ const __scGM = (() => {
           }
           return Math.round(h);
         };
+        try { scrollTo(0, 0); } catch (e) { /* egal */ }
+        const obenSetzen = () => { try { host.style.setProperty('--sc-top', oben() + 'px'); } catch (e) { /* egal */ } };
+        requestAnimationFrame(obenSetzen); setTimeout(obenSetzen, 400); addEventListener('resize', obenSetzen);
         try { host.style.setProperty('--sc-top', oben() + 'px'); const bg = getComputedStyle(document.body).backgroundColor; if (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) host.style.setProperty('--sc-hg', bg); } catch (e) { /* egal */ }
         // „Zurück“ aus einem Profil führt wieder auf die Liste: eigener Verlaufseintrag mit Marke im Hash
         if (location.hash !== QU_HASH) try { history.pushState(null, '', location.pathname + location.search + QU_HASH); } catch (e) { /* egal */ }
@@ -13785,6 +13817,35 @@ const __scGM = (() => {
           mk('div', 'stand', `${SC.Scans.standText('joyclub', ich)} · Umkreis ${SC.Scans.MOPPEL_KM} km · ${zeilen.length} Profile`));
         const knopf = mk('button', 'zu', 'Schließen'); knopf.type = 'button'; knopf.addEventListener('click', zu);
         kopf.append(titel, knopf);
+        // 0.17 (Wunsch: wie die Mitgliedersuche): Filter in der festen Kopfzeile – Stufe, Profiltyp, Nick, Alter, Umkreis,
+        //  nur verifiziert, Sortierung. Stufe/Typ/Nick/Sortierung bauen die Liste neu; Alter, Umkreis und „verifiziert“ greifen,
+        //  sobald die Profildaten einer Karte da sind. Die Auswahl bleibt für die Sitzung gemerkt.
+        const F_KEY = 'sc_qu_filter';
+        let F = { st: [1, 2, 3], typ: ['w', 'm', 'p', 'x'], q: '', amin: '', amax: '', km: '', ver: false, sort: 'stufe' };
+        try { F = Object.assign(F, JSON.parse(sessionStorage.getItem(F_KEY) || '{}')); } catch (e) { /* Standard */ }
+        const fMerk = () => { try { sessionStorage.setItem(F_KEY, JSON.stringify(F)); } catch (e) { /* egal */ } };
+        const typKurz = (t) => (/paar/i.test(t || '') ? 'p' : /frau/i.test(t || '') ? 'w' : /mann/i.test(t || '') ? 'm' : 'x');
+        const filter = mk('div', 'filter');
+        const chip = (text, an, um) => { const b = mk('button', 'chip' + (an ? ' an' : ''), text); b.type = 'button'; b.addEventListener('click', () => { um(); b.classList.toggle('an'); fMerk(); neu(); }); return b; };
+        const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
+        for (const st of [1, 2, 3]) filter.append(chip(lab(st), F.st.includes(st), () => toggle(F.st, st)));
+        filter.append(mk('span', 'trenn'));
+        for (const [k, t] of [['w', 'Frauen'], ['m', 'Männer'], ['p', 'Paare'], ['x', 'Sonstige']]) filter.append(chip(t, F.typ.includes(k), () => toggle(F.typ, k)));
+        const suche = mk('input'); suche.type = 'search'; suche.placeholder = 'Nick suchen'; suche.value = F.q;
+        let st0 = null;
+        suche.addEventListener('input', () => { clearTimeout(st0); st0 = setTimeout(() => { F.q = suche.value.trim(); fMerk(); neu(); }, 300); });
+        const zahlFeld = (ph, key) => { const i = mk('input'); i.type = 'number'; i.min = '18'; i.max = '99'; i.placeholder = ph; i.value = F[key]; i.addEventListener('change', () => { F[key] = i.value; fMerk(); nachFiltern(); }); return i; };
+        const km = mk('select');
+        for (const [v, t] of [['', 'Umkreis: alle'], ['25', '≤ 25 km'], ['50', '≤ 50 km'], ['100', '≤ 100 km']]) { const o = mk('option', '', t); o.value = v; km.append(o); }
+        km.value = F.km; km.addEventListener('change', () => { F.km = km.value; fMerk(); nachFiltern(); });
+        const ver = chip('nur ✔', F.ver, () => { F.ver = !F.ver; });
+        ver.addEventListener('click', () => nachFiltern(), true);
+        const sort = mk('select');
+        for (const [v, t] of [['stufe', 'Sortierung: Stufe'], ['bmi', 'BMI'], ['neu', 'zuletzt vermessen'], ['nick', 'Nick A–Z']]) { const o = mk('option', '', t); o.value = v; sort.append(o); }
+        sort.value = F.sort; sort.addEventListener('change', () => { F.sort = sort.value; fMerk(); neu(); });
+        const anzahl = mk('span', 'zahl', '');
+        filter.append(mk('span', 'trenn'), suche, zahlFeld('Alter ab', 'amin'), zahlFeld('bis', 'amax'), km, ver, sort, anzahl);
+        kopf.append(filter);
         const raster = mk('div', 'raster');
         sr.append(kopf, raster);
         try { scrollTo(0, 0); } catch (e) { /* egal */ }
@@ -13813,6 +13874,8 @@ const __scGM = (() => {
           raster.append(a);
           karten.set(uid, (v) => {
             if (!v) return;
+            a.__v = v;
+            a.hidden = !datenPasst(v);
             if (v.name) nick.textContent = v.name;
             if (v.ages.length) {
               info.textContent = `${v.ages.join(' / ')} Jahre ${zeichen(z.typ, v.gender)}${v.verified ? ' ✔' : ''}`;
@@ -13825,28 +13888,59 @@ const __scGM = (() => {
           return uid;
         };
         // 0.15.3 (test2): alle Profile, in Paketen zu 120 – das nächste Paket, sobald man ans Ende scrollt; Profildaten je Paket
-        //  (Zwischenspeicher 6 h); jede Karte ist sofort da und füllt sich
+        //  (Zwischenspeicher 6 h); jede Karte ist sofort da und füllt sich. 0.17: aus der gefilterten, sortierten Liste
         const PAKET = 120;
-        let pos = 0, laedt = false;
+        let pos = 0, laedt = false, lauf = 0, liste = [];
         const marke = mk('div', 'mehr');
         sr.append(marke);
+        const sortiert = (l) => {
+          const t = (z) => (z.fig && z.fig.at) || z.at || 0;
+          if (F.sort === 'bmi') return l.sort((a, b) => (b.bmi || 0) - (a.bmi || 0));
+          if (F.sort === 'neu') return l.sort((a, b) => t(b) - t(a));
+          if (F.sort === 'nick') return l.sort((a, b) => String(a.nick || '').localeCompare(String(b.nick || ''), 'de'));
+          return l.sort((a, b) => b.s - a.s || (b.bmi || 0) - (a.bmi || 0));
+        };
+        const passt = (z) => F.st.includes(z.s) && F.typ.includes(typKurz(z.typ)) && (!F.q || String(z.nick || '').toLowerCase().includes(F.q.toLowerCase()));
+        // Alter, Umkreis, verifiziert: erst mit den Profildaten bekannt – Karten ohne Daten bleiben sichtbar
+        const datenPasst = (v) => {
+          if (!v) return true;
+          const a = (v.ages || []).length ? Math.max(...v.ages) : null, b = (v.ages || []).length ? Math.min(...v.ages) : null;
+          if (F.amin && a != null && a < +F.amin) return false;
+          if (F.amax && b != null && b > +F.amax) return false;
+          if (F.km && v.distance != null && v.distance > +F.km) return false;
+          if (F.ver && v.verified === false) return false;
+          return true;
+        };
+        const zaehlen = () => { const sichtbar = [...raster.children].filter((k) => !k.hidden).length; anzahl.textContent = `${sichtbar}${pos < liste.length ? '+' : ''} von ${zeilen.length}`; };
+        const nachFiltern = () => { for (const k of raster.children) k.hidden = !datenPasst(k.__v); zaehlen(); };
         const naechstes = async () => {
-          if (laedt || pos >= zeilen.length || quOffen !== zu) return;
+          if (laedt || pos >= liste.length || quOffen !== zu) return;
           laedt = true;
-          const ids = zeilen.slice(pos, pos + PAKET).map(baue).filter((x) => /^\d+$/.test(x));
+          const meinLauf = lauf;
+          const ids = liste.slice(pos, pos + PAKET).map(baue).filter((x) => /^\d+$/.test(x));
           pos += PAKET;
+          zaehlen();
           try {
-            for (let i = 0; i < ids.length && quOffen === zu; i += 100) {
+            for (let i = 0; i < ids.length && quOffen === zu && meinLauf === lauf; i += 100) {
               const m = await apiUserInfo(ids.slice(i, i + 100));
+              if (meinLauf !== lauf) break;
               for (const [id, v] of m) { const f = karten.get(id); if (f) try { f(v); } catch (e) { /* weiter */ } }
             }
           } catch (e) { console.warn('[JOY+] Quallen-Liste: Profildaten', e); }
           laedt = false;
-          if (pos >= zeilen.length && beob) beob.disconnect();
-          else if (marke.getBoundingClientRect().top < innerHeight * 2) naechstes();
+          zaehlen();
+          if (meinLauf !== lauf) { naechstes(); return; }
+          if (pos >= liste.length) { /* alles da */ } else if (marke.getBoundingClientRect().top < innerHeight * 2) naechstes();
         };
+        function neu() {
+          lauf++; laedt = false; pos = 0;
+          karten.clear(); raster.replaceChildren();
+          liste = sortiert(zeilen.filter(passt));
+          if (!liste.length) { anzahl.textContent = `0 von ${zeilen.length}`; return; }
+          naechstes();
+        }
         try { beob = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) naechstes(); }, { rootMargin: '0px 0px 1200px 0px' }); beob.observe(marke); } catch (e) { /* ohne Beobachter: nur das erste Paket */ }
-        naechstes();
+        neu();
       }
 
       // =====================================================================
@@ -20626,7 +20720,7 @@ const __scGM = (() => {
     // 0.17 (Plan docs/poppen-layout-0.17.md): im Bild Fickliste unten links, Moppel unten rechts (oben bleiben Poppens Stift
     //  und „Hervorgehoben“ frei); Whitelist: nur der äußere Rahmen weiß, Alterspille in der Stufenfarbe; Geschlechtswort
     //  → Stufenbezeichnung; niedrige Ebenen, damit nichts über Poppens Leiste unten liegt
-    const POP_Z = { rahmen: 1, pillen: 2 };
+    const POP_Z = { rahmen: 'auto', pillen: 'auto' };   // 0.17 (test1): ohne eigene Ebene – Poppens Leiste unten (später im DOM) liegt darüber
     function popStufenWort(c, s = S()) {
       if (!c || !c.gk || !c.stage || s.on === false || !s.groups[c.gk] || !s.groups[c.gk].visual) return '';
       return c.label || '';
@@ -21113,6 +21207,17 @@ const __scGM = (() => {
               a.after(span);
             }
           } catch {}
+        }
+        // 0.17 (test1, mobil): dort ist der Nick ein <b> in der Zeile, ohne Profil-Link
+        for (const bEl of root.querySelectorAll('b')) {
+          if (bEl.dataset.vafNotif || bEl.closest('a, .vaf-ov, #vaf-fick-sec, [data-vaf-skip], .sc-pille')) continue;
+          const nick = (bEl.textContent || '').trim();
+          if (!nick || nick.length > 40 || /\s/.test(nick)) continue;
+          bEl.dataset.vafNotif = '1';
+          if (norm(nick) === meL) continue;
+          const row = notifZeile(bEl);
+          if (!row || !row.querySelector('img')) continue;
+          try { const m = await Members.byNick(nick); notifDeko(bEl, nick, m); } catch {}
         }
       }
     }
@@ -33472,36 +33577,36 @@ const __scGM = (() => {
       mitglieder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm8 1a3 3 0 1 1 0-6 3 3 0 0 1 0 6zM1 20c0-3.3 3.6-6 8-6s8 2.7 8 6v1H1zm17 1v-1c0-1.6-.6-3-1.7-4.1 3.4.3 6.7 2 6.7 4.1v1z"/></svg>',
     };
     const LEISTE_PHONE_CSS = `
-      #sc-ern-leiste{position:fixed!important;left:0!important;right:0!important;bottom:0!important;height:64px!important;z-index:2147482000!important;display:flex!important;
+      html body #sc-ern-leiste{position:fixed!important;left:0!important;right:0!important;bottom:0!important;height:64px!important;z-index:2147482000!important;display:flex!important;
         background:#1f2125!important;border-top:1px solid #33363c!important;font:12px Roboto,Arial,sans-serif!important;box-sizing:border-box!important;padding-bottom:env(safe-area-inset-bottom)!important}
-      #sc-ern-leiste > a{flex:1 1 0!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;
+      html body #sc-ern-leiste > a{flex:1 1 0!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;
         color:#c8cad0!important;text-decoration:none!important;position:relative!important;background:none!important;border:0!important;min-width:0!important}
-      #sc-ern-leiste > a svg{width:24px!important;height:24px!important;fill:currentColor!important}
-      #sc-ern-leiste > a.sc-aktiv, #sc-ern-leiste > a.sc-offen{color:#f5a623!important}
-      #sc-ern-leiste .sc-zahl{position:absolute!important;top:6px!important;left:calc(50% + 6px)!important;min-width:18px!important;height:18px!important;padding:0 5px!important;box-sizing:border-box!important;
+      html body #sc-ern-leiste > a svg{width:24px!important;height:24px!important;fill:currentColor!important}
+      html body #sc-ern-leiste > a.sc-aktiv, html body #sc-ern-leiste > a.sc-offen{color:#f5a623!important}
+      html body #sc-ern-leiste .sc-zahl{position:absolute!important;top:6px!important;left:calc(50% + 6px)!important;min-width:18px!important;height:18px!important;padding:0 5px!important;box-sizing:border-box!important;
         border-radius:9px!important;background:#e53935!important;color:#fff!important;font:700 11px/18px Roboto,Arial,sans-serif!important;text-align:center!important}
-      #sc-ern-leiste .sc-ini{width:26px!important;height:26px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;
+      html body #sc-ern-leiste .sc-ini{width:26px!important;height:26px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;
         justify-content:center!important;font:700 14px Roboto,Arial,sans-serif!important}
-      #sc-ern-flaeche{position:fixed!important;left:0!important;right:0!important;bottom:64px!important;max-height:calc(100vh - 80px)!important;overflow-y:auto!important;z-index:2147481999!important;
+      html body #sc-ern-flaeche{position:fixed!important;left:0!important;right:0!important;bottom:64px!important;max-height:calc(100vh - 80px)!important;overflow-y:auto!important;z-index:2147481999!important;
         background:#24262b!important;border-top:1px solid #4a4e57!important;border-radius:14px 14px 0 0!important;padding:6px 0 10px!important;box-shadow:0 -8px 24px rgba(0,0,0,.5)!important;display:none!important}
-      #sc-ern-flaeche.sc-auf{display:block!important}
-      #sc-ern-flaeche .sc-abs{padding:12px 18px 4px!important;font:700 12px Roboto,Arial,sans-serif!important;letter-spacing:.02em!important;color:#9a9ca3!important}
-      #sc-ern-flaeche .sc-abs.sc-plus{color:#f5c542!important}
-      #sc-ern-flaeche a, #sc-ern-flaeche .sc-zeile{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;color:#e4e4e7!important;text-decoration:none!important;
+      html body #sc-ern-flaeche.sc-auf{display:block!important}
+      html body #sc-ern-flaeche .sc-abs{padding:12px 18px 4px!important;font:700 12px Roboto,Arial,sans-serif!important;letter-spacing:.02em!important;color:#9a9ca3!important}
+      html body #sc-ern-flaeche .sc-abs.sc-plus{color:#f5c542!important}
+      html body #sc-ern-flaeche a, html body #sc-ern-flaeche .sc-zeile{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;color:#e4e4e7!important;text-decoration:none!important;
         font:16px Roboto,Arial,sans-serif!important;background:none!important;border:0!important}
-      #sc-ern-flaeche a:active, #sc-ern-flaeche a:focus{background:#2f3238!important;outline:none!important}
-      #sc-ern-flaeche .sc-ico{display:inline-flex!important;width:22px!important;justify-content:center!important;color:#c8cad0!important}
-      #sc-ern-flaeche .sc-ico svg{width:20px!important;height:20px!important;fill:currentColor!important}
-      #sc-ern-flaeche .sc-kopf{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;border-bottom:1px solid #33363c!important}
-      #sc-ern-flaeche .sc-kopf .sc-ini{width:44px!important;height:44px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;justify-content:center!important;font:700 20px Roboto,Arial,sans-serif!important}
-      #sc-ern-flaeche .sc-kopf b{display:block!important;color:#fff!important;font:700 17px Roboto,Arial,sans-serif!important}
-      #sc-ern-flaeche .sc-kopf a{padding:0!important;font-size:14px!important;color:#f5a623!important}
-      #sc-ern-flaeche .sc-schalter{margin-left:auto!important;width:40px!important;height:22px!important;border-radius:11px!important;background:#555!important;position:relative!important;flex:none!important}
-      #sc-ern-flaeche .sc-schalter::after{content:""!important;position:absolute!important;top:3px!important;left:3px!important;width:16px!important;height:16px!important;border-radius:50%!important;background:#fff!important}
-      #sc-ern-flaeche .sc-schalter.sc-an{background:#f5a623!important}
-      #sc-ern-flaeche .sc-schalter.sc-an::after{left:21px!important}
-      #horizontalbuttons, .navbar-toggle, #mobmenu_toggle{display:none!important}
-      body{padding-bottom:72px!important}`;
+      html body #sc-ern-flaeche a:active, html body #sc-ern-flaeche a:focus{background:#2f3238!important;outline:none!important}
+      html body #sc-ern-flaeche .sc-ico{display:inline-flex!important;width:22px!important;justify-content:center!important;color:#c8cad0!important}
+      html body #sc-ern-flaeche .sc-ico svg{width:20px!important;height:20px!important;fill:currentColor!important}
+      html body #sc-ern-flaeche .sc-kopf{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;border-bottom:1px solid #33363c!important}
+      html body #sc-ern-flaeche .sc-kopf .sc-ini{width:44px!important;height:44px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;justify-content:center!important;font:700 20px Roboto,Arial,sans-serif!important}
+      html body #sc-ern-flaeche .sc-kopf b{display:block!important;color:#fff!important;font:700 17px Roboto,Arial,sans-serif!important}
+      html body #sc-ern-flaeche .sc-kopf a{padding:0!important;font-size:14px!important;color:#f5a623!important}
+      html body #sc-ern-flaeche .sc-schalter{margin-left:auto!important;width:40px!important;height:22px!important;border-radius:11px!important;background:#555!important;position:relative!important;flex:none!important}
+      html body #sc-ern-flaeche .sc-schalter::after{content:""!important;position:absolute!important;top:3px!important;left:3px!important;width:16px!important;height:16px!important;border-radius:50%!important;background:#fff!important}
+      html body #sc-ern-flaeche .sc-schalter.sc-an{background:#f5a623!important}
+      html body #sc-ern-flaeche .sc-schalter.sc-an::after{left:21px!important}
+      html body #horizontalbuttons, html body .navbar-toggle, html body #mobmenu_toggle, html body [class*="hamburger"]:not(#sc-ern-leiste *):not(#sc-ern-flaeche *){display:none!important}
+      html body#thebody, html body{padding-bottom:76px!important}`;
     function phoneLeiste() {
       if (!gm(K_ON, true) || ausgeloggt() || !document.body || document.getElementById('sc-ern-leiste')) return false;
       if (document.getElementById('ern-me')) return false;   // breite Ansicht: leiste() hat das Banner-Menü gebaut
@@ -33585,15 +33690,20 @@ const __scGM = (() => {
         // Fernbedienung: Menü-Taste springt in die Leiste (sonst erreicht das Steuerkreuz sie erst am Seitenende)
         if (e.key === 'ContextMenu' || e.key === 'Menu') { e.preventDefault(); kStart.focus(); }
       }, true);
-      document.body.append(flaeche, nav);
+      // Platz am Seitenende, damit nichts hinter der Leiste verschwindet (EroNity setzt padding-bottom am body mit !important)
+      const platz = document.createElement('div'); platz.id = 'sc-ern-platz'; platz.style.cssText = 'height:76px!important;min-height:76px!important;display:block!important;clear:both!important';
+      document.body.append(platz, flaeche, nav);
       return true;
     }
     function opaPlatzhalter() {
-      if (!gm(K_ON, true) || document.documentElement.dataset.ernOpa || document.documentElement.dataset.scErnLeiste) return;
+      if (!gm(K_ON, true) || document.documentElement.dataset.ernOpa) return;
       const me = document.getElementById('ern-me');
       if (!me) return;
       document.documentElement.dataset.ernOpa = '1';
       const datei = location.pathname.replace(/^\//, '');
+      // 0.17: mit der Leiste unten (Phone) haben Opa-Symbol und Menü dort ihren Platz – hier nur die Seitenteile (ab 3.)
+      const leisteUnten = !!document.documentElement.dataset.scErnLeiste;
+      if (!leisteUnten) {
       // 1. Banner: Opa-Symbol links vom Brief schaltet den Opa-Schutz an/aus (aus = blass)
       const z = document.createElement('a');
       z.href = '#';
@@ -33645,6 +33755,7 @@ const __scGM = (() => {
       const schutz = eintrag(esE.label, esE.oeffnen || gehe(SEITE_OPA), 'stift', 'ern-sub');
       if (einst) einst.after(schutz); else dd.insertBefore(schutz, vor);
       // Quallen-Suche ist (wie auf Poppen) ein an-/abwählbarer Teil des Opa-Scans; „Gedächtnis exportieren“ nur in den Einstellungen
+      }
       // 3. Knopf "Opa-Scan starten" auf Seiten mit Mitgliederlisten
       if (datei in OPA_SEITEN) {
         const knopf = opaKnopf('Opa-Scan starten', OPA_SEITEN[datei]);
