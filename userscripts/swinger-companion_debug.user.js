@@ -13346,13 +13346,14 @@ const __scGM = (() => {
       // ---- Quallen-Liste (Moppel-Gedächtnis aus Format 3, Hamburger-Menü) ----
       // 0.15.3: Quallen-Liste als Karten wie die Mitgliederliste (Bild, Alter, Ort, Entfernung), in der Seite statt im Popup
       const QU_CSS = `:host { all: initial; display: block; font: 15px/1.35 JC-ProximaNovaSoft, system-ui, sans-serif; color: #fff; }
-        .kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 8px 0 16px; }
+        .kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding: 8px 0; position: sticky; top: var(--sc-top, 0px); z-index: 2; background: var(--sc-hg, #131518); }
         h1 { font: 700 28px/1.2 JC-ProximaNovaSoft, system-ui, sans-serif; margin: 0 0 4px; }
         .stand { font-size: 13px; opacity: .7; }
         .zu { flex: none; border: 0; border-radius: 999px; background: #c71b1b; color: #fff; font: 700 15px system-ui, sans-serif; padding: 8px 18px; cursor: pointer; }
         .zu:focus-visible, .karte:focus-visible { outline: 3px solid #ffb74d; outline-offset: 2px; }
         .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
-        @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; } }
+        @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; }
+          .ort { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
         .karte { position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: #1f2124; color: inherit; text-decoration: none; }
         .bild { position: relative; aspect-ratio: 1 / 1; background: #2e3236; display: flex; align-items: center; justify-content: center; font-size: 56px; color: #6b7177; }
         .bild img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -13363,8 +13364,12 @@ const __scGM = (() => {
         .nick { font-weight: 700; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .info, .ort, .klein { color: #b7bcc1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .klein { font-size: 12px; opacity: .8; }
-        .leer { opacity: .75; }`;
+        .leer { opacity: .75; }
+        .mehr { height: 1px; }`;
       let quOffen = null;
+      const QU_HASH = '#sc-quallen';
+      // nach „Zurück“ aus einem Profil: Liste wieder öffnen
+      setTimeout(() => { try { if (location.hash === QU_HASH && !quOffen && SC.FL.ichFuer) quallenListe(); } catch (e) { /* egal */ } }, 1500);
       function quallenListe() {
         if (quOffen) quOffen();
         const c = figCfg(), s = SC.Regeln.load(), eigen = joyEigen();
@@ -13380,7 +13385,7 @@ const __scGM = (() => {
         }
         zeilen.sort((a, b) => b.s - a.s || (b.bmi || 0) - (a.bmi || 0));
         const lab = (st) => (st === 3 ? c.l[2] : st === 2 ? c.l[1] : c.l[0]);
-        const de = (t) => (t ? new Date(t).toLocaleDateString('de-DE') : '');
+        const de = (t) => { if (!t) return ''; const d = new Date(t); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.`; };
         const zeichen = (typ, g) => (/paar/i.test(typ || '') || g === 'COUPLE' ? '⚤' : /frau/i.test(typ || '') || g === 'FEMALE' ? '♀' : /mann/i.test(typ || '') || g === 'MALE' ? '♂' : '');
         const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
         // Ziel: Hauptbereich der Seite (wie die Fickliste); dessen Inhalt bleibt versteckt, solange die Liste offen ist
@@ -13391,7 +13396,30 @@ const __scGM = (() => {
         const versteckt = [];
         for (const k of [...ziel.children]) if (k !== host && k.tagName !== 'SCRIPT' && k.tagName !== 'STYLE' && k.style.display !== 'none') { versteckt.push([k, k.style.display]); k.style.display = 'none'; }
         ziel.prepend(host);
-        const zu = () => { host.remove(); for (const [k, d] of versteckt) k.style.display = d; document.removeEventListener('keydown', esc, true); quOffen = null; };
+        // Unterkante fester/klebender Leisten oben (mobil: #main_navigation ist sticky) – die eigene Kopfzeile klebt darunter
+        const oben = () => {
+          let h = 0;
+          for (const e of document.querySelectorAll('body *')) {
+            if (e === host || host.contains(e)) continue;
+            const cs = getComputedStyle(e);
+            if ((cs.position !== 'fixed' && cs.position !== 'sticky') || cs.display === 'none' || cs.visibility === 'hidden') continue;
+            const r = e.getBoundingClientRect();
+            if (r.height <= 0 || r.width < innerWidth / 2 || r.height > innerHeight / 3 || r.top > 4) continue;
+            h = Math.max(h, r.bottom);
+          }
+          return Math.round(h);
+        };
+        try { host.style.setProperty('--sc-top', oben() + 'px'); const bg = getComputedStyle(document.body).backgroundColor; if (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) host.style.setProperty('--sc-hg', bg); } catch (e) { /* egal */ }
+        // „Zurück“ aus einem Profil führt wieder auf die Liste: eigener Verlaufseintrag mit Marke im Hash
+        if (location.hash !== QU_HASH) try { history.pushState(null, '', location.pathname + location.search + QU_HASH); } catch (e) { /* egal */ }
+        const zu = () => {
+          host.remove(); for (const [k, d] of versteckt) k.style.display = d;
+          document.removeEventListener('keydown', esc, true); removeEventListener('popstate', weg); if (beob) beob.disconnect(); quOffen = null;
+          if (location.hash === QU_HASH) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* egal */ }
+        };
+        const weg = () => { if (location.hash !== QU_HASH) zu(); };
+        addEventListener('popstate', weg);
+        let beob = null;
         const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); zu(); } };
         document.addEventListener('keydown', esc, true);
         quOffen = zu;
@@ -13407,7 +13435,7 @@ const __scGM = (() => {
         if (!zeilen.length) { raster.replaceWith(mk('p', 'leer', 'Noch keine Einträge. Der ' + SC.pfPlus('joyclub') + '-Scan sucht im Hintergrund, sobald „Moppel-Liebhaber“ an ist.')); return; }
         const ctx = { white: whiteList(), acc: getAccounts(), blocked: blockedIdMap() };
         const karten = new Map();   // uid → Füller
-        for (const z of zeilen.slice(0, 1000)) {
+        const baue = (z) => {
           const uid = String(z.uid || '');
           const a = mk('a', 'karte');
           a.href = z.url || `${location.origin}/profile/${uid}.${String(z.nick || 'x').toLowerCase()}.html`;
@@ -13416,7 +13444,7 @@ const __scGM = (() => {
           bild.append(alter, mk('span', 'pille bmi', `${lab(z.s)} · ${z.bmi ? String(z.bmi).replace('.', ',') : '?'}`));
           const text = mk('div', 'text');
           const nick = mk('div', 'nick', z.nick || uid), info = mk('div', 'info', zeichen(z.typ)), ort = mk('div', 'ort', '');
-          text.append(nick, info, ort, mk('div', 'klein', `BMI ${z.bmi ? String(z.bmi).replace('.', ',') : '?'} · vermessen ${de(z.fig && z.fig.at)}`));
+          text.append(nick, info, ort, mk('div', 'klein', `vermessen ${de(z.fig && z.fig.at)}`));
           a.append(bild, text);
           raster.append(a);
           karten.set(uid, (v) => {
@@ -13430,16 +13458,31 @@ const __scGM = (() => {
             ort.textContent = [v.area, v.distance != null ? `${Math.round(v.distance)} km` : ''].filter(Boolean).join(' · ');
             if (v.avatar) { const img = mk('img'); img.loading = 'lazy'; img.alt = ''; img.addEventListener('error', () => img.remove()); img.src = v.avatar; bild.dataset.src = v.avatar; bild.prepend(img); }
           });
-        }
-        // Profildaten in Paketen nachladen (Zwischenspeicher 6 h); die Liste ist sofort da und füllt sich
-        (async () => {
-          const ids = [...karten.keys()].filter((x) => /^\d+$/.test(x));
-          for (let i = 0; i < ids.length && quOffen === zu; i += 100) {
-            let m;
-            try { m = await apiUserInfo(ids.slice(i, i + 100)); } catch (e) { console.warn('[JOY+] Quallen-Liste: Profildaten', e); return; }
-            for (const [id, v] of m) { const f = karten.get(id); if (f) try { f(v); } catch (e) { /* weiter */ } }
-          }
-        })();
+          return uid;
+        };
+        // 0.15.3 (test2): alle Profile, in Paketen zu 120 – das nächste Paket, sobald man ans Ende scrollt; Profildaten je Paket
+        //  (Zwischenspeicher 6 h); jede Karte ist sofort da und füllt sich
+        const PAKET = 120;
+        let pos = 0, laedt = false;
+        const marke = mk('div', 'mehr');
+        sr.append(marke);
+        const naechstes = async () => {
+          if (laedt || pos >= zeilen.length || quOffen !== zu) return;
+          laedt = true;
+          const ids = zeilen.slice(pos, pos + PAKET).map(baue).filter((x) => /^\d+$/.test(x));
+          pos += PAKET;
+          try {
+            for (let i = 0; i < ids.length && quOffen === zu; i += 100) {
+              const m = await apiUserInfo(ids.slice(i, i + 100));
+              for (const [id, v] of m) { const f = karten.get(id); if (f) try { f(v); } catch (e) { /* weiter */ } }
+            }
+          } catch (e) { console.warn('[JOY+] Quallen-Liste: Profildaten', e); }
+          laedt = false;
+          if (pos >= zeilen.length && beob) beob.disconnect();
+          else if (marke.getBoundingClientRect().top < innerHeight * 2) naechstes();
+        };
+        try { beob = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) naechstes(); }, { rootMargin: '0px 0px 1200px 0px' }); beob.observe(marke); } catch (e) { /* ohne Beobachter: nur das erste Paket */ }
+        naechstes();
       }
 
       // =====================================================================
