@@ -12497,9 +12497,11 @@ const __scGM = (() => {
         const m = t.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
         return m ? `${m[3]}-${pad2(+m[2])}-${pad2(+m[1])}` : null;
       }
-      function readClubMailItems(root = document) {
+      // 0.16 (test6): opt.eigene – die anderen eigenen Konten (Haushalt) mitliefern, als eigen markiert (nur zum Einrahmen)
+      function readClubMailItems(root = document, opt = {}) {
         const out = [];
         const own = ownIds();
+        const me = document.body && document.body.getAttribute('data-session-user-id');
         const acc = getAccounts();
         for (const it of root.querySelectorAll('[data-e2e="conversation-list-entry"]')) {
           const av = it.querySelector('j-avatar-image');
@@ -12508,12 +12510,12 @@ const __scGM = (() => {
           try { path = href ? cleanPath(new URL(href, location.origin).pathname).replace(/^\/my\//, '/profile/') : ''; } catch (e) { path = ''; }
           if (!/^\/profile\/\d+\./.test(path)) continue; // Partys, Clubs, JOY-Team, gelöschte Konten
           const id = idOf(path);
-          if (own.has(id)) continue;
+          if (own.has(id) && (!opt.eigene || id === String(me || ''))) continue;
           const gi = it.querySelector('j-gender-icon[universal-gender]');
           const gender = gi ? gi.getAttribute('universal-gender') : '';
           const meta = it.querySelector('.cm-conversation-list-item__meta');
           const dayTxt = meta ? (meta.childNodes[0] && meta.childNodes[0].nodeType === 3 ? meta.childNodes[0].nodeValue : meta.textContent).trim() : '';
-          out.push({ card: av, path, url: location.origin + path, id, name: (av && av.getAttribute('title')) || '', ages: agesNow(path, acc), gender, type: gender ? typeFromGender(gender) : '', dayTxt, day: cmDay(dayTxt) });
+          out.push({ card: av, path, url: location.origin + path, id, name: (av && av.getAttribute('title')) || '', ages: agesNow(path, acc), gender, type: gender ? typeFromGender(gender) : '', dayTxt, day: cmDay(dayTxt), eigen: own.has(id) });
         }
         return out;
       }
@@ -12549,8 +12551,8 @@ const __scGM = (() => {
         if (CONFIG.DEBUG) console.log('[Alter-Filter] unbekannte Datumsangabe', txt);
         return null;
       }
-      function readMyJoyCards(root = document) {
-        if (/^\/clubmail\/?$/.test(location.pathname)) return readClubMailItems(root);
+      function readMyJoyCards(root = document, opt = {}) {
+        if (/^\/clubmail\/?$/.test(location.pathname)) return readClubMailItems(root, opt);
         const out = [];
         const seen = new Set();
         for (const card of root.querySelectorAll('section.my-joy-visits-view j-member-card, .my_joy_view j-member-card')) {
@@ -12576,22 +12578,24 @@ const __scGM = (() => {
       function decorateMyJoy() {
         const pg = myJoyAnzeige();
         if (!pg) return;
-        const cards = readMyJoyCards();
+        const cards = readMyJoyCards(document, { eigene: true });
         if (!cards.length) return;
+        const fremd = cards.filter((c) => !c.eigen);
         const ctx = { white: whiteList(), acc: getAccounts(), blocked: blockedIdMap() };
         // schon beim Ansehen: „zuletzt gesehen“ = Datum am Abzeichen (bekannte Mitglieder)
         const sigKey = `${pg.src}|${cards.length}`;
         if (window.__jafMjSeen !== sigKey) {
           window.__jafMjSeen = sigKey;
-          try { recordAccounts(cards.filter((c) => c.path && c.ages.length)); if (!pg.nurAnzeige) noteSighting(cards.filter((c) => c.path && c.day), pg.src); } catch (e) { /* egal */ }
-          try { piNote(cards.filter((c) => c.path && c.gender).map((c) => ({ id: c.id || idOf(c.path), name: c.name, type: c.type, ages: c.ages, el: c.card })), pg.src === 'Likes'); } catch (e) { /* egal */ }
+          try { recordAccounts(fremd.filter((c) => c.path && c.ages.length)); if (!pg.nurAnzeige) noteSighting(fremd.filter((c) => c.path && c.day), pg.src); } catch (e) { /* egal */ }
+          try { piNote(fremd.filter((c) => c.path && c.gender).map((c) => ({ id: c.id || idOf(c.path), name: c.name, type: c.type, ages: c.ages, el: c.card })), pg.src === 'Likes'); } catch (e) { /* egal */ }
         }
         mjFillAges(cards);
         for (const c of cards) {
           // Clubs, Veranstalter usw. bleiben ungefärbt; 0.16 (test5): Whitelist/Haushalt auch ohne Geschlechtssymbol (weißer Rahmen)
-          if (!c.path || (!c.gender && !isWhiteMember(c, ctx.white))) continue;
+          if (!c.path || (!c.gender && !c.eigen && !isWhiteMember(c, ctx.white))) continue;
           const g = Object.assign({}, c);
-          const st = guestStyle(g, ctx, pg.src);
+          // 0.16 (test6): eigene Konten des Haushalts (z. B. SizeQueenAC) immer weiß umrahmt
+          const st = c.eigen ? { color: COLORS.white, txt: 'Haushalt', fg: '#000', group: null, j: {} } : guestStyle(g, ctx, pg.src);
           const host = c.card;
           const cell = host.parentElement || host;
           const blk = g.id && ctx.blocked.get(g.id);
