@@ -706,7 +706,8 @@ const __scGM = (() => {
       if (!farbe) { if (r) r.remove(); return null; }
       if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
       if (!r) { r = document.createElement('div'); r.className = 'sc-rahmen'; host.appendChild(r); }
-      r.style.cssText = `position:absolute;inset:0;z-index:6;pointer-events:none;box-sizing:border-box;border:${dicke}px ${gestrichelt ? 'dashed' : 'solid'} ${farbe};border-radius:${radius}`;
+      // 0.16: !important – Seiten-CSS (z. B. EroNity-Dunkelmodus „#thebody div { border-color … !important }“) darf die Farbe nicht überschreiben
+      r.style.cssText = `position:absolute;inset:0;z-index:6;pointer-events:none;box-sizing:border-box;border:${dicke}px ${gestrichelt ? 'dashed' : 'solid'} ${farbe} !important;border-radius:${radius} !important;background:transparent !important`;
       return r;
     }
     // Pillen gestapelt in einer Ecke ('or' oben rechts, 'ur' unten rechts, 'ol', 'ul')
@@ -1239,7 +1240,7 @@ const __scGM = (() => {
     // ---------- Videos: Adressen sind dynamisch – die Datei kommt nach HA (und als Kopie in die Seite) ----------
     // HLS in Stücken an HA (f3vid, das MP4 setzt HA zusammen; SHA erst am Ende); teile(onPart(bytes, i, last, mime))
     const VPART = 5 << 20;
-    async function videoHls(teile) {
+    async function videoHls(teile, noch = () => true) {
       const adr = SC.haUrl();
       if (!SC.haAdresse(adr)) throw new Error('ohne Home Assistant');
       const up = 'v' + SC.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1248,6 +1249,7 @@ const __scGM = (() => {
       await teile(async (bytes, i, last, mime) => {
         // HA nimmt höchstens 6 MB je Stück: große HLS-Stücke weiter teilen
         for (let off = 0; off < bytes.length; off += VPART) {
+          if (!noch()) throw new Error('abgewählt');      // 0.16: Auswahl inzwischen zurückgenommen
           const ende = !!last && off + VPART >= bytes.length;
           const r = await SC.haFrage(adr, { kind: 'f3vid', up, i: n++, last: ende, mime: mime === 'video/mp4' ? 'video/mp4' : 'video/mp2t', data: SC.b64(bytes.subarray(off, off + VPART)) });
           if (!r || !r.ok) throw new Error((r && r.error) || 'Video abgelehnt');
@@ -1289,14 +1291,17 @@ const __scGM = (() => {
         if (!ziel) return;
         busy = true; SC.gs(K_LOCK, { tab: SC.TAB_ID, at: SC.now() });
         tries[ziel.k.id + '|' + ziel.m.k] = SC.now(); SC.gs(K_TRY, tries);
+        // 0.16: vor jedem Stück nachsehen, ob das Video noch geladen werden soll (abgewählt → abbrechen)
+        const noch = () => { const k = F.view().konto[ziel.k.id]; const m = k && (k.medien || []).find((x) => x.k === ziel.m.k); return !!(m && !m.sha && darf(m, k)); };
         try {
           const q = await laden(ziel.k, ziel.m);
+          if (!noch()) return;
           if (!q) { SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: 'keine Videoadresse gefunden' }); return; }
           let sha;
           if (q.blob) { sha = (await aufnehmen(q.blob)).sha; await hochladen(); }
-          else if (q.teile) sha = await videoHls(q.teile);
-          if (sha) { mediumDatei(ziel.k.id, ziel.m.k, sha); tag.push(SC.now()); SC.gs(K_TAG, tag); }
-        } catch (e) { console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: String(e.message || e).slice(0, 160) }); }
+          else if (q.teile) sha = await videoHls(q.teile, noch);
+          if (sha && noch()) { mediumDatei(ziel.k.id, ziel.m.k, sha); tag.push(SC.now()); SC.gs(K_TAG, tag); }
+        } catch (e) { if (String(e && e.message) === 'abgewählt') return; console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: String(e.message || e).slice(0, 160) }); }
         finally { busy = false; SC.gs(K_LOCK, null); }
       };
       setTimeout(tick, 30000);
@@ -9566,15 +9571,21 @@ const __scGM = (() => {
         const orig = sr.querySelector('svg:not(.jaf-opa-icon)');
         let mine = sr.querySelector('svg.jaf-opa-icon');
         if (mine && mine.getAttribute('data-k') !== icon) { mine.remove(); mine = null; }
+        // 0.16: wurde das Symbol unsichtbar eingesetzt (Höhe 0 → Ersatzgröße), jetzt richtig messen und neu einsetzen
+        if (mine && mine.hasAttribute('data-messen') && box && box.getBoundingClientRect().height > 0) { mine.remove(); mine = null; }
         if (icon) {
           if (orig && !mine) {
+            const vor = orig.style.display; orig.style.display = '';
             const r = orig.getBoundingClientRect();
-            const h = Math.round(r.height || +orig.getAttribute('height') || 16) || 16;
-            orig.style.display = 'none';
+            const bh = box ? box.getBoundingClientRect().height : 0;
+            const gemessen = r.height > 0 || bh > 0;
+            const h = Math.round(r.height || bh || +orig.getAttribute('height') || 16) || 16;
+            orig.style.display = 'none'; void vor;
             // 0.16: das Geschlechtssymbol füllt seine Box nicht ganz – Opa/Oma auf etwa 80 % der Höhe, damit sie gleich groß wirken
             const hh = Math.max(10, Math.round(h * 0.8));
             orig.insertAdjacentHTML('afterend', OPA_ICON_SVG(Math.max(5, Math.round(hh / 2)), hh, icon === 'oma'));
-            sr.querySelector('svg.jaf-opa-icon').setAttribute('data-k', icon);
+            const neu = sr.querySelector('svg.jaf-opa-icon'); neu.setAttribute('data-k', icon);
+            if (!gemessen) neu.setAttribute('data-messen', '1');
           }
         } else if (orig) orig.style.display = '';
       }
@@ -9591,12 +9602,16 @@ const __scGM = (() => {
       function relabelCards(root = document) {
         const src = viewSrc();
         root.querySelectorAll('li.date_card').forEach((li) => {
-          if (li.__jafLbl) return;
+          if (li.__jafLbl) {      // 0.16: unsichtbar eingesetztes Opa-Symbol nachmessen
+            const gi = li.__jafLbl.gi;
+            if (gi && gi.shadowRoot && gi.shadowRoot.querySelector('svg.jaf-opa-icon[data-messen]')) labelGenderIcon(gi, li.__jafLbl.l.label, li.__jafLbl.l.icon);
+            return;
+          }
           const g = parseGuest(li);
           const l = stageLabel(g.type, g.ages, src);
           if (!l) return;
-          li.__jafLbl = 1;
-          labelGenderIcon(li.querySelector('j-gender-icon'), l.label, l.icon);
+          li.__jafLbl = { gi: li.querySelector('j-gender-icon'), l };
+          labelGenderIcon(li.__jafLbl.gi, l.label, l.icon);
           replaceTypeText(li.querySelector('.date_info'), l.word, l.label);
         });
       }
@@ -12575,11 +12590,13 @@ const __scGM = (() => {
           }
           // 0.16: ClubMail – Rahmen um den Eintrag, Ring um das runde Bild, Alterspille in einer gemeinsamen Spalte vor dem
           // Datum, Moppel/Fickliste hinter dem Nick
-          if (host.__jafSig !== sig && host.matches && host.matches('j-list-item.cm-conversation-list-item')) {
+          // (die Karte aus readClubMailItems ist das j-avatar-image – der Eintrag ist das j-list-item darüber)
+          const cmIt = host.closest && host.closest('j-list-item.cm-conversation-list-item');
+          if (host.__jafSig !== sig && cmIt) {
             host.__jafSig = sig;
             cell.querySelector(':scope > .jaf-badge')?.remove();
             host.style.outline = '';
-            clubMailZeichnen(host, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), w, g.ages.join('+'),
+            clubMailZeichnen(cmIt, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), w, g.ages.join('+'),
               [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
           }
           if (host.__jafSig !== sig) {
@@ -29592,8 +29609,9 @@ const __scGM = (() => {
             it.__scSig = sig;
             SC.Karte.rahmen(it, farb && farb.rahmen, { radius: '8px' });
             const bild = it.querySelector('[class*="shape-"], .avatar-container img, img');
-            if (bild) SC.Karte.rahmen(bild.matches('img') ? bild.parentElement : bild, farb && c.stage ? farb.alter : null, { radius: getComputedStyle(bild).borderRadius || '50%', dicke: 2 });
-            const nickEl = it.querySelector('.username') || a;
+            // 0.16 (test2): Ring auch ohne Stufe (Whitelist/Fickliste: weiß), 3 px wie der Zeilenrahmen
+            if (bild) SC.Karte.rahmen(bild.matches('img') ? bild.parentElement : bild, farb ? (c.stage ? farb.alter : farb.rahmen) : null, { radius: getComputedStyle(bild).borderRadius || '50%', dicke: 3 });
+            const nickEl = it.querySelector('.username, a.event-user') || a;
             it.querySelector('.sc-xh-pillen')?.remove();
             const l = [farb && c.stage && p.age != null ? SC.Karte.pille(String(p.age), farb.alter, farb.alterText, c.label || '') : null, SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
             if (l.length && nickEl) { const b = document.createElement('span'); b.className = 'sc-xh-pillen'; b.style.cssText = 'display:inline-flex;gap:4px;margin:0 6px;vertical-align:middle;flex:none'; b.append(...l); nickEl.after(b); }
@@ -29786,14 +29804,24 @@ const __scGM = (() => {
       if (cl.white && cl.white !== 'ich' && !(w.fick && /fickliste/i.test(cl.white))) teile.push(SC.Karte.pille(cl.white, '#ffffff', '#000', 'ausgenommen'));
       const l = teile.filter(Boolean);
       // links in den Angaben: Ficklisten-Symbol und Status
-      const det = document.querySelector('.user-details');
+      // 0.16 (test2): viele Profile haben keine .user-details – dann als eigene Zeile in den Angaben (I am, From …)
+      const det = document.querySelector('.user-details') || document.querySelector('.personal-info-block .content-container');
       if (det && w.fick && !det.querySelector('.xhsc-flrow')) {
         const r = document.createElement('div');
-        r.className = 'details-row xhsc-flrow';
-        r.style.cssText = 'display:flex;align-items:center;gap:8px';
-        r.innerHTML = `<svg viewBox="-4 -4 264 217" width="22" height="18" fill="currentColor" aria-hidden="true"><path d="${SC.Gfx.FL_D}"/></svg>`;
-        r.appendChild(SC.Karte.fickPille(w.fick));
-        det.appendChild(r);
+        const svg = `<svg viewBox="-4 -4 264 217" width="22" height="18" fill="currentColor" aria-hidden="true"><path d="${SC.Gfx.FL_D}"/></svg>`;
+        if (det.matches('.content-container')) {
+          r.className = 'info-row xhsc-flrow';
+          r.innerHTML = `<div class="label" style="display:flex;align-items:center">${svg}</div><div class="value"></div>`;
+          r.querySelector('.value').appendChild(SC.Karte.fickPille(w.fick));
+          const iamRow = det.querySelector('.info-row.i-am');
+          if (iamRow) iamRow.after(r); else det.prepend(r);
+        } else {
+          r.className = 'details-row xhsc-flrow';
+          r.style.cssText = 'display:flex;align-items:center;gap:8px';
+          r.innerHTML = svg;
+          r.appendChild(SC.Karte.fickPille(w.fick));
+          det.appendChild(r);
+        }
       }
       if (!l.length) return;
       const box = document.createElement('div');
@@ -32523,7 +32551,13 @@ const __scGM = (() => {
       #thebody input[type="submit"], #thebody input[type="button"], #thebody .reload, #thebody [onclick*="reload"] { background: #2d3036 !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; }
       #thebody .navi_intern_active, #thebody .navi_intern_link { background: #26282d !important; color: #e4e4e7 !important; border-color: #3a3d44 !important; }
       #thebody .navi_intern_active { background: #3a3d44 !important; color: #fff !important; }
-      #thebody .UniversialBox_title { background: #1f2125 !important; color: #f1f1f3 !important; }
+      /* 0.16 (test2): Startseiten-Hinweis (h6) und Postfach (Spalte zwischen Ankreuzfeld und Bild = linker Rand der Zeile) dunkel */
+      #thebody h1, #thebody h2, #thebody h3, #thebody h4, #thebody h5, #thebody h6 { background-color: transparent !important; color: #f1f1f3 !important; border-color: #2e3036 !important; }
+      #thebody h6 > span { background-color: #3a3b3e !important; color: #f1f1f3 !important; border-color: transparent !important; }
+      #thebody .messages_checkboxdiv, #thebody .messages_checkboxdiv_unread { background-color: #1b1c20 !important; }
+      #thebody .pn_title, #thebody .pn_title_unread { background-color: #1f2125 !important; border-left-color: #1b1c20 !important; }
+      #thebody .pn_text, #thebody .pn_text .buttonbox, #thebody .jq_sub_content { background-color: #1b1c20 !important; }
+      #thebody .UniversialBox_title, #thebody .UniversialBox .UniversialBox_title, #thebody div[data-sc-ern-titel] { background: #1f2125 !important; background-color: #1f2125 !important; color: #f1f1f3 !important; }
       #leftblock > .head2, #leftblock > .head1, #leftblock #horizontalnavigation, #leftblock .content_box, #leftblock .footer_box {
         grid-column: 1 !important; width: auto !important; float: none !important; margin-left: 0 !important; margin-right: 0 !important; }
       #leftblock .content_box { margin-top: 10px !important; }
@@ -33322,7 +33356,7 @@ const __scGM = (() => {
       const n = nk(nick);
       if (!n) return '';
       if (n === nk(ichNick())) return 'Du selbst';
-      if (aufNamensliste(nick, s)) return 'Whitelist';
+      { const w = R.aufWhitelist(nick, 'eronity', s); if (w) return typeof w === 'string' ? w : 'Whitelist'; }      // 0.16: „Haushalt“ statt „Whitelist“
       if (kurz('ern_fl_nicks', () => SC.gm('ern_fl_nicks', {}) || {})[n]) return 'Fickliste';
       if (kurz('ern_kontakte', () => SC.gm('ern_kontakte', {}) || {})[n]) return 'Kontakt';
       if (kurz('p6', p6Nicks)[n]) return 'P6';
@@ -33473,9 +33507,14 @@ const __scGM = (() => {
     function ernKasten(it, sch, wk) {
       const farb = sch ? ernFarben(sch) : null;
       SC.Karte.rahmen(it, farb && farb.rahmen, { radius: getComputedStyle(it).borderRadius || '6px' });
-      const t = it.querySelector('.UniversialBox_title');
+      // 0.16: Titel ist der Teil mit dem Profil-Link direkt unter dem Kasten (falls die Seite ihn anders nennt)
+      const lk = it.querySelector('a[href^="profil.php?n="]');
+      const t = it.querySelector('.UniversialBox_title') || (lk && [...it.children].find((c) => c.contains(lk)));
       if (t) {
+        t.dataset.scErnTitel = '1';
         t.style.setProperty('background', '#1f2125', 'important');
+        t.style.setProperty('background-color', '#1f2125', 'important');
+        t.style.setProperty('color', '#f1f1f3', 'important');
         t.style.setProperty('display', 'flex', 'important');
         t.style.setProperty('align-items', 'center', 'important');
         t.style.setProperty('gap', '6px', 'important');
@@ -33496,9 +33535,12 @@ const __scGM = (() => {
         if (k.startsWith('ALTER')) {
           if (!v.dataset.scAlt) v.dataset.scAlt = v.textContent.trim();
           v.replaceChildren(SC.Karte.pille(v.dataset.scAlt, farb.alter, farb.alterText, sch.text));
-        } else if (k.startsWith('GESCHLECHT') && sch.st && sch.st.label && !(sch.fg === '#000')) {
-          const tn = [...v.childNodes].find((n) => n.nodeType === 3 && /\b(Mann|Frau|Paar)\b/.test(n.nodeValue));
-          if (tn) tn.nodeValue = tn.nodeValue.replace(/\b(Mann|Frau|Paar)\b/, sch.st.label);
+        } else if (k.startsWith('GESCHLECHT') && sch.st && sch.st.label) {
+          // 0.16: auch bei Whitelist/Haushalt (dort ist nur der Rahmen weiß); Text auch in Unterelementen suchen
+          const tw = document.createTreeWalker(v, NodeFilter.SHOW_TEXT);
+          for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+            if (/(^|[^\p{L}-])(Mann|Frau|Paar)(?![\p{L}-])/u.test(n.nodeValue)) { n.nodeValue = n.nodeValue.replace(/(^|[^\p{L}-])(Mann|Frau|Paar)(?![\p{L}-])/u, (m0, p1) => p1 + sch.st.label); break; }
+          }
         }
       }
     }
