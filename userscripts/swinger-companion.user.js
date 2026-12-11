@@ -959,6 +959,10 @@ const __scGM = (() => {
         da.add(it.k);
         const v = { art: it.art || 'bild', src: String(it.src || '').startsWith('https://') ? String(it.src).slice(0, 2000) : '', at: SC.now() };
         if (it.vid) v.vid = String(it.vid).slice(0, 120);
+        // 0.16: Vorschlag (nicht laden), ausgewählt (laden), nur für Freunde sichtbar
+        if (it.vorschlag) v.vorschlag = true;
+        if (it.wahl) v.wahl = true;
+        if (it.freunde) v.freunde = true;
         if (v.art === 'bild' && it.src) {
           try { const r = await aufnehmen(await holen(it.src)); v.sha = r.sha; if (r.px) v.px = r.px; if (r.dhash) v.dhash = r.dhash; } catch (e) { console.warn('[Swinger Companion] Medium', it.k, e.message); continue; }
         }
@@ -1114,20 +1118,24 @@ const __scGM = (() => {
     }
     // Wächter je Plattform: Videos der Fickliste ohne Datei der Reihe nach laden (nur oberstes Fenster, ein Tab je Plattform)
     //  laden(konto, medium) → { blob } (fertige Datei, z. B. MP4) | { teile } (HLS in Stücken) | null (nicht möglich)
-    function videoWaechter(pf, laden, { alle = 120000 } = {}) {
+    // 0.16: darf(m) – nur diese Videos laden (xHamster: nur ausgewählte); proTag – höchstens so viele Videos je Plattform
+    // in 24 Stunden (Schutz gegen eine Lawine, falls doch zu viele eingetragen sind); was nicht geht, steht im Rekorder
+    function videoWaechter(pf, laden, { alle = 120000, darf = () => true, proTag = 20 } = {}) {
       if (window.top !== window) return;
-      const K_TRY = 'sc_m_vid_' + pf, K_LOCK = 'sc_m_vid_lock_' + pf;
+      const K_TRY = 'sc_m_vid_' + pf, K_LOCK = 'sc_m_vid_lock_' + pf, K_TAG = 'sc_m_vid_tag_' + pf;
       let busy = false;
       const tick = async () => {
         if (busy || !SC.haAdresse(SC.haUrl())) return;
         const l = SC.gm(K_LOCK, null);
         if (l && l.tab !== SC.TAB_ID && SC.now() - l.at < 10 * 60000) return;
+        const tag = (SC.gm(K_TAG, []) || []).filter((t) => SC.now() - t < 864e5);
+        if (tag.length >= proTag) return;
         const tries = SC.gm(K_TRY, {}) || {};
         const V = F.view();
         let ziel = null;
         for (const k of Object.values(V.konto)) {
           if (k.pf !== pf || k.tot) continue;
-          for (const m of k.medien || []) if (m.art === 'video' && !m.sha && SC.now() - (tries[k.id + '|' + m.k] || 0) > 6 * 3600000) { ziel = { k, m }; break; }
+          for (const m of k.medien || []) if (m.art === 'video' && !m.sha && darf(m, k) && SC.now() - (tries[k.id + '|' + m.k] || 0) > 6 * 3600000) { ziel = { k, m }; break; }
           if (ziel) break;
         }
         if (!ziel) return;
@@ -1135,12 +1143,12 @@ const __scGM = (() => {
         tries[ziel.k.id + '|' + ziel.m.k] = SC.now(); SC.gs(K_TRY, tries);
         try {
           const q = await laden(ziel.k, ziel.m);
-          if (!q) return;
+          if (!q) { SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: 'keine Videoadresse gefunden' }); return; }
           let sha;
           if (q.blob) { sha = (await aufnehmen(q.blob)).sha; await hochladen(); }
           else if (q.teile) sha = await videoHls(q.teile);
-          if (sha) mediumDatei(ziel.k.id, ziel.m.k, sha);
-        } catch (e) { console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); }
+          if (sha) { mediumDatei(ziel.k.id, ziel.m.k, sha); tag.push(SC.now()); SC.gs(K_TAG, tag); }
+        } catch (e) { console.warn('[Swinger Companion] Video', pf, ziel.m.k, e.message || e); SC.Dbg.add(pf, 'Video nicht ladbar', { medium: ziel.m.k, grund: String(e.message || e).slice(0, 160) }); }
         finally { busy = false; SC.gs(K_LOCK, null); }
       };
       setTimeout(tick, 30000);
@@ -29477,18 +29485,84 @@ const __scGM = (() => {
       const scan = gm('xh_m_scan', {}) || {};
       if (now() - (scan[kid] || 0) < 864e5) return;
       scan[kid] = now(); gs('xh_m_scan', scan);
+      // 0.16: alle Galerien und alle Shorts; Videos nur als Vorschlag (höchstens VID_VORSCHLAG): zuerst die „nur für Freunde“
+      // (ohne Anmeldung als icon "friends" markiert), dann die neuesten; geladen wird nur, was Du auswählst (wahl)
       const gals = await listPages(p.nick, 'photos', (ini) => (((ini.contentComponent || {}).items) || []).filter((g) => g && g.pageURL && !g.isBlurred));
       const pics = [];
-      for (const g of gals) { try { pics.push(...await galleryPhotos(g.pageURL)); } catch (e) { /* nächste Galerie */ } }
-      const shorts = await listPages(p.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id));
-      const vids = await listPages(p.nick, 'videos', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment'));
+      for (const g of gals) { try { pics.push(...(await galleryPhotos(g.pageURL)).map((x) => (g.privacy === 1 ? Object.assign(x, { freunde: true }) : x))); } catch (e) { /* nächste Galerie */ } }
+      const shorts = await listPages(p.nick, 'shorts', (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id), 60);
+      const vidPick = (ini) => (((ini.videoListComponent || {}).videoThumbProps) || []).filter((v) => v && v.id && v.videoType !== 'moment');
+      let vids = [], ohneOk = true;
+      try { vids = await listPages(p.nick, 'videos', vidPick, 40, true); } catch (e) { ohneOk = false; }
+      if (!vids.length) { ohneOk = false; vids = await listPages(p.nick, 'videos', vidPick, 1); }
+      if (!ohneOk) recEvent('Medien: „nur für Freunde“ nicht feststellbar', { info: `${p.nick}: die neuesten Videos vorgeschlagen` });
+      const k0 = SC.F3.view().konto[kid] || {};
+      const alt = new Map((k0.medien || []).map((m) => [m.k, m]));
+      const nein = (v) => (alt.get('xhamster-v' + v.id) || {}).nein;
+      const fr = vids.filter((v) => v.icon === 'friends' && !nein(v));
+      const vor = fr.slice(0, VID_VORSCHLAG).concat(vids.filter((v) => v.icon !== 'friends' && !nein(v)).slice(0, Math.max(0, VID_VORSCHLAG - fr.length)));
+      const vorK = new Set(vor.map((v) => 'xhamster-v' + v.id));
       const n = await SC.M.sammeln('xhamster', kid, [
-        ...pics.map((x) => ({ k: x.k, src: x.src })),
-        ...shorts.map((v) => ({ k: 'xhamster-s' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '' })),
-        ...vids.map((v) => ({ k: 'xhamster-v' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '' })),
+        ...pics.map((x) => ({ k: x.k, src: x.src, freunde: x.freunde })),
+        ...shorts.map((v) => ({ k: 'xhamster-s' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '', wahl: true })),
+        ...vor.map((v) => ({ k: 'xhamster-v' + v.id, art: 'video', vid: String(v.id), src: v.pageURL || '', vorschlag: true, freunde: v.icon === 'friends' })),
       ], { max: 200 });
-      recEvent('Medien eingesammelt', { info: `${p.nick}: ${n} neu (${pics.length} Bilder, ${shorts.length} Shorts, ${vids.length} Videos)` });
+      // Aufräumen: frühere Video-Einträge ohne Datei und ohne Auswahl, die nicht mehr vorgeschlagen sind, fallen weg;
+      // geladene (mit Datei) bleiben – die räumt nur die Medien-Box auf Wunsch auf
+      const ch = [];
+      for (const m of k0.medien || []) {
+        if (!/^xhamster-v/.test(m.k) || m.sha || m.wahl || m.nein || vorK.has(m.k)) continue;
+        ch.push({ unit: `f3/konto/${kid}/medium/${m.k}`, deleted: true });
+      }
+      if (ch.length) SC.F3.aendern(ch, `script ${SC.VER} xhamster`);
+      recEvent('Medien eingesammelt', { info: `${p.nick}: ${n} neu (${pics.length} Bilder, ${shorts.length} Shorts, ${vor.length} von ${vids.length} Videos vorgeschlagen${ch.length ? `, ${ch.length} alte Vorschläge entfernt` : ''})` });
     }
+    // 0.16: Videoseite eines Kontos der Fickliste – Knopf „Zur Fickliste“ (ausgewählt: wird an Home Assistant geschickt)
+    function vidKnopf() {
+      if (!/^\/(videos|moments|shorts)\//.test(location.pathname)) return;
+      const vm = (initials() || {}).videoModel;
+      const au = vm && vm.author;
+      if (!au || !au.id) return;
+      const kid = 'xhamster:' + au.id, k = SC.F3.view().konto[kid];
+      const h1 = document.querySelector('main h1, h1');
+      if (!k || !h1) return;
+      const short = !/^\/videos\//.test(location.pathname);
+      const mk = (short ? 'xhamster-s' : 'xhamster-v') + vm.id;
+      const m = (k.medien || []).find((x) => x.k === mk) || {};
+      const an = !!(m.wahl || m.sha);
+      let b = document.getElementById('xhsc-vidwahl');
+      const sig = `${mk}|${an}|${!!m.sha}`;
+      if (b && b.dataset.sig === sig) return;
+      if (!b) { b = document.createElement('button'); b.id = 'xhsc-vidwahl'; b.type = 'button'; h1.after(b); }
+      b.dataset.sig = sig;
+      b.style.cssText = `display:inline-flex;align-items:center;gap:6px;margin:6px 0;padding:5px 12px;border-radius:999px;border:0;cursor:pointer;font:600 13px/1 sans-serif;color:#fff;background:${an ? '#8e24aa' : '#5a5f66'}`;
+      b.textContent = m.sha ? 'In der Fickliste ✓ (in Home Assistant)' : an ? 'In der Fickliste ✓ – wird geladen' : 'Zur Fickliste';
+      b.title = an ? 'Klick: wieder herausnehmen' : 'Klick: dieses Video in die Fickliste übernehmen und an Home Assistant schicken';
+      b.onclick = () => {
+        const v = Object.assign({}, m, { art: 'video', vid: String(vm.id), src: String(vm.pageURL || location.href).slice(0, 2000), at: m.at || now() });
+        delete v.k; delete v.personen;
+        if (an) { delete v.wahl; v.nein = true; delete v.vorschlag; } else { v.wahl = true; delete v.nein; delete v.vorschlag; }
+        // schon geladen: der Eintrag fällt weg (die Datei bleibt in Home Assistant), sonst „nicht mehr vorschlagen“
+        SC.F3.aendern([an && m.sha ? { unit: `f3/konto/${kid}/medium/${mk}`, deleted: true } : { unit: `f3/konto/${kid}/medium/${mk}`, value: v }], `script ${SC.VER} xhamster`);
+        b.dataset.sig = '';
+        setTimeout(vidKnopf, 50);
+      };
+    }
+    const VID_VORSCHLAG = 5;
+    // 0.16, einmalig: Elisa Dreams (xhamster:993152) – 600 ungefragt geladene Videos wurden am 11.12.2026 in HA gelöscht
+    // (Freigabe Hauke); ihre Einträge entfernen, die 5 neuesten bleiben
+    setTimeout(() => {
+      try {
+        if (window.top !== window || SC.gm('xh_bereinigt_993152', false)) return;
+        const kid = 'xhamster:993152', k = SC.F3.view().konto[kid];
+        if (!k) return;
+        const bleibt = new Set(['20935886', '20810742', '20701442', '20544953', '20377027'].map((x) => 'xhamster-v' + x));
+        const ch = (k.medien || []).filter((m) => /^xhamster-v/.test(m.k) && !bleibt.has(m.k)).map((m) => ({ unit: `f3/konto/${kid}/medium/${m.k}`, deleted: true }));
+        if (ch.length) SC.F3.aendern(ch, `script ${SC.VER} xhamster`);
+        SC.gs('xh_bereinigt_993152', true);
+        recEvent('Medien bereinigt', { info: `Elisa Dreams: ${ch.length} Video-Einträge entfernt` });
+      } catch (e) { /* nächster Seitenaufruf */ }
+    }, 20000);
     function archData(p, ini = initials() || {}, doc = document) {
       const dm = ini.displayUserModel || {};
       const details = [...doc.querySelectorAll('.user-details .details-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
@@ -29525,7 +29599,7 @@ const __scGM = (() => {
         if (hls) return { teile: (on) => SC.M.hlsTeile(hls[0].replace(/&amp;/g, '&'), on, ref) };
         if (mp4) return { teile: (on) => SC.M.mp4Teile(mp4[0].replace(/&amp;/g, '&'), on, ref) };
         return null;
-      });
+      }, { darf: (m) => m.wahl === true, proTag: 5 });   // 0.16: nur ausgewählte Videos, höchstens 5 am Tag
     }
 
     // =====================================================================
@@ -30219,9 +30293,10 @@ const __scGM = (() => {
     //    „unknown picture“ und das Skript versucht es eine Stunde später wieder.
     // =====================================================================
     const VURL_K = 'xh_vurl';        // { <Video-ID>: { u, at } } – zuletzt gesehene Videoliste (m3u8) je Video
-    async function getHtml(url) {
+    // 0.16: ohne = ohne Anmelde-Cookie (so sieht ein Fremder die Seite: „nur für Freunde“ ist dann markiert)
+    async function getHtml(url, ohne = false) {
       for (let n = 1; n <= 4; n++) {
-        const res = await W.fetch(url, { credentials: 'include' });
+        const res = await W.fetch(url, { credentials: ohne ? 'omit' : 'include' });
         if (res.status === 200) return res.text();
         if (res.status !== 503 && res.status !== 429) throw new Error(`${url}: ${res.status}`);
         await sleep(retryDelay(n));
@@ -30239,12 +30314,12 @@ const __scGM = (() => {
       return '';
     }
     // alle Seiten einer Liste eines Profils (videos, shorts, photos) → Einträge
-    async function listPages(nick, kind, pick, maxPages = 30) {
+    async function listPages(nick, kind, pick, maxPages = 30, ohne = false) {
       const base = `/users/${encodeURIComponent(nick.toLowerCase())}/${kind}`;
       let url = location.origin + base, page = 1;
       const out = [];
       while (url && page <= maxPages) {
-        const html = await getHtml(url);
+        const html = await getHtml(url, ohne);
         const ini = initialsOf(html);
         const items = ini ? pick(ini) : [];
         if (!items.length) break;
@@ -31814,7 +31889,7 @@ const __scGM = (() => {
       if (gm(K.scan, null)) setTimeout(scanTick, 2500);
       if (gm(K.act, null)) setTimeout(actTick, 2500);
       if (Date.now() - (gm('xh_accept', 0) || 0) < 120000) setTimeout(acceptPartner, 2500);
-      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); seitenleiste(); mopSort(); } catch (e) { /* egal */ } };
+      const tick = () => { try { profileBox(); decorate(); flTab(); flButton(); mopNav(); setMenu(); adHide(); tplButton(); hdrIcon(); seitenleiste(); mopSort(); vidKnopf(); } catch (e) { /* egal */ } };
       navCss();
       // Nutzer-Menü: entsteht erst beim Öffnen – sofort ergänzen
       try { new MutationObserver(() => { try { ddInsert(); } catch (e) { /* egal */ } }).observe(document.body, { childList: true, subtree: true }); } catch (e) { /* egal */ }
