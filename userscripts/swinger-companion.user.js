@@ -29582,6 +29582,25 @@ const __scGM = (() => {
           if (c.ignore) { if (opa().hide && src === 'suche') it.style.display = 'none'; else { it.style.opacity = '.35'; it.title = `${c.label}: ${c.reason}`; } }
           continue;
         }
+        // 0.16: Messenger und Benachrichtigungen – Rahmen um die Zeile, Ring um das Bild, Pillen hinter dem Nick
+        if (it.matches('li.conversation-list-item, .notifications-row')) {
+          const w = SC.Karte.wissen('xhamster', p.id);
+          if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
+          const farb = c.visual && c.stage ? SC.Karte.farben(c.stage, { weiss: !!c.white, rot: !!c.ignore }) : (c.white ? SC.Karte.farben(0, { weiss: true }) : null);
+          const sig = [farb && farb.rahmen, farb && farb.alter, p.age, w.moppel, w.fick].join('|');
+          if (it.__scSig !== sig) {
+            it.__scSig = sig;
+            SC.Karte.rahmen(it, farb && farb.rahmen, { radius: '8px' });
+            const bild = it.querySelector('[class*="shape-"], .avatar-container img, img');
+            if (bild) SC.Karte.rahmen(bild.matches('img') ? bild.parentElement : bild, farb && c.stage ? farb.alter : null, { radius: getComputedStyle(bild).borderRadius || '50%', dicke: 2 });
+            const nickEl = it.querySelector('.username') || a;
+            it.querySelector('.sc-xh-pillen')?.remove();
+            const l = [farb && c.stage && p.age != null ? SC.Karte.pille(String(p.age), farb.alter, farb.alterText, c.label || '') : null, SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
+            if (l.length && nickEl) { const b = document.createElement('span'); b.className = 'sc-xh-pillen'; b.style.cssText = 'display:inline-flex;gap:4px;margin:0 6px;vertical-align:middle;flex:none'; b.append(...l); nickEl.after(b); }
+          }
+          it.style.opacity = c.ignore && !/^\/my\//.test(location.pathname) ? '.35' : '';
+          continue;
+        }
         const html = [badgeHtml(p, c), mopBadge(p)].filter(Boolean).join(' · ');
         if (!html) continue;
         const b = document.createElement('div');
@@ -29740,31 +29759,48 @@ const __scGM = (() => {
     // 0.15: Pillen in „Personal information“ (PC) bzw. unter dem Profilkopf (mobil, dort gibt es den Block nicht):
     //  Altersstufe, Status in der Fickliste, Whitelist
     let xhPillenHoerer = false;
+    // 0.16: Profil im gemeinsamen Aufbau – in „I am“ das Alter als Pille und die Bezeichnung der Stufe statt female/male/
+    // couple; darunter Moppel-Stufe, Ficklisten-Status und Ausnahme als Pillen; Rahmen um das Profilbild; links in den
+    // Angaben eine Zeile mit dem Ficklisten-Symbol
     function xhPillen(p, cl, h) {
       if (document.getElementById('xhsc-pillen')) return;
       try { const ich = me(); if (ich && String(ich.id) === String(p.id)) return; } catch (e) { /* egal */ }   // 0.15: nie im eigenen Profil
-      const pille = (text, bg, fg = '#fff', titel = '') => `<span class="xhsc-pille" title="${esc(titel)}" style="display:inline-block;padding:2px 10px;border-radius:12px;font:600 12.5px/1.6 system-ui,sans-serif;background:${bg};color:${fg};white-space:nowrap">${esc(text)}</span>`;
-      const teile = [];
-      if (cl.label) teile.push(pille(cl.label, cl.ignore ? '#e53935' : (STAGE_COL[cl.stage] || '#555'), '#fff', 'Altersstufe'));
-      let st = '';
-      try { const s0 = SC.FL.statusVon('xhamster', p.id) || {}; st = s0[SC.FL.ichFuer('xhamster')] || Object.values(s0)[0] || ''; } catch (e) { st = ''; }
-      if (st && SC.FL.ST[st]) teile.push(pille(SC.FL.ST[st].label, '#6a1b9a', '#fff', 'Fickliste'));
-      if (cl.white && cl.white !== 'ich' && !(st && /fickliste/i.test(cl.white))) teile.push(pille(cl.white, '#1565c0', '#fff', 'ausgenommen'));
-      if (!teile.length) return;
-      const pc = document.querySelector('.personal-info-block .content-container');
+      const w = SC.Karte.wissen('xhamster', p.id);
+      if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
+      const farb = cl.visual && cl.stage ? SC.Karte.farben(cl.stage, { weiss: !!cl.white, rot: !!cl.ignore }) : (cl.white ? SC.Karte.farben(0, { weiss: true }) : null);
+      // „I am: Nick, 48 years old, female, heterosexual“
+      const iam = document.querySelector('.info-row.i-am .value');
+      if (iam && farb) {
+        SC.Karte.alterImText(iam, cl.stage ? farb : null, cl.label || '', { muster: /\b\d{2}\s*years?\s*old\b/i });
+        if (cl.stage && cl.label && !cl.white) {
+          const tw = document.createTreeWalker(iam, NodeFilter.SHOW_TEXT);
+          let n;
+          while ((n = tw.nextNode())) { if (/\b(female|male|couple)\b/i.test(n.nodeValue)) { n.nodeValue = n.nodeValue.replace(/\b(female|male|couple)\b/i, cl.label); break; } }
+        }
+      }
+      // Rahmen um das Profilbild
+      const av = document.querySelector('[class*="avatar-"] [class*="shape-"]');
+      if (av) SC.Karte.rahmen(av, farb && farb.rahmen, { radius: getComputedStyle(av).borderRadius || '4px' });
+      // Pillen unter „I am“
+      const teile = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)];
+      if (cl.white && cl.white !== 'ich' && !(w.fick && /fickliste/i.test(cl.white))) teile.push(SC.Karte.pille(cl.white, '#ffffff', '#000', 'ausgenommen'));
+      const l = teile.filter(Boolean);
+      // links in den Angaben: Ficklisten-Symbol und Status
+      const det = document.querySelector('.user-details');
+      if (det && w.fick && !det.querySelector('.xhsc-flrow')) {
+        const r = document.createElement('div');
+        r.className = 'details-row xhsc-flrow';
+        r.style.cssText = 'display:flex;align-items:center;gap:8px';
+        r.innerHTML = `<svg viewBox="-4 -4 264 217" width="22" height="18" fill="currentColor" aria-hidden="true"><path d="${SC.Gfx.FL_D}"/></svg>`;
+        r.appendChild(SC.Karte.fickPille(w.fick));
+        det.appendChild(r);
+      }
+      if (!l.length) return;
       const box = document.createElement('div');
       box.id = 'xhsc-pillen';
-      if (pc) {
-        box.className = 'info-row xhsc-pillen';
-        box.innerHTML = `<div class="label">Swinger Companion:</div><div class="value" style="display:flex;flex-wrap:wrap;gap:6px">${teile.join('')}</div>`;
-        const mehr = pc.querySelector(':scope > .content-container-more');
-        const rows = [...pc.querySelectorAll(':scope > .info-row')];
-        if (rows.length) rows[rows.length - 1].after(box); else if (mehr) mehr.before(box); else pc.appendChild(box);
-      } else {
-        box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px';
-        box.innerHTML = teile.join('');
-        h.after(box);
-      }
+      box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px';
+      box.append(...l);
+      if (iam) iam.after(box); else h.after(box);
     }
     // 0.13: Profil der Fickliste besucht – Angaben und Archiv (Format 3, SC.FL.profilBesucht)
     function flStateLine(p) {
@@ -32473,6 +32509,21 @@ const __scGM = (() => {
       #thebody #eronitygirl { display: none !important; } /* 0.1.6: Ueberblendung mit dem EroNity-Girl weg */
       #leftblock .content_site { display: contents !important; }
       #leftblock #verticalnavigation { display: none !important; }
+      /* 0.16: Reste im Hellen – Seitenwahl (Blätterleiste), linke Navigationsspalte (Phone/Tablet), Antwortfeld, Kästchen-Streifen
+         im Postfach, Knopf „aktualisieren“, Reiter und Titelleisten der Kästen */
+      #thebody fieldset.mynavifieldset, #thebody fieldset.mynavifieldset * { background: #1f2125 !important; color: #e4e4e7 !important; border-color: #3a3d44 !important; }
+      #thebody fieldset.mynavifieldset a, #thebody fieldset.mynavifieldset select { background: #26282d !important; border-radius: 6px !important; }
+      #thebody #verticalnavigation, #thebody #verticalnavigation * { background-color: #1b1c20 !important; color: #e4e4e7 !important; border-color: #2e3036 !important; }
+      #thebody #verticalnavigation a { color: #c9ccd3 !important; }
+      #thebody #verticalnavigation .navactive > a, #thebody #verticalnavigation a:hover { background-color: #26282d !important; color: #fff !important; }
+      #thebody textarea, #thebody .cke, #thebody .cke_top, #thebody .cke_bottom, #thebody .cke_inner { background: #26282d !important; color: #e4e4e7 !important; }
+      #thebody .cke_button_icon { filter: invert(.85) !important; }
+      #thebody .single_pn_box, #thebody .single_pn_box > *, #thebody .single_pn_box td { background-color: transparent !important; }
+      #thebody .single_pn_box .pn_checkbox, #thebody .single_pn_box [class*="check"] { background: transparent !important; }
+      #thebody input[type="submit"], #thebody input[type="button"], #thebody .reload, #thebody [onclick*="reload"] { background: #2d3036 !important; color: #e4e4e7 !important; border: 1px solid #3a3d44 !important; }
+      #thebody .navi_intern_active, #thebody .navi_intern_link { background: #26282d !important; color: #e4e4e7 !important; border-color: #3a3d44 !important; }
+      #thebody .navi_intern_active { background: #3a3d44 !important; color: #fff !important; }
+      #thebody .UniversialBox_title { background: #1f2125 !important; color: #f1f1f3 !important; }
       #leftblock > .head2, #leftblock > .head1, #leftblock #horizontalnavigation, #leftblock .content_box, #leftblock .footer_box {
         grid-column: 1 !important; width: auto !important; float: none !important; margin-left: 0 !important; margin-right: 0 !important; }
       #leftblock .content_box { margin-top: 10px !important; }
