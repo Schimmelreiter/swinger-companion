@@ -13366,7 +13366,7 @@ const __scGM = (() => {
         .mehr { height: 1px; }
         @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; }
           .text .nick { font-size: 16px; }
-          .text .ort { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }`;
+          .text .ort { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 2.7em; } }`;
       let quOffen = null;
       const QU_HASH = '#sc-quallen';
       // nach „Zurück“ aus einem Profil: Liste wieder öffnen

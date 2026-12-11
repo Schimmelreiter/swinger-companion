@@ -4,7 +4,9 @@ Neueste Version oben.
 0.15.3 (in Arbeit, Testfassung für JOY+)
 - JOYclub: Die Quallen-Liste erscheint in der Seite als Karten wie die Mitgliederliste: Profilbild, Alters-Pille und Rahmen
   in der Farbe der Einstufung, Alter, Ort und Entfernung, Stufe und BMI; die ganze Karte öffnet das Profil. Bild, Alter
-  und Ort kommen gesammelt über die Profildaten-Schnittstelle der Seite (Zwischenspeicher 6 h).
+  und Ort kommen gesammelt über die Profildaten-Schnittstelle der Seite (Zwischenspeicher 6 h). Alle Profile, beim Scrollen in
+  Paketen nachgeladen; die Kopfzeile mit „Schließen“ klebt unter der Leiste der Seite; „Zurück“ aus einem Profil öffnet die
+  Liste wieder. Mobil zwei Spalten, Ort höchstens zweizeilig.
 - Braucht für das Erweitern von Namenslisten in den Einstellungen (z. B. Profiltypen einer Gruppe) die Integration ab 0.25.2.
 
 0.15.2 (10.12.2026)
