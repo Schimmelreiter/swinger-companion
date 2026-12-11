@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swinger Companion
 // @namespace    https://github.com/Schimmelreiter/swinger-companion
-// @version      0.15.2
+// @version      0.15.3
 // @description  DEBUG-VERSION (schickt alles an den Rekorder in Home Assistant, Prüfläufe im Menü) – Swinger Companion für JOYclub, Poppen, xHamster, EroNity: ein Skript für alle Seiten – Opas markieren und blockieren, gemeinsame Fickliste, Textvorlagen, Termine und Nachrichten für Home Assistant
 // @match        https://xhamster.com/*
 // @match        https://*.xhamster.com/*
@@ -10003,6 +10003,16 @@ const __scGM = (() => {
         }
       }
       }`;
+      // Profilbild aus ImageUIData: kleinste Fassung ab 480 px Breite (sonst die größte), nur https
+      function uiAvatarUrl(av) {
+        if (!av || av.system_image) return '';
+        const set = (av.fallback_image_source_set || av.webp_image_source_set || {}).source_list || [];
+        const l = set.filter((x) => x && x.resource_path).sort((a, b) => (a.width || 0) - (b.width || 0));
+        const x = l.find((y) => (y.width || 0) >= 480) || l[l.length - 1];
+        if (!x) return '';
+        const u = String(x.resource_path);
+        return /^https:\/\//.test(u) ? u : u.startsWith('//') ? 'https:' + u : '';
+      }
       const UI_TTL = 6 * 3600000;
       const uiCache = new Map(); // id → { ts, v: { id, name, biz, gender, ages, online } }
       let uiBatch = 50;
@@ -10025,7 +10035,10 @@ const __scGM = (() => {
             if (!p || p.id == null) continue;
             const v = { id: String(p.id), name: p.name || '', biz: u.__typename === 'BusinessUser',
               gender: p.gender || '', ages: [p.age, p.age2].filter((a) => Number.isFinite(a) && a >= 18 && a <= 120),
-              online: ((p.onlineStatus || {}).onlineStatus || '') };
+              online: ((p.onlineStatus || {}).onlineStatus || ''),
+              // 0.15.3: für Karten (Quallen-Liste): Ort, Entfernung, Profilbild, Verifizierung
+              area: p.area || p.province || '', distance: Number.isFinite(p.distance) ? p.distance : null,
+              avatar: uiAvatarUrl(p.avatar), verified: !!p.verifyStatus && !/^(NONE|NOT|UNVERIFIED)/i.test(String(p.verifyStatus)) };
             uiCache.set(v.id, { ts: Date.now(), v }); out.set(v.id, v);
           }
           for (const id of part) if (!out.has(id)) uiCache.set(id, { ts: Date.now(), v: null }); // gelöscht/gesperrt: nicht erneut fragen
@@ -13331,47 +13344,102 @@ const __scGM = (() => {
       if (!IN_FRAME) { setTimeout(() => clubmailZaehlerPruefen().catch(() => {}), 8000); setInterval(() => clubmailZaehlerPruefen().catch(() => {}), 30000); }
 
       // ---- Quallen-Liste (Moppel-Gedächtnis aus Format 3, Hamburger-Menü) ----
+      // 0.15.3: Quallen-Liste als Karten wie die Mitgliederliste (Bild, Alter, Ort, Entfernung), in der Seite statt im Popup
+      const QU_CSS = `:host { all: initial; display: block; font: 15px/1.35 JC-ProximaNovaSoft, system-ui, sans-serif; color: #fff; }
+        .kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 8px 0 16px; }
+        h1 { font: 700 28px/1.2 JC-ProximaNovaSoft, system-ui, sans-serif; margin: 0 0 4px; }
+        .stand { font-size: 13px; opacity: .7; }
+        .zu { flex: none; border: 0; border-radius: 999px; background: #c71b1b; color: #fff; font: 700 15px system-ui, sans-serif; padding: 8px 18px; cursor: pointer; }
+        .zu:focus-visible, .karte:focus-visible { outline: 3px solid #ffb74d; outline-offset: 2px; }
+        .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+        @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; } }
+        .karte { position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: #1f2124; color: inherit; text-decoration: none; }
+        .bild { position: relative; aspect-ratio: 1 / 1; background: #2e3236; display: flex; align-items: center; justify-content: center; font-size: 56px; color: #6b7177; }
+        .bild img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        .pille { position: absolute; top: 12px; height: 24px; box-sizing: border-box; padding: 2px 8px; border-radius: 16px; font: 700 12px/20px JC-ProximaNovaSoft, system-ui, sans-serif; z-index: 1; }
+        .alter { left: 12px; }
+        .bmi { right: 12px; background: rgba(0,0,0,.72); color: #fff; }
+        .text { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .nick { font-weight: 700; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .info, .ort, .klein { color: #b7bcc1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .klein { font-size: 12px; opacity: .8; }
+        .leer { opacity: .75; }`;
+      let quOffen = null;
       function quallenListe() {
+        if (quOffen) quOffen();
         const c = figCfg(), s = SC.Regeln.load(), eigen = joyEigen();
         const ich = SC.FL.ichFuer('joyclub');
-        const V = SC.F3.view();
         const zeilen = [];
         if (ich) { for (const e of SC.Scans.einstufungen(ich, 'joyclub')) if (e.s >= 1) zeilen.push(e); }
         else {   // ohne eigenes Ich: aus den Tatsachen rechnen
-          for (const k of Object.values(V.konto)) {
+          for (const k of Object.values(SC.F3.view().konto)) {
             if (k.pf !== 'joyclub' || !k.fig) continue;
             const b = SC.Scans.bmiAus(k.fig, eigen), st = b ? SC.Scans.moppelStufe(b, s) : -1;
             if (st >= 1) zeilen.push({ id: k.id, uid: k.uid, nick: k.nick, url: k.url, typ: k.typ, fig: k.fig, s: st, bmi: b, at: k.fig.at });
           }
         }
         zeilen.sort((a, b) => b.s - a.s || (b.bmi || 0) - (a.bmi || 0));
-        const ov = document.createElement('div');
-        ov.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center';
-        const box = document.createElement('div');
-        box.style.cssText = POPUP_BOX_CSS + ';width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 32px);overflow:auto';
         const lab = (st) => (st === 3 ? c.l[2] : st === 2 ? c.l[1] : c.l[0]);
         const de = (t) => (t ? new Date(t).toLocaleDateString('de-DE') : '');
-        box.innerHTML = `<div style="font:bold 18px system-ui;margin-bottom:6px">${escHtml(((s.moppel && s.moppel.labels) || [])[5] || 'Quallen')}-Liste</div>
-          <div style="font-size:12px;opacity:.7;margin-bottom:10px">${escHtml(SC.Scans.standText('joyclub', ich))} · Umkreis ${SC.Scans.MOPPEL_KM} km</div>
-          <div class="jaf-qu-liste"></div><div style="display:flex;justify-content:flex-end;margin-top:14px" class="jaf-qu-btns"></div>`;
-        const liste = box.querySelector('.jaf-qu-liste');
-        if (!zeilen.length) liste.textContent = 'Noch keine Einträge. Der ' + SC.pfPlus('joyclub') + '-Scan sucht im Hintergrund, sobald „Moppel-Liebhaber“ an ist.';
+        const zeichen = (typ, g) => (/paar/i.test(typ || '') || g === 'COUPLE' ? '⚤' : /frau/i.test(typ || '') || g === 'FEMALE' ? '♀' : /mann/i.test(typ || '') || g === 'MALE' ? '♂' : '');
+        const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+        // Ziel: Hauptbereich der Seite (wie die Fickliste); dessen Inhalt bleibt versteckt, solange die Liste offen ist
+        const ziel = document.querySelector('main') || (!SC.host && innerWidth >= 768 && document.querySelector('#mfs_core #page')) || document.querySelector('#app') || document.body;
+        const host = mk('div'); host.id = 'jaf-qu-liste';
+        const sr = host.attachShadow({ mode: 'open' });
+        sr.append(mk('style', '', QU_CSS));
+        const versteckt = [];
+        for (const k of [...ziel.children]) if (k !== host && k.tagName !== 'SCRIPT' && k.tagName !== 'STYLE' && k.style.display !== 'none') { versteckt.push([k, k.style.display]); k.style.display = 'none'; }
+        ziel.prepend(host);
+        const zu = () => { host.remove(); for (const [k, d] of versteckt) k.style.display = d; document.removeEventListener('keydown', esc, true); quOffen = null; };
+        const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); zu(); } };
+        document.addEventListener('keydown', esc, true);
+        quOffen = zu;
+        const kopf = mk('div', 'kopf'), titel = mk('div');
+        titel.append(mk('h1', '', `${((s.moppel && s.moppel.labels) || [])[5] || 'Quallen'}-Liste`),
+          mk('div', 'stand', `${SC.Scans.standText('joyclub', ich)} · Umkreis ${SC.Scans.MOPPEL_KM} km · ${zeilen.length} Profile`));
+        const knopf = mk('button', 'zu', 'Schließen'); knopf.type = 'button'; knopf.addEventListener('click', zu);
+        kopf.append(titel, knopf);
+        const raster = mk('div', 'raster');
+        sr.append(kopf, raster);
+        try { scrollTo(0, 0); } catch (e) { /* egal */ }
+        if (SC.host || matchMedia('(pointer: coarse)').matches) setTimeout(() => knopf.focus({ preventScroll: true }), 300);
+        if (!zeilen.length) { raster.replaceWith(mk('p', 'leer', 'Noch keine Einträge. Der ' + SC.pfPlus('joyclub') + '-Scan sucht im Hintergrund, sobald „Moppel-Liebhaber“ an ist.')); return; }
+        const ctx = { white: whiteList(), acc: getAccounts(), blocked: blockedIdMap() };
+        const karten = new Map();   // uid → Füller
         for (const z of zeilen.slice(0, 1000)) {
-          const r = document.createElement('div');
-          r.style.cssText = 'display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:5px 0;border-bottom:1px solid #2e3236;align-items:center';
-          const a = document.createElement('a');
-          a.href = z.url || `${location.origin}/profile/${z.uid}.${String(z.nick || 'x').toLowerCase()}.html`;
-          a.target = '_blank'; a.rel = 'noopener'; a.style.color = '#fff'; a.textContent = z.nick || z.uid;
-          const t = document.createElement('span'); t.style.cssText = 'font-size:12px;opacity:.75'; t.textContent = `${z.typ || ''} · vermessen ${de(z.fig && z.fig.at)}`;
-          const b = document.createElement('b'); b.textContent = `${lab(z.s)} · BMI ${z.bmi ? String(z.bmi).replace('.', ',') : '?'}`;
-          r.append(a, t, b);
-          liste.appendChild(r);
+          const uid = String(z.uid || '');
+          const a = mk('a', 'karte');
+          a.href = z.url || `${location.origin}/profile/${uid}.${String(z.nick || 'x').toLowerCase()}.html`;
+          const bild = mk('div', 'bild', zeichen(z.typ));
+          const alter = mk('span', 'pille alter'); alter.hidden = true;
+          bild.append(alter, mk('span', 'pille bmi', `${lab(z.s)} · ${z.bmi ? String(z.bmi).replace('.', ',') : '?'}`));
+          const text = mk('div', 'text');
+          const nick = mk('div', 'nick', z.nick || uid), info = mk('div', 'info', zeichen(z.typ)), ort = mk('div', 'ort', '');
+          text.append(nick, info, ort, mk('div', 'klein', `BMI ${z.bmi ? String(z.bmi).replace('.', ',') : '?'} · vermessen ${de(z.fig && z.fig.at)}`));
+          a.append(bild, text);
+          raster.append(a);
+          karten.set(uid, (v) => {
+            if (!v) return;
+            if (v.name) nick.textContent = v.name;
+            if (v.ages.length) {
+              info.textContent = `${v.ages.join(' / ')} Jahre ${zeichen(z.typ, v.gender)}${v.verified ? ' ✔' : ''}`;
+              const st = guestStyle({ id: uid, name: v.name || z.nick, type: z.typ || uiGenderType(v.gender), ages: v.ages, path: pathVon(a.href) }, ctx, 'Suche');
+              if (!st.none) { alter.hidden = false; alter.textContent = v.ages.join('+'); alter.style.background = st.color; alter.style.color = st.fg || (st.color === COLORS.white ? '#000' : '#fff'); a.style.outline = `3px solid ${st.color}`; a.style.outlineOffset = '-3px'; }
+            }
+            ort.textContent = [v.area, v.distance != null ? `${Math.round(v.distance)} km` : ''].filter(Boolean).join(' · ');
+            if (v.avatar) { const img = mk('img'); img.loading = 'lazy'; img.alt = ''; img.addEventListener('error', () => img.remove()); img.src = v.avatar; bild.prepend(img); }
+          });
         }
-        const zu = popupButton('Schließen', () => ov.remove(), { focus: true });
-        box.querySelector('.jaf-qu-btns').appendChild(zu);
-        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
-        ov.appendChild(box);
-        document.body.appendChild(ov);
+        // Profildaten in Paketen nachladen (Zwischenspeicher 6 h); die Liste ist sofort da und füllt sich
+        (async () => {
+          const ids = [...karten.keys()].filter((x) => /^\d+$/.test(x));
+          for (let i = 0; i < ids.length && quOffen === zu; i += 100) {
+            let m;
+            try { m = await apiUserInfo(ids.slice(i, i + 100)); } catch (e) { console.warn('[JOY+] Quallen-Liste: Profildaten', e); return; }
+            for (const [id, v] of m) { const f = karten.get(id); if (f) try { f(v); } catch (e) { /* weiter */ } }
+          }
+        })();
       }
 
       // =====================================================================
@@ -17542,7 +17610,7 @@ const __scGM = (() => {
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder, syFirstTs });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ quallenListe, uiAvatarUrl, apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder, syFirstTs });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();

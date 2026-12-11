@@ -96,3 +96,49 @@ test('JOY+: während des Hintergrundscans ist der Sichtbar-Schalter gesperrt', a
   assert.deepEqual(r.aus, { sel: false, hinweis: false });
   await ctx.close();
 });
+
+test('0.15.3: Quallen-Liste als Karten in der Seite – Bild, Alter, Ort, Entfernung aus den Profildaten, ganze Karte verlinkt', async () => {
+  const jetzt = Date.now();
+  const avatar = (n) => ({ __typename: 'ImageUIData', system_image: false, fallback_image_source_set: { source_list: [{ width: 1920, resource_path: `https://image-user.example.de/${n}/orig/a.jpg?cache=1` }, { width: 480, resource_path: `https://image-user.example.de/${n}/480/a.jpg?cache=1` }] } });
+  const api = (path, req) => {
+    if (path === '/webauth/access_token') return { json: { status_code: 200, content: { access_token: 'tok' } } };
+    if (req.url.startsWith('https://apiv2.joyclub.com/graph') && req.body && req.body.operationName === 'getUserListByIdList') {
+      return { json: { data: { userBaseInfo: { byIdList: [
+        { __typename: 'PrivateUser', profile: { __typename: 'ProfileDescription', id: 301, name: 'Frau301', verifyStatus: 'VERIFIED', age: 44, age2: null, area: 'Teststadt', distance: 12.4, gender: 'FEMALE', avatar: avatar(301) } },
+        { __typename: 'PrivateUser', profile: { __typename: 'ProfileDescription', id: 302, name: 'Frau302', verifyStatus: 'NONE', age: 61, age2: null, area: 'Anderswo', distance: 80, gender: 'FEMALE', avatar: { __typename: 'ImageUIData', system_image: true } } },
+      ] } } } };
+    }
+    return null;
+  };
+  const fakt = (id, w) => ({
+    [`f3/konto/joyclub:${id}`]: { ts: 1, by: 't', v: true }, [`f3/konto/joyclub:${id}/pf`]: { ts: 1, by: 't', v: 'joyclub' },
+    [`f3/konto/joyclub:${id}/uid`]: { ts: 1, by: 't', v: String(id) }, [`f3/konto/joyclub:${id}/nick`]: { ts: 1, by: 't', v: `Frau${id}` },
+    [`f3/konto/joyclub:${id}/typ`]: { ts: 1, by: 't', v: 'Frau' }, [`f3/konto/joyclub:${id}/url`]: { ts: 1, by: 't', v: `https://www.joyclub.de/profile/${id}.frau${id}.html` },
+    [`f3/konto/joyclub:${id}/fig`]: { ts: 1, by: 't', v: { at: jetzt, p: [{ h: 165, w, g: 'w' }] } },
+  });
+  const gm = { vaf2_settings: { 'moppel.on': { v: true, src: false } }, jaf_own_type: 'Mann', sc_f3_v: 1, sc_f3_units: { ...fakt(301, 160), ...fakt(302, 140) } };
+  const html = '<html><head></head><body data-session-user-id="9000"><main><div id="seite">Inhalt der Seite</div></main></body></html>';
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/member/', html, api, gm, init: HOOK });
+  assert.ok(await waitFor(page, () => !!window.__joy && !!window.__SC), 'Testhaken');
+  await page.evaluate(() => window.__joy.quallenListe());
+  assert.ok(await waitFor(page, () => { const h = document.getElementById('jaf-qu-liste'); return h && h.shadowRoot.querySelectorAll('.karte img').length === 1; }), 'Profildaten nachgeladen');
+  const r = await page.evaluate(() => {
+    const sr = document.getElementById('jaf-qu-liste').shadowRoot;
+    const k = [...sr.querySelectorAll('.karte')].map((a) => ({ href: a.getAttribute('href'), nick: a.querySelector('.nick').textContent, info: a.querySelector('.info').textContent,
+      ort: a.querySelector('.ort').textContent, img: (a.querySelector('img') || {}).src || '', alter: a.querySelector('.alter').hidden ? '' : a.querySelector('.alter').textContent, bmi: a.querySelector('.bmi').textContent }));
+    return { k, seite: document.getElementById('seite').style.display, inMain: document.querySelector('main').firstElementChild.id };
+  });
+  assert.equal(r.inMain, 'jaf-qu-liste', 'in der Seite, nicht als Popup');
+  assert.equal(r.seite, 'none', 'Seiteninhalt versteckt, solange die Liste offen ist');
+  assert.equal(r.k.length, 2);
+  assert.deepEqual(r.k.map((x) => x.nick), ['Frau301', 'Frau302'], 'höherer BMI zuerst');
+  assert.equal(r.k[0].href, 'https://www.joyclub.de/profile/301.frau301.html');
+  assert.match(r.k[0].info, /^44 Jahre ♀ ✔$/);
+  assert.equal(r.k[0].ort, 'Teststadt · 12 km');
+  assert.equal(r.k[0].img, 'https://image-user.example.de/301/480/a.jpg?cache=1', 'kleinste Fassung ab 480 px');
+  assert.equal(r.k[1].img, '', 'Systembild = kein Foto, Platzhalter bleibt');
+  assert.match(r.k[0].bmi, /58,8/);
+  await page.evaluate(() => document.getElementById('jaf-qu-liste').shadowRoot.querySelector('.zu').click());
+  assert.equal(await page.evaluate(() => [!!document.getElementById('jaf-qu-liste'), document.getElementById('seite').style.display]).then((x) => JSON.stringify(x)), '[false,""]', 'Schließen stellt die Seite wieder her');
+  await ctx.close();
+});
