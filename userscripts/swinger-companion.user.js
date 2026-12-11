@@ -33413,6 +33413,44 @@ const __scGM = (() => {
       if (grund) return { farbe: '#ffffff', text: grund, fg: '#000', st };
       return { farbe: st.ign ? OPA_FARBE.rot : st.farbe, text: `${st.label} · ${w.alter.join('/')}${st.ign ? ' · zu alt' : ''}`, kreuz: false, st };
     }
+    // 0.16: Farben des gemeinsamen Aufbaus aus einem Schild (Stufe, Whitelist, blockiert)
+    function ernFarben(sch) {
+      return SC.Karte.farben((sch && sch.st && sch.st.stufe) || 0, { weiss: !!(sch && sch.fg === '#000'), rot: !!(sch && (sch.kreuz || (sch.st && sch.st.ign))) });
+    }
+    // Kasten eines Mitglieds: dunkle Titelleiste, PRIVAT/KOMMERZIELL als graue Pille, Moppel/Fickliste rechts im Titel,
+    // GESCHLECHT → Bezeichnung der Stufe, ALTER → Pille in der Stufenfarbe, Rahmen um den Kasten
+    function ernKasten(it, sch, wk) {
+      const farb = sch ? ernFarben(sch) : null;
+      SC.Karte.rahmen(it, farb && farb.rahmen, { radius: getComputedStyle(it).borderRadius || '6px' });
+      const t = it.querySelector('.UniversialBox_title');
+      if (t) {
+        t.style.setProperty('background', '#1f2125', 'important');
+        t.style.setProperty('display', 'flex', 'important');
+        t.style.setProperty('align-items', 'center', 'important');
+        t.style.setProperty('gap', '6px', 'important');
+        for (const x of t.querySelectorAll('span, div')) {
+          if (x.closest('.sc-pille, .sc-ern-titel') || x.children.length) continue;
+          if (/^(privat|kommerziell|online)$/i.test(x.textContent.trim())) {
+            x.style.cssText = `${SC.Karte.PILLE};height:18px;background:#3a3b3e!important;color:#ddd!important;margin-left:${x.dataset.scErst ? '0' : 'auto'}`;
+          }
+        }
+        t.querySelector('.sc-ern-titel')?.remove();
+        const mp = [SC.Karte.moppelPille(wk.moppel), SC.Karte.fickPille(wk.fick)].filter(Boolean);
+        if (mp.length) { const b = document.createElement('span'); b.className = 'sc-ern-titel'; b.style.cssText = 'display:inline-flex;gap:4px;margin-left:auto'; b.append(...mp); t.appendChild(b); }
+      }
+      if (!sch) return;
+      for (const l of it.querySelectorAll('.mod_userbox_label')) {
+        const k = l.textContent.trim().toUpperCase(), v = l.nextElementSibling;
+        if (!v || !v.classList.contains('mod_userbox_item')) continue;
+        if (k.startsWith('ALTER')) {
+          if (!v.dataset.scAlt) v.dataset.scAlt = v.textContent.trim();
+          v.replaceChildren(SC.Karte.pille(v.dataset.scAlt, farb.alter, farb.alterText, sch.text));
+        } else if (k.startsWith('GESCHLECHT') && sch.st && sch.st.label && !(sch.fg === '#000')) {
+          const tn = [...v.childNodes].find((n) => n.nodeType === 3 && /\b(Mann|Frau|Paar)\b/.test(n.nodeValue));
+          if (tn) tn.nodeValue = tn.nodeValue.replace(/\b(Mann|Frau|Paar)\b/, sch.st.label);
+        }
+      }
+    }
     function schilderSetzen() {
       if (!gm(K_ON, true) || !R.isOn()) return;
       // Posteingang
@@ -33420,12 +33458,17 @@ const __scGM = (() => {
         const a = box.querySelector('.pn_title a[href^="profil.php"], .pn_title a.mann, .pn_title a.frau, .pn_title a.paar');
         if (!a) continue;
         box.dataset.ernSchild = '1';
-        const s = schildFuer(a.textContent.trim(), 'interaktionen');
+        const nick0 = a.textContent.trim();
+        const s = schildFuer(nick0, 'interaktionen');
+        // 0.16: gemeinsamer Aufbau – Rahmen um die Nachricht, Alterspille, Moppel/Fickliste hinter dem Nick
+        const wk = SC.Karte.wissen('eronity', nk(nick0));
+        const mp = [SC.Karte.moppelPille(wk.moppel), SC.Karte.fickPille(wk.fick)].filter(Boolean);
+        if (mp.length) { const b = document.createElement('span'); b.className = 'sc-ern-pillen'; b.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle'; b.append(...mp); a.after(b); }
         if (!s) continue;
-        box.style.setProperty('outline', `2px solid ${s.farbe}`, 'important');
-        const sch = schild(s.farbe, s.text);
-        if (s.fg) sch.style.setProperty('color', s.fg, 'important');
-        a.after(sch);
+        const farb = ernFarben(s);
+        SC.Karte.rahmen(box, farb.rahmen, { radius: '8px' });
+        const al = (wissen(nick0) || {}).alter || [];
+        if (al.length) { const p = SC.Karte.pille(al.join('/'), farb.alter, farb.alterText, s.text); p.style.setProperty('margin-left', '6px'); a.after(p); }
         if (s.kreuz) { const av = box.querySelector('.ern-av'); if (av) { const w = document.createElement('span'); w.style.cssText = 'position:relative;display:inline-flex;flex:none'; av.before(w); w.appendChild(av); kreuz(w); } }
       }
       // Online-Listen: Symbol in Stufenfarbe vor dem Namen
@@ -33447,11 +33490,22 @@ const __scGM = (() => {
         if (!a) continue;
         const nick = it.matches('a.ern-fan') ? it.querySelector('b')?.textContent.trim() : a.textContent.trim();
         const s = schildFuer(nick, it.matches('a.ern-fan') ? 'interaktionen' : 'suche');
+        const wk = SC.Karte.wissen('eronity', nk(nick));
+        // 0.16: Kästen (Suche, Fans, Kontakte) im gemeinsamen Aufbau
+        if (it.matches('.UniversialBox_type_user')) { ernKasten(it, s, wk); if (s && s.kreuz) kreuz(it); continue; }
+        if (it.matches('a.ern-fan')) {
+          const farb = s ? ernFarben(s) : null;
+          SC.Karte.rahmen(it, farb && farb.rahmen, { radius: getComputedStyle(it).borderRadius || '8px' });
+          const al = (wissen(nick) || {}).alter || [];
+          SC.Karte.stapel(it, [farb && al.length ? SC.Karte.pille(al.join('/'), farb.alter, farb.alterText, s.text) : null, SC.Karte.moppelPille(wk.moppel), SC.Karte.fickPille(wk.fick)], { ecke: 'or', abstand: 6 });
+          if (s && s.kreuz) kreuz(it);
+          continue;
+        }
         if (!s) continue;
         it.style.setProperty('outline', `2px solid ${s.farbe}`, 'important');
         const sch = schild(s.farbe, s.text);
         if (s.fg) sch.style.setProperty('color', s.fg, 'important');
-        if (it.matches('a.ern-fan')) { sch.style.cssText += ';position:absolute;top:6px;left:6px;z-index:5'; it.style.position = 'relative'; it.prepend(sch); } else it.prepend(sch);
+        it.prepend(sch);
         if (s.kreuz) kreuz(it);
       }
     }
