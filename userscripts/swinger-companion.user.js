@@ -35290,7 +35290,19 @@ const __scGM = (() => {
       return liste;
     }
     const SYMBOL = { mann: '♂', frau: '♀', paar: '⚤', andere: '⚧' };
+    // 0.16: „Dein Newsfeed“ und „Der Newsfeed wurde jetzt/um … erstellt.“ ausblenden (sagt nichts)
+    function newsfeedKopfWeg() {
+      if (location.pathname !== '/activity.php') return;
+      for (const h of document.querySelectorAll('.content_box h6')) if (/^\s*Dein Newsfeed\s*$/.test(h.textContent)) h.style.setProperty('display', 'none', 'important');
+      const tw = document.createTreeWalker(document.querySelector('.content_box') || document.body, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        if (!/^\s*Der Newsfeed wurde .{0,40}erstellt\.?\s*$/.test(n.nodeValue)) continue;
+        const el = n.parentElement;
+        if (el && el.textContent.trim() === n.nodeValue.trim()) el.style.setProperty('display', 'none', 'important'); else n.nodeValue = '';
+      }
+    }
     async function ereignisse() {
+      try { newsfeedKopfWeg(); } catch (e) { /* egal */ }
       if (!gm(K_ON, true) || location.pathname !== '/activity.php' || document.querySelector('.ern-fans')) return;
       // Gruppen und Events: Haken weg (die Seite blendet die Zeilen dann selbst aus)
       for (const id of ['cb_group_posting', 'cb_event_comment']) { const cb = document.getElementById(id); if (cb && cb.checked) cb.click(); }
