@@ -444,7 +444,7 @@ const __scGM = (() => {
     function aufWhitelist(nick, pf, s = load()) {
       const n = String(nick || '').trim().toLowerCase();
       if (!n) return '';
-      if (imHaushalt(n)) return 'Haushalt';
+      if (imHaushalt(n)) return 'Whitelist';   // 0.17: Haushalt wie jede Whitelist gekennzeichnet (Schutz bleibt)
       const wl = s.whitelist || {};
       if ((wl.names || []).some((x) => { const e = typeof x === 'string' ? { n: x } : x || {}; return String(e.n || '').trim().toLowerCase() === n && (!e.pf || e.pf === pf); })) return 'Whitelist';
       if ((wl.prefixes || []).some((p) => p && n.startsWith(String(p).trim().toLowerCase()))) return 'Whitelist (Präfix)';
@@ -712,26 +712,29 @@ const __scGM = (() => {
       return { alter: st, alterText: textFarbe(st), rahmen: rot ? ROT : weiss ? WEISS : st };
     }
     // Rahmen als Auflage über dem ganzen Element (auch über dem Bild), Form wie das Element
-    function rahmen(host, farbe, { radius = 'inherit', dicke = 3, gestrichelt = false } = {}) {
+    function rahmen(host, farbe, { radius = 'inherit', dicke = 3, gestrichelt = false, z = 6 } = {}) {
       if (!host) return null;
       let r = host.querySelector(':scope > .sc-rahmen');
       if (!farbe) { if (r) r.remove(); return null; }
       if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
       if (!r) { r = document.createElement('div'); r.className = 'sc-rahmen'; host.appendChild(r); }
       // 0.16: !important – Seiten-CSS (z. B. EroNity-Dunkelmodus „#thebody div { border-color … !important }“) darf die Farbe nicht überschreiben
-      r.style.cssText = `position:absolute;inset:0;z-index:6;pointer-events:none;box-sizing:border-box;border:${dicke}px ${gestrichelt ? 'dashed' : 'solid'} ${farbe} !important;border-radius:${radius} !important;background:transparent !important`;
+      r.style.cssText = `position:absolute;inset:0;z-index:${z};pointer-events:none;box-sizing:border-box;border:${dicke}px ${gestrichelt ? 'dashed' : 'solid'} ${farbe} !important;border-radius:${radius} !important;background:transparent !important`;
       return r;
     }
     // Pillen gestapelt in einer Ecke ('or' oben rechts, 'ur' unten rechts, 'ol', 'ul')
-    function stapel(host, pillen, { ecke = 'or', abstand = 8 } = {}) {
+    // 0.17: klasse – mehrere Stapel in einem Element (z. B. Fickliste unten links, Moppel unten rechts); z – Ebene;
+    //  ecke 'um' = unten mittig. Breite max-content (Poppen setzt Breiten auf Blöcke)
+    function stapel(host, pillen, { ecke = 'or', abstand = 8, klasse = 'sc-stapel', z = 7 } = {}) {
       if (!host) return null;
-      let b = host.querySelector(':scope > .sc-stapel');
+      let b = [...host.children].find((k) => k.dataset && k.dataset.scStapel === klasse);
       const l = (pillen || []).filter(Boolean);
       if (!l.length) { if (b) b.remove(); return null; }
       if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
-      if (!b) { b = document.createElement('div'); b.className = 'sc-stapel'; host.appendChild(b); }
-      const [v, h] = [ecke[0] === 'u' ? 'bottom' : 'top', ecke[1] === 'l' ? 'left' : 'right'];
-      b.style.cssText = `position:absolute;${v}:${abstand}px;${h}:${abstand}px;z-index:7;display:flex;flex-direction:${v === 'bottom' ? 'column-reverse' : 'column'};align-items:${h === 'left' ? 'flex-start' : 'flex-end'};gap:4px;pointer-events:none`;
+      if (!b) { b = document.createElement('div'); b.className = klasse === 'sc-stapel' ? 'sc-stapel' : 'sc-stapel ' + klasse; b.dataset.scStapel = klasse; host.appendChild(b); }
+      const [v, h] = [ecke[0] === 'u' ? 'bottom' : 'top', ecke[1] === 'l' ? 'left' : ecke[1] === 'm' ? 'mitte' : 'right'];
+      const waag = h === 'mitte' ? `left:50%;transform:translateX(-50%);flex-direction:row;` : `${h}:${abstand}px;flex-direction:${v === 'bottom' ? 'column-reverse' : 'column'};`;
+      b.style.cssText = `position:absolute;${v}:${abstand}px;${waag}z-index:${z};display:flex;width:max-content;align-items:${h === 'left' ? 'flex-start' : h === 'mitte' ? 'center' : 'flex-end'};gap:4px;pointer-events:none`;
       b.replaceChildren(...l);
       return b;
     }
@@ -774,7 +777,60 @@ const __scGM = (() => {
       p.title = titel;
       return p;
     }
-    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, rahmen, stapel, wissen, textFarbe, alterImText });
+    // 0.17: Ring um ein (rundes) Bild, wo es keinen äußeren Rahmen gibt. Whitelist: zweifarbig – vier Viertel, um 45° gedreht,
+    //  Stufenfarbe und Weiß im Wechsel. Einfarbig als outline am Element (bleibt sichtbar, auch wenn es overflow:hidden hat);
+    //  zweifarbig als Auflage im Elternelement über dem Element (conic-gradient mit Maske). farbe = null stellt zurück.
+    function ring(elm, farbe, { weiss = false, dicke = 3, abstand = 1, z = 2 } = {}) {
+      if (!elm) return null;
+      const par = elm.parentElement;
+      let r = par && [...par.children].find((k) => k.classList && k.classList.contains('sc-ring2') && k.__scFuer === elm);
+      if (!farbe) { elm.style.removeProperty('outline'); elm.style.removeProperty('outline-offset'); elm.classList.remove('sc-ring'); if (r) r.remove(); return null; }
+      elm.classList.add('sc-ring');
+      if (!weiss) {
+        if (r) r.remove();
+        elm.style.setProperty('outline', `${dicke}px solid ${farbe}`, 'important');
+        elm.style.setProperty('outline-offset', `${abstand}px`, 'important');
+        return elm;
+      }
+      elm.style.removeProperty('outline');
+      if (!par) return null;
+      if (getComputedStyle(par).position === 'static') par.style.position = 'relative';
+      if (!r) { r = document.createElement('div'); r.className = 'sc-ring2'; r.__scFuer = elm; par.appendChild(r); }
+      const o = abstand + dicke;
+      const g = `conic-gradient(from 45deg, ${farbe} 0 90deg, #fff 90deg 180deg, ${farbe} 180deg 270deg, #fff 270deg 360deg)`;
+      const m = `radial-gradient(farthest-side, transparent calc(100% - ${dicke}px), #000 calc(100% - ${dicke}px))`;
+      r.style.cssText = `position:absolute;left:${elm.offsetLeft - o}px;top:${elm.offsetTop - o}px;width:${elm.offsetWidth + 2 * o}px;height:${elm.offsetHeight + 2 * o}px;` +
+        `border-radius:50%;background:${g};-webkit-mask:${m};mask:${m};pointer-events:none;z-index:${z}`;
+      return r;
+    }
+    // 0.17: Geschlechtswort („Mann“, „Frau“, „Paar“ …) im Text eines Elements durch die Stufenbezeichnung ersetzen; wort = ''
+    //  stellt zurück. Nur das erste Vorkommen als ganzes Wort.
+    const GESCHLECHT = /\b(Mann|Frau|Paar|Männerpaar|Frauenpaar|Trans|Transsexuell|Nicht-binär)\b/;
+    function wortErsetzen(root, wort) {
+      if (!root) return null;
+      let sp = root.querySelector('.sc-wort');
+      if (!wort) { if (sp) sp.replaceWith(document.createTextNode(sp.dataset.alt || sp.textContent)); return null; }
+      if (!sp) {
+        const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = tw.nextNode())) {
+          if (n.parentElement && n.parentElement.closest('.sc-pille, .sc-stapel, .sc-alter-txt, a')) continue;
+          const mm = GESCHLECHT.exec(n.nodeValue);
+          if (!mm) continue;
+          const rest = n.splitText(mm.index);
+          rest.splitText(mm[0].length);
+          sp = document.createElement('span');
+          sp.className = 'sc-wort';
+          sp.dataset.alt = rest.nodeValue;
+          rest.replaceWith(sp);
+          break;
+        }
+        if (!sp) return null;
+      }
+      if (sp.textContent !== wort) sp.textContent = wort;
+      return sp;
+    }
+    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, rahmen, stapel, wissen, textFarbe, alterImText, ring, wortErsetzen });
   })();
 
   // =====================================================================
@@ -2218,6 +2274,36 @@ const __scGM = (() => {
       for (const [oben, unten] of leisten) if (oben <= h + 2) h = Math.max(h, unten);
       return Math.round(h);
     }
+    // 0.17: Steuerkreuz (Fire TV) in einer Liste im Shadow-DOM – die Android-WebView führt die Pfeiltasten nicht hinein.
+    //  oben/links = voriges, unten/rechts = nächstes bedienbares Element. Merkt sich das zuletzt fokussierte Element je
+    //  Schlüssel (sessionStorage), damit „Zurück“ aus einem Profil wieder dort landet und nicht oben.
+    function pfeilNav(host, sr, { schluessel = '', erst = null, verzoegerung = 400 } = {}) {
+      if (!(SC.host || matchMedia('(pointer: coarse)').matches)) return;
+      const bedienbar = () => [...sr.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        .filter((x) => !x.disabled && x.offsetParent !== null);
+      const merk = 'sc_fokus_' + schluessel;
+      setTimeout(() => {
+        const alle = bedienbar();
+        let f = null;
+        try { const i = schluessel ? +sessionStorage.getItem(merk) : NaN; if (Number.isFinite(i) && i > 0 && alle[i]) f = alle[i]; } catch (e) { /* egal */ }
+        f = f || (typeof erst === 'function' ? erst() : erst) || alle[0];
+        if (f) { f.focus({ preventScroll: !!(f === alle[0]) }); if (f !== alle[0]) try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* egal */ } }
+      }, verzoegerung);
+      if (schluessel) sr.addEventListener('focusin', () => { try { sessionStorage.setItem(merk, String(bedienbar().indexOf(sr.activeElement))); } catch (e) { /* egal */ } });
+      host.addEventListener('keydown', (e) => {
+        if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+        const akt = sr.activeElement;
+        if (akt && akt.tagName === 'INPUT' && /Left|Right/.test(e.key) && !/^(checkbox|radio|button|submit)$/i.test(akt.type || '')) return;
+        const alle = bedienbar();
+        if (!alle.length) return;
+        const i = alle.indexOf(akt), vor = /Down|Right/.test(e.key);
+        const n = i < 0 ? 0 : Math.max(0, Math.min(alle.length - 1, i + (vor ? 1 : -1)));
+        e.preventDefault(); e.stopPropagation();
+        alle[n].focus({ preventScroll: true });
+        try { alle[n].scrollIntoView({ block: 'nearest' }); } catch (err) { /* egal */ }
+      }, true);
+    }
+    SC.pfeilNav = pfeilNav;
     function liste(pf = pfHier(), ziel = null) {
       if (listeOffen) listeOffen();
       let ich = ichAktiv(pf);
@@ -2230,28 +2316,9 @@ const __scGM = (() => {
       const versteckt = [];
       if (!fest) for (const c of [...ziel.children]) if (c !== host && c.id !== 'sc-fl-host' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && !/growl/i.test(c.id || '') && c.style.display !== 'none') { versteckt.push([c, c.style.display]); c.style.display = 'none'; }
       ziel.prepend(host);
-      // 0.15 (test2): Fernbedienung/Touch (Fire TV): Fokus in die Liste, sonst kommt das Steuerkreuz nicht hinein
-      try {
-        if (SC.host || matchMedia('(pointer: coarse)').matches) setTimeout(() => {
-          const f = sr.querySelector('button, a[href], input, select, [tabindex]:not([tabindex="-1"])');
-          if (f) f.focus({ preventScroll: true });
-        }, 400);
-        // 0.15 (test3): die Android-WebView führt das Steuerkreuz nicht ins Shadow-DOM – Pfeiltasten selbst übernehmen
-        //  (oben/links = voriges, unten/rechts = nächstes bedienbares Element; links/rechts im Textfeld bleiben beim Cursor)
-        if (SC.host || matchMedia('(pointer: coarse)').matches) host.addEventListener('keydown', (e) => {
-          if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
-          const akt = sr.activeElement;
-          if (akt && akt.tagName === 'INPUT' && /Left|Right/.test(e.key) && !/^(checkbox|radio|button|submit)$/i.test(akt.type || '')) return;
-          const alle = [...sr.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-            .filter((x) => !x.disabled && x.offsetParent !== null);
-          if (!alle.length) return;
-          const i = alle.indexOf(akt), vor = /Down|Right/.test(e.key);
-          const n = i < 0 ? 0 : Math.max(0, Math.min(alle.length - 1, i + (vor ? 1 : -1)));
-          e.preventDefault(); e.stopPropagation();
-          alle[n].focus({ preventScroll: true });
-          try { alle[n].scrollIntoView({ block: 'nearest' }); } catch (err) { /* egal */ }
-        }, true);
-      } catch (e) { /* egal */ }
+      // 0.15 (test2/test3): Fernbedienung/Touch (Fire TV): Fokus in die Liste und Pfeiltasten selbst übernehmen;
+      //  0.17: nach „Zurück“ aus einem Profil wieder auf dem zuletzt fokussierten Eintrag
+      try { pfeilNav(host, sr, { schluessel: 'fl_' + pf }); } catch (e) { /* egal */ }
       // erst nach dem Aufbau messen (die leere Liste lässt ihre Ränder noch mit den Nachbarn zusammenfallen)
       if (!fest) setTimeout(() => {
         try {
@@ -12592,10 +12659,10 @@ const __scGM = (() => {
         mjFillAges(cards);
         for (const c of cards) {
           // Clubs, Veranstalter usw. bleiben ungefärbt; 0.16 (test5): Whitelist/Haushalt auch ohne Geschlechtssymbol (weißer Rahmen)
-          if (!c.path || (!c.gender && !c.eigen && !isWhiteMember(c, ctx.white))) continue;
+          if (!c.path || (!c.gender && !isWhiteMember(c, ctx.white))) continue;
           const g = Object.assign({}, c);
-          // 0.16 (test6): eigene Konten des Haushalts (z. B. SizeQueenAC) immer weiß umrahmt
-          const st = c.eigen ? { color: COLORS.white, txt: 'Haushalt', fg: '#000', group: null, j: {} } : guestStyle(g, ctx, pg.src);
+          // 0.17: eigene Konten des Haushalts wie jede Whitelist – normal eingestuft, nur der äußere Rahmen weiß
+          const st = guestStyle(g, ctx, pg.src);
           const host = c.card;
           const cell = host.parentElement || host;
           const blk = g.id && ctx.blocked.get(g.id);
@@ -12622,7 +12689,7 @@ const __scGM = (() => {
             cell.querySelector(':scope > .jaf-badge')?.remove();
             host.style.outline = '';
             clubMailZeichnen(cmIt, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), w, g.ages.join('+'),
-              [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '), { eigen: !!c.eigen });
+              [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
           }
           if (host.__jafSig !== sig) {
             host.__jafSig = sig;
@@ -12659,18 +12726,17 @@ const __scGM = (() => {
       }
       // breit: Alterspillen in einer Spalte vor dem Datum (das Datum bekommt die Breite des breitesten); schmal (Handy):
       // die Pille direkt hinter den Symbolen, damit Nick, Datum und „Schließen“ Platz behalten
-      // 0.16 (test7): eigen = Konto des Haushalts – Ring weiß wie der Rahmen, keine Alterspille (keine Stufe)
-      function clubMailZeichnen(it, farb, w, alter, titel, { eigen = false } = {}) {
+      function clubMailZeichnen(it, farb, w, alter, titel) {
         SC.Karte.rahmen(it, farb && farb.rahmen, { radius: '12px' });
         const av = it.querySelector('j-avatar-image');
-        if (av) { if (getComputedStyle(av).display === 'inline') av.style.display = 'inline-block'; SC.Karte.rahmen(av, farb && (eigen ? farb.rahmen : farb.alter), { radius: '50%' }); }
+        if (av) { if (getComputedStyle(av).display === 'inline') av.style.display = 'inline-block'; SC.Karte.rahmen(av, farb && farb.alter, { radius: '50%' }); }
         const z1 = it.querySelector('.cm-conversation-list-item__line:not(.cm-conversation-list-item__line--description)');
         const z2 = it.querySelector('.cm-conversation-list-item__line--description');
         if (!z1) return;
         const meta = z1.querySelector(':scope > .cm-conversation-list-item__meta');
         it.querySelectorAll('.sc-cm-alter, .sc-cm-pillen').forEach((x) => x.remove());
         const breit = it.getBoundingClientRect().width >= 520;
-        if (farb && meta && !eigen) {
+        if (farb && meta) {
           const p = SC.Karte.pille(alter || '?', farb.alter, farb.alterText, titel);
           p.classList.add('sc-cm-alter');
           p.style.setProperty('margin', breit ? '0 8px 0 auto' : '0 0 0 6px', 'important');
@@ -13719,7 +13785,9 @@ const __scGM = (() => {
         const raster = mk('div', 'raster');
         sr.append(kopf, raster);
         try { scrollTo(0, 0); } catch (e) { /* egal */ }
-        if (SC.host || matchMedia('(pointer: coarse)').matches) setTimeout(() => knopf.focus({ preventScroll: true }), 300);
+        // 0.17 (Fire TV): Pfeiltasten in die Karten (vorher sprang ↓ ab „Schließen“ in die Seite daneben); nach „Zurück“ aus
+        //  einem Profil wieder auf der zuletzt geöffneten Karte
+        try { SC.pfeilNav(host, sr, { schluessel: 'qu_joyclub', erst: knopf, verzoegerung: 600 }); } catch (e) { /* egal */ }
         if (!zeilen.length) { raster.replaceWith(mk('p', 'leer', 'Noch keine Einträge. Der ' + SC.pfPlus('joyclub') + '-Scan sucht im Hintergrund, sobald „Moppel-Liebhaber“ an ist.')); return; }
         const ctx = { white: whiteList(), acc: getAccounts(), blocked: blockedIdMap() };
         const karten = new Map();   // uid → Füller
@@ -20546,19 +20614,64 @@ const __scGM = (() => {
       if (jg && (blocked || c.white || c.near)) text += ` (Jg. ${jg})`;
       return { color, text, dark: color === COLORS.white || color === COLORS[2], c };
     }
-    // 0.16: Karte im gemeinsamen Aufbau – Rahmen um die Karte, „NN Jahre“ als Pille, Moppel/Fickliste oben rechts im Bild
+    // 0.16: Karte im gemeinsamen Aufbau – Rahmen um die Karte, „NN Jahre“ als Pille.
+    // 0.17 (Plan docs/poppen-layout-0.17.md): im Bild Fickliste unten links, Moppel unten rechts (oben bleiben Poppens Stift
+    //  und „Hervorgehoben“ frei); Whitelist: nur der äußere Rahmen weiß, Alterspille in der Stufenfarbe; Geschlechtswort
+    //  → Stufenbezeichnung; niedrige Ebenen, damit nichts über Poppens Leiste unten liegt
+    const POP_Z = { rahmen: 1, pillen: 2 };
+    function popStufenWort(c, s = S()) {
+      if (!c || !c.gk || !c.stage || s.on === false || !s.groups[c.gk] || !s.groups[c.gk].visual) return '';
+      return c.label || '';
+    }
     function poppenKarte(x, info, m) {
       const c = info && info.c;
-      const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!((m && m.blk && !m.unblk) || (c && c.ignore)) }) : null;
+      const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!(!(c && c.white) && ((m && m.blk && !m.unblk) || (c && c.ignore))) }) : null;
       const w = SC.Karte.wissen('poppen', x.uid);
-      const sig = [farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick, info && info.text].join('|');
+      const wort = popStufenWort(c);
+      const sig = [farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick, info && info.text, wort].join('|');
       if (x.card.__scSig === sig) return;
       x.card.__scSig = sig;
-      SC.Karte.rahmen(x.card, farb && farb.rahmen, { radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear) });
+      SC.Karte.rahmen(x.card, farb && farb.rahmen, { radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen });
       SC.Karte.alterImText(x.host, farb, info ? info.text : '');
+      SC.Karte.wortErsetzen(x.host, wort);
       const img = x.card.querySelector('img');
       const bildBox = img ? (img.closest('.ant-avatar, [class*="avatar"], [class*="image"], picture') || img.parentElement) : x.card;
-      SC.Karte.stapel(bildBox, [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)], { ecke: 'or', abstand: 6 });
+      bildBox.querySelector(':scope > .sc-stapel:not([data-sc-stapel])')?.remove();   // Stapel oben rechts aus 0.16
+      SC.Karte.stapel(bildBox, [SC.Karte.fickPille(w.fick)], { ecke: 'ul', abstand: 8, klasse: 'sc-st-fick', z: POP_Z.pillen });
+      SC.Karte.stapel(bildBox, [SC.Karte.moppelPille(w.moppel)], { ecke: 'ur', abstand: 8, klasse: 'sc-st-moppel', z: POP_Z.pillen });
+    }
+    // 0.17 (Plan C): Posteingang – Ring ums Bild, Alter als kleine Pille unten mittig auf dem Bild, Moppel/Fickliste hinter dem
+    //  Nick; kein Zeilenrahmen. Poppens eigenes Team bleibt unmarkiert.
+    function inboxDeko(x, info, m) {
+      const c = info && info.c;
+      const nameEl = x.card.querySelector('span[title]');
+      const img = x.card.querySelector('img');
+      const box = img ? (img.closest('[class*="avatar"], [class*="Avatar"]') || img.parentElement) : null;
+      const team = /community|poppen[- ]?team|support/i.test(x.nick || '');
+      const farb = info && !team ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !(c && c.white) && !!((m && m.blk && !m.unblk) || (c && c.ignore)) }) : null;
+      const w = team ? { moppel: 0, fick: '' } : SC.Karte.wissen('poppen', x.uid);
+      const ages = (x.ages && x.ages.length ? x.ages : (m && m.ages) || []).join('/');
+      const sig = [farb && farb.rahmen, farb && farb.alter, ages, w.moppel, w.fick].join('|');
+      if (x.card.__scSig === sig) return;
+      x.card.__scSig = sig;
+      if (box) {
+        SC.Karte.ring(box, farb && (c && c.white ? farb.alter : farb.rahmen), { weiss: !!(c && c.white), z: POP_Z.pillen });
+        const wrap = box.parentElement || box;
+        const ap = farb && ages ? SC.Karte.pille(ages, farb.alter, farb.alterText, (info && info.text) || '') : null;
+        if (ap) { ap.style.setProperty('height', '16px'); ap.style.setProperty('padding', '0 6px'); ap.style.setProperty('font-size', '11px', 'important'); }
+        SC.Karte.stapel(wrap, [ap], { ecke: 'um', abstand: -6, klasse: 'sc-st-alter', z: POP_Z.pillen });
+      }
+      if (nameEl) {
+        nameEl.parentElement.querySelector(':scope > .sc-inbox-pillen')?.remove();
+        const pl = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
+        if (pl.length) {
+          const g = document.createElement('span');
+          g.className = 'sc-inbox-pillen';
+          g.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;width:max-content;flex:none';
+          g.append(...pl.map((p) => { p.style.setProperty('height', '16px'); p.style.setProperty('padding', '0 6px'); return p; }));
+          nameEl.after(g);
+        }
+      }
     }
     function putMark(host, info, cls = 'vaf-mark') {
       if (!host) return;
@@ -20803,7 +20916,7 @@ const __scGM = (() => {
           if (m && (!x.g || !x.g.length)) x.g = m.g || [];
           if (x.uid && x.ages.length && !x.inbox && (!m || !m.ageAt || m.ageAt !== isoDay(new Date()))) m = await seen(x, ps.src);
           const info = markInfo(x, ps.src, m);
-          if (x.inbox) putMark(x.card, info);
+          if (x.inbox) { putMark(x.card, null); inboxDeko(x, info, m); }   // 0.17: Plan C
           else { putMark(x.host, null); poppenKarte(x, info, m); }   // 0.16: gemeinsamer Aufbau
           const c = info && info.c;
           weg.push({ el: x.card, gk: c && c.gk, weg: !!(c && c.gk && s.on !== false && s.groups[c.gk].visual && c.stage === 3 && !c.white && !c.unclear && !(x.uid && fl.has(String(x.uid)))) });
@@ -20895,6 +21008,42 @@ const __scGM = (() => {
       const text = poppenMeta ? label : `${label} ${ages.join('/')}`;
       return { text, color, dark: color === COLORS[2] };
     }
+    // 0.17 (Plan A): Benachrichtigungen und Glocken-Liste – Ring ums Bild (Stufenfarbe; Whitelist zweifarbig), Pillen hinter dem
+    //  Nick: Alter, Moppel, Fickliste. Kein Rahmen um die Zeile. false = nicht einstufbar (dann die alte Textmarke)
+    function notifZeile(a) {
+      let row = a;
+      for (let k = 0; k < 8 && row.parentElement; k++) { row = row.parentElement; if (row.querySelector('img') && /\d+\s*Jahre|·/.test(row.textContent || '')) break; }
+      return row;
+    }
+    function notifDeko(a, nick, m) {
+      const row = notifZeile(a);
+      const rtxt = (row && row.textContent) || '';
+      let x = m && (m.ages || []).length ? { ...m, nick } : null;
+      if (!x) {
+        const pm = rtxt.match(/(Mann|Frau|Paar|Trans|Transsexuell|Nicht[- ]binär)\s*·\s*(\d+)(?:\s*[/+&]\s*(\d+))?\s*Jahre/);
+        if (pm) x = { nick, uid: m && m.uid, ages: [Number(pm[2]), Number(pm[3] || 0)].filter(Boolean), g: genderFromText(pm[1]) };
+      }
+      if (!x || !(x.ages || []).length) return false;
+      const s = S();
+      const c = classify(x, 'Benachrichtigungen', s);
+      if (!c.gk) return false;
+      const visual = s.on !== false && s.groups[c.gk].visual;
+      if (!visual && !c.white) return false;
+      const farb = SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) });
+      const img = row && row.querySelector('img');
+      const box = img ? (img.closest('[class*="avatar"], [class*="Avatar"]') || img.parentElement) : null;
+      if (box) SC.Karte.ring(box, c.white ? farb.alter : farb.rahmen, { weiss: !!c.white, z: POP_Z.pillen });
+      const w = SC.Karte.wissen('poppen', x.uid);
+      const pillen = [SC.Karte.pille(x.ages.join('/'), farb.alter, farb.alterText, c.reason || c.label), SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
+      const g = document.createElement('span');
+      g.className = 'sc-notif-pillen';
+      g.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;width:max-content';
+      g.append(...pillen.map((p) => { p.style.setProperty('height', '18px'); p.style.setProperty('padding', '0 7px'); return p; }));
+      a.after(g);
+      const wort = popStufenWort(c, s);
+      if (wort && row) SC.Karte.wortErsetzen(row, wort);
+      return true;
+    }
     function notifScopes() {
       if (/^\/notifications/.test(location.pathname)) return [document.body];
       return [...document.querySelectorAll('.ant-modal-content, .ant-drawer-content, .ant-popover-inner')].filter((x) => x.offsetParent !== null);
@@ -20915,13 +21064,15 @@ const __scGM = (() => {
           if (norm(nick) === meL) continue;
           try {
             const m = await Members.byNick(nick);
-            const tag = notifTag(nick, m, a);
-            if (!tag) continue;
-            const span = document.createElement('span');
-            span.className = 'vaf-mark vaf-notif-mark';
-            span.textContent = tag.text;
-            span.style.cssText = `background:${tag.color};color:${tag.dark ? '#111' : '#fff'};margin-left:6px;vertical-align:middle`;
-            a.after(span);
+            if (!notifDeko(a, nick, m)) {
+              const tag = notifTag(nick, m, a);
+              if (!tag) continue;
+              const span = document.createElement('span');
+              span.className = 'vaf-mark vaf-notif-mark';
+              span.textContent = tag.text;
+              span.style.cssText = `background:${tag.color};color:${tag.dark ? '#111' : '#fff'};margin-left:6px;vertical-align:middle`;
+              a.after(span);
+            }
           } catch {}
         }
       }
@@ -33436,7 +33587,7 @@ const __scGM = (() => {
       const n = nk(nick);
       if (!n) return '';
       if (n === nk(ichNick())) return 'Du selbst';
-      { const w = R.aufWhitelist(nick, 'eronity', s); if (w) return typeof w === 'string' ? w : 'Whitelist'; }      // 0.16: „Haushalt“ statt „Whitelist“
+      if (R.aufWhitelist(nick, 'eronity', s)) return 'Whitelist';   // 0.17: Haushalt ohne Sonderbehandlung – wie jede Whitelist
       if (kurz('ern_fl_nicks', () => SC.gm('ern_fl_nicks', {}) || {})[n]) return 'Fickliste';
       if (kurz('ern_kontakte', () => SC.gm('ern_kontakte', {}) || {})[n]) return 'Kontakt';
       if (kurz('p6', p6Nicks)[n]) return 'P6';
