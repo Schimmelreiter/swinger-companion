@@ -32647,7 +32647,8 @@ const __scGM = (() => {
           if (ign) l.append(schild(OPA_FARBE.rot, 'blockiert'), Object.assign(document.createElement('span'), { textContent: 'steht auf Deiner EroNity-Ignore-Liste' }));
           else if (wl) { const w = schild('#ffffff', grund); w.style.setProperty('color', '#000', 'important'); l.append(w, Object.assign(document.createElement('span'), { textContent: (st ? `${st.label} \u00b7 ${alter.join('/')} \u2013 ` : '') + 'wird nie blockiert' })); }
           else if (st) l.append(schild(st.ign ? OPA_FARBE.rot : st.farbe, `${st.label} \u00b7 ${alter.join('/')}`), Object.assign(document.createElement('span'), { textContent: st.ign ? 'w\u00fcrde blockiert: \u201eIgnorieren ab\u201c erreicht' : 'unter der Grenze' }));
-          else l.append(Object.assign(document.createElement('span'), { textContent: info.typ ? 'Profiltyp nicht eingeteilt' : 'Alter unbekannt' }));
+          // 0.16: ohne Altersangabe hieß es fälschlich „Profiltyp nicht eingeteilt“
+          else l.append(Object.assign(document.createElement('span'), { textContent: !alter.length ? 'Alter nicht angegeben – keine Einstufung' : !info.typ ? 'Profiltyp unbekannt' : 'Profiltyp nicht eingeteilt' }));
           const frei = true /* 0.14.2: Blockieren ohne Freigabe */;
           const bk = opaKnopf('Blockieren');
           bk.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); if (frei && !ign && !wl) blockStarten([{ n }], true); }, true);
