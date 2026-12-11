@@ -22460,7 +22460,19 @@ const __scGM = (() => {
         if (mopOn()) item.before(mk('vaf-pm-xxl', `${xxlName()}-Liste`, () => { location.href = XXL_PATH + '#' + XXL_HASH; }, `<span style="display:inline-flex;font-size:18px">${xxlIconSvg(mopSeek())}</span>`));
         item.before(mk('vaf-pm-scan', SC.pfPlus('poppen') + '-Scan', () => openScanPopup(), SC.scanSymbol('poppen', 18)));   // 0.16: Seitensymbol mit Lupe
         const esP = SC.einstellungenLink('poppen', SC.pfPlus('poppen') + '-Einstellungen');
-        item.after(mk('vaf-pm-conf', esP.label, esP.oeffnen || (() => goHash('opa-schutz')), oldManPenSvg()));
+        // 0.16: Symbol der Einstellungen = Poppen-Herz (wie beim Scan) mit dem Stift von „Profil bearbeiten“ unten rechts
+        const confIcon = (() => {
+          try {
+            const pen = item.querySelector('svg');
+            const lg = document.querySelector('a[href="/"] img[src*="logo"]');
+            if (!pen || !lg || !lg.src) return oldManPenSvg();
+            const p2 = pen.cloneNode(true);
+            p2.setAttribute('width', '12'); p2.setAttribute('height', '12');
+            p2.setAttribute('style', 'position:absolute;right:-4px;bottom:-4px;width:12px;height:12px;filter:drop-shadow(0 0 1px #111) drop-shadow(0 0 1px #111)');
+            return `<span style="position:relative;display:inline-block;width:18px;height:18px;vertical-align:middle;flex:none"><img src="${SC.esc(lg.src)}" width="18" height="18" alt="" style="display:block;object-fit:contain">${p2.outerHTML}</span>`;
+          } catch (e) { return oldManPenSvg(); }
+        })();
+        item.after(mk('vaf-pm-conf', esP.label, esP.oeffnen || (() => goHash('opa-schutz')), confIcon));
         // Schalter vor „Unsichtbar“
         const inv = leafWithText(pop, 'Unsichtbar');
         if (inv) {
