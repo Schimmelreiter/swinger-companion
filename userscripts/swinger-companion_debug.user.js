@@ -33534,32 +33534,74 @@ const __scGM = (() => {
     }
     // 0.10.1: die Ignorierliste ist geblättert (10 je Seite, ?start=10,20,…; bei SizeQueenAC 63 Seiten). Bis 0.10.0 las das
     // Skript nur die erste Seite. fund(e) → true beendet das Lesen; Rückgabe { liste, treffer, start } (start: Seite des Treffers)
-    const ignoreSeite = async (start) => new DOMParser().parseFromString(await fetch('ignore.php' + (start ? '?start=' + start : ''), { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
+    // 0.16 (test6): eine Seite bis zu dreimal versuchen („Failed to fetch“ brach vorher den ganzen Abgleich ab)
+    const ignoreSeite = async (start) => {
+      let fehler;
+      for (let v = 0; v < 3; v++) {
+        try {
+          const r = await fetch('ignore.php' + (start ? '?start=' + start : ''), { credentials: 'same-origin' });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return new DOMParser().parseFromString(await r.text(), 'text/html');
+        } catch (e) { fehler = e; await SC.sleep(1500 * (v + 1)); }
+      }
+      throw fehler;
+    };
     // 0.16 (test5): höchstens 400 Seiten = 4000 Einträge schnitt längere Listen ab (Konto 2: über 10 000) – die fehlenden
     //  landeten wieder in der Warteliste („war schon blockiert“). Jetzt bis 5000 Seiten; stopp(neu) beendet früher (kurzer Abgleich)
     async function ignoreAlle(fund, stopp) {
       const liste = [], gesehen = new Set();
       let start = 0, schritt = 0, max = 0;
+      let luecken = 0;
       for (let i = 0; i < 5000; i++) {
-        const d = await ignoreSeite(start);
+        let d;
+        // 0.16 (test6): eine Seite, die auch nach drei Versuchen nicht kommt, auslassen und weiterlesen (Lücke merken)
+        try { d = await ignoreSeite(start); } catch (e) {
+          if (!schritt || !max || ++luecken > 20) throw e;
+          start += schritt; if (start > max) break; continue;
+        }
         const alle = ignoreEintraege(d);
         if (!schritt) schritt = alle.length || 10;
         const neu = alle.filter((e) => { const k = e.id || nk(e.nick); if (!k || gesehen.has(k)) return false; gesehen.add(k); return true; });
         for (const e of neu) { liste.push(e); if (fund && fund(e)) return { liste, treffer: e, start, schritt }; }
-        if (stopp && stopp(neu)) return { liste, treffer: null, start: -1, schritt, kurz: true, max };
+        if (stopp && stopp(neu)) return { liste, treffer: null, start: -1, schritt, kurz: true, max, luecken };
         for (const a of d.querySelectorAll('a[href*="start="]')) if (/ignore\.php/.test(a.getAttribute('href') || '')) max = Math.max(max, +(/start=(\d+)/.exec(a.getAttribute('href')) || [0, 0])[1]);
         if (!neu.length || start + schritt > max) break;
         start += schritt;
       }
-      return { liste, treffer: null, start: -1, schritt };
+      return { liste, treffer: null, start: -1, schritt, luecken };
     }
     try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo, einreihen, scanStand: () => scanStand(), bstNeu: (o, n) => bstNeu(o, n) }); } catch (e) { /* nur für die Tests */ }
     // 0.16 (test5): kurzer Abgleich alle 30 Minuten (bis zur ersten Seite ohne neuen Eintrag, ergänzt die Liste), voller Abgleich
     //  einmal am Tag (ersetzt die Liste, damit auch von Hand Entsperrte verschwinden)
-    async function ignoreAbgleichen({ voll = Date.now() - (SC.gm('ern_ign_voll_at', 0) || 0) > 864e5 } = {}) {
+    // 0.16 (test6): nur ein Abgleich zur Zeit – Seitenstart, Hintergrundscan, Blockier-Lauf und Zahlen riefen ihn parallel auf
+    //  (doppelte Abrufe). Im selben Tab teilen sich alle Aufrufer den laufenden Abgleich, über Tabs hinweg sperrt ern_ign_lock
+    let ignLauf = null;
+    function ignoreAbgleichen(opt = {}) {
+      if (ignLauf) return ignLauf;
+      const lock = SC.gm('ern_ign_lock', null);
+      if (lock && lock.tab !== SC.TAB_ID && Date.now() - (lock.puls || 0) < 60000) return Promise.resolve(ignoriert());
+      SC.gs('ern_ign_lock', { tab: SC.TAB_ID, puls: Date.now() });
+      const puls = setInterval(() => SC.gs('ern_ign_lock', { tab: SC.TAB_ID, puls: Date.now() }), 20000);
+      ignLauf = ignoreAbgleichenLauf(opt).finally(() => { clearInterval(puls); SC.gs('ern_ign_lock', null); ignLauf = null; });
+      return ignLauf;
+    }
+    // 0.16 (test6): nach jedem Abgleich die Warteliste gegen die Ignorierliste bereinigen – auch wenn der Blockier-Lauf steht
+    function warteBereinigen(ign = ignoriert()) {
+      const q = SC.gm('ern_block_queue', []) || [];
+      const rest = q.filter((x) => x && x.n && !ign[nk(x.n)]);
+      if (rest.length === q.length) return 0;
+      SC.gs('ern_block_queue', rest);
+      const b = SC.gm('ern_block_stand', null);
+      if (b) { b.gesamt = (b.done || 0) + (b.fail || 0) + rest.length; SC.gs('ern_block_stand', b); }
+      SC.Dbg.add('eronity', 'Warteliste bereinigt', { weg: q.length - rest.length, rest: rest.length }, true);
+      return q.length - rest.length;
+    }
+    async function ignoreAbgleichenLauf({ voll = Date.now() - (SC.gm('ern_ign_voll_at', 0) || 0) > 864e5 } = {}) {
       const alt = voll ? {} : Object.assign({}, ignoriert());
       const bekannt = (e) => !!alt[nk(e.nick)];
       const r = await ignoreAlle(null, voll ? null : (neu) => neu.length > 0 && neu.every(bekannt));
+      // mit Lücken (Seiten ausgelassen) nicht ersetzen, sondern ergänzen – sonst fehlen deren Einträge bis morgen
+      if (voll && r.luecken) { Object.assign(alt, ignoriert()); voll = false; }
       const liste = alt;
       // Reihenfolge der Liste auf EroNity ist nicht sicher bekannt: beim kurzen Abgleich auch die letzte Seite lesen
       if (r.kurz && r.max > 0) { try { r.liste.push(...ignoreEintraege(await ignoreSeite(r.max))); } catch (e) { /* nächstes Mal */ } }
@@ -33572,6 +33614,7 @@ const __scGM = (() => {
       }
       SC.gs(K_IGN, liste); kurzWeg(K_IGN);
       SC.gs('ern_ign_at', Date.now());
+      try { warteBereinigen(liste); } catch (e) { /* egal */ }
       return liste;
     }
     function ignoreBeiBedarf() {
@@ -34449,10 +34492,15 @@ const __scGM = (() => {
       const h2 = await fetch('ignore.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then((r) => r.text());
       const d2 = new DOMParser().parseFromString(h2, 'text/html');
       const drin = ignoreEintraege(d2).some((e) => nk(e.nick) === nk(nick));
-      const meldung = (d2.querySelector('.content_box .tellerror, .content_box .tellinfo, .content_box .tellhint, .content_box .tellok') || {}).textContent || '';
+      const meldung = (d2.querySelector('.content_box .tellerror, .content_box .tellinfo, .content_box .tellhint, .content_box .tellok, .content_box [class*="tell"]') || {}).textContent || '';
+      // 0.16 (test6): „bereits auf deiner Ignoreliste“ steht nicht immer in einer der tell-Klassen – im ganzen Kasten suchen
+      if (/bereits auf deiner Ignoreliste/i.test((d2.querySelector('.content_box') || {}).textContent || '')) {
+        const ign0 = ignoriert(); ign0[nk(nick)] = { nick, at: Date.now(), von: 'eronity-sc' }; SC.gs(K_IGN, ign0); kurzWeg(K_IGN);
+        return { ok: true, schon: true };
+      }
       // Erfolg: Name steht in der Liste (erste Seite) oder EroNity meldet Erfolg ohne Fehlermeldung (lange, geblätterte Listen)
       const ok = drin || (!!d2.querySelector('.content_box .tellok') && !d2.querySelector('.content_box .tellerror'));
-      if (!ok) return { ok: false, msg: meldung.replace(/\s+/g, ' ').trim().slice(0, 160) || 'nicht in der Liste' };
+      if (!ok) return { ok: false, msg: meldung.replace(/\s+/g, ' ').trim().slice(0, 160) || 'nicht in der Liste', weich: !meldung.trim() };
       // 0.10.1: „Mitglied bereits auf deiner Ignoreliste“ kommt ebenfalls als Erfolg (tellok) – eigener Fall
       const schon = /bereits auf deiner Ignoreliste/i.test(meldung);
       const ign = ignoriert(); ign[nk(nick)] = { nick, at: Date.now(), von: 'eronity-sc' }; SC.gs(K_IGN, ign); kurzWeg(K_IGN);
@@ -34508,6 +34556,8 @@ const __scGM = (() => {
     //  aus dem Profil die ganze Warteliste (bei Konto 2 über 8.000 Einträge) und setzte die Zähler zurück. Einzelne
     //  Blockierungen kommen nach vorn, ein laufender Stand wird mit seinen Zählern weitergeführt.
     function einreihen(neu, { vorne = false, still = false, man = null } = {}) {
+      const ign = ignoriert();
+      neu = neu.filter((x) => x && x.n && !ign[nk(x.n)]);   // 0.16 (test6): schon Ignorierte gar nicht erst einreihen
       const alt = SC.gm(K_BQ, []) || [];
       const neuK = new Set(neu.map((x) => nk(x.n))), altK = new Set(alt.map((x) => nk(x && x.n)));
       const q = vorne ? [...neu, ...alt.filter((x) => x && !neuK.has(nk(x.n)))] : [...alt, ...neu.filter((x) => !altK.has(nk(x.n)))];
@@ -34604,7 +34654,9 @@ const __scGM = (() => {
             st.fail++; fehlerFolge++; st.fehler = r.msg;   // 0.15: ohne Nick (Anzeige)
             // 0.15: ein Mitglied, das EroNity nicht findet (umbenannt, gelöscht), wird verworfen; angehalten wird nur bei
             //  fehlendem Formular (abgemeldet) oder fünf Fehlern hintereinander – nicht mehr schon beim ersten
-            if (r.hart || fehlerFolge >= 5) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; break; }
+            // 0.16 (test6): „nicht in der Liste“ ohne Meldung von EroNity (lange Liste, der Name steht nicht auf Seite 1) hielt den
+            //  Lauf nach fünfmal an – das klärt der nächste Abgleich; angehalten wird dann erst nach 20 hintereinander
+            if (r.hart || fehlerFolge >= (r.weich ? 20 : 5)) { st.running = false; st.why = 'angehalten nach Fehler: ' + st.fehler; break; }
           }
           ausWarteliste(x);
           bstSchreiben(st);

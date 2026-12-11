@@ -46,6 +46,30 @@ test('eroNity: alle Seiten der Ignorierliste, Suche hält beim Treffer an', asyn
   await ctx.close();
 });
 
+// 0.16 (test6): eine Seite, die zweimal scheitert, wird wiederholt; eine, die immer scheitert, ausgelassen (Lücke)
+test('eroNity: Ignorierliste – Wiederholung und ausgelassene Seite', async () => {
+  const versuche = {};
+  const { page, ctx } = await openPage(browser, {
+    url: 'https://www.eronity.com/start.php',
+    init: 'window.__scEroTest = (x) => { window.__ero = x; };',
+    api: (path, { query }) => {
+      if (path !== '/ignore.php') return null;
+      const st = +(query.start || 0);
+      versuche[st] = (versuche[st] || 0) + 1;
+      if (st === 30 && versuche[st] <= 2) return { status: 500, contentType: 'text/html', body: 'kaputt' };
+      if (st === 60) return { status: 503, contentType: 'text/html', body: 'kaputt' };
+      return { contentType: 'text/html', body: seite(st, 95) };
+    },
+  });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!window.__ero))) await wait(100);
+  const r = await page.evaluate(async () => { const x = await window.__ero.ignoreAlle(); return [x.liste.length, x.luecken]; });
+  assert.deepEqual(r, [85, 1]);
+  assert.equal(versuche[30], 3);
+  assert.equal(versuche[60], 3);
+  await ctx.close();
+});
+
 test('eroNity: eigener Nick aus dem mobilen Menü', async () => {
   const html = '<html><body><nav class="mobmenu"><a href="profil.php?n=Mein%20Name">Mein Profil</a><a href="mails.php">Post</a><a href="logout.php">Logout</a></nav>' +
     '<div class="content_box"><a href="profil.php?n=Fremd">Fremd</a></div></body></html>';
