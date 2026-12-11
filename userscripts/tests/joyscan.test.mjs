@@ -121,11 +121,11 @@ test('0.15.3: Quallen-Liste als Karten in der Seite – Bild, Alter, Ort, Entfer
   const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/member/', html, api, gm, init: HOOK });
   assert.ok(await waitFor(page, () => !!window.__joy && !!window.__SC), 'Testhaken');
   await page.evaluate(() => window.__joy.quallenListe());
-  assert.ok(await waitFor(page, () => { const h = document.getElementById('jaf-qu-liste'); return h && h.shadowRoot.querySelectorAll('.karte img').length === 1; }), 'Profildaten nachgeladen');
+  assert.ok(await waitFor(page, () => { const h = document.getElementById('jaf-qu-liste'); return h && h.shadowRoot.querySelectorAll('.bild[data-src]').length === 1; }), 'Profildaten nachgeladen');
   const r = await page.evaluate(() => {
     const sr = document.getElementById('jaf-qu-liste').shadowRoot;
     const k = [...sr.querySelectorAll('.karte')].map((a) => ({ href: a.getAttribute('href'), nick: a.querySelector('.nick').textContent, info: a.querySelector('.info').textContent,
-      ort: a.querySelector('.ort').textContent, img: (a.querySelector('img') || {}).src || '', alter: a.querySelector('.alter').hidden ? '' : a.querySelector('.alter').textContent, bmi: a.querySelector('.bmi').textContent }));
+      ort: a.querySelector('.ort').textContent, img: a.querySelector('.bild').dataset.src || '', alter: a.querySelector('.alter').hidden ? '' : a.querySelector('.alter').textContent, bmi: a.querySelector('.bmi').textContent }));
     return { k, seite: document.getElementById('seite').style.display, inMain: document.querySelector('main').firstElementChild.id };
   });
   assert.equal(r.inMain, 'jaf-qu-liste', 'in der Seite, nicht als Popup');

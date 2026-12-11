@@ -13428,7 +13428,7 @@ const __scGM = (() => {
               if (!st.none) { alter.hidden = false; alter.textContent = v.ages.join('+'); alter.style.background = st.color; alter.style.color = st.fg || (st.color === COLORS.white ? '#000' : '#fff'); a.style.outline = `3px solid ${st.color}`; a.style.outlineOffset = '-3px'; }
             }
             ort.textContent = [v.area, v.distance != null ? `${Math.round(v.distance)} km` : ''].filter(Boolean).join(' · ');
-            if (v.avatar) { const img = mk('img'); img.loading = 'lazy'; img.alt = ''; img.addEventListener('error', () => img.remove()); img.src = v.avatar; bild.prepend(img); }
+            if (v.avatar) { const img = mk('img'); img.loading = 'lazy'; img.alt = ''; img.addEventListener('error', () => img.remove()); img.src = v.avatar; bild.dataset.src = v.avatar; bild.prepend(img); }
           });
         }
         // Profildaten in Paketen nachladen (Zwischenspeicher 6 h); die Liste ist sofort da und füllt sich
