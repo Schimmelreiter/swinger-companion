@@ -127,12 +127,16 @@ test('0.15.3: Quallen-Liste als Karten in der Seite – Bild, Alter, Ort, Entfer
     const k = [...sr.querySelectorAll('.karte')].map((a) => ({ href: a.getAttribute('href'), nick: a.querySelector('.nick').textContent, info: a.querySelector('.info').textContent,
       ort: a.querySelector('.ort').textContent, img: a.querySelector('.bild').dataset.src || '', alter: a.querySelector('.alter').hidden ? '' : a.querySelector('.alter').textContent, bmi: a.querySelector('.bmi').textContent }));
     return { k, seite: document.getElementById('seite').style.display, inMain: document.querySelector('main').firstElementChild.id, hash: location.hash,
-      klein: sr.querySelector('.klein').textContent, kopfPos: getComputedStyle(sr.querySelector('.kopf')).position };
+      klein: sr.querySelector('.klein').textContent, kopfPos: getComputedStyle(sr.querySelector('.kopf')).position,
+      ortMobil: (() => { const cs = getComputedStyle(sr.querySelector('.ort')); return [cs.whiteSpace, cs.webkitLineClamp || cs.getPropertyValue('-webkit-line-clamp')]; })() };
   });
   assert.equal(r.inMain, 'jaf-qu-liste', 'in der Seite, nicht als Popup');
   assert.equal(r.hash, '#sc-quallen', 'eigener Verlaufseintrag, damit „Zurück“ aus dem Profil auf die Liste führt');
   assert.match(r.klein, /^vermessen \d\d\.\d\d\.$/, 'kurzes Datum, BMI steht schon oben rechts');
   assert.equal(r.kopfPos, 'sticky');
+  await page.setViewportSize({ width: 400, height: 800 });
+  const ort = await page.evaluate(() => { const cs = getComputedStyle(document.getElementById('jaf-qu-liste').shadowRoot.querySelector('.ort')); return [cs.whiteSpace, cs.getPropertyValue('-webkit-line-clamp')]; });
+  assert.deepEqual(ort, ['normal', '2'], 'Ort mobil zweizeilig');
   assert.equal(r.seite, 'none', 'Seiteninhalt versteckt, solange die Liste offen ist');
   assert.equal(r.k.length, 2);
   assert.deepEqual(r.k.map((x) => x.nick), ['Frau301', 'Frau302'], 'höherer BMI zuerst');

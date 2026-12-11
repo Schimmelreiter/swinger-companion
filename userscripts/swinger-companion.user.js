@@ -13352,8 +13352,6 @@ const __scGM = (() => {
         .zu { flex: none; border: 0; border-radius: 999px; background: #c71b1b; color: #fff; font: 700 15px system-ui, sans-serif; padding: 8px 18px; cursor: pointer; }
         .zu:focus-visible, .karte:focus-visible { outline: 3px solid #ffb74d; outline-offset: 2px; }
         .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
-        @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; }
-          .ort { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
         .karte { position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: #1f2124; color: inherit; text-decoration: none; }
         .bild { position: relative; aspect-ratio: 1 / 1; background: #2e3236; display: flex; align-items: center; justify-content: center; font-size: 56px; color: #6b7177; }
         .bild img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -13365,7 +13363,10 @@ const __scGM = (() => {
         .info, .ort, .klein { color: #b7bcc1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .klein { font-size: 12px; opacity: .8; }
         .leer { opacity: .75; }
-        .mehr { height: 1px; }`;
+        .mehr { height: 1px; }
+        @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } h1 { font-size: 24px; }
+          .text .nick { font-size: 16px; }
+          .text .ort { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }`;
       let quOffen = null;
       const QU_HASH = '#sc-quallen';
       // nach „Zurück“ aus einem Profil: Liste wieder öffnen
