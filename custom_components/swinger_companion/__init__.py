@@ -853,6 +853,15 @@ async def _handle_f3media(hass: HomeAssistant, payload: dict[str, Any]) -> dict[
             up = str(payload.get("up") or "")
             if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", up):
                 return {"ok": False, "error": "up"}
+            if payload.get("abort"):
+                # 0.26.1: abgebrochener Upload (im Skript abgewählt) – Teilstücke sofort löschen
+                def _weg() -> int:
+                    n = 0
+                    for f in (f3m.base / ".parts").glob(f"vid-{up}.*"):
+                        f.unlink(missing_ok=True)
+                        n += 1
+                    return n
+                return {"ok": True, "removed": await hass.async_add_executor_job(_weg)}
             raw = parse_part(payload.get("mime"), payload.get("data"))
             i = payload.get("i")
             if raw is None or not isinstance(i, int) or i < 0:

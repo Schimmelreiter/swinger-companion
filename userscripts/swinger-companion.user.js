@@ -1251,7 +1251,10 @@ const __scGM = (() => {
       await teile(async (bytes, i, last, mime) => {
         // HA nimmt höchstens 6 MB je Stück: große HLS-Stücke weiter teilen
         for (let off = 0; off < bytes.length; off += VPART) {
-          if (!noch()) throw new Error('abgewählt');      // 0.16: Auswahl inzwischen zurückgenommen
+          if (!noch()) {      // 0.16: Auswahl inzwischen zurückgenommen – Teilstücke in Home Assistant gleich wegräumen
+            if (n) { try { await SC.haFrage(adr, { kind: 'f3vid', up, abort: true }); } catch (e) { /* räumt HA später selbst auf */ } }
+            throw new Error('abgewählt');
+          }
           const ende = !!last && off + VPART >= bytes.length;
           const r = await SC.haFrage(adr, { kind: 'f3vid', up, i: n++, last: ende, mime: mime === 'video/mp4' ? 'video/mp4' : 'video/mp2t', data: SC.b64(bytes.subarray(off, off + VPART)) });
           if (!r || !r.ok) throw new Error((r && r.error) || 'Video abgelehnt');
@@ -7465,6 +7468,8 @@ const __scGM = (() => {
         if (g.nonProfile) return { none: true, group: null, j: {} };
         const j = judge({ type: g.type, ages: g.ages }, src);
         const grp = j.group || groupOfReg(g);
+        // 0.16 (test4): Whitelist/Haushalt immer weiß umrahmt, auch wenn die Gruppe (z. B. Frauen) nicht eingefärbt wird
+        if (CONFIG.ON && !g.anon && (g.name || g.id) && isWhiteMember(g, ctx.white) && (!grp || !CONFIG.GROUPS[grp].visual)) return { color: COLORS.white, txt: 'Whitelist', fg: '#000', group: grp, j };
         if (!grp || !CONFIG.ON || !CONFIG.GROUPS[grp].visual) return { none: true, group: grp, j };
         // externe/anonyme Anmeldungen: wie Profile einfärben; ohne Alter als älteste Stufe
         if ((g.extern || g.anon) && !(g.ages || []).length) {
@@ -9586,8 +9591,8 @@ const __scGM = (() => {
             const gemessen = r.height > 0 || bh > 0;
             const h = Math.round(r.height || bh || +orig.getAttribute('height') || 16) || 16;
             orig.style.display = 'none'; void vor;
-            // 0.16: das Geschlechtssymbol füllt seine Box nicht ganz – Opa/Oma auf etwa 80 % der Höhe, damit sie gleich groß wirken
-            const hh = Math.max(10, Math.round(h * 0.8));
+            // 0.16 (test4): gleiche Höhe wie das Geschlechtssymbol – ♂/♀ füllen ihre Box ganz (80 % wirkten zu klein)
+            const hh = Math.max(10, Math.round(h));
             orig.insertAdjacentHTML('afterend', OPA_ICON_SVG(Math.max(5, Math.round(hh / 2)), hh, icon === 'oma'));
             const neu = sr.querySelector('svg.jaf-opa-icon'); neu.setAttribute('data-k', icon);
             if (!gemessen) neu.setAttribute('data-messen', '1');
@@ -29587,7 +29592,14 @@ const __scGM = (() => {
     function decorate() {
       if (!People.byId.size) return;
       const src = srcOfPage();
-      const items = document.querySelectorAll('.item.friend, [class*="card"], [class*="Card"], li, .notifications-row');
+      // 0.16 (test4): mobile Benachrichtigungen – keine .notifications-row; die Zeile ist das div[class^="root-"] um den Titel mit dem Nick
+      if (/^\/notifications/.test(location.pathname)) {
+        for (const a of document.querySelectorAll('div[class*="title-"] a[href*="/users/"]')) {
+          const r = a.closest('div[class^="root-"]');
+          if (r && !r.closest('.notifications-row')) r.classList.add('xhsc-noti');
+        }
+      }
+      const items = document.querySelectorAll('.item.friend, [class*="card"], [class*="Card"], li, .notifications-row, .xhsc-noti');
       for (const it of items) {
         if (it.querySelector('.xhsc-badge') || it.closest('#xhsc-box, header, .user-dropdown, [data-role="header"], .xhsc-fl-list')) continue;
         // 0.2.0: in der Dating-Suche ist die Karte selbst der Link
@@ -29600,7 +29612,8 @@ const __scGM = (() => {
         if (!p && un) p = People.byNick.get(un.textContent.trim().toLowerCase()) || null;
         if (!p) continue;
         // nur die kleinste passende Karte schmücken
-        if ([...it.querySelectorAll('.item.friend, [class*="card"], [class*="Card"], li')].some((c) => c.querySelector('a[href*="/users/"]'))) continue;
+        if (!it.matches('.xhsc-noti') && [...it.querySelectorAll('.item.friend, [class*="card"], [class*="Card"], li')].some((c) => c.querySelector('a[href*="/users/"]'))) continue;
+        if (it.closest('.xhsc-noti') && it !== it.closest('.xhsc-noti')) continue;
         const c = classify(p, src);
         vmAdd(p, c);
         // 0.14.1: Ausblenden (höchste Stufe, visuelle Einstufung an; Whitelist und Fickliste bleiben)
@@ -29626,7 +29639,7 @@ const __scGM = (() => {
           continue;
         }
         // 0.16: Messenger und Benachrichtigungen – Rahmen um die Zeile, Ring um das Bild, Pillen hinter dem Nick
-        if (it.matches('li.conversation-list-item, .notifications-row')) {
+        if (it.matches('li.conversation-list-item, .notifications-row, .xhsc-noti')) {
           const w = SC.Karte.wissen('xhamster', p.id);
           if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
           const farb = c.visual && c.stage ? SC.Karte.farben(c.stage, { weiss: !!c.white, rot: !!c.ignore }) : (c.white ? SC.Karte.farben(0, { weiss: true }) : null);
@@ -29637,7 +29650,7 @@ const __scGM = (() => {
             const bild = it.querySelector('[class*="shape-"], .avatar-container img, img');
             // 0.16 (test2): Ring auch ohne Stufe (Whitelist/Fickliste: weiß), 3 px wie der Zeilenrahmen
             if (bild) SC.Karte.rahmen(bild.matches('img') ? bild.parentElement : bild, farb ? (c.stage ? farb.alter : farb.rahmen) : null, { radius: getComputedStyle(bild).borderRadius || '50%', dicke: 3 });
-            const nickEl = it.querySelector('.username, a.event-user') || a;
+            const nickEl = it.querySelector('.username, a.event-user, div[class*="title-"] a[href*="/users/"]') || a;
             it.querySelector('.sc-xh-pillen')?.remove();
             const l = [farb && c.stage && p.age != null ? SC.Karte.pille(String(p.age), farb.alter, farb.alterText, c.label || '') : null, SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
             if (l.length && nickEl) { const b = document.createElement('span'); b.className = 'sc-xh-pillen'; b.style.cssText = 'display:inline-flex;gap:4px;margin:0 6px;vertical-align:middle;flex:none'; b.append(...l); nickEl.after(b); }
@@ -29686,7 +29699,7 @@ const __scGM = (() => {
     }
     function notiNicks(root = document) {
       const out = [];
-      for (const a of root.querySelectorAll('.notifications-row a.event-user[href*="/users/"]')) {
+      for (const a of root.querySelectorAll('.notifications-row a.event-user[href*="/users/"], .xhsc-noti div[class*="title-"] a[href*="/users/"], div[class*="title-"] a[href*="/users/"]')) {
         const m = /\/users\/(?:profiles\/)?([^/?#]+)/.exec(a.getAttribute('href') || '');
         const n = m ? decodeURIComponent(m[1]) : a.textContent.trim();
         if (n && !out.some((x) => norm(x) === norm(n))) out.push(n);
@@ -29813,7 +29826,9 @@ const __scGM = (() => {
       if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
       const farb = cl.visual && cl.stage ? SC.Karte.farben(cl.stage, { weiss: !!cl.white, rot: !!cl.ignore }) : (cl.white ? SC.Karte.farben(0, { weiss: true }) : null);
       // „I am: Nick, 48 years old, female, heterosexual“
-      const iam = document.querySelector('.info-row.i-am .value');
+      // 0.16 (test4): mobile Profilseite – .xh-profile-info-field--i-am (Beschriftung + Wert)
+      const iamM = document.querySelector('.xh-profile-info-field--i-am');
+      const iam = document.querySelector('.info-row.i-am .value') || (iamM && ([...iamM.children].find((c) => !/__label/.test(c.className)) || iamM));
       if (iam && farb) {
         SC.Karte.alterImText(iam, cl.stage ? farb : null, cl.label || '', { muster: /\b\d{2}\s*years?\s*old\b/i });
         if (cl.stage && cl.label && !cl.white) {
@@ -29831,11 +29846,18 @@ const __scGM = (() => {
       const l = teile.filter(Boolean);
       // links in den Angaben: Ficklisten-Symbol und Status
       // 0.16 (test2): viele Profile haben keine .user-details – dann als eigene Zeile in den Angaben (I am, From …)
-      const det = document.querySelector('.user-details') || document.querySelector('.personal-info-block .content-container');
+      const det = document.querySelector('.user-details') || document.querySelector('.personal-info-block .content-container') || document.querySelector('.xh-profile-info');
       if (det && w.fick && !det.querySelector('.xhsc-flrow')) {
         const r = document.createElement('div');
         const svg = `<svg viewBox="-4 -4 264 217" width="22" height="18" fill="currentColor" aria-hidden="true"><path d="${SC.Gfx.FL_D}"/></svg>`;
-        if (det.matches('.content-container')) {
+        if (det.matches('.xh-profile-info')) {
+          // 0.16 (test4): mobile Seite – eigene Zeile im Aufbau der Seite, direkt unter „I am“
+          r.className = 'xh-profile-info-field xhsc-flrow';
+          r.innerHTML = `<div class="xh-profile-info-field__label" style="display:flex;align-items:center">${svg}</div>`;
+          const v = document.createElement('div'); v.appendChild(SC.Karte.fickPille(w.fick)); r.appendChild(v);
+          const iamRow = det.querySelector('.xh-profile-info-field--i-am');
+          if (iamRow) iamRow.after(r); else det.prepend(r);
+        } else if (det.matches('.content-container')) {
           r.className = 'info-row xhsc-flrow';
           r.innerHTML = `<div class="label" style="display:flex;align-items:center">${svg}</div><div class="value"></div>`;
           r.querySelector('.value').appendChild(SC.Karte.fickPille(w.fick));
@@ -33532,7 +33554,9 @@ const __scGM = (() => {
     }
     // 0.16: Farben des gemeinsamen Aufbaus aus einem Schild (Stufe, Whitelist, blockiert)
     function ernFarben(sch) {
-      return SC.Karte.farben((sch && sch.st && sch.st.stufe) || 0, { weiss: !!(sch && sch.fg === '#000'), rot: !!(sch && (sch.kreuz || (sch.st && sch.st.ign))) });
+      // 0.16 (test4): geschützt (Whitelist, Haushalt, Fickliste …) ist nie rot, auch wenn das Alter über „Ignorieren ab“ liegt
+      const weiss = !!(sch && sch.fg === '#000');
+      return SC.Karte.farben((sch && sch.st && sch.st.stufe) || 0, { weiss, rot: !weiss && !!(sch && (sch.kreuz || (sch.st && sch.st.ign))) });
     }
     // Kasten eines Mitglieds: dunkle Titelleiste, PRIVAT/KOMMERZIELL als graue Pille, Moppel/Fickliste rechts im Titel,
     // GESCHLECHT → Bezeichnung der Stufe, ALTER → Pille in der Stufenfarbe, Rahmen um den Kasten
@@ -35107,7 +35131,7 @@ const __scGM = (() => {
       // wie die XXL-Suche auf Poppen: nur für Moppel-Liebhaber; braucht den Körperbau-Filter (Konto mit RealityCheck)
       const fQu = moppelAn() ? frage(`${quallenName()}-Suche`, `Frauen und Paare mit Körperbau Mollig/Übergewichtig über die Mitgliedersuche${SC.gm('ern_vermessen', true) === false ? '' : ', danach selbst vermessen (BMI aus Grösse/Gewicht, ruft jedes Profil einmal auf)'}; Treffer in die ${quallenName()}-Liste`, true) : null;
       if (fQu) suchFilter().then((f) => { if (!f.koerper) { const i = fQu.querySelector('input'); i.checked = false; i.disabled = true; fQu.classList.add('ern-gesperrt'); fQu.querySelector('span').textContent = 'Mit diesem Konto ist der Körperbau-Filter gesperrt (EroNity gibt ihn nach einem RealityCheck frei).'; } }).catch(() => {});
-      const hg = scanFenster(`<span style="display:flex;align-items:center;gap:10px">${OPA_SVG(28)}${SC.pfPlus('eronity')}-Scan</span>`, [
+      const hg = scanFenster(`<span style="display:flex;align-items:center;gap:10px">${SC.scanSymbol('eronity', 28)}${SC.pfPlus('eronity')}-Scan</span>`, [
         stand,
         fAlle,
         // 0.15: neue Quellen; Gruppen entfallen (keine Gruppe ist Whitelist oder Blacklist)
