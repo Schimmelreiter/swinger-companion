@@ -13,7 +13,11 @@ Gesammelte Wünsche für 0.17.0. Umsetzung erst nach Haukes „Leg los“.
      (`clubMailZeichnen` mit `eigen`, `c.eigen` in der Schleife).
    - Prüfen, wo sonst „Haushalt“ als Sonderfall gezeichnet wird, z. B. das EroNity-Schild „Haushalt“ und `guestStyle`.
    - Bleibt: nie ignorieren, nie blockieren, eine Sperre beim Abgleich aufheben (das ist Schutz, kein Aussehen).
-4. Offene Punkte aus der Planung:
+4. Fire TV (Nachtrag zur Abnahme 0.16.0, auch A2 aus 0.15.3):
+   - Quallen-Liste: Steuerkreuz ↓ ab „Schließen“ springt in die Seite daneben statt in die Karten (breite Ansicht, z. B. auf `/clubmail/`).
+   - Fickliste: Nach Zurück aus einem Profil steht der Fokus wieder oben auf der Konto-Auswahl statt auf der zuletzt geöffneten Zeile.
+   - ClubMail breit: SizeQueenAC mit Alterspille und Ring in Stufenfarbe. Das ist mit Punkt 3 jetzt gewollt.
+5. Offene Punkte aus der Planung:
    - Poppen Kontaktanzeigen: Woher kommt der Autor?
    - Poppen Gruppen und Startseite: Ring wird abgeschnitten?
    - Poppen Events: Liste „Interessiert“ an einem Event mit Interessierten prüfen.
