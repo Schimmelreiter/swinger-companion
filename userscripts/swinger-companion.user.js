@@ -646,6 +646,16 @@ const __scGM = (() => {
   //  JOYclub: das Herz der Seite (joyicons), xHamster/Poppen: das Seitensymbol (favicon), EroNity: die Figur aus dem Banner
   // =====================================================================
   SC.ERONITY_FIGUR = 'M28.9 71.4C32.3 69 36 60.4 36 54.8C36 50.5 35.4 49.4 27.2 38.8C22.4 32.6 17.6 27.4 16.6 27.2C15.1 26.9 15 27.1 16 29C17 30.8 16.9 31.2 15.1 31.7C14 32 13.3 32.6 13.6 33.1C13.9 33.6 13.7 34 13.2 34C12.2 34 9 30.7 9 29.6C9 29.2 7.6 26.8 5.8 24.3C3.2 20.4 2.6 18.5 2.2 12.5C1.8 5.8 2 5.1 4.1 3.6C8.6 0.5 12.4 2 17.1 8.7C18.5 10.8 18.9 10.8 31 9.9C37.9 9.4 45.4 8.7 47.7 8.4C51 7.9 52.2 8.2 53.9 9.9C55.1 11.1 56 13 56 14.2C56 16.6 51.8 27.6 48.1 34.7C46.8 37.3 46 40.8 46 43.8C46 47 45.1 50.8 43.4 54.5C41.2 59.2 40.9 60.7 41.9 62.2C43.1 64.2 42.3 72.3 41 71.5C40.5 71.2 39.9 71.6 39.7 72.2C39.4 72.9 39.1 72.4 39.1 71.1L39 68.6L37 70.8C35.5 72.4 33.8 73 30.7 73C26.6 73 26.6 73 28.9 71.4ZM36.5 40.8C36 37.5 36.5 34.6 38.8 28.2C40.4 23.6 41.3 19.7 40.8 19.4C39.4 18.5 32 24 32 25.9C32 26.9 31.5 28.1 31 28.6C30.3 29.3 30.7 31.4 32.5 35.1C33.8 38.1 35 41.2 35 42.1C35 43.6 35.8 45 36.7 45C36.9 45 36.8 43.1 36.5 40.8Z';
+  // 0.16 (test5): Poppen-Logo (freigestelltes Herz) – mobil gibt es kein Logo auf der Seite: dann die zuletzt gesehene Adresse
+  //  bzw. die bekannte (ändert Poppen den Dateinamen, greift beim nächsten Besuch am PC wieder die echte)
+  SC.poppenLogo = () => {
+    const K = 'sc_poppen_logo';
+    try {
+      const lg = document.querySelector('a[href="/"] img[src*="logo"]');
+      if (lg && lg.src) { if (GM_getValue(K, '') !== lg.src) GM_setValue(K, lg.src); return lg.src; }
+      return GM_getValue(K, '') || location.origin + '/v2-static/client/image/df-app-logo.4d61572f.svg';
+    } catch (e) { return location.origin + '/v2-static/client/image/df-app-logo.4d61572f.svg'; }
+  };
   SC.scanSymbol = (pf, size = 20) => {
     const lupe = `<svg viewBox="0 0 32 32" width="${Math.round(size * 0.62)}" height="${Math.round(size * 0.62)}" style="position:absolute;right:-${Math.round(size * 0.12)}px;bottom:-${Math.round(size * 0.1)}px" aria-hidden="true">` +
       '<circle cx="12" cy="12" r="8" fill="none" stroke="#fff" stroke-width="7"/><path d="M18 18l9 9" stroke="#fff" stroke-width="9" stroke-linecap="round"/>' +
@@ -656,7 +666,7 @@ const __scGM = (() => {
     else {
       let src = '';
       // 0.16: Poppen – das freigestellte Logo oben links statt des App-Symbols (Herz auf schwarzem Quadrat)
-      try { const lg = pf === 'poppen' ? document.querySelector('a[href="/"] img[src*="logo"]') : null; if (lg && lg.src) src = lg.src; } catch (e) { /* weiter */ }
+      if (pf === 'poppen') src = SC.poppenLogo();
       if (!src) try { const l = [...document.querySelectorAll('link[rel~="icon"]')].sort((a, b) => (parseInt(b.sizes && b.sizes.value, 10) || 0) - (parseInt(a.sizes && a.sizes.value, 10) || 0))[0]; src = l ? l.href : location.origin + '/favicon.ico'; } catch (e) { src = ''; }
       logo = `<img src="${SC.esc(src)}" width="${size}" height="${size}" alt="" style="display:block;border-radius:${pf === 'poppen' ? 0 : 4}px;object-fit:contain">`;
     }
@@ -12578,7 +12588,8 @@ const __scGM = (() => {
         }
         mjFillAges(cards);
         for (const c of cards) {
-          if (!c.gender || !c.path) continue; // Clubs, Veranstalter usw. bleiben ungefärbt
+          // Clubs, Veranstalter usw. bleiben ungefärbt; 0.16 (test5): Whitelist/Haushalt auch ohne Geschlechtssymbol (weißer Rahmen)
+          if (!c.path || (!c.gender && !isWhiteMember(c, ctx.white))) continue;
           const g = Object.assign({}, c);
           const st = guestStyle(g, ctx, pg.src);
           const host = c.card;
@@ -22478,8 +22489,8 @@ const __scGM = (() => {
         const confIcon = (() => {
           try {
             const pen = item.querySelector('svg');
-            const lg = document.querySelector('a[href="/"] img[src*="logo"]');
-            if (!pen || !lg || !lg.src) return oldManPenSvg();
+            const lg = { src: SC.poppenLogo() };
+            if (!pen || !lg.src) return oldManPenSvg();
             const p2 = pen.cloneNode(true);
             p2.setAttribute('width', '12'); p2.setAttribute('height', '12');
             p2.setAttribute('style', 'position:absolute;right:-4px;bottom:-4px;width:12px;height:12px;filter:drop-shadow(0 0 1px #111) drop-shadow(0 0 1px #111)');
@@ -29649,7 +29660,15 @@ const __scGM = (() => {
             SC.Karte.rahmen(it, farb && farb.rahmen, { radius: '8px' });
             const bild = it.querySelector('[class*="shape-"], .avatar-container img, img');
             // 0.16 (test2): Ring auch ohne Stufe (Whitelist/Fickliste: weiß), 3 px wie der Zeilenrahmen
-            if (bild) SC.Karte.rahmen(bild.matches('img') ? bild.parentElement : bild, farb ? (c.stage ? farb.alter : farb.rahmen) : null, { radius: getComputedStyle(bild).borderRadius || '50%', dicke: 3 });
+            // 0.16 (test5): Ring als outline am Bild-Container – ein eingefügtes Kind-Element entfernt die Seite beim Neuzeichnen
+            //  (mobile Benachrichtigungen), eine outline am Element selbst bleibt
+            if (bild) {
+              const ziel = bild.matches('img') ? bild.parentElement : bild;
+              const fr = farb ? (c.stage ? farb.alter : farb.rahmen) : null;
+              ziel.querySelector(':scope > .sc-rahmen')?.remove();
+              if (fr) { ziel.style.setProperty('outline', `3px solid ${fr}`, 'important'); ziel.style.setProperty('outline-offset', '1px', 'important'); ziel.classList.add('sc-ring'); }
+              else { ziel.style.removeProperty('outline'); ziel.style.removeProperty('outline-offset'); ziel.classList.remove('sc-ring'); }
+            }
             const nickEl = it.querySelector('.username, a.event-user, div[class*="title-"] a[href*="/users/"]') || a;
             it.querySelector('.sc-xh-pillen')?.remove();
             const l = [farb && c.stage && p.age != null ? SC.Karte.pille(String(p.age), farb.alter, farb.alterText, c.label || '') : null, SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
@@ -29841,7 +29860,8 @@ const __scGM = (() => {
       const av = document.querySelector('[class*="avatar-"] [class*="shape-"]');
       if (av) SC.Karte.rahmen(av, farb && farb.rahmen, { radius: getComputedStyle(av).borderRadius || '4px' });
       // Pillen unter „I am“
-      const teile = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)];
+      // 0.16 (test5): mobil steht der Status in einer eigenen Zeile unter „I am“ – nicht noch einmal im „I am“-Wert
+      const teile = [SC.Karte.moppelPille(w.moppel), document.querySelector('.xh-profile-info') ? null : SC.Karte.fickPille(w.fick)];
       if (cl.white && cl.white !== 'ich' && !(w.fick && /fickliste/i.test(cl.white))) teile.push(SC.Karte.pille(cl.white, '#ffffff', '#000', 'ausgenommen'));
       const l = teile.filter(Boolean);
       // links in den Angaben: Ficklisten-Symbol und Status
@@ -29854,7 +29874,8 @@ const __scGM = (() => {
           // 0.16 (test4): mobile Seite – eigene Zeile im Aufbau der Seite, direkt unter „I am“
           r.className = 'xh-profile-info-field xhsc-flrow';
           r.innerHTML = `<div class="xh-profile-info-field__label" style="display:flex;align-items:center">${svg}</div>`;
-          const v = document.createElement('div'); v.appendChild(SC.Karte.fickPille(w.fick)); r.appendChild(v);
+          const v = document.createElement('div'); v.className = 'xh-profile-info-field__value'; v.appendChild(SC.Karte.fickPille(w.fick)); r.appendChild(v);
+          r.style.cssText = 'display:flex!important;align-items:center!important;gap:8px!important;flex-wrap:nowrap!important';
           const iamRow = det.querySelector('.xh-profile-info-field--i-am');
           if (iamRow) iamRow.after(r); else det.prepend(r);
         } else if (det.matches('.content-container')) {
@@ -33510,15 +33531,18 @@ const __scGM = (() => {
     // 0.10.1: die Ignorierliste ist geblättert (10 je Seite, ?start=10,20,…; bei SizeQueenAC 63 Seiten). Bis 0.10.0 las das
     // Skript nur die erste Seite. fund(e) → true beendet das Lesen; Rückgabe { liste, treffer, start } (start: Seite des Treffers)
     const ignoreSeite = async (start) => new DOMParser().parseFromString(await fetch('ignore.php' + (start ? '?start=' + start : ''), { credentials: 'same-origin' }).then((r) => r.text()), 'text/html');
-    async function ignoreAlle(fund) {
+    // 0.16 (test5): höchstens 400 Seiten = 4000 Einträge schnitt längere Listen ab (Konto 2: über 10 000) – die fehlenden
+    //  landeten wieder in der Warteliste („war schon blockiert“). Jetzt bis 5000 Seiten; stopp(neu) beendet früher (kurzer Abgleich)
+    async function ignoreAlle(fund, stopp) {
       const liste = [], gesehen = new Set();
       let start = 0, schritt = 0, max = 0;
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < 5000; i++) {
         const d = await ignoreSeite(start);
         const alle = ignoreEintraege(d);
         if (!schritt) schritt = alle.length || 10;
         const neu = alle.filter((e) => { const k = e.id || nk(e.nick); if (!k || gesehen.has(k)) return false; gesehen.add(k); return true; });
         for (const e of neu) { liste.push(e); if (fund && fund(e)) return { liste, treffer: e, start, schritt }; }
+        if (stopp && stopp(neu)) return { liste, treffer: null, start: -1, schritt, kurz: true, max };
         for (const a of d.querySelectorAll('a[href*="start="]')) if (/ignore\.php/.test(a.getAttribute('href') || '')) max = Math.max(max, +(/start=(\d+)/.exec(a.getAttribute('href')) || [0, 0])[1]);
         if (!neu.length || start + schritt > max) break;
         start += schritt;
@@ -33526,9 +33550,17 @@ const __scGM = (() => {
       return { liste, treffer: null, start: -1, schritt };
     }
     try { if (typeof SC.W.__scEroTest === 'function') SC.W.__scEroTest({ ignoreEintraege, ignoreAlle, ernIchNick, pnNick, ernWeg, merken, nicksAus, typAusKlasse, ernAwo, einreihen, scanStand: () => scanStand(), bstNeu: (o, n) => bstNeu(o, n) }); } catch (e) { /* nur für die Tests */ }
-    async function ignoreAbgleichen() {
-      const liste = {};
-      for (const e of (await ignoreAlle()).liste) if (e.nick) liste[nk(e.nick)] = { nick: e.nick, id: e.id, at: Date.now() };
+    // 0.16 (test5): kurzer Abgleich alle 30 Minuten (bis zur ersten Seite ohne neuen Eintrag, ergänzt die Liste), voller Abgleich
+    //  einmal am Tag (ersetzt die Liste, damit auch von Hand Entsperrte verschwinden)
+    async function ignoreAbgleichen({ voll = Date.now() - (SC.gm('ern_ign_voll_at', 0) || 0) > 864e5 } = {}) {
+      const alt = voll ? {} : Object.assign({}, ignoriert());
+      const bekannt = (e) => !!alt[nk(e.nick)];
+      const r = await ignoreAlle(null, voll ? null : (neu) => neu.length > 0 && neu.every(bekannt));
+      const liste = alt;
+      // Reihenfolge der Liste auf EroNity ist nicht sicher bekannt: beim kurzen Abgleich auch die letzte Seite lesen
+      if (r.kurz && r.max > 0) { try { r.liste.push(...ignoreEintraege(await ignoreSeite(r.max))); } catch (e) { /* nächstes Mal */ } }
+      for (const e of r.liste) if (e.nick) liste[nk(e.nick)] = Object.assign({}, liste[nk(e.nick)] || {}, { nick: e.nick, id: e.id, at: (liste[nk(e.nick)] || {}).at || Date.now() });
+      if (voll) SC.gs('ern_ign_voll_at', Date.now());
       // 0.16: Konten des Haushalts nie ignorieren – steht eins in der Liste, wird es begnadigt
       for (const e of Object.values(liste)) {
         if (!R.imHaushalt(e.nick)) continue;
@@ -34804,7 +34836,7 @@ const __scGM = (() => {
         (() => { const t = tg(SC.gm('ern_vermessen', true), 'selbst vermessen (BMI aus Größe/Gewicht)'); t.addEventListener('click', () => SC.gs('ern_vermessen', t.classList.contains('ern-an'))); return t; })()]);
       moKb = g.letzte;
       moZeigen();
-      g.zeile('Ignore-Liste', 'EroNity „Mitglied blocken“', [el('span', { text: `${Object.keys(ign).length} blockiert` }), knopf('Jetzt abgleichen', { tun: async (e) => { e.preventDefault(); await ignoreAbgleichen(); eigeneSeiteNeu(); } }), el('a', { href: 'ignore.php', text: 'Liste öffnen' })]);
+      g.zeile('Ignore-Liste', 'EroNity „Mitglied blocken“', [el('span', { text: `${Object.keys(ign).length} blockiert` }), knopf('Jetzt abgleichen', { tun: async (e) => { e.preventDefault(); await ignoreAbgleichen({ voll: true }); eigeneSeiteNeu(); } }), el('a', { href: 'ignore.php', text: 'Liste öffnen' })]);
       s.append(g);
       // 0.14: Scans (Hintergrundscan, SC.Scans)
       {
