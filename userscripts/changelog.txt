@@ -1,6 +1,30 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.16.0 (11.12.2026)
+- Haushalt: Die Konten aller Ichs und das Paarkonto gelten auf jeder Plattform als Whitelist und werden nie ignoriert
+  oder blockiert; steht eins in einer Ignore-Liste, hebt der nächste Abgleich die Sperre auf.
+- Gemeinsamer Aufbau für Rahmen und Pillen (JOYclub, EroNity, xHamster): Rahmen in der Farbe der Einstufung (Whitelist und
+  Haushalt weiß), Alter als Pille, Moppel-Stufe und Fickliste-Status als eigene Pillen; Opa- und Oma-Symbol in voller Höhe.
+- JOYclub ClubMail: Rahmen um den Eintrag, Ring um das runde Bild, Alterspillen in einer gemeinsamen Spalte vor dem Datum;
+  die anderen Konten des Haushalts sind weiß umrahmt (ohne Alterspille).
+- JOYclub-Menü: Fickliste weiß, Quallen-Liste mit der Moppel-Figur, Einstellungen als Herz mit Zahnrad.
+  Poppen-Menü: Scan-Symbol und Einstellungen mit dem Poppen-Herz (auch mobil ohne Logo auf der Seite).
+- Scan-Fenster: eigenes Symbol je Plattform, Kästchen immer sichtbar.
+- xHamster: immer auf xhamster.com (Unterdomains wie ge. werden umgeleitet). Profil, Messenger und Benachrichtigungen
+  (auch mobil) mit Ring ums Bild und Pillen; Fickliste-Zeile im Profil.
+- xHamster-Videos: Galerien und Shorts werden weiter vollständig gesammelt, Videos nur noch vorgeschlagen (höchstens 5, zuerst
+  „nur für Freunde“) oder auf der Videoseite mit „Zur Fickliste“ ausgewählt (höchstens 5 am Tag). Abwählen bricht ein
+  laufendes Laden ab, Home Assistant räumt die Teile weg (Integration ab 0.26.1). Die über 600 ungefragt geladenen
+  Video-Einträge eines Kontos werden einmalig entfernt.
+- xHamster+-Scan „Aufräumen“: gelöschte Favoriten, stillgelegte Freunde und Freundschaftsanfragen; Abfragen mit CSRF-Kopf.
+- EroNity: Kästen, Postfach und Profil-Leiste im gemeinsamen Aufbau und durchgehend dunkel; Bilder in voller Größe, keine
+  fremden Videos; Profil ohne Alter heißt „Alter nicht angegeben – keine Einstufung“; „Dein Newsfeed“ ausgeblendet.
+- EroNity Ignorierliste: Der Abgleich las höchstens 4000 Einträge – jetzt kurzer Abgleich alle 30 Minuten, voller einmal am
+  Tag; nur einer zur Zeit, jede Seite bis zu dreimal versucht, eine fehlende ausgelassen statt abzubrechen. Nach jedem
+  Abgleich fallen schon Ignorierte aus der Warteliste; der Blockier-Lauf hält nicht mehr nach „nicht in der Liste“ an.
+- Braucht die Integration ab 0.26.1 (Video-Auswahl und Kontakt je Eintrag in Format 3, Abbruch von Teil-Uploads).
+
 0.15.3 (11.12.2026)
 - JOYclub: Die Quallen-Liste erscheint in der Seite als Karten wie die Mitgliederliste: Profilbild, Alters-Pille und Rahmen
   in der Farbe der Einstufung, Alter, Ort und Entfernung, Stufe und BMI; die ganze Karte öffnet das Profil. Bild, Alter
