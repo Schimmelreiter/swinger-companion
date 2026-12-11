@@ -13817,7 +13817,9 @@ const __scGM = (() => {
             const es = SC.einstellungenLink('joyclub', SC.pfPlus('joyclub') + '-Einstellungen');
             // 0.16: Symbol wie auf Poppen – JOYclub-Herz mit dem Zahnrad von „Profil verwalten“ unten rechts
             const esIcon = '<span style="position:relative;display:inline-block;width:20px;height:20px;vertical-align:middle"><span class="joyicons joyicons-herz" style="font-size:20px;line-height:1;display:block" aria-hidden="true"></span>' +
-              '<span class="glyphicons glyphicons-cogwheel" style="position:absolute;right:-5px;bottom:-5px;font-size:11px;line-height:1;text-shadow:0 0 2px #111,0 0 2px #111,0 0 2px #111" aria-hidden="true"></span></span>';
+              // Zahnrad als SVG: die Schrift „Glyphicons“ setzt ihr Zeichen oben in eine eigene Box (stand oben statt unten rechts)
+              '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true" style="position:absolute;right:-5px;bottom:-5px;filter:drop-shadow(0 0 1px #111) drop-shadow(0 0 1px #111)">' +
+              '<path d="M19.14 12.94a7.07 7.07 0 0 0 .06-.94 7.07 7.07 0 0 0-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.48.48 0 0 0 13.93 2h-3.86a.48.48 0 0 0-.48.41l-.36 2.54a7.03 7.03 0 0 0-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.71 8.47a.49.49 0 0 0 .12.61l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.3.59.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.05.24.25.41.48.41h3.86c.24 0 .44-.17.48-.41l.36-2.54a7.03 7.03 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg></span>';
             const li = menuLi('jaf-menu-schutz', esIcon, es.label, es.oeffnen ? '#' : settingsUrl(), es.oeffnen);
             if (inv) inv.closest('li').before(li); else menu.appendChild(li);
           }
