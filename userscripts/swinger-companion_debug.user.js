@@ -33355,12 +33355,13 @@ const __scGM = (() => {
           const sw = document.createElement('span'); sw.className = 'sc-schalter' + (R.isOn() ? ' sc-an' : ''); opa.appendChild(sw);
           opa.addEventListener('click', (e) => { e.preventDefault(); R.setOn(!R.isOn()); sw.classList.toggle('sc-an', R.isOn()); toastErn(omaT(R.isOn() ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt')); setTimeout(() => location.reload(), 900); });
           const esE = SC.einstellungenLink('eronity', plus + '-Einstellungen');
-          const app = document.createElement('div'); app.id = 'sc-ern-ich-app';
           return [kopf, abs(plus, true), opa, zeile(esE.label, '#', OPA_STIFT_SVG(16), esE.oeffnen || gehe(SEITE_OPA)), app,
             abs('EroNity'), zeile('Kontakte', 'mycontacts.php'), zeile('Ereignisse', 'activity.php'), zeile('Kalender', 'calendar.php'), zeile('Gesuche', 'ads.php'),
             zeile('Motto', 'challenges.php'), zeile('Einstellungen', 'settings.php'), zeile('Premium', 'prostatus.php'), zeile('Hilfe', 'faq.php'), zeile('abmelden', raus)];
         },
       };
+      // Platz für den Eintrag der App: bleibt über das Neuaufbauen des Menüs hinweg dasselbe Element (die App hängt ihren Link einmal ein)
+      const app = document.createElement('div'); app.id = 'sc-ern-ich-app'; app.style.cssText = 'display:block;width:100%';
       let offen = '';
       const zu = () => { offen = ''; flaeche.classList.remove('sc-auf'); nav.querySelectorAll('a.sc-offen').forEach((x) => x.classList.remove('sc-offen')); };
       const auf = (name, a) => (e) => {
@@ -33383,7 +33384,11 @@ const __scGM = (() => {
       kIch.addEventListener('click', auf('ich', kIch));
       nav.append(kStart, kMedien, kPost, kMitgl, kIch);
       document.addEventListener('click', (e) => { if (offen && !flaeche.contains(e.target) && !nav.contains(e.target)) zu(); });
-      document.addEventListener('keydown', (e) => { if (offen && (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack')) { e.preventDefault(); zu(); } }, true);
+      document.addEventListener('keydown', (e) => {
+        if (offen && (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack')) { e.preventDefault(); zu(); return; }
+        // Fernbedienung: Menü-Taste springt in die Leiste (sonst erreicht das Steuerkreuz sie erst am Seitenende)
+        if (e.key === 'ContextMenu' || e.key === 'Menu') { e.preventDefault(); kStart.focus(); }
+      }, true);
       document.body.append(flaeche, nav);
       return true;
     }
