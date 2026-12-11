@@ -20635,6 +20635,22 @@ const __scGM = (() => {
       SC.Karte.alterImText(x.host, farb, info ? info.text : '');
       SC.Karte.wortErsetzen(x.host, wort);
       const img = x.card.querySelector('img');
+      // 0.17: Zeilen mit kleinem rundem Bild (Likes): Ring ums Bild, Moppel/Fickliste hinter dem Nick statt im Bild
+      if (img && img.getBoundingClientRect().width < 100) {
+        const rb = rundBild(img);
+        SC.Karte.ring(rb, farb && (c && c.white ? farb.alter : farb.rahmen), { weiss: !!(c && c.white), z: POP_Z.pillen });
+        const nickA = [...x.card.querySelectorAll('a[href^="/p/"]')].find((a) => (a.textContent || '').trim());
+        x.card.querySelectorAll('.sc-zeile-pillen').forEach((e) => e.remove());
+        const pl = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
+        if (nickA && pl.length) {
+          const g = document.createElement('span');
+          g.className = 'sc-zeile-pillen';
+          g.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;width:max-content';
+          g.append(...pl.map((p) => { p.style.setProperty('height', '18px'); p.style.setProperty('padding', '0 7px'); return p; }));
+          nickA.after(g);
+        }
+        return;
+      }
       const bildBox = img ? (img.closest('.ant-avatar, [class*="avatar"], [class*="image"], picture') || img.parentElement) : x.card;
       bildBox.querySelector(':scope > .sc-stapel:not([data-sc-stapel])')?.remove();   // Stapel oben rechts aus 0.16
       SC.Karte.stapel(bildBox, [SC.Karte.fickPille(w.fick)], { ecke: 'ul', abstand: 8, klasse: 'sc-st-fick', z: POP_Z.pillen });
@@ -20878,6 +20894,12 @@ const __scGM = (() => {
       { re: /^\/search\/member/, src: 'Suche', auto: 'suche' },
       { re: /^\/groups\//, src: 'Gruppen', auto: null },
       { re: /(^|\/)events\/[^/]+\/[^/]+\/\d+/, src: 'Events', auto: null },
+      // 0.17: nur Anzeige im gemeinsamen Aufbau (keine Warteliste, kein Ausblenden)
+      { re: /^\/top100/, src: 'Suche', auto: null, nurAnzeige: true },
+      { re: /^\/favourite/, src: 'Suche', auto: null, nurAnzeige: true },
+      { re: /^\/connection\/flirts/, src: 'Likes', auto: null, nurAnzeige: true },
+      { re: /^\/search\/dating/, src: 'Suche', auto: null, nurAnzeige: true },
+      { re: /^\/$/, src: 'Suche', auto: null, nurAnzeige: true },
     ];
     const pageSource = () => PAGE_SOURCES.find((p) => p.re.test(location.pathname)) || null;
     const POP_KAT = { Besucher: 'besucher', Likes: 'likes', Sticker: 'likes', Nachrichten: 'nachrichten', Suche: 'suche', Gruppen: 'gruppen', Events: 'gaeste' };
@@ -20935,7 +20957,7 @@ const __scGM = (() => {
             await Queue.add(x, ps.src);
           }
         }
-        if (weg.length) {
+        if (weg.length && !ps.nurAnzeige) {
           const kat = POP_KAT[ps.src] || 'sonst';
           const erst = weg[0].el;
           const ort = erst.closest('.ant-list, [role="list"], ul') || erst.parentElement;
@@ -21087,6 +21109,134 @@ const __scGM = (() => {
       }
     }
 
+    // 0.17 (Plan Chat): rechte Spalte einer Unterhaltung (/inbox/p/<nick>) – Ring ums große Bild, „NN Jahre“ als Pille und
+    //  Geschlechtswort → Stufenbezeichnung, darunter eine Zeile mit Moppel/Fickliste; unter „Aktionen“ nach „Hervorheben“
+    //  ein Eintrag „Fickliste“ (Symbol, Status-Pille rechts), Klick öffnet die Auswahl. Nachrichten bleiben unverändert.
+    const chatSlug = () => { try { return decodeURIComponent((/^\/inbox\/p\/([^/?#]+)/.exec(location.pathname) || [])[1] || ''); } catch (e) { return ''; } };
+    const leafText = (root, re) => [...root.querySelectorAll('*')].find((e) => !e.children.length && re.test((e.textContent || '').trim()));
+    async function chatSpalte() {
+      const mm = /^\/inbox\/p\/([^/?#]+)/.exec(location.pathname);
+      if (!mm) return;
+      const slug = decodeURIComponent(mm[1]);
+      const meta = leafText(document, /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)\s*·\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/);
+      if (!meta) return;
+      const m = await Members.byNick(slug);
+      const x = { ...(m || {}), nick: slug, ages: (m && m.ages && m.ages.length ? m.ages : agesFromText(meta.textContent)), g: (m && m.g && m.g.length ? m.g : genderFromText(meta.textContent)) };
+      const s = S();
+      const c = classify(x, 'Nachrichten', s);
+      const visual = !!(c.gk && s.on !== false && s.groups[c.gk].visual);
+      const farb = (visual || c.white) && c.gk ? SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) }) : null;
+      const uid = (m && m.uid) || '';
+      if (uid) popProfil = { slug, uid: String(uid), nick: (m && m.nick) || slug, url: 'https://www.poppen.de' + pathOfName((m && m.nick) || slug), typ: (/(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)/.exec(meta.textContent) || [])[1] || '' };
+      const w = SC.Karte.wissen('poppen', uid);
+      const sig = [slug, farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick].join('|');
+      // Spalte: nächster Vorfahre der Infozeile mit einem großen Bild
+      let spalte = meta.parentElement;
+      for (let k = 0; k < 8 && spalte && !([...spalte.querySelectorAll('img')].some((i) => i.getBoundingClientRect().width >= 80)); k++) spalte = spalte.parentElement;
+      if (!spalte || spalte.__scSig === sig) return;
+      spalte.__scSig = sig;
+      const img = [...spalte.querySelectorAll('img')].sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+      const box = rundBild(img);
+      if (box) SC.Karte.ring(box, farb && (c.white ? farb.alter : farb.rahmen), { weiss: !!c.white, z: POP_Z.pillen });
+      const zeile = meta.parentElement;
+      SC.Karte.alterImText(zeile, farb, c.reason || c.label || '');
+      SC.Karte.wortErsetzen(zeile, visual ? popStufenWort(c, s) : '');
+      zeile.parentElement.querySelector(':scope > .sc-chat-pillen')?.remove();
+      const pl = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick), c.white ? SC.Karte.pille('Whitelist', '#fff', '#000', c.white) : null].filter(Boolean);
+      if (pl.length) {
+        const g = document.createElement('div');
+        g.className = 'sc-chat-pillen';
+        g.style.cssText = 'display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin:6px 0';
+        g.append(...pl);
+        zeile.after(g);
+      }
+      // „Fickliste“ unter „Aktionen“
+      const her = leafText(spalte, /^Hervorheben$/);
+      let reihe = her;
+      for (let k = 0; k < 6 && reihe && reihe.parentElement && reihe.parentElement.children.length < 2; k++) reihe = reihe.parentElement;
+      if (reihe && uid) {
+        reihe.parentElement.querySelector(':scope > .sc-chat-fick')?.remove();
+        const n = reihe.cloneNode(true);
+        n.classList.add('sc-chat-fick');
+        n.removeAttribute('id');
+        const blatt = leafText(n, /^Hervorheben$/);
+        if (blatt) blatt.textContent = 'Fickliste';
+        const ico = n.querySelector('svg');
+        if (ico) { const t = document.createElement('span'); t.innerHTML = fickIcon(w.fick ? FSTATES[w.fick].i : 0, 20); ico.replaceWith(t.firstElementChild || t); }
+        const p = SC.Karte.fickPille(w.fick);
+        if (p) { p.style.setProperty('margin-left', 'auto'); n.appendChild(p); }
+        n.style.cursor = 'pointer';
+        n.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          SC.FL.menu(n, 'poppen');
+        }, true);
+        reihe.after(n);
+      }
+    }
+    // 0.17 (Plan Startseite/Gruppen): Beiträge und Kommentare – Ring ums kleine Bild; steht das Alter in der Kopfzeile
+    //  („vor 2 Minuten · Frau · 44 Jahre · 59 km“), wird es dort zur Pille und das Geschlechtswort zur Stufenbezeichnung,
+    //  sonst steht eine kleine Alterspille hinter dem Nick; dahinter Moppel/Fickliste
+    // Runde Bilder ohne Rahmen ringsum („Mach dich bemerkbar“, Kacheln „Popsters“, „Gehe“/„Interessiert“): nur der Ring in der
+    //  Stufenfarbe (Whitelist zweifarbig), eine Pille unten mittig (Fickliste vor Moppel), kein Alter
+    async function popRund(a, s = S()) {
+      a.dataset.scFeed = '1';
+      const img = a.querySelector('img');
+      const wpx = img.getBoundingClientRect().width;
+      if (wpx < 32) return;
+      const slug = slugOf(a.getAttribute('href'));
+      const m = slug ? await Members.byNick(slug) : null;
+      if (!m || !(m.ages || []).length) return;
+      const c = classify({ ...m, nick: m.nick || slug }, 'Gruppen', s);
+      const visual = !!(c.gk && s.on !== false && s.groups[c.gk].visual);
+      if (!visual && !c.white) return;
+      const farb = SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m.blk && !m.unblk)) });
+      const box = rundBild(img);
+      SC.Karte.ring(box, c.white ? farb.alter : farb.rahmen, { weiss: !!c.white, z: POP_Z.pillen });
+      const w = SC.Karte.wissen('poppen', m.uid);
+      const p = SC.Karte.fickPille(w.fick) || SC.Karte.moppelPille(w.moppel);
+      if (p) { p.style.setProperty('height', '16px'); p.style.setProperty('padding', '0 6px'); p.style.setProperty('font-size', '11px', 'important'); }
+      SC.Karte.stapel(box.parentElement || box, [p], { ecke: 'um', abstand: -6, klasse: 'sc-st-rund', z: POP_Z.pillen });
+    }
+    async function popFeed() {
+      if (!(location.pathname === '/' || /^\/(group|groups|gruppe|event)/.test(location.pathname))) return;
+      const s = S();
+      const me = norm((Me.get() || {}).nick || '');
+      for (const a of document.querySelectorAll('main a[href^="/p/"]')) {
+        if (a.dataset.scFeed || a.closest('.ant-card, .ant-list-item, [data-item-id], .vaf-ov, header, nav, .ant-modal, [data-vaf-skip]')) continue;
+        if (a.querySelector('img') && !(a.textContent || '').trim()) { await popRund(a, s); continue; }   // runde Bilder („Mach dich bemerkbar“)
+        if (!(a.textContent || '').trim() || a.querySelector('img')) continue;   // nur Namens-Links (Bild-Links sind der Avatar)
+        a.dataset.scFeed = '1';
+        const nick = (a.getAttribute('title') || a.textContent || '').trim();
+        if (!nick || norm(nick) === me) continue;
+        let row = a.parentElement;
+        for (let k = 0; k < 5 && row && !row.querySelector('img'); k++) row = row.parentElement;
+        if (!row) continue;
+        const meta = leafText(row, /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)\s*·\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/);
+        const m = await Members.byNick(nick);
+        const ages = m && m.ages && m.ages.length ? m.ages : meta ? agesFromText(meta.textContent) : [];
+        if (!ages.length) continue;
+        const x = { ...(m || {}), nick, ages, g: (m && m.g && m.g.length ? m.g : meta ? genderFromText(meta.textContent) : []) };
+        const c = classify(x, 'Gruppen', s);
+        const visual = !!(c.gk && s.on !== false && s.groups[c.gk].visual);
+        if (!visual && !c.white) continue;
+        const farb = SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) });
+        const img = [...row.querySelectorAll('img')].find((i) => { const w = i.getBoundingClientRect().width; return w > 16 && w < 90; });
+        const box = rundBild(img);
+        if (box) SC.Karte.ring(box, c.white ? farb.alter : farb.rahmen, { weiss: !!c.white, z: POP_Z.pillen });
+        const w = SC.Karte.wissen('poppen', x.uid);
+        const pl = [];
+        if (meta && row.contains(meta)) { SC.Karte.alterImText(meta.parentElement, farb, c.reason || c.label || ''); if (visual) SC.Karte.wortErsetzen(meta.parentElement, popStufenWort(c, s)); }
+        else pl.push(SC.Karte.pille(ages.join('/') + ' J.', farb.alter, farb.alterText, c.reason || c.label || ''));
+        pl.push(SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick));
+        const l = pl.filter(Boolean);
+        if (!l.length) continue;
+        const g = document.createElement('span');
+        g.className = 'sc-feed-pillen';
+        g.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;width:max-content';
+        g.append(...l.map((p) => { p.style.setProperty('height', '18px'); p.style.setProperty('padding', '0 7px'); return p; }));
+        a.after(g);
+      }
+    }
     // 0.14.17: im Messenger (/inbox) öffnen angeklickte Links immer einen neuen Tab – außer der Navigation innerhalb des
     // Messengers (andere Unterhaltung) und der Kopf-/Menüleiste. Mit Strg/Umschalt/Mitteltaste entscheidet der Browser.
     function inboxLinksNeuerTab() {
@@ -21109,7 +21259,7 @@ const __scGM = (() => {
     function initListPages() {
       inboxLinksNeuerTab();
       let t = null;
-      const run = () => { clearTimeout(t); t = setTimeout(() => { markPage(); decorateNotifications(); if (location.pathname.startsWith('/inbox')) fixDeletedChatHeader(); }, 250); };
+      const run = () => { clearTimeout(t); t = setTimeout(() => { markPage(); decorateNotifications(); if (location.pathname.startsWith('/inbox')) { fixDeletedChatHeader(); chatSpalte().catch((e) => warn('Chat-Spalte', e)); } popFeed().catch((e) => warn('Beiträge', e)); }, 250); };
       new MutationObserver(run).observe(document.body, { childList: true, subtree: true });
       Bus.on('settings', run);
       run();
@@ -23265,7 +23415,7 @@ const __scGM = (() => {
     SC.FL.plattform('poppen', {
       name: 'Poppen',
       ich: () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick } : null; },
-      profil: () => (popProfil && popProfil.slug === profileNick() ? popProfil : null),
+      profil: () => (popProfil && (popProfil.slug === profileNick() || popProfil.slug === chatSlug()) ? popProfil : null),   // 0.17: auch in der Chat-Spalte
       partys: async (q) => {
         const n = norm(q || '');
         return [...evtInfo.values()].filter((ev) => ev && (!n || norm(ev.name).includes(n))).slice(0, 30).map((ev) => {
@@ -23368,28 +23518,66 @@ const __scGM = (() => {
           }, 2500);
         }
         fickButton(pi);
+        try { profilDeko(pi, m, uid); } catch (e) { warn('Profil: Aufbau', e); }
       } finally { profBusy = false; }
     }
-    // Knopf nach „Nachricht senden“; „Gefickt“ wie auf JOYclub als roter (primärer) Knopf
+    // 0.17 (Plan Profilseite): Ring ums große Bild (Whitelist zweifarbig), hinter dem Namen Pillen Moppel/Fickliste/Whitelist,
+    //  in der Infozeile Geschlechtswort → Stufenbezeichnung und Alter als Pille
+    function profilDeko(pi, m, uid) {
+      const s = S();
+      const x = { ...(m || {}), uid, nick: pi.nick, ages: (m && m.ages && m.ages.length ? m.ages : agesFromText(pi.desc)), g: (m && m.g && m.g.length ? m.g : genderFromText(pi.desc)) };
+      const c = classify(x, 'Profil', s);
+      const visual = !!(c.gk && s.on !== false && s.groups[c.gk].visual);
+      const farb = (visual || c.white) && c.gk ? SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!(c.ignore || (m && m.blk && !m.unblk)) }) : null;
+      const w = SC.Karte.wissen('poppen', uid);
+      const main = document.querySelector('main') || document.body;
+      const img = main.querySelector('img[alt]');
+      const box = rundBild(img);
+      if (box) SC.Karte.ring(box, farb && (c.white ? farb.alter : farb.rahmen), { weiss: !!c.white, z: POP_Z.pillen });
+      const h1 = main.querySelector('h1');
+      const nameEl = (h1 && [...h1.querySelectorAll('span')].find((e) => !e.children.length && norm(e.textContent) === norm(pi.nick))) ||
+        [...main.querySelectorAll('[class*="ellipsis"]')].find((e) => norm(e.textContent) === norm(pi.nick));
+      if (nameEl) {
+        nameEl.parentElement.querySelector(':scope > .sc-prof-pillen')?.remove();
+        const pl = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick), c.white ? SC.Karte.pille('Whitelist', '#fff', '#000', c.white) : null].filter(Boolean);
+        if (pl.length) {
+          const g = document.createElement('span');
+          g.className = 'sc-prof-pillen';
+          g.style.cssText = 'display:inline-flex;gap:6px;margin-left:10px;vertical-align:middle;width:max-content;flex:none;align-items:center';
+          g.append(...pl);
+          nameEl.after(g);
+        }
+      }
+      const desc = [...main.querySelectorAll('div,span')].find((e) => !e.children.length && /\d+\s*Jahre/.test(e.textContent) && !e.closest('.sc-pille'));
+      const zeile = desc ? desc.parentElement : null;
+      if (zeile) {
+        SC.Karte.alterImText(zeile, farb, c.reason || c.label || '');
+        SC.Karte.wortErsetzen(zeile, visual ? popStufenWort(c, s) : '');
+      }
+    }
+    // 0.17 (Plan Profilseite): Knopf „Fickliste“ mit Symbol dahinter nach „Speichern“ (sonst nach „Nachricht senden“),
+    //  in der Farbe des Status; Klick öffnet die Auswahl
     function fickButton(pi) {
       const bar = pi.send.parentElement;
-      let b = bar.querySelector('#vaf-fick-btn');
+      let b = document.getElementById('vaf-fick-btn');
       const l = SC.FL.lage('poppen');
       const st = (l && l.st) || '';
-      if (b && b.dataset.st === st) return;
+      if (b && b.dataset.st === st && b.isConnected) return;
       if (!b) {
-        const tpl = [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
+        const speichern = [...(bar.parentElement || bar).querySelectorAll('button')].find((x) => norm(x.textContent) === 'speichern');
+        const tpl = speichern || [...bar.querySelectorAll('button')].find((x) => norm(x.textContent) === 'sticker') || pi.send;
         b = tpl.cloneNode(false);
         b.id = 'vaf-fick-btn';
         b.className = tpl.className.replace(/ant-btn-primary|ant-btn-color-primary|ant-btn-variant-solid/g, '') + ' ant-btn-default ant-btn-variant-outlined';
         b.type = 'button';
         b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); SC.FL.menu(b, 'poppen'); });
-        pi.send.after(b);
+        (speichern || pi.send).after(b);
       }
       b.dataset.st = st;
-      const prim = ['ant-btn-primary', 'ant-btn-color-primary', 'ant-btn-variant-solid'], dflt = ['ant-btn-default', 'ant-btn-color-default', 'ant-btn-variant-outlined'];
-      b.classList.remove(...prim, ...dflt); b.classList.add(...(st === 'done' ? prim : dflt));
-      b.innerHTML = `<span class="ant-btn-icon" style="display:inline-flex">${fickIcon(st ? FSTATES[st].i : 0, 18)}</span><span>${esc(st ? FSTATES[st].label : 'Ficken?')}</span>`;
+      const farbe = st && SC.Karte.FICK[st];
+      if (farbe) { b.style.setProperty('background', farbe[0], 'important'); b.style.setProperty('color', farbe[1], 'important'); b.style.setProperty('border-color', farbe[0], 'important'); }
+      else { b.style.removeProperty('background'); b.style.removeProperty('color'); b.style.removeProperty('border-color'); }
+      b.innerHTML = `<span>Fickliste${st ? ' · ' + esc(FSTATES[st].label) : ''}</span><span class="ant-btn-icon" style="display:inline-flex;margin-left:6px">${fickIcon(st ? FSTATES[st].i : 0, 18)}</span>`;
       b.title = 'Fickliste – nur für dich sichtbar';
     }
     SC.F3.beiAenderung(() => { const pi = document.getElementById('vaf-fick-btn') && profileHeaderInfo(); if (pi && pi.send) fickButton(pi); });
