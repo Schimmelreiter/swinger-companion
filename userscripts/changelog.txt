@@ -1,7 +1,7 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
-0.15.3 (in Arbeit, Testfassung für JOY+)
+0.15.3 (11.12.2026)
 - JOYclub: Die Quallen-Liste erscheint in der Seite als Karten wie die Mitgliederliste: Profilbild, Alters-Pille und Rahmen
   in der Farbe der Einstufung, Alter, Ort und Entfernung, Stufe und BMI; die ganze Karte öffnet das Profil. Bild, Alter
   und Ort kommen gesammelt über die Profildaten-Schnittstelle der Seite (Zwischenspeicher 6 h). Alle Profile, beim Scrollen in
