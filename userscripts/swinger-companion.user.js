@@ -3113,7 +3113,10 @@ const __scGM = (() => {
       .sc-sd .sc-sd-stand { color: #a6a6a6; margin: 0 0 12px; font-size: 14px; }
       .sc-sd .sc-sd-stand b { color: #fff; }
       .sc-sd .sc-sd-q { display: flex; align-items: flex-start; gap: 14px; background: #2a2b2e; border-radius: 12px; padding: 13px 16px; margin: 0 0 9px; cursor: pointer; }
-      .sc-sd .sc-sd-q input { width: 22px; height: 22px; accent-color: var(--sc-akzent); margin: 2px 0 0; flex: none; }
+      .sc-sd .sc-sd-q input { width: 22px; height: 22px; accent-color: var(--sc-akzent); margin: 2px 0 0; flex: none;
+        /* 0.16 (test2): Seiten-CSS (xHamster: input[type=checkbox] { display: none }) darf die Kästchen nicht verstecken */
+        display: inline-block !important; visibility: visible !important; opacity: 1 !important; position: static !important;
+        -webkit-appearance: auto !important; appearance: auto !important; clip: auto !important; pointer-events: auto !important; }
       .sc-sd .sc-sd-q b { display: block; font: 700 18px/1.3 var(--sc-font); color: #fff; }
       .sc-sd .sc-sd-q span { display: block; color: #a6a6a6; font-size: 14px; }
       .sc-sd .sc-sd-q.sc-sd-aus { opacity: .5; cursor: not-allowed; }
@@ -11250,7 +11253,7 @@ const __scGM = (() => {
         ov.id = 'jaf-bg-popup';
         ov.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center';
         ov.innerHTML = opaT(`<div class="jaf-bg-box" role="dialog" aria-modal="true" style="${POPUP_BOX_CSS}">
-          <div style="display:flex;align-items:center;gap:10px;font-size:17px;font-weight:bold;margin-bottom:6px">${opaIconSvg(24)}<span class="jaf-bg-title">Opa-Scan</span></div>
+          <div style="display:flex;align-items:center;gap:10px;font-size:17px;font-weight:bold;margin-bottom:6px">${SC.scanSymbol('joyclub', 24)}<span class="jaf-bg-title">Opa-Scan</span></div>
           <div class="jaf-bg-warn" style="display:none;background:#ffb300;color:#000;border-radius:6px;padding:6px 10px;margin:8px 0 12px;font-weight:bold">
             ⚠ Bitte diese Seite nicht verlassen und den Tab nicht schließen, sonst bricht der Scan ab.</div>
           <div class="jaf-bg-party" style="font-weight:bold;margin-top:8px"></div>
@@ -13017,7 +13020,7 @@ const __scGM = (() => {
         bgScan = null;
         const sel = comboSel();
         SC.ScanDialog.oeffnen({
-          pf: 'joyclub', titel: SC.pfPlus('joyclub') + '-Scan', icon: opaLupeSvg(28),
+          pf: 'joyclub', titel: SC.pfPlus('joyclub') + '-Scan', icon: SC.scanSymbol('joyclub', 28),
           stand: `${escHtml(fillText())}<br>Hintergrundscan: ${escHtml(SC.Scans.standText('joyclub', SC.FL.ichFuer('joyclub')))}`,
           zeilen: comboOrder().map((k, i) => ({ k, titel: `${i + 1}. ${k === 'Moppel' ? 'Moppel vermessen' : SOURCE_LABELS[k] || k}`, sub: COMBO_SCANS[k].desc, an: !!sel[k] })),
           hinweis: `Reihenfolge wie unter ${SC.pfPlus('joyclub')}-Einstellungen › Rangfolge der Quellen. Treffer (${ignoredKindsText()}) werden mit Notiz ignoriert; ist die Ignorierliste voll, verdrängen sie nur Einträge aus gleich- oder niedrigerrangigen Quellen. Deine Auswahl wird gemerkt.`,
@@ -21544,7 +21547,7 @@ const __scGM = (() => {
         return { k: sc.k, titel: sc.k === 'xxl' ? xxlName() + '-Suche' : sc.title, sub, an: !!(sc.fn && sel[sc.k]), aus: !sc.fn };
       });
       SC.ScanDialog.oeffnen({
-        pf: 'poppen', titel: SC.pfPlus('poppen') + '-Scan', icon: '',
+        pf: 'poppen', titel: SC.pfPlus('poppen') + '-Scan', icon: SC.scanSymbol('poppen', 28),
         stand: `${await statusLine()}<br>Hintergrundscan: ${esc(SC.Scans.standText('poppen', SC.FL.ichFuer('poppen')))}`,
         zeilen,
         start: SC.pfPlus('poppen') + '-Scan starten',
@@ -31338,6 +31341,9 @@ const __scGM = (() => {
       const h = { accept: 'application/json, text/plain, */*', 'x-requested-with': 'XMLHttpRequest' };
       for (const [k, v] of Object.entries(apiHdr || {})) h[k.toLowerCase()] = v;
       h['content-type'] = 'application/json';
+      // 0.16 (test2): /api/front/ verlangt wie bei der Seite selbst den CSRF-Wert aus dem Cookie x_csrf_token (sonst HTTP 403)
+      const c = /(?:^|;\s*)x_csrf_token=([^;]+)/.exec(document.cookie || '');
+      if (c && !h['x-csrf-token']) { try { h['x-csrf-token'] = decodeURIComponent(c[1]); } catch (e) { h['x-csrf-token'] = c[1]; } }
       return h;
     }
     async function blockSend(body) {
@@ -31494,8 +31500,11 @@ const __scGM = (() => {
           if (!nurAnzeigen) {
             await sleep(600);
             const nach = await xapiHole(name, Object.assign({ profileId: Number(m.id), page: 1, action: 'ClearRetired' }, extra));
-            const a = Number(vor.paging.total), b = Number(nach.paging.total);
-            erg.retired[k] = Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, a - b) : '?';
+            // 0.16 (test2): ohne Gesamtzahl (Anfragen, Blockierte) die stillgelegten auf Seite 1 vorher/nachher zählen
+            const tot = (x) => (x.paging && x.paging.total != null && x.paging.total !== '' ? Number(x.paging.total) : NaN);
+            const ret = (x) => x.daten.filter((u2) => u2.retired || u2.isRetired).length;
+            const a = tot(vor), b = tot(nach);
+            erg.retired[k] = Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, a - b) : Math.max(0, ret(vor) - ret(nach));
             // die entfernten stillgelegten Blockierten auch aus der eigenen Liste nehmen (sonst hält der nächste
             // Abgleich ihr Fehlen für eine unvollständige Liste)
             if (k === 'blocked') {
@@ -31808,7 +31817,7 @@ const __scGM = (() => {
       const sel = Object.assign({ opa: true, aufr: true }, gm('xh_scan_sel', {}) || {});
       const au = gm(K_AUFR, null);
       SC.ScanDialog.oeffnen({
-        pf: 'xhamster', titel: SC.pfPlus('xhamster') + '-Scan', icon: `<svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>`,
+        pf: 'xhamster', titel: SC.pfPlus('xhamster') + '-Scan', icon: SC.scanSymbol('xhamster', 28),
         stand: `${last ? `Zuletzt von Hand: ${esc(new Date(last.at).toLocaleString('de-DE'))} · ${esc(last.seen)} gesehen · ${esc(last.hits)} Treffer · ${esc(last.done)} blockiert<br>` : ''}Hintergrundscan: ${esc(SC.Scans.standText('xhamster', SC.FL.ichFuer('xhamster')))}`,
         // 0.16: zwei Teile – Opa-Scan der Dating-Suche und Aufräumen
         zeilen: [
@@ -31832,7 +31841,7 @@ const __scGM = (() => {
     // 0.14.2: Fortschritt im gemeinsamen Aufbau (In den Hintergrund / Abbrechen, am Ende Statistik und Schließen)
     function xhLauf(versteckt = false) {
       return SC.ScanDialog.lauf({ pf: 'xhamster', titel: SC.pfPlus('xhamster') + '-Scan', versteckt,
-        icon: `<svg viewBox="0 0 640 1280" width="14" height="28" fill="currentColor">${owFigure()}</svg>`,
+        icon: SC.scanSymbol('xhamster', 28),
         abbrechen: () => { const st = gm(K.oscan, null); if (st) oscanDone(st, 'abgebrochen'); } });
     }
     const xhLaufText = (t, f) => { const l = SC.ScanDialog.laufVon('xhamster'); if (l) { l.text(t); if (f != null) l.anteil(f); } };
@@ -33731,7 +33740,7 @@ const __scGM = (() => {
     }
     // 0.14.2: Fortschritt im gemeinsamen Aufbau (In den Hintergrund / Abbrechen, am Ende Statistik und Schließen)
     function ernLauf(versteckt = false) {
-      return SC.ScanDialog.lauf({ pf: 'eronity', titel: SC.pfPlus('eronity') + '-Scan', icon: OPA_SVG(28), versteckt,
+      return SC.ScanDialog.lauf({ pf: 'eronity', titel: SC.pfPlus('eronity') + '-Scan', icon: SC.scanSymbol('eronity', 28), versteckt,
         abbrechen: () => {
           // 0.15 (test2): „Abbrechen“ hält den Scan an; die Warteliste wird im Hintergrund weiter blockiert (ein Abbruch kostet
           //  nichts). Anhalten lässt sich das Blockieren mit dem Opa-Schutz-Schalter.
@@ -34478,6 +34487,7 @@ const __scGM = (() => {
       if (!st || !st.running) return;
       if (st.tab !== SC.TAB_ID && Date.now() - (st.puls || 0) < 30000) return;
       bqLaeuft = true; st.tab = SC.TAB_ID;
+      try { ignoreBeiBedarf(); } catch (e) { /* egal */ }   // 0.16: Ignorierliste auffrischen, damit schon Ignorierte ausgelassen werden
       try {
         let fehlerFolge = 0;
         while (true) {
@@ -34498,7 +34508,8 @@ const __scGM = (() => {
           const x = q[0];
           // inzwischen geschützt (Fickliste, Kontakt, Whitelist)? auslassen. 0.15: gekürzte Nicks („…“ aus „Alle Mitglieder“
           //  vor 0.15) lassen sich nicht blockieren – verwerfen statt die Warteliste anzuhalten
-          if (!x || !x.n || /\.\.\.$|…$/.test(x.n) || aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { ausWarteliste(x); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
+          // 0.16 (test2): schon ignoriert (z. B. nach dem Abgleich der Ignorierliste) – ohne Abruf auslassen
+          if (!x || !x.n || /\.\.\.$|…$/.test(x.n) || ignoriert()[nk(x.n)] || aufWhitelist(x.n) || (!x.e && !nochTreffer(x))) { ausWarteliste(x); st.gesamt = Math.max(0, (st.gesamt || 0) - 1); continue; }
           st.puls = Date.now(); bstSchreiben(st);
           blockPanel(omaT(`Opa-Schutz blockiert: ${st.done + 1} von ${st.gesamt || st.done + q.length}${st.fail ? ` · ${st.fail} Fehler` : ''}`));   // 0.15: ohne fremden Nick
           let r;
