@@ -130,8 +130,9 @@ def check_cfg(unit: str, value: Any, current: Any, has_current: bool) -> Any:
         raise SyncError("eine Einheit je Einstellung: kein Objekt, sondern seine Blätter schicken")
     if has_current and current is not None and value is not None and _jtype(current) != _jtype(value):
         raise SyncError(f"Typ {_jtype(value)} statt {_jtype(current)}")
+    # feste Länge nur für Zahlenreihen (Altersgrenzen, Gewichte); Namenslisten wie Profiltypen dürfen wachsen
     if has_current and isinstance(current, list) and isinstance(value, list) and len(current) != len(value) \
-            and all(not isinstance(x, (dict, list)) for x in current):
+            and current and all(_jtype(x) == "num" for x in current):
         raise SyncError(f"Liste mit {len(current)} Werten erwartet")
     return value
 

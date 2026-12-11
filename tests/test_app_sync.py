@@ -81,6 +81,8 @@ def test_check_cfg() -> None:
     assert sy.check_cfg("cfg/general/awo/weight", [1, 2, 3], [0, 0, 0], True) == [1, 2, 3]
     with pytest.raises(sy.SyncError):
         sy.check_cfg("cfg/general/awo/weight", [1, 2], [0, 0, 0], True)
+    # Namenslisten dürfen ihre Länge ändern (z. B. Profiltypen einer Gruppe)
+    assert sy.check_cfg("cfg/joyclub/GROUPS/p/types", ["Paar", "Frauen-Paar"], ["Paar"], True) == ["Paar", "Frauen-Paar"]
     with pytest.raises(sy.SyncError):
         sy.check_cfg("cfg/general/x", "a", 3, True)
     with pytest.raises(sy.SyncError):

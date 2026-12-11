@@ -16,7 +16,7 @@
   "requirements": [
     "segno>=1.5"
   ],
-  "version": "0.25.1",
+  "version": "0.25.2",
   "after_dependencies": [
     "calendar",
     "frontend"
