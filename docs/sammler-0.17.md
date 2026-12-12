@@ -80,3 +80,20 @@ Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher u
     - Poppen: Posteingang, Benachrichtigungen, Chat-Spalte, Beiträge, runde Bilder, Profil
     - xHamster: Messenger und Benachrichtigungen, Profil
     - EroNity: Kästen
+
+### Fickliste-Karte Poppen (Entwurf mit Hauke, 12.12.2026)
+
+- **Karte:** Poppens Favoriten-Karte.
+  - Bild: Fickliste unten links, Moppel unten rechts, Poppens Stift oben rechts (öffnet den Eintrag).
+  - Infozeile: Stufenwort (Haukes Bezeichnungen), Alterspille „xx J.“, Entfernung.
+  - Keine dritte Zeile, die Sortierung genügt.
+- **Ohne Poppen-Konto:** Bild der ersten Plattform nach Rangliste, Name aus der Fickliste, Infozeile „<Plattform> · Stufe · xx J.“.
+- **Kopf:**
+  - Titel „Fickliste“, daneben die Suche (mobil volle Breite).
+  - Statuspillen gefüllt bzw. umrandet, mobil zweizeilig.
+  - Die Sortierung „Letzter Fick“/„A–Z“ steht in der letzten Statuszeile, nach einem grauen Pünktchen.
+  - Kein „Freunde einladen“.
+- **Rahmen auf Seiten, auf denen alle Einträge auf der Whitelist stehen:** Altersfarbe, vier weiße Ecken (22 px, 3 px breit). Das gilt für Fickliste, Freunde, Favoriten, JOYclub-Matches usw., als Grundsatz.
+  - Umsetzen: `SC.Karte.rahmen(..., { ecken: '#fff' })`, die Adapter melden „alle auf der Whitelist“ je Seite.
+- **Fickliste = Whitelist auf allen Plattformen:** Auf Poppen und JOYclub ergänzen, auf EroNity und xHamster ist es schon so.
+- **Unsinnige Alter** (über 99 oder unter 18): unbekannt, Paar dann unklar, Pille „44/? J.“.
