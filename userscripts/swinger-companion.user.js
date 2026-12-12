@@ -1610,6 +1610,8 @@ const __scGM = (() => {
     const ARTEN = { paar: 'Paarkonto', stamm: 'Stammstecher/-ficke', partner: 'Partner/in', sonst: 'Sonstiger Bezug' };
     const BEZUG_KURZ = { partner: 'Partner/in', stamm: 'Stamm', sonst: 'Bezug' };
     // 0.14: Schreibweisen der Plattformen (mit dem Nutzer festgelegt)
+    // 0.17: Symbole der Plattformen (Fickliste-Karte, fremde Plattform)
+    const PF_FAVICON = { joyclub: 'https://www.joyclub.de/favicon.ico', poppen: 'https://www.poppen.de/favicon.ico', xhamster: 'https://xhamster.com/favicon.ico', eronity: 'https://www.eronity.com/favicon.ico' };
     const PF_NAME = { joyclub: 'JOYclub', poppen: 'Poppen', xhamster: 'xHamster', eronity: 'EroNity', tel: 'Telefon',
       spicymatch: 'SpicyMatch', sdc: 'SDC', wyylde: 'Wyylde', belswing: 'BelSwing', allmylinks: 'AllMyLinks', onlyfans: 'OnlyFans', myfans: 'MyFans',
       pornhub: 'Pornhub', xvideos: 'XVideos' };
@@ -2434,7 +2436,9 @@ const __scGM = (() => {
       .alt { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font: 700 12px/1 system-ui, sans-serif; opacity: 1 !important; flex: none; }
       .karte .tx .info { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .karte .tx .info > span:not(.alt) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .karte .tx .info > .km { flex: none; }
+      .karte .tx .info > .pfi { width: 16px; height: 16px; flex: none; border-radius: 3px; object-fit: contain; }
+      .karte .tx .info > .pfn { flex: none; }
+      .karte .tx .info > .wort { min-width: 0; }
       .sort button { background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 999px; padding: .3em .9em; }
       .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; font-weight: 600; }
       .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
@@ -2452,7 +2456,6 @@ const __scGM = (() => {
       :host(.karten) .chips .sort button { white-space: nowrap; flex: none; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; font: 600 13px/1 system-ui, sans-serif; opacity: 1; cursor: pointer; }
       :host(.karten) .chips .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; }
       @media (max-width: 600px) {
-        :host(.karten) .kopf h2 { display: none; }
         :host(.karten) .chips > button { height: 30px; padding: 0 10px; font-size: 13px; gap: 4px; }
         :host(.karten) .chips > button svg { width: 16px; height: 16px; }
       }
@@ -2657,7 +2660,19 @@ const __scGM = (() => {
       };
       // 0.17 (Plan Poppen-Fickliste): Karten im Stil der Plattform – Bild, Fickliste unten links, Moppel unten rechts,
       //  Stift oben rechts = Eintrag bearbeiten, Karte = Profil (ohne Konto auf der Plattform: Ersatzbild, Klick = Eintrag)
+      let kurzZiele = [];
+      function kurzPruefen() {
+        kurzZiele = kurzZiele.filter((i) => i.isConnected);
+        for (const info of kurzZiele) {
+          const p = info.querySelector('.alt'); if (!p) continue;
+          p.textContent = info.dataset.lang;
+          const zuEng = () => info.scrollWidth > info.clientWidth + 1 || [...info.children].some((c) => c !== p && c.scrollWidth > c.clientWidth + 1);
+          if (info.clientWidth && zuEng()) p.textContent = info.dataset.lang.replace(/ Jahre$/, ' J.');
+        }
+      }
+      if (typeof ResizeObserver === 'function') new ResizeObserver(() => kurzPruefen()).observe(host);
       function kartenMalen(l2, V) {
+        kurzZiele = [];
         rows.className = 'raster';
         rows.replaceChildren(...l2.map((x) => {
           const h = x.links.haupt, u = h && !h.tot ? kontoUrl(h) : '';
@@ -2679,21 +2694,27 @@ const __scGM = (() => {
           // 0.17 (Entwurf 12.12.): Infozeile „[Plattform ·] Stufe · xx J.“, Rahmen in Altersfarbe mit weißen Ecken (alle auf der Whitelist)
           const ang = kontoAngaben(h || x.ks[0]);
           const info = el('span', { class: 'info' });
-          const teile = [h && fremd ? (PF_NAME[h.pf] || h.pf) : '', ang.e && ang.e.label ? ang.e.label : ang.typ].filter(Boolean);
-          if (teile.length) info.append(el('span', { text: teile.join(' · ') }));
+          // 0.17 (Hauke, test12): fremde Plattform als Symbol statt Name
+          if (h && fremd) {
+            const n = PF_NAME[h.pf] || h.pf;
+            const ic = el('img', { class: 'pfi', src: PF_FAVICON[h.pf] || '', alt: n, title: n });
+            ic.onerror = () => ic.replaceWith(el('span', { class: 'pfn', text: n + ' ·' }));
+            if (PF_FAVICON[h.pf]) info.append(ic); else info.append(el('span', { class: 'pfn', text: n + ' ·' }));
+          }
+          const wort = ang.e && ang.e.label ? ang.e.label : ang.typ;
+          if (wort) info.append(el('span', { class: 'wort', text: wort }));
           const farb = ang.e && ang.e.stage ? SC.Karte.farben(ang.e.stage, { weiss: true }) : null;
           if (ang.alterText) info.append(el('span', { class: 'alt', text: ang.alterText, style: farb ? `background:${farb.alter};color:${farb.alterText}` : 'background:#9e9e9e;color:#fff' }));
-          // 0.17 (Entwurf): Entfernung, wenn die Plattform sie kennt (Poppen: wie bei der letzten Sichtung)
-          if (h && !fremd && PF[pf] && typeof PF[pf].entfernung === 'function') Promise.resolve(PF[pf].entfernung(h.uid)).then((km) => { if (km != null && isFinite(km) && karte.isConnected) { info.append(el('span', { class: 'km', text: '· ' + Math.round(km) + ' km' })); } }).catch(() => {});
           if (!info.childNodes.length) info.textContent = '\u00a0';
-          // Grundsatz 12.12.: „J.“ nur, wenn sonst abgeschnitten würde
-          if (ang.alterText) requestAnimationFrame(() => { const p = info.querySelector('.alt'), t = info.querySelector('span:not(.alt)'); if (p && (info.scrollWidth > info.clientWidth + 1 || (t && t.scrollWidth > t.clientWidth + 1))) p.textContent = ang.alterText.replace(/ Jahre$/, ' J.'); });
+          // Grundsatz 12.12.: „J.“, bevor etwas abgeschnitten wird (geprüft, sobald die Karte steht, und bei Größenänderung)
+          if (ang.alterText) { info.dataset.lang = ang.alterText; kurzZiele.push(info); }
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
           return karte;
         }));
         if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
+        kurzPruefen(); setTimeout(kurzPruefen, 300); setTimeout(kurzPruefen, 1500);
         // 0.17 (test10, Fire TV): nach „Zurück“ den Fokus wieder auf die zuletzt geöffnete Karte
         let fk = ''; try { fk = sessionStorage.getItem('sc_fl_fokus') || ''; } catch (e) { /* egal */ }
         if (fk && (!document.activeElement || document.activeElement === document.body)) {
@@ -22591,14 +22612,18 @@ const __scGM = (() => {
     //  Desktop: linke Leiste, Symbol hinter dem Wort. Mobil: erster Reiter der Symbolreihe (Symbol über dem Wort).
     const FICK_SEITE = '/favourite/1#sc-fickliste';
     const fickSeiteHier = () => /^\/(favourite|friends)(\/|$)/.test(location.pathname);
+    let fickZu = null;
     function fickOeffnen() {
       if (!fickSeiteHier()) { location.href = FICK_SEITE; return; }
       if (document.getElementById('sc-fl-liste')) return;
-      try { SC.FL.liste('poppen'); } catch (e) { warn('Fickliste öffnen', e); }
+      try { fickZu = SC.FL.liste('poppen'); } catch (e) { warn('Fickliste öffnen', e); }
       if (!document.getElementById('sc-fl-liste')) warn('Fickliste öffnen', 'keine Liste nach dem Öffnen (Hauptbereich: ' + (mainArea() ? mainArea().tagName + '.' + String(mainArea().className).slice(0, 40) : 'keiner') + ')');
       setTimeout(popFickNav, 0);
     }
     function popFickNav() {
+      // 0.17 (test12): Reiterwechsel aus der Fickliste (Poppen ändert die Adresse ohne #sc-fickliste) – Liste schließen
+      { const fl = document.getElementById('sc-fl-liste');
+        if (fl && location.hash !== '#sc-fickliste') { try { if (typeof fickZu === 'function') fickZu(); } catch (e) { /* egal */ } if (fl.isConnected) fl.remove(); fickZu = null; } }
       // 0.17 (test10): auch auf den Verbindungs-Seiten (Besucher, Sparks, Likes …), sonst gilt die Reihenfolge erst nach einem Reiterwechsel
       if (!fickSeiteHier() && !/^\/connection\//.test(location.pathname)) return;
       const basis = [...document.querySelectorAll('a[href^="/favourite"], a[href^="/friends"]')].find((x) => x.querySelector('[data-type="label"]') && x.id !== 'vaf-fick-nav' && !x.closest('#vaf-fick-nav-z'));
@@ -24018,7 +24043,6 @@ const __scGM = (() => {
     SC.FL.plattform('poppen', {
       name: 'Poppen',
       listeKarten: true,   // 0.17 (Plan Poppen-Fickliste): Karten wie in „Favoriten & Freunde“
-      entfernung: async (uid) => { try { const m = uid ? await Members.get(String(uid)) : null; return m && m.dist ? m.dist.km : null; } catch (e) { return null; } },
       // 0.17 (test9, Fire TV): die Liste bleibt in Poppens Seitenrahmen – Ziel ist der Behälter der Kartenliste, solange er
       //  die Leiste mit den Einträgen nicht mit enthält (sonst verschwände sie beim Ausblenden); sonst der Hauptbereich
       listeZiel: () => {
@@ -30677,8 +30701,12 @@ const __scGM = (() => {
           if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
           const farb = c.visual && c.stage ? SC.Karte.farben(c.stage, { weiss: !!c.white, rot: !!c.ignore }) : null;
           // 0.17 (Grundsatz 12.12.): Aufbau über den Kern
+          // 0.17 (Hauke 12.12.): Alterspille in der Infozeile, wo xHamster dort ein Alter zeigt (statt der bloßen Zahl)
+          const ageEl = p.age ? [...it.querySelectorAll('span, div')].find((e) => !e.children.length && !e.closest('.sc-stapel') && e.textContent.trim() === String(p.age)) : null;
+          const titel = c.white ? c.white : c.label || '';
           SC.Karte.aufbau({ sig: it, farb, w, rahmen: { host: inner, radius: '8px' },
-            stapel: [{ host: av, ecke: 'ur', inhalt: ['alter', 'moppel', 'fick'], alter: p.age, alterTitel: c.white ? c.white : c.label || '' }] });
+            alterEl: ageEl ? { el: ageEl, titel } : null,
+            stapel: [{ host: av, ecke: 'ur', inhalt: ageEl ? ['moppel', 'fick'] : ['alter', 'moppel', 'fick'], alter: p.age, alterTitel: titel }] });
           it.style.display = ''; it.style.opacity = '';
           if (c.ignore) { if (opa().hide && src === 'suche') it.style.display = 'none'; else { it.style.opacity = '.35'; it.title = `${c.label}: ${c.reason}`; } }
           continue;
@@ -32979,7 +33007,7 @@ const __scGM = (() => {
     for (const x of ACTIONS) if (x.g === 'rec' && x.gate && recGate() && x.tm !== false) try { GM_registerMenuCommand(x.label(), x.fn); } catch (e) { /* egal */ }
     // Symbole (20 × 20, Stil wie die xHamster-Menüsymbole)
     // 0.3.2: Fickliste und Opa-/Oma-Schutz mit denselben Zeichnungen wie in den anderen Skripten
-    const ICON_VB = { xxl: '0 0 64 64', fick: '-4 -4 264 217', figur: '0 0 640 1280', figurStift: '0 0 640 1280', schutz: '0 0 1600 1600' };
+    const ICON_VB = { xxl: '0 0 64 64', fick: '-4 -4 264 217', figur: '0 0 640 1280', schutz: '0 0 1600 1600' };
     const PEN_PATH = 'M21.988 2.514C21.14 1.698 19.395.258 18.273.057c-1.873-.328-3.069.826-4.222 1.938-1.82 1.758-3.62 3.6-5.365 5.38-2.19 2.244-4.455 4.553-6.794 6.734-.836.922-.846 1.673-.857 2.626 0 .202 0 .403-.01.625-.053 1.165-.085 2.542 0 3.908.116 1.99.687 2.541 2.74 2.658A42 42 0 0 0 6.326 24c.836 0 1.661-.021 2.392-.074.952-.064 1.534-.307 2.158-.868 2.074-1.885 4.085-3.993 6.032-6.026 2.064-2.16 4.19-4.395 6.413-6.375 1.069-.964 1.63-2.001 1.65-3.092.032-1.906-1.565-3.707-2.973-5.051zm-1.778 8.672-9.789 9.732-.127-.052c-1.598-2.097-3.576-4.078-6.2-6.238l9.745-9.838c.37.138 2.074 1.494 2.54 1.896 1.249 1.112 2.35 2.33 3.196 3.516l.137.2s.085.107.138.17c.106.127.423.52.37.604zM15.194 3.52a7 7 0 0 1 .444-.52c1.037-1.111 1.937-1.408 2.847-.931.444.233 1.185.826 1.735 1.302l.477.435c.846.815 2.18 2.53 2.338 3.61.127.9-.624 1.578-1.29 2.182-.075.064-.149.138-.223.201l-1.714-2.181c-1.45-1.567-2.91-2.88-4.487-4.024a.6.6 0 0 0-.138-.074zM8.982 22.062h-.37c-1.418.074-2.89.127-4.318.064-.074 0-.137-.021-.211-.032-.074-.021-.149-.032-.223-.043h-.306c-.35.022-.604.022-.635-.137-.106-2.298-.117-4.183-.011-5.93.064.042.148.106.275.211 1.905 1.515 3.556 3.145 5.185 5.126l.096.116s.042.053.084.096c.212.243.36.413.445.53h-.01Z';
     const ICONS = {
       fick: () => `<path d="${SC.Gfx.FL_D}"/>`,
@@ -32989,7 +33017,9 @@ const __scGM = (() => {
       xhscan: () => { let src = ''; try { const l = document.querySelector('link[rel~="icon"][sizes="48x48"], link[rel~="icon"]'); src = l ? l.href : ''; } catch (e) { src = ''; }
         return `<image href="${esc(src)}" x="0" y="0" width="18" height="18"/><circle cx="14" cy="14" r="3.6" fill="none" stroke="#fff" stroke-width="3"/><path d="M16.6 16.6l2.6 2.6" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/><circle cx="14" cy="14" r="3.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16.6 16.6l2.6 2.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`; },
       // Opa/Oma mit Stift unten rechts (wie „Opa-Schutz“ auf Poppen)
-      figurStift: () => `${owFigure()}<svg x="330" y="760" width="400" height="400" viewBox="0 0 25 24" overflow="visible"><path d="${PEN_PATH}" fill="none" stroke="#1f1f1f" stroke-width="5" stroke-linejoin="round"/><path d="${PEN_PATH}"/></svg>`,
+      // 0.17 (Grundsatz, Hauke 12.12.): xHamster-Logo mit dem Einstellungs-Symbol der Seite (Zahnrad wie „Edit profile“)
+      figurStift: () => { let src = ''; try { const l = document.querySelector('link[rel~="icon"][sizes="48x48"], link[rel~="icon"]'); src = l ? l.href : ''; } catch (e) { src = ''; }
+        return `<image href="${esc(src)}" x="0" y="0" width="18" height="18"/><svg x="9.5" y="9.5" width="10.5" height="10.5" viewBox="0 0 24 24" overflow="visible"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.47.47 0 0 0-.12-.61l-2.01-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.47.47 0 0 0-.12-.61l-2.01-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z" fill="currentColor"/></svg>`; },
       // Schalter-Symbol wie auf Poppen: aus = Figur im Kreis, an = Figur im Kreis mit Schrägstrich
       schutz: () => `<circle cx="800" cy="800" r="735" stroke="currentColor" stroke-width="120" fill="none"/><g transform="translate(506,226) scale(0.9)">${owFigure()}</g>` +
         (mainOn() ? '<line x1="280" y1="1320" x2="1320" y2="280" stroke="currentColor" stroke-width="120" stroke-linecap="round"/>' : ''),
@@ -33115,12 +33145,15 @@ const __scGM = (() => {
         }, true);
         kasten.appendChild(z);
       }
-      // unter „My Profile“: vor den ersten Kasten nach dem Kopf (Requests/Messages/Notifications)
-      const req = anker(/^Requests$/i) || anker(/^Messages$/i) || vorlage;
+      // 0.17 (Hauke 12.12.): Requests/Messages/Notifications bleiben oben, unser Kasten direkt darunter
+      const req = anker(/^Requests$/i) || anker(/^Messages$/i);
       const ebene = vKasten.parentElement;   // hier liegen die Kästen nebeneinander
       let erster = req;
       while (erster && erster.parentElement !== ebene) erster = erster.parentElement;
-      ebene.insertBefore(kasten, erster || vKasten);
+      if (erster) erster.after(kasten); else ebene.insertBefore(kasten, vKasten);
+      // „Upload“ unter Videos / Short videos / Galleries / GIFs
+      const up = anker(/^Upload$/i);
+      if (up) { const uz = zeile(up); if (uz.parentElement !== vKasten) vKasten.appendChild(uz); }
       // 2. Creator-Kasten vor dem Kasten mit „Edit profile“
       const edit = nav.querySelector('a[href*="/my/edit/profile"]');
       const creator = ['Creator Dashboard', 'Co-performers', 'Content protection', 'Referral program'].map((t) => anker(new RegExp('^' + t + '$', 'i'))).filter(Boolean).map(zeile);
@@ -34820,11 +34853,14 @@ const __scGM = (() => {
       const lk = it.querySelector('a[href^="profil.php?n="]');
       const t = it.querySelector('.UniversialBox_title') || (lk && [...it.children].find((c) => c.contains(lk)));
       // 0.17 (test10): ragt der Titel über den Kasten hinaus, den Rahmen um ihn mitziehen; Text mit Abstand zum Rahmen
-      if (rEl && t) {
-        const ob = it.getBoundingClientRect().top - t.getBoundingClientRect().top;
-        rEl.style.top = ob > 0 ? -Math.ceil(ob + 2) + 'px' : '0';
+      if (rEl && t) [0, 400, 1500].forEach((ms) => setTimeout(() => {
+        if (!rEl.isConnected) return;
+        // 0.17 (test12): oberster sichtbarer Teil des Titels (der Name ragt weiter hinaus als die Titelzeile selbst)
+        const oben = Math.min(...[t, ...t.querySelectorAll('*')].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height).map((r) => r.top));
+        const ob = it.getBoundingClientRect().top - (isFinite(oben) ? oben : t.getBoundingClientRect().top);
+        rEl.style.top = ob > 0 ? -Math.ceil(ob + 4) + 'px' : '0';
         if ((parseFloat(getComputedStyle(t).paddingLeft) || 0) < 8) t.style.setProperty('padding-left', '8px', 'important');
-      }
+      }, ms));
       if (t) {
         t.dataset.scErnTitel = '1';
         t.style.setProperty('background', '#1f2125', 'important');

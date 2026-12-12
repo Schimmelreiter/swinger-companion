@@ -84,9 +84,10 @@ test('xHamster 0.15: mobiles Seitenmenü umsortiert', async () => {
   assert.ok(await waitFor(page, () => !!window.__SC));
   assert.ok(await waitFor(page, () => { document.body.appendChild(document.createElement('i')); return !!document.querySelector('nav .xhsc-mm'); }));
   const r = await page.evaluate(() => [...document.querySelectorAll('nav .karten > *')].filter((k) => k.style.display !== 'none').map((k) => [...k.querySelectorAll('a .t, a')].filter((x) => x.matches('.t') || !x.querySelector('.t')).map((x) => x.textContent.trim()).filter(Boolean).join(',')));
-  assert.ok(/Fickliste/.test(r[0]), r.join(' | '));
-  assert.equal(r[1], 'Requests,Messages,Notifications');
-  assert.ok(r.includes('Videos,Short videos,Galleries,GIFs'), r.join(' | '));
+  // 0.17 (Hauke 12.12.): Requests/Messages/Notifications oben, dann unser Kasten; Upload unter den Medien
+  assert.equal(r[0], 'Requests,Messages,Notifications', r.join(' | '));
+  assert.ok(/Fickliste/.test(r[1]), r.join(' | '));
+  assert.ok(r.includes('Videos,Short videos,Galleries,GIFs,Upload'), r.join(' | '));
   const c = r.indexOf('Creator Dashboard,Co-performers');
   assert.ok(c > 0 && r[c + 1] === 'Edit profile,Log out', r.join(' | '));
   await ctx.close();
