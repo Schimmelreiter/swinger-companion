@@ -2725,7 +2725,7 @@ const __scGM = (() => {
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           malenInfo(ang);
-          const eigenK = x.ks.find((k) => k.pf === pf && k.uid);
+          const eigenK = x.ks.find((k) => k.pf === pf && k.uid && (k.personen || []).length <= 1);
           if (!(ang.e && ang.e.stage) && eigenK && PF[pf] && typeof PF[pf].kontoDaten === 'function') {
             // 0.17 (test18): der Speicher der Plattform ist nach „Zurück“ oft noch nicht bereit – bis zu dreimal nachfragen
             const frag = (n) => Promise.resolve(PF[pf].kontoDaten(eigenK.uid)).then((d) => {
@@ -2794,8 +2794,10 @@ const __scGM = (() => {
     //  JOYclub → Poppen → EroNity → xHamster; je Angabe (Typ, Alter) das erste Konto, das sie hat; Einstufung nach den Regeln
     //  der Plattform, auf der die Karte steht. extra: { ages, gk } aus dem Speicher der eigenen Plattform
     function personAngaben(ks, pf, extra = null) {
+      // Typ und Alter nur aus Konten, die allein dieser Person gehören: ein Paarkonto beschreibt zwei Menschen und
+      //  darf die Angaben einer Einzelperson nicht überschreiben (test20: Frauenprofil bekam Paar-Alter)
       const rang = (k) => (k.pf === pf ? -1 : (PF_RANG.indexOf(k.pf) + 1 || 99));
-      const reihe = (ks || []).filter(Boolean).slice().sort((a, b) => rang(a) - rang(b));
+      const reihe = (ks || []).filter((k) => k && (k.personen || []).length <= 1).slice().sort((a, b) => rang(a) - rang(b));
       const staende = (k) => (k.staende || []).slice().reverse();
       const typVon = (k) => String((staende(k).find((x) => x.typ) || {}).typ || k.typ || '').trim();
       // ältere Poppen-Stände aus der Lebendprüfung haben das Alter nur in den Rohdaten (daten.api.userInfo.age)
