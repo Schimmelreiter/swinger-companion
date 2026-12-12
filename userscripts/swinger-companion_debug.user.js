@@ -961,12 +961,13 @@ const __scGM = (() => {
       const sigEl = d.sig;
       const alleWl = !!(d.rahmen && (d.rahmen.alleWl != null ? d.rahmen.alleWl : alleWhitelist()));
       if (sigEl) {
-        const sig = [farb && farb.rahmen, farb && farb.alter, alleWl, w.moppel, w.fick, d.wort && d.wort.wort, d.alterText && d.alterText.titel, d.alterEl && d.alterEl.titel, ...(d.stapel || []).map((x) => (x.alter == null ? '' : x.alter) + '/' + (x.alterTitel || ''))].join('|');
+        const sig = [farb && farb.rahmen, farb && farb.alter, alleWl, w.moppel, w.fick, d.wort && d.wort.wort, d.alterText && d.alterText.titel, d.alterEl && d.alterEl.titel, ...(d.stapel || []).map((x) => (x.alter == null ? '' : x.alter) + '/' + (x.alterTitel || '') + '/' + (x.wort || ''))].join('|');
         if (sigEl.__scSig === sig) return false;
         sigEl.__scSig = sig;
       }
       const pillenAus = (inhalt, x) => (inhalt || []).map((k) => (k === 'moppel' ? moppelPille(w.moppel) : k === 'fick' ? fickPille(w.fick)
-        : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '') : null)).filter(Boolean);
+        : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '')
+        : k === 'wort' && x && x.wort ? pille(String(x.wort), 'rgba(20,20,22,.85)', '#fff', 'Stufe') : null)).filter(Boolean);   // 0.17: Stufenwort als Pille (xHamster)
       if (d.rahmen) {
         // 0.17: auf Seiten, auf denen alle auf der Whitelist stehen, Rahmen in Altersfarbe mit weißen Ecken
         const ecken = alleWl && farb && !farb.rot && farb.stufe;   // 0.17 (test11b): auf diesen Seiten jede eingestufte Karte
@@ -30706,7 +30707,9 @@ const __scGM = (() => {
           const titel = c.white ? c.white : c.label || '';
           SC.Karte.aufbau({ sig: it, farb, w, rahmen: { host: inner, radius: '8px' },
             alterEl: ageEl ? { el: ageEl, titel } : null,
-            stapel: [{ host: av, ecke: 'ur', inhalt: ageEl ? ['moppel', 'fick'] : ['alter', 'moppel', 'fick'], alter: p.age, alterTitel: titel }] });
+            stapel: [{ host: av, ecke: 'ur', inhalt: ageEl ? ['moppel', 'fick'] : ['alter', 'moppel', 'fick'], alter: p.age, alterTitel: titel },
+              // 0.17 (Hauke 12.12.): Stufenwort als Pille unten links im Bild (xHamster zeigt kein Geschlechtswort)
+              { host: av, ecke: 'ul', klasse: 'sc-stapel-wort', inhalt: ['wort'], wort: c.visual && c.stage ? c.label || '' : '' }] });
           it.style.display = ''; it.style.opacity = '';
           if (c.ignore) { if (opa().hide && src === 'suche') it.style.display = 'none'; else { it.style.opacity = '.35'; it.title = `${c.label}: ${c.reason}`; } }
           continue;
