@@ -33061,7 +33061,9 @@ const __scGM = (() => {
       if (!nav || nav.querySelector('.xhsc-mm')) return;
       const anker = (re) => [...nav.querySelectorAll('a')].find((a) => re.test((a.textContent || '').replace(/\s+/g, ' ').trim()));
       const zeile = (a) => { let r = a; while (r.parentElement && r.parentElement !== nav && r.parentElement.querySelectorAll('a').length === 1) r = r.parentElement; return r; };
-      const vorlage = anker(/^Videos$/i) || anker(/^Galleries$/i);
+      // 0.17: nur „Videos“/„Galleries“ des eigenen Profils als Vorlage – nicht die Kategorien der Kopfzeile (Desktop: liegen im selben nav)
+      const eigen = (re) => [...nav.querySelectorAll('a')].find((a) => re.test((a.textContent || '').replace(/\s+/g, ' ').trim()) && /\/(my|users)\//.test(a.getAttribute('href') || '') && !a.closest('[data-role="header-top-menu"], header'));
+      const vorlage = eigen(/^Videos$/i) || eigen(/^Galleries$/i);
       if (!vorlage) return;
       const vZeile = zeile(vorlage), vKasten = vZeile.parentElement;
       // eigene Einträge, die ein älterer Stand oder ddInsert hier abgelegt hat, entfernen
