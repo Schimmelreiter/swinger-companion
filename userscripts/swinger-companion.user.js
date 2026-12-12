@@ -2763,7 +2763,7 @@ const __scGM = (() => {
       const out = { typ: '', typWort: '', alterText: '', e: null };
       if (!k) return out;
       const st = (k.staende || []).slice().reverse().find((x) => x.alter && x.alter.length) || (k.staende || []).slice().reverse().find((x) => x.typ) || {};
-      const typ = String(st.typ || '').trim();
+      const typ = String(st.typ || k.typ || '').trim();   // ohne Typ im Archiv: der des Kontos
       const roh = ((extra && extra.ages && extra.ages.length ? extra.ages : st.alter) || []).map(Number).filter((a) => a > 0).slice(0, 2);
       const t = typ.toLowerCase();
       const gk = (extra && extra.gk) || (/paar|couple|pärchen|^p$/.test(t) ? 'p' : /frau|female|woman|weib|^w$|^f$/.test(t) ? 'w' : /mann|male|^m$/.test(t) ? 'm' : null);
