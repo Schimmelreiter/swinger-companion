@@ -672,6 +672,14 @@ const __scGM = (() => {
     }
     return `<span class="sc-scan-symbol" style="position:relative;display:inline-block;width:${size}px;height:${size}px;flex:none;vertical-align:middle">${logo}${lupe}</span>`;
   };
+  // 0.17 (Festlegung 12.12.): Symbol „<Plattform>+-Einstellungen“ – Logo der Plattform, darüber ein Stift (unten rechts)
+  SC.einstSymbol = (pf, size = 20) => {
+    const s2 = Math.round(size * 0.66);
+    const stift = `<svg viewBox="0 0 24 24" width="${s2}" height="${s2}" style="position:absolute;right:-${Math.round(size * 0.14)}px;bottom:-${Math.round(size * 0.1)}px" aria-hidden="true">` +
+      '<path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor" stroke="#000" stroke-width="2.2" paint-order="stroke"/></svg>';
+    const scan = SC.scanSymbol(pf, size);
+    return scan.replace(/<svg viewBox="0 0 32 32"[\s\S]*?<\/svg><\/span>$/, stift + '</span>').replace('sc-scan-symbol', 'sc-einst-symbol');
+  };
 
   // =====================================================================
   // Kern: Rahmen und Pillen für Karten aller Plattformen (0.16) – ein Aussehen überall
@@ -1578,6 +1586,8 @@ const __scGM = (() => {
       .x { background: none; border: 1px solid #6b6f76; color: #fff; border-radius: 6px; cursor: pointer; padding: 0 6px; font-size: 14px; line-height: 22px; }
       .reihe { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
       .knoepfe { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+      /* 0.17 (test8): Knopfzeile bleibt unten im Fenster sichtbar, auch bei langen Dialogen */
+      .box > .knoepfe:last-child { position: sticky; bottom: -18px; background: #1f2124; margin: 18px -20px -18px; padding: 12px 20px 16px; border-top: 1px solid #3a3d43; z-index: 2; }
       .chip { display: inline-flex; align-items: center; gap: 6px; background: #2a2c31; border: 1px solid #3a3d43; border-radius: 14px; padding: 3px 4px 3px 10px; font-size: 13px; }
       .chip a { color: #ff6b6b; font-weight: bold; text-decoration: none; }
       .menu { position: fixed; z-index: 2147483647; background: #25272b; border: 1px solid #3a3d43; border-radius: 12px; padding: 6px 0; min-width: 250px; box-shadow: 0 8px 24px rgba(0,0,0,.6); font: bold 15px system-ui, sans-serif; color: #fff; }
@@ -2251,7 +2261,7 @@ const __scGM = (() => {
       .leer { opacity: .7; padding: 12px 4px; }
       @media (max-width: 600px) { .zeile { grid-template-columns: 40px 1fr auto; } .zeile .klein.datum { display: none; } .av { width: 40px; height: 40px; } }
       /* 0.17 (Plan Poppen-Fickliste): Karten statt Zeilen, Statusknöpfe gefüllt/umrandet, Sortierung rechts */
-      :host(.karten) .chips button { opacity: 1; background: transparent; border: 1.5px solid var(--st); color: inherit; }
+      :host(.karten) .chips button { white-space: nowrap; flex: none; opacity: 1; background: transparent; border: 1.5px solid var(--st); color: inherit; }
       :host(.karten) .chips button.an { background: var(--st); border-color: var(--st); color: var(--st-t); }
       .leiste { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 14px; }
       .leiste .chips { margin: 0; flex: 1; }
@@ -2266,7 +2276,7 @@ const __scGM = (() => {
       .karte .tx { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 2px; }
       .karte .tx b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .karte .tx span { font-size: .85em; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .karte .stift { position: absolute; top: 6px; right: 6px; z-index: 1; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
+      .karte .stift { position: absolute; top: 6px; right: 6px; z-index: auto; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
       .p { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border-radius: 999px; font: 700 12.5px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
       @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .leiste .chips { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; } .sort { flex: 1 1 100%; justify-content: flex-end; } }
     `;
@@ -18235,6 +18245,16 @@ const __scGM = (() => {
     const fmtN = (n) => Number(n || 0).toLocaleString('de-DE');
     const log = (...a) => console.log('[Opa-Schutz]', ...a);
     const warn = (...a) => console.warn('[Opa-Schutz]', ...a);
+    // 0.17 (test8): Zeitmarken des Seitenaufbaus (ms seit Navigationsbeginn) – lesbar als window.__scZeiten und in der Konsole
+    const zeitMarke = (name, extra) => {
+      try {
+        const z = (W.__scZeiten = W.__scZeiten || {});
+        if (z[name] != null && !/^aufbau/.test(name)) return;
+        z[name] = Math.round(performance.now()) + (extra != null ? ' (' + extra + ')' : '');
+        console.log('[SC-Zeit]', name, z[name]);
+      } catch (e) { /* egal */ }
+    };
+    zeitMarke('skriptStart');
 
     async function waitFor(fn, timeout = 10000, step = 250) {
       const t0 = now();
@@ -20809,8 +20829,23 @@ const __scGM = (() => {
     //  → Stufenbezeichnung; niedrige Ebenen, damit nichts über Poppens Leiste unten liegt
     const POP_Z = { rahmen: 'auto', pillen: 'auto' };   // 0.17 (test1): ohne eigene Ebene – Poppens Leiste unten (später im DOM) liegt darüber
     function popStufenWort(c, s = S()) {
-      if (!c || !c.gk || !c.stage || s.on === false || !s.groups[c.gk] || !s.groups[c.gk].visual) return '';
+      // 0.17 (Festlegung 12.12.): das Geschlechtswort wird überall durch die Stufe ersetzt, nicht nur bei sichtbarer Einstufung
+      if (!c || !c.gk || s.on === false) return '';
       return c.label || '';
+    }
+    // 0.17 (Festlegung 12.12.): Text auf Karten hat sichtbaren Abstand zum Rahmen – der Textblock (Kind der Karte ohne Bild)
+    //  bekommt innen mindestens 9 px links und rechts
+    function textAbstand(card, host, an) {
+      if (!host || host === card) return;
+      let blk = host;
+      while (blk.parentElement && blk.parentElement !== card && !blk.parentElement.querySelector('img')) blk = blk.parentElement;
+      if (blk.querySelector('img')) blk = host;
+      if (!an) { if (blk.dataset.scAbstand) { blk.style.paddingLeft = blk.dataset.scPl; blk.style.paddingRight = blk.dataset.scPr; delete blk.dataset.scAbstand; } return; }
+      if (blk.dataset.scAbstand) return;
+      const cs = getComputedStyle(blk);
+      blk.dataset.scAbstand = '1'; blk.dataset.scPl = blk.style.paddingLeft; blk.dataset.scPr = blk.style.paddingRight;
+      if (parseFloat(cs.paddingLeft) < 9) blk.style.paddingLeft = '9px';
+      if (parseFloat(cs.paddingRight) < 9) blk.style.paddingRight = '9px';
     }
     function poppenKarte(x, info, m) {
       const c = info && info.c;
@@ -20821,6 +20856,7 @@ const __scGM = (() => {
       if (x.card.__scSig === sig) return;
       x.card.__scSig = sig;
       SC.Karte.rahmen(x.card, farb && farb.rahmen, { radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen });
+      textAbstand(x.card, x.host, !!farb);
       SC.Karte.alterImText(x.host, farb, info ? info.text : '');
       SC.Karte.wortErsetzen(x.host, wort);
       const img = x.card.querySelector('img');
@@ -21121,9 +21157,12 @@ const __scGM = (() => {
     }
 
     let markBusy = false, markAgain = false;
+    let markZahl = 0;
     async function markPage() {
       if (markBusy) { markAgain = true; return; }
       markBusy = true;
+      const mz = ++markZahl;
+      if (mz <= 3) zeitMarke('aufbau' + mz + 'Start');
       try {
         const ps = pageSource();
         if (!ps) return;
@@ -21158,7 +21197,9 @@ const __scGM = (() => {
           const ort = erst.closest('.ant-list, [role="list"], ul') || erst.parentElement;
           SC.Ausblenden.liste('poppen', kat, weg, { ort });
         }
+        if (mz <= 3) zeitMarke('aufbau' + mz + 'Karten', weg.length + ' Karten');
         for (const x of spaeter) { if (x.card.isConnected) await seen(x, ps.src); }
+        if (mz <= 3) zeitMarke('aufbau' + mz + 'Ende', spaeter.length + ' erfasst');
       } catch (e) { warn('Markieren', e); }
       finally { markBusy = false; if (markAgain) { markAgain = false; setTimeout(markPage, 300); } }
     }
@@ -21373,8 +21414,18 @@ const __scGM = (() => {
         n.removeAttribute('id');
         const blatt = leafText(n, /^Hervorheben$/);
         if (blatt) blatt.textContent = 'Fickliste';
+        // 0.17 (Festlegung 12.12.): Symbol wie die anderen Aktionen – gleiche Farbe, Größe und Klassen (dann steht der Text bündig)
         const ico = n.querySelector('svg');
-        if (ico) { const t = document.createElement('span'); t.innerHTML = fickIcon(w.fick ? FSTATES[w.fick].i : 0, 20); ico.replaceWith(t.firstElementChild || t); }
+        const vorbild = her.closest('li, [role="menuitem"]') ? reihe.querySelector('svg') : null;
+        if (ico) {
+          const cs = vorbild ? getComputedStyle(vorbild) : null;
+          const farbe = cs ? ((cs.fill && !/^(none|rgba\(0, 0, 0, 0\))$/.test(cs.fill) && cs.fill !== 'rgb(0, 0, 0)') ? cs.fill : cs.color) : '';
+          const gr = vorbild ? Math.round(vorbild.getBoundingClientRect().width) || 20 : 20;
+          const t = document.createElement('span');
+          t.innerHTML = SC.FL.icon(['', 'will', 'gef', 'nein', 'nie'][w.fick ? FSTATES[w.fick].i : 0] || 'gef', { size: gr, shadow: false, color: farbe || undefined });
+          const neu = t.firstElementChild;
+          if (neu) { const kl = ico.getAttribute('class'); if (kl) neu.setAttribute('class', kl); ico.replaceWith(neu); }
+        }
         const p = SC.Karte.fickPille(w.fick);
         if (p) { p.style.setProperty('margin-left', 'auto'); n.appendChild(p); }
         n.style.cursor = 'pointer';
@@ -22302,7 +22353,9 @@ const __scGM = (() => {
     const fickSeiteHier = () => /^\/(favourite|friends)(\/|$)/.test(location.pathname);
     function fickOeffnen() {
       if (!fickSeiteHier()) { location.href = FICK_SEITE; return; }
-      SC.FL.liste('poppen');
+      if (document.getElementById('sc-fl-liste')) return;
+      try { SC.FL.liste('poppen'); } catch (e) { warn('Fickliste öffnen', e); }
+      if (!document.getElementById('sc-fl-liste')) warn('Fickliste öffnen', 'keine Liste nach dem Öffnen (Hauptbereich: ' + (mainArea() ? mainArea().tagName + '.' + String(mainArea().className).slice(0, 40) : 'keiner') + ')');
       setTimeout(popFickNav, 0);
     }
     function popFickNav() {
@@ -22325,7 +22378,7 @@ const __scGM = (() => {
         const ic = a.querySelector('[data-type="icon"]');
         if (k.zelle) { if (ic) ic.innerHTML = fickIcon(2, 20); }
         else { if (ic) ic.remove(); const hinter = document.createElement('span'); hinter.style.cssText = 'display:inline-flex;margin-left:8px;vertical-align:middle'; hinter.innerHTML = fickIcon(2, 18); (lab || a).after(hinter); }
-        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (location.hash !== '#sc-fickliste') fickOeffnen(); }, true);
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!document.getElementById('sc-fl-liste')) fickOeffnen(); }, true);
         (erste || nav.firstChild) ? nav.insertBefore(k.einheit, erste || nav.firstChild) : nav.appendChild(k.einheit);
       } else if (erste && (a.closest('#vaf-fick-nav-z') || a).nextElementSibling !== erste && nav.firstElementChild !== (a.closest('#vaf-fick-nav-z') || a)) nav.insertBefore(a.closest('#vaf-fick-nav-z') || a, nav.firstElementChild);
       // Hervorhebung: bei offener Fickliste unser Eintrag statt poppens aktivem
@@ -22342,7 +22395,8 @@ const __scGM = (() => {
       setInterval(() => { try { popFickNav(); } catch (e) { warn('Fickliste-Eintrag', e); } }, 1000);
       // direkt nach dem Laden mit #sc-fickliste öffnen, sobald der Hauptbereich steht (nicht erst nach 2,5 s)
       if (fickSeiteHier() && location.hash === '#sc-fickliste') {
-        let n = 0; const t = setInterval(() => { if (++n > 40 || document.getElementById('sc-fl-liste')) return clearInterval(t); if (mainArea() && mainArea().children.length) { clearInterval(t); history.replaceState(null, '', location.pathname + location.search); fickOeffnen(); } }, 250);
+        // 0.17 (test8, Fire TV): Hash stehen lassen (die Liste setzt ihn selbst); offen erst, wenn wirklich eine Liste da ist
+        let n = 0; const t = setInterval(() => { if (++n > 60 || document.getElementById('sc-fl-liste')) return clearInterval(t); if (mainArea() && mainArea().children.length) fickOeffnen(); }, 500);
       }
     }
 
@@ -23874,7 +23928,8 @@ const __scGM = (() => {
           else { kreis.style.removeProperty('background'); kreis.style.removeProperty('color'); kreis.style.removeProperty('border-color'); }
         }
         const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
-        for (let n = tw.nextNode(); n; n = tw.nextNode()) if (/^(speichern|gespeichert|fickliste)$/i.test(n.nodeValue.trim())) { n.nodeValue = 'Fickliste'; break; }
+        // 0.17 (Festlegung 12.12.): Beschriftung „Ficken“ – kürzer, damit „Speichern“ nicht gekürzt wird
+        for (let n = tw.nextNode(); n; n = tw.nextNode()) if (/^(speichern|gespeichert|fickliste|ficken)$/i.test(n.nodeValue.trim())) { n.nodeValue = 'Ficken'; break; }
         return;
       }
       if (farbe) { b.style.setProperty('background', farbe[0], 'important'); b.style.setProperty('color', farbe[1], 'important'); b.style.setProperty('border-color', farbe[0], 'important'); }
@@ -28104,6 +28159,7 @@ const __scGM = (() => {
         .vaf-xxl .card .bd{position:absolute;left:8px;top:8px;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:700;color:#fff}
         .vaf-xxl .card .tx{padding:10px 12px}.vaf-xxl .card b{display:block;color:#fff;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .vaf-xxl .card span{color:#a6a6a6;font-size:13px}
+        .vaf-xxl .card .tx>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .vaf-xxl .more{margin:18px auto;display:block}
         .vaf-xxl .hint{color:#9a9a9a;font-size:13px;margin:0 0 10px}`;
       document.head.appendChild(st);
@@ -29049,10 +29105,13 @@ const __scGM = (() => {
     }
 
     async function init() {
+      zeitMarke('init');
       ensureStyle();
       if (await handleSpecialPage()) return;
+      zeitMarke('sonderseiteGeprueft');
       // Kontobindung: anderes oder kein Konto angemeldet → Skript bleibt komplett aus
       if (!(await Owner.check().catch((e) => { warn('Kontobindung', e); return true; }))) { Owner.showOff(); return; }
+      zeitMarke('kontoGeprueft', Owner.state);
       loadMe().then(() => { headerButton(); recGateUpdate().catch(() => {}); ageWithMe().catch((e) => warn('Grenzen altern', e)); return loadSecondHome(); }).catch(() => {});
       // 2.53: Rekorder der Testkonten – Scan-Lauf fortsetzen, regelmäßig an Home Assistant
       recGateUpdate().catch(() => {});
@@ -33869,7 +33928,7 @@ const __scGM = (() => {
           const sw = document.createElement('span'); sw.className = 'sc-schalter' + (R.isOn() ? ' sc-an' : ''); opa.appendChild(sw);
           opa.addEventListener('click', (e) => { e.preventDefault(); R.setOn(!R.isOn()); sw.classList.toggle('sc-an', R.isOn()); toastErn(omaT(R.isOn() ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt')); setTimeout(() => location.reload(), 900); });
           const esE = SC.einstellungenLink('eronity', plus + '-Einstellungen');
-          return [kopf, abs(plus, true), opa, zeile(esE.label, '#', OPA_STIFT_SVG(16), esE.oeffnen || gehe(SEITE_OPA)), app,
+          return [kopf, abs(plus, true), opa, zeile(esE.label, '#', SC.einstSymbol('eronity', 18), esE.oeffnen || gehe(SEITE_OPA)), app,
             abs('EroNity'), zeile('Kontakte', 'mycontacts.php'), zeile('Ereignisse', 'activity.php'), zeile('Kalender', 'calendar.php'), zeile('Gesuche', 'ads.php'),
             zeile('Motto', 'challenges.php'), zeile('Einstellungen', 'settings.php'), zeile('Premium', 'prostatus.php'), zeile('Hilfe', 'faq.php'), zeile('abmelden', raus)];
         },
@@ -33951,7 +34010,7 @@ const __scGM = (() => {
         const ico = document.createElement('span');
         ico.className = 'ern-dd-ico';
         ico.style.cssText = 'display:inline-flex;align-items:center;margin-left:10px;vertical-align:-3px';
-        ico.innerHTML = fl === 'stift' ? OPA_STIFT_SVG(16) : fl === 2 ? QUALLE_SVG(16) : fl ? FL_SVG(16, true) : OPA_SVG(14, ' style="fill:currentColor"');
+        ico.innerHTML = fl === 'stift' ? SC.einstSymbol('eronity', 18) : fl === 2 ? QUALLE_SVG(16) : fl ? FL_SVG(16, true) : OPA_SVG(14, ' style="fill:currentColor"');
         ico.querySelectorAll('svg').forEach((x) => { x.style.setProperty('margin', '0', 'important'); x.style.setProperty('vertical-align', 'middle', 'important'); });
         a.appendChild(ico);
         a.addEventListener('click', (e) => { e.preventDefault(); me.classList.remove('ern-offen'); tun(); });
