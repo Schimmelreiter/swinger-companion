@@ -97,3 +97,5 @@ Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher u
   - Umsetzen: `SC.Karte.rahmen(..., { ecken: '#fff' })`, die Adapter melden „alle auf der Whitelist“ je Seite.
 - **Fickliste = Whitelist auf allen Plattformen:** Auf Poppen und JOYclub ergänzen, auf EroNity und xHamster ist es schon so.
 - **Unsinnige Alter** (über 99 oder unter 18): unbekannt, Paar dann unklar, Pille „44/? J.“.
+
+- **Alter kurz (12.12., Hauke):** Altersangaben mit „J.“ abkürzen, wenn dadurch Abschneiden oder ein Umbruch vermieden werden kann – überall, nicht nur mobil (ab test12).

@@ -850,10 +850,10 @@ const __scGM = (() => {
       }
       p.style.cssText = `${PILLE};height:18px;padding:0 7px;background:${farb.alter}!important;color:${farb.alterText}!important`;
       p.title = titel;
-      // 0.17 (Grundsatz 12.12.): mobil und in der App „xx J.“, wenn sich damit ein Umbruch der Zeile vermeiden lässt
+      // 0.17 (Grundsatz 12.12.): „xx J.“, wenn sich damit Abschneiden oder ein Umbruch der Zeile vermeiden lässt (überall)
       if (!p.dataset.lang) p.dataset.lang = p.textContent;
       if (p.textContent !== p.dataset.lang) p.textContent = p.dataset.lang;
-      if ((SC.host || innerWidth < 768) && /Jahre/.test(p.dataset.lang)) {
+      if (/Jahre/.test(p.dataset.lang)) {
         const zeile = p.parentElement;
         const hoch = () => (zeile ? zeile.getBoundingClientRect().height : 0);
         const lang = hoch();
