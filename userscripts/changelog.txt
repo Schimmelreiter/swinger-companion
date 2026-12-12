@@ -1,6 +1,22 @@
 Changelog – Swinger Companion (Gesamtskript)
 Neueste Version oben.
 
+0.17.0 (12.12.2026)
+- Kern: eine Einstufung und ein Kartenaufbau für alle Plattformen; Seiten, auf denen alle Einträge Whitelist sind
+  (Freunde, Favoriten, Matches, Fickliste), zeigen den Rahmen in Altersfarbe mit weißen Ecken. Unsinnige Alter
+  (unter 18, über 99) werden nicht eingestuft. „xx J.“ statt „xx Jahre“ nur, wenn es Abschneiden oder Umbruch vermeidet.
+- Haushalt ohne Sonderbehandlung: normale Alterspillen und Einstufung, gekennzeichnet nur als Whitelist.
+- Poppen: Fickliste als Karten nach Entwurf (Stufenwort, Alterspille, Plattform-Symbol bei fremden Konten, Sortierung
+  rechtsbündig), eigener Eintrag in der Leiste; Quallen-Seite, Profil, Chat-Spalte, Benachrichtigungen, Posteingang,
+  Startseite, Gruppen, Events und runde Bilder im gemeinsamen Aufbau; schnellerer Start.
+- Fickliste: kein Hauptkonto mehr – Name, Typ, Alter und Bild je Angabe aus dem Konto der eigenen Plattform, sonst
+  JOYclub → Poppen → EroNity → xHamster. Typ und Alter nur aus Konten der Person allein; ein Paarprofil liefert höchstens
+  ihre eigene Hälfte. Die Poppen-Lebendprüfung speichert das Alter mit.
+- Fire TV: Steuerkreuz in den Listen; nach „Zurück“ holt der erste Pfeil den Fokus auf die zuletzt geöffnete Karte.
+- JOYclub: Freundesliste im Profil im gemeinsamen Aufbau; Quallen-Liste mit Filtern, auch mobil.
+- xHamster: Seitenmenü nur am eigenen Profil-Eintrag; Dating-Karten mit Stufenwort als Pille im Bild.
+- EroNity: Handy-Leiste unten mit Ich-Bild (erstes Bild des Profils), deckend; Posteingang mit Ring am runden Bild.
+
 0.16.0 (11.12.2026)
 - Haushalt: Die Konten aller Ichs und das Paarkonto gelten auf jeder Plattform als Whitelist und werden nie ignoriert
   oder blockiert; steht eins in einer Ignore-Liste, hebt der nächste Abgleich die Sperre auf.

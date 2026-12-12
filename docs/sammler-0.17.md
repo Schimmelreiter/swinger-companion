@@ -17,7 +17,7 @@ Gesammelte Wünsche für 0.17.0. Umsetzung erst nach Haukes „Leg los“.
    - Quallen-Liste: Steuerkreuz ↓ ab „Schließen“ springt in die Seite daneben statt in die Karten (breite Ansicht, z. B. auf `/clubmail/`).
    - Fickliste: Nach Zurück aus einem Profil steht der Fokus wieder oben auf der Konto-Auswahl statt auf der zuletzt geöffneten Zeile.
    - ClubMail breit: SizeQueenAC mit Alterspille und Ring in Stufenfarbe. Das ist mit Punkt 3 jetzt gewollt.
-5. Offene Punkte aus der Planung:
+5. Offene Punkte aus der Planung (nach 0.18 verschoben, Hauke 12.12.2026):
    - Poppen Kontaktanzeigen: Woher kommt der Autor?
    - Poppen Gruppen und Startseite: Ring wird abgeschnitten?
    - Poppen Events: Liste „Interessiert“ an einem Event mit Interessierten prüfen.
