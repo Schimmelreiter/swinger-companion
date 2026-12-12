@@ -32,3 +32,27 @@ Die offenen Folgen kommen in 0.18 (Hauke, 12.12.2026).
 - Bedienelemente sehen aus wie die der Plattform.
   - Offen: Die gemeinsamen Dialoge (Fickliste-Eintrag, Auswahl) sind auf allen Plattformen gleich dunkel gestaltet.
   - Offen: Statusknöpfe und Sortierung der Fickliste brauchen je Plattform Vorbilder.
+
+## Umbau: eine Routine je Funktion, Adapter je Plattform (Grundsatz vom 12.12.2026)
+
+Stand 0.17: Das Skript hat 36.900 Zeilen.
+- Gemeinsamer Kern: rund 3.600 Zeilen (Regeln, Karte, Medien, Fickliste, Scans, Scan-Dialog, Ausblenden).
+- JOYclub: rund 14.600 Zeilen
+- Poppen: rund 11.000 Zeilen
+- xHamster: rund 4.000 Zeilen
+- EroNity: rund 3.400 Zeilen
+
+Die Plattformteile enthalten jeweils eigene Fassungen von Blockieren, Warteschlangen, Einstellungen, Moppel-Vermessung, Scans und Whitelist-Pflege.
+
+Ziel: Je Funktion eine plattformunabhängige Routine im Kern, je Plattform ein schmaler Adapter. Der Adapter
+- liefert Daten (Profil, Alter, Geschlecht, Figur, Freunde/Favoriten)
+- führt Aktionen aus (sperren, entsperren, Anfrage ablehnen)
+- meldet Fähigkeiten, z. B. `vermessbar: false` bei xHamster mit nur „Large“
+- fügt Fremddaten ein (Fickliste, Vermessungen anderer Plattformen)
+
+Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher und nachher.
+1. Moppel-Vermessung
+2. Blockieren samt Warteschlange und Whitelist
+3. Alterseinstufung und Kartenaufbau (ist schon größtenteils im Kern)
+4. Scans
+5. Einstellungsseiten
