@@ -33967,14 +33967,16 @@ const __scGM = (() => {
     }
 
     // eigenes Bild: EroNity zeigt es nirgends direkt an -> Titelbild der ersten eigenen Galerie (einmal am Tag nachsehen)
-    async function avatar(nick, platz) {
+    // 0.17: klasse/stil – dasselbe Bild auch in der Handy-Leiste und im Phone-Knopf (Hauke 12.12.: überall gleich, auch in der App)
+    async function avatar(nick, platz, { klasse = '', stil = '' } = {}) {
       if (!nick) return;
       let c = null;
       try { c = GM_getValue(K_AVATAR, null); } catch (e) { /* ohne Speicher */ }
       const zeigen = (src) => {
         if (!src || !platz.isConnected) return;
         const img = document.createElement('img');
-        if (!/^\/content\//.test(src)) img.className = 'ern-ersatz';
+        img.className = [klasse, /^\/content\//.test(src) ? '' : 'ern-ersatz'].filter(Boolean).join(' ');
+        if (stil) img.style.cssText = stil;
         img.src = src;
         img.alt = '';
         img.onload = () => platz.replaceWith(img);
@@ -34118,6 +34120,7 @@ const __scGM = (() => {
       ich.style.cssText = 'display:flex!important;align-items:center!important;justify-content:center!important;width:44px!important;height:44px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;font:bold 20px Roboto,Arial,sans-serif!important;cursor:pointer!important';
       ich.textContent = (nick[0] || '?').toUpperCase();
       me.appendChild(ich);
+      if (nick) { const pl = document.createElement('span'); pl.textContent = ich.textContent; ich.replaceChildren(pl); avatar(nick, pl, { stil: 'width:44px;height:44px;border-radius:50%;object-fit:cover;display:block' }); }
       const menu = document.createElement('div');
       menu.className = 'ern-dd';
       menu.style.cssText = 'display:none!important;position:fixed!important;top:auto!important;height:auto!important;right:12px!important;min-width:240px!important;overflow-y:auto!important;background:#24262b!important;border:1px solid #4a4e57!important;border-radius:12px!important;padding:6px 0!important;box-shadow:0 8px 24px rgba(0,0,0,.6)!important;z-index:2147483000!important';
@@ -34170,6 +34173,7 @@ const __scGM = (() => {
       html body #sc-ern-flaeche .sc-ico svg{width:20px!important;height:20px!important;fill:currentColor!important}
       html body #sc-ern-flaeche .sc-kopf{display:flex!important;align-items:center!important;gap:12px!important;padding:12px 18px!important;border-bottom:1px solid #33363c!important}
       html body #sc-ern-flaeche .sc-kopf .sc-ini{width:44px!important;height:44px!important;border-radius:50%!important;background:#3a3d44!important;color:#fff!important;display:flex!important;align-items:center!important;justify-content:center!important;font:700 20px Roboto,Arial,sans-serif!important}
+      html body img.sc-ini{object-fit:cover!important;padding:0!important;display:block!important}html body img.sc-ini.ern-ersatz{object-fit:contain!important}
       html body #sc-ern-flaeche .sc-kopf b{display:block!important;color:#fff!important;font:700 17px Roboto,Arial,sans-serif!important}
       html body #sc-ern-flaeche .sc-kopf a{padding:0!important;font-size:14px!important;color:#f5a623!important}
       html body #sc-ern-flaeche .sc-schalter{margin-left:auto!important;width:40px!important;height:22px!important;border-radius:11px!important;background:#555!important;position:relative!important;flex:none!important}
@@ -34223,6 +34227,7 @@ const __scGM = (() => {
           const kopf = document.createElement('div'); kopf.className = 'sc-kopf';
           kopf.innerHTML = `<span class="sc-ini">${SC.esc((nick[0] || '?').toUpperCase())}</span><span><b>${SC.esc(nick || '')}</b></span>`;
           if (nick) kopf.lastChild.appendChild(Object.assign(document.createElement('a'), { href: 'profil.php?n=' + encodeURIComponent(nick), textContent: 'Mein Profil ansehen' }));
+          if (nick) avatar(nick, kopf.querySelector('.sc-ini'), { klasse: 'sc-ini' });
           const opa = zeile(omaT('Opa-Schutz'), '#', OPA_SVG(18, ' style="fill:currentColor"'));
           const sw = document.createElement('span'); sw.className = 'sc-schalter' + (R.isOn() ? ' sc-an' : ''); opa.appendChild(sw);
           opa.addEventListener('click', (e) => { e.preventDefault(); R.setOn(!R.isOn()); sw.classList.toggle('sc-an', R.isOn()); toastErn(omaT(R.isOn() ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt')); setTimeout(() => location.reload(), 900); });
@@ -34254,6 +34259,7 @@ const __scGM = (() => {
       kMedien.addEventListener('click', auf('medien', kMedien));
       kMitgl.addEventListener('click', auf('mitglieder', kMitgl));
       kIch.addEventListener('click', auf('ich', kIch));
+      if (nick && kIch.querySelector('.sc-ini')) avatar(nick, kIch.querySelector('.sc-ini'), { klasse: 'sc-ini' });
       nav.append(kStart, kMedien, kPost, kMitgl, kIch);
       document.addEventListener('click', (e) => { if (offen && !flaeche.contains(e.target) && !nav.contains(e.target)) zu(); });
       document.addEventListener('keydown', (e) => {

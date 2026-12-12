@@ -107,4 +107,4 @@ Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher u
   2. Bild = `src` des **ersten** `.content_box img.gallerythumbnail` (Titelbild der ersten eigenen Galerie, Pfad `/content/…`). EroNity zeigt das eigene Profilbild sonst nirgends direkt an.
   3. Ohne eigene Galerie: Ersatzbild nach „Geschlecht“ im Profil – Frau: `/images/nitygirl_big.png`; Mann, Paar, andere: eigene SVG-Symbole des Skripts (blaues ♂, Paar-Symbol, graue Person). Die App kann hier ihren Buchstaben behalten.
   4. Ergebnis wird je Nick einen Tag lang gemerkt (`ern_avatar`: { nick, src, at }); nach einem Kontowechsel sofort neu.
-  - Die runde „Ich“-Fläche der Handy-Leiste und der Phone-Knopf zeigen im Skript bisher nur den Anfangsbuchstaben; das wird an dieselbe Regel angeglichen.
+  - Ab test13 zeigen auch die „Ich“-Fläche der Handy-Leiste, der Kopf der Ich-Fläche und der Phone-Knopf im Skript dieses Bild (Hauke 12.12.), bis es geladen ist der Anfangsbuchstabe.
