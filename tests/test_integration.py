@@ -190,7 +190,9 @@ async def test_person_devices_and_return_path(hass: HomeAssistant, hass_client_n
     reg = dr.async_get(hass)
     devs = {d.name: d for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
     assert {"Lisa", "Mia", "Nein"} <= set(devs)
-    assert devs["Lisa"].via_device_id == devs["Swinger Companion Alex"].id
+    # 0.25: ein gemeinsames Gerät je Person – es gehört keiner eigenen Person und hängt deshalb unter keiner
+    assert devs["Lisa"].via_device_id is None
+    assert (DOMAIN, "person_p:lisa") in devs["Lisa"].identifiers
     lisa_sel = next(s for s in hass.states.async_all("select") if s.state == "want")
     lisa_text = next(s for s in hass.states.async_all("text") if s.state == "kurz")
 
@@ -237,7 +239,11 @@ async def test_umzug_von_format2(hass: HomeAssistant, hass_client_no_auth) -> No
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert ereg.async_get(ent.entity_id).unique_id == f"{entry.entry_id}_p_p:lisa_status", "gleiche Entität, neue Kennung"
-    assert dreg.async_get(dev.id).identifiers == {(DOMAIN, f"{entry.entry_id}_p_p:lisa")}
+    # 0.25: die Entität hängt am gemeinsamen Gerät der Person; das alte Gerät gehört nicht mehr zum Eintrag
+    neu = dreg.async_get(ereg.async_get(ent.entity_id).device_id)
+    assert neu.identifiers == {(DOMAIN, "person_p:lisa")}
+    alt = dreg.async_get(dev.id)
+    assert alt is None or entry.entry_id not in alt.config_entries
     assert hass.states.get(ent.entity_id).state == "want"
 
 
@@ -320,14 +326,16 @@ async def test_own_name(hass: HomeAssistant, hass_client_no_auth) -> None:
     await hass.async_block_till_done()
     reg = dr.async_get(hass)
     names = {d.name for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
-    assert "Kim (Mia)" in names
+    # 0.25: der eigene Name steht nicht im gemeinsamen Gerät, sondern in den Angaben je eigener Person
+    assert "Mia" in names and "Kim (Mia)" not in names
     done = [s for s in hass.states.async_all("sensor") if s.entity_id.endswith(("_gefickt", "_fucked"))][0]
     assert done.attributes["persons"][0]["name"] == "Kim (Mia)" and done.attributes["persons"][0]["nick"] == "Mia"
-    lisa_alias = next(s for s in hass.states.async_all("text") if s.entity_id.endswith(("lisa_eigener_name", "lisa_own_name")))
+    # 0.25: Entitäten je eigener Person – der Name nennt sie (… (Alex))
+    lisa_alias = next(s for s in hass.states.async_all("text") if any(k in s.entity_id for k in ("lisa_eigener_name", "lisa_own_name")))
     await hass.services.async_call("text", "set_value", {"entity_id": lisa_alias.entity_id, "value": "Alexa"}, blocking=True)
     await hass.async_block_till_done()
     names = {d.name for d in dr.async_entries_for_config_entry(reg, entry.entry_id)}
-    assert "Alexa (Lisa)" in names
+    assert "Lisa" in names and "Alexa (Lisa)" not in names
     assert f3_view(sync_of(hass))["eintrag"]["i:a/p:lisa"]["name"] == "Alexa"
 
 
