@@ -85,13 +85,13 @@ Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher u
 
 - **Karte:** Poppens Favoriten-Karte.
   - Bild: Fickliste unten links, Moppel unten rechts, Poppens Stift oben rechts (öffnet den Eintrag).
-  - Infozeile: Stufenwort (Haukes Bezeichnungen), Alterspille „xx J.“, Entfernung.
+  - Infozeile: Stufenwort (Haukes Bezeichnungen), Alterspille „xx Jahre“ („xx J.“ nur gegen Abschneiden/Umbruch), Entfernung.
   - Keine dritte Zeile, die Sortierung genügt.
 - **Ohne Poppen-Konto:** Bild der ersten Plattform nach Rangliste, Name aus der Fickliste, Infozeile „<Plattform> · Stufe · xx J.“.
 - **Kopf:**
   - Titel „Fickliste“, daneben die Suche (mobil volle Breite).
   - Statuspillen gefüllt bzw. umrandet, mobil zweizeilig.
-  - Die Sortierung „Letzter Fick“/„A–Z“ steht in der letzten Statuszeile, nach einem grauen Pünktchen.
+  - Die Sortierung „Letzter Fick“/„A–Z“ steht rechtsbündig in der letzten Statuszeile; graues Pünktchen nur bei höchstens zwei Pillenabständen.
   - Kein „Freunde einladen“.
 - **Rahmen auf Seiten, auf denen alle Einträge auf der Whitelist stehen:** Altersfarbe, vier weiße Ecken (22 px, 3 px breit). Das gilt für Fickliste, Freunde, Favoriten, JOYclub-Matches usw., als Grundsatz.
   - Umsetzen: `SC.Karte.rahmen(..., { ecken: '#fff' })`, die Adapter melden „alle auf der Whitelist“ je Seite.

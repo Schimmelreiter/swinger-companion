@@ -2674,6 +2674,8 @@ const __scGM = (() => {
           const farb = ang.e && ang.e.stage ? SC.Karte.farben(ang.e.stage, { weiss: true }) : null;
           if (ang.alterText) info.append(el('span', { class: 'alt', text: ang.alterText, style: farb ? `background:${farb.alter};color:${farb.alterText}` : 'background:#9e9e9e;color:#fff' }));
           if (!info.childNodes.length) info.textContent = '\u00a0';
+          // Grundsatz 12.12.: „J.“ nur, wenn sonst abgeschnitten würde
+          if (ang.alterText) requestAnimationFrame(() => { const p = info.querySelector('.alt'), t = info.querySelector('span:not(.alt)'); if (p && (info.scrollWidth > info.clientWidth + 1 || (t && t.scrollWidth > t.clientWidth + 1))) p.textContent = ang.alterText.replace(/ Jahre$/, ' J.'); });
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
@@ -2722,7 +2724,7 @@ const __scGM = (() => {
       const t = typ.toLowerCase();
       const gk = /paar|couple|pärchen/.test(t) ? 'p' : /frau|female|woman|weib|^w$|^f$/.test(t) ? 'w' : /mann|male|^m$/.test(t) ? 'm' : null;
       out.typ = typ;
-      out.alterText = roh.length ? roh.map((a) => (a >= 18 && a <= 99 ? String(a) : '?')).join('/') + ' J.' : '';
+      out.alterText = roh.length ? roh.map((a) => (a >= 18 && a <= 99 ? String(a) : '?')).join('/') + ' Jahre' : '';
       if (gk) { try { out.e = SC.Regeln.einstufen({ gk, ages: roh }, 'interaktionen', SC.Regeln.fuer(k.pf || String(k.id || '').split(':')[0])); } catch (e) { out.e = null; } }
       return out;
     }
