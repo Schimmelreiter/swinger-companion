@@ -97,12 +97,14 @@ test('Angaben einer Person: Paarprofil verseucht kein Einzelprofil, liefert nur 
     const k = (x) => ({ typ: x.typ, alt: x.alterText });
     return {
       vorn: k(A([paar, frau], 'poppen')), hinten: k(A([frau, paar], 'poppen')),
+      popPaar: k(A([{ id: 'poppen:9', pf: 'poppen', personen: ['p:s', 'p:t'], staende: [{ typ: 'Paar', alter: [50] }] }, frauOhne], 'poppen')),
       haelfte: k(A([paar, frauOhne], 'poppen')), gleich: k(A([paarFF, frauOhne], 'poppen')), nurPaar: k(A([paar], 'poppen')),
     };
   });
   assert.equal(r.vorn.typ, 'Frau'); assert.match(r.vorn.alt, /^48\b/);
   assert.deepEqual(r.hinten, r.vorn);
   assert.equal(r.haelfte.typ, 'Frau'); assert.match(r.haelfte.alt, /^50\b/, 'nur ihre Hälfte');
+  assert.equal(r.popPaar.alt, '', 'Poppen-Paar mit einem Alter: unklar, wessen');
   assert.equal(r.gleich.alt, '', 'zwei Frauen im Paar: unklar, kein Alter');
   assert.equal(r.nurPaar.typ, ''); assert.equal(r.nurPaar.alt, '');
 });
