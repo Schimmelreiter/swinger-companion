@@ -2452,7 +2452,7 @@ const __scGM = (() => {
       .karte .tx span { font-size: .85em; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .karte .stift { position: absolute; top: 6px; right: 6px; z-index: auto; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
       .p { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border-radius: 999px; font: 700 12.5px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
-      :host(.karten) .kopf { flex-wrap: nowrap; gap: 0; } :host(.karten) .kopf h2 { flex: none; margin: 0 14px 0 0; }   /* 0.17 (test17): Abstand auch ohne flex-gap (ältere WebView auf Fire TV) */ :host(.karten) .kopf input { flex: 1; min-width: 0; }
+      :host(.karten) .kopf { flex-wrap: nowrap; gap: 0; margin-bottom: 14px; } :host(.karten) .kopf h2 { flex: none; margin: 0 14px 0 0; }   /* 0.17 (test17): Abstand auch ohne flex-gap (ältere WebView auf Fire TV) */ :host(.karten) .kopf input { flex: 1; min-width: 0; }
       /* 0.17 (test11b): Sortierung als Pillen, aktive in Gelb; mobil ohne Überschrift, kleinere Statuspillen */
       :host(.karten) .chips .sort button { white-space: nowrap; flex: none; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; font: 600 13px/1 system-ui, sans-serif; opacity: 1; cursor: pointer; }
       :host(.karten) .chips .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; }
@@ -2713,12 +2713,18 @@ const __scGM = (() => {
             if (ang.alterText) { info.dataset.lang = ang.alterText; if (!kurzZiele.includes(info)) kurzZiele.push(info); }
             SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
           };
-          const ang = kontoAngaben(h || x.ks[0]);
+          // 0.17 (test18): reicht das Hauptkonto nicht für eine Einstufung, ein anderes Konto der Person mit Typ und Alter
+          const ang = [h, ...x.ks].filter(Boolean).map((k) => kontoAngaben(k)).find((a) => a.e && a.e.stage) || kontoAngaben(h || x.ks[0]);
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           malenInfo(ang);
           if (!(ang.e && ang.e.stage) && h && !fremd && PF[pf] && typeof PF[pf].kontoDaten === 'function') {
-            Promise.resolve(PF[pf].kontoDaten(h.uid)).then((d) => { if (d) { const a2 = kontoAngaben(h, d); if (a2.e && a2.e.stage) { malenInfo(a2); kurzPruefen(); } } }).catch(() => {});
+            // 0.17 (test18): der Speicher der Plattform ist nach „Zurück“ oft noch nicht bereit – bis zu dreimal nachfragen
+            const frag = (n) => Promise.resolve(PF[pf].kontoDaten(h.uid)).then((d) => {
+              const a2 = d ? kontoAngaben(h, d) : null;
+              if (a2 && a2.e && a2.e.stage) { malenInfo(a2); kurzPruefen(); } else if (n < 3) setTimeout(() => frag(n + 1), 1000 * (n + 1));
+            }).catch(() => { if (n < 3) setTimeout(() => frag(n + 1), 1000 * (n + 1)); });
+            frag(0);
           }
           return karte;
         }));
@@ -2727,14 +2733,17 @@ const __scGM = (() => {
         // 0.17 (test10, Fire TV): nach „Zurück“ den Fokus wieder auf die zuletzt geöffnete Karte
         let fk = ''; try { fk = sessionStorage.getItem('sc_fl_fokus') || ''; } catch (e) { /* egal */ }
         if (fk && (!document.activeElement || document.activeElement === document.body)) {
-          const z = [...rows.querySelectorAll('.karte')].find((k) => k.dataset.person === fk);
-          // 0.17 (test17): mehrfach versuchen – Poppen setzt den Fokus beim Aufbau zurück auf die Seite
-          if (z) [300, 1200, 3000].forEach((ms, i) => setTimeout(() => { if (z.isConnected && (!document.activeElement || document.activeElement === document.body)) { z.focus(); if (!i) z.scrollIntoView({ block: 'center' }); } }, ms));
+          // 0.17 (test17/18): mehrfach versuchen und die Karte jedes Mal neu suchen – Poppen setzt den Fokus beim Aufbau zurück,
+          //  und ein Neuzeichnen der Liste ersetzt die Karten
+          const suche = () => [...rows.querySelectorAll('.karte')].find((k) => k.dataset.person === fk);
+          if (suche()) [300, 1200, 3000, 6000].forEach((ms, i) => setTimeout(() => { const z = suche(); if (z && (!document.activeElement || document.activeElement === document.body)) { z.focus({ preventScroll: i > 0 }); if (!i) z.scrollIntoView({ block: 'center' }); } }, ms));
         }
       }
       const sortBox = el('div', { class: 'sort' });
       // Sortierung immer rechtsbündig; Pünktchen nur, wenn der Abstand zur letzten Statuspille höchstens zwei Pillenabstände beträgt
       function punktPruefen() {
+        // 0.17 (test18, Fire TV): Sortierpillen so hoch und groß beschriftet wie die Statuspillen
+        { const st = chips.querySelector(':scope > button'); if (st) { const cs = getComputedStyle(st); for (const b of sortBox.querySelectorAll('button')) { b.style.height = st.offsetHeight + 'px'; b.style.fontSize = cs.fontSize; b.style.fontWeight = cs.fontWeight; b.style.padding = `0 ${cs.paddingRight}`; } } }
         const pk = chips.querySelector('.punkt'); if (!pk) return;
         pk.classList.remove('an');
         const pillen = [...chips.children].filter((c) => c !== pk && c !== sortBox);
