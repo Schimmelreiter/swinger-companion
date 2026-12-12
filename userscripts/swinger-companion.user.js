@@ -2693,25 +2693,33 @@ const __scGM = (() => {
           if (mp) ur.append(mp);
           bild.append(ul, ur);
           // 0.17 (Entwurf 12.12.): Infozeile „[Plattform ·] Stufe · xx J.“, Rahmen in Altersfarbe mit weißen Ecken (alle auf der Whitelist)
-          const ang = kontoAngaben(h || x.ks[0]);
           const info = el('span', { class: 'info' });
-          // 0.17 (Hauke, test12): fremde Plattform als Symbol statt Name
-          if (h && fremd) {
-            const n = PF_NAME[h.pf] || h.pf;
-            const ic = el('img', { class: 'pfi', src: PF_FAVICON[h.pf] || '', alt: n, title: n });
-            ic.onerror = () => ic.replaceWith(el('span', { class: 'pfn', text: n + ' ·' }));
-            if (PF_FAVICON[h.pf]) info.append(ic); else info.append(el('span', { class: 'pfn', text: n + ' ·' }));
-          }
-          const wort = ang.e && ang.e.label ? ang.e.label : ang.typ;
-          if (wort) info.append(el('span', { class: 'wort', text: wort }));
-          const farb = ang.e && ang.e.stage ? SC.Karte.farben(ang.e.stage, { weiss: true }) : null;
-          if (ang.alterText) info.append(el('span', { class: 'alt', text: ang.alterText, style: farb ? `background:${farb.alter};color:${farb.alterText}` : 'background:#9e9e9e;color:#fff' }));
-          if (!info.childNodes.length) info.textContent = '\u00a0';
-          // Grundsatz 12.12.: „J.“, bevor etwas abgeschnitten wird (geprüft, sobald die Karte steht, und bei Größenänderung)
-          if (ang.alterText) { info.dataset.lang = ang.alterText; kurzZiele.push(info); }
+          // 0.17: Infozeile und Rahmen aus Typ und Alter; ohne Alter im Archiv fragt die Plattform ihren eigenen Speicher (test14, Fire TV)
+          const malenInfo = (ang) => {
+            info.replaceChildren();
+            // 0.17 (Hauke, test12): fremde Plattform als Symbol statt Name
+            if (h && fremd) {
+              const n = PF_NAME[h.pf] || h.pf;
+              const ic = el('img', { class: 'pfi', src: PF_FAVICON[h.pf] || '', alt: n, title: n });
+              ic.onerror = () => ic.replaceWith(el('span', { class: 'pfn', text: n + ' ·' }));
+              if (PF_FAVICON[h.pf]) info.append(ic); else info.append(el('span', { class: 'pfn', text: n + ' ·' }));
+            }
+            const wort = ang.e && ang.e.label ? ang.e.label : ang.typWort;
+            if (wort) info.append(el('span', { class: 'wort', text: wort }));
+            const farb = ang.e && ang.e.stage ? SC.Karte.farben(ang.e.stage, { weiss: true }) : null;
+            if (ang.alterText) info.append(el('span', { class: 'alt', text: ang.alterText, style: farb ? `background:${farb.alter};color:${farb.alterText}` : 'background:#9e9e9e;color:#fff' }));
+            if (!info.childNodes.length) info.textContent = '\u00a0';
+            // Grundsatz 12.12.: „J.“, bevor etwas abgeschnitten wird (geprüft, sobald die Karte steht, und bei Größenänderung)
+            if (ang.alterText) { info.dataset.lang = ang.alterText; if (!kurzZiele.includes(info)) kurzZiele.push(info); }
+            SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
+          };
+          const ang = kontoAngaben(h || x.ks[0]);
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
-          SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
+          malenInfo(ang);
+          if (!(ang.e && ang.e.stage) && h && !fremd && PF[pf] && typeof PF[pf].kontoDaten === 'function') {
+            Promise.resolve(PF[pf].kontoDaten(h.uid)).then((d) => { if (d && karte.isConnected) { const a2 = kontoAngaben(h, d); if (a2.e && a2.e.stage) { malenInfo(a2); kurzPruefen(); } } }).catch(() => {});
+          }
           return karte;
         }));
         if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
@@ -2750,14 +2758,18 @@ const __scGM = (() => {
       return zu;
     }
     // 0.17: Typ und Alter eines Kontos aus dem letzten Archivstand, eingestuft nach den Regeln seiner Plattform
-    function kontoAngaben(k) {
-      const out = { typ: '', alterText: '', e: null };
+    // extra: { ages, gk } aus dem Speicher der Plattform, wenn das Archiv kein Alter hat
+    function kontoAngaben(k, extra = null) {
+      const out = { typ: '', typWort: '', alterText: '', e: null };
       if (!k) return out;
-      const st = (k.staende || []).slice().reverse().find((x) => x.typ || (x.alter && x.alter.length)) || {};
-      const typ = String(st.typ || '').trim(), roh = (st.alter || []).map(Number).filter((a) => a > 0).slice(0, 2);
+      const st = (k.staende || []).slice().reverse().find((x) => x.alter && x.alter.length) || (k.staende || []).slice().reverse().find((x) => x.typ) || {};
+      const typ = String(st.typ || '').trim();
+      const roh = ((extra && extra.ages && extra.ages.length ? extra.ages : st.alter) || []).map(Number).filter((a) => a > 0).slice(0, 2);
       const t = typ.toLowerCase();
-      const gk = /paar|couple|pärchen/.test(t) ? 'p' : /frau|female|woman|weib|^w$|^f$/.test(t) ? 'w' : /mann|male|^m$/.test(t) ? 'm' : null;
+      const gk = (extra && extra.gk) || (/paar|couple|pärchen|^p$/.test(t) ? 'p' : /frau|female|woman|weib|^w$|^f$/.test(t) ? 'w' : /mann|male|^m$/.test(t) ? 'm' : null);
       out.typ = typ;
+      // 0.17 (test14): Kürzel nie roh anzeigen
+      out.typWort = { w: 'Frau', f: 'Frau', m: 'Mann', p: 'Paar' }[t] || typ;
       out.alterText = roh.length ? roh.map((a) => (a >= 18 && a <= 99 ? String(a) : '?')).join('/') + ' Jahre' : '';
       if (gk) { try { out.e = SC.Regeln.einstufen({ gk, ages: roh }, 'interaktionen', SC.Regeln.fuer(k.pf || String(k.id || '').split(':')[0])); } catch (e) { out.e = null; } }
       return out;
@@ -22679,18 +22691,20 @@ const __scGM = (() => {
           if (ink) { ink.style.left = zA.offsetLeft + 'px'; ink.style.width = zA.offsetWidth + 'px'; ink.dataset.vafInk = '1'; }
           if (/translate/.test(nav.style.transform || '') && nav.style.transform !== 'translate(0px, 0px)') nav.style.transform = 'translate(0px, 0px)';
           nav.dataset.vafTx = '1';
-        } else if (!offen && nav.dataset.vafTx) {
-          // 0.17 (test14): nach dem Verlassen der Fickliste den aktiven Reiter sichtbar halten (unsere Verschiebung zurücknehmen)
+        } else if (!offen) {
+          // 0.17 (test14/15): ohne offene Fickliste den aktiven Reiter immer sichtbar halten (auch nach direkt geladener Fickliste,
+          //  dort rechnet Poppen die Verschiebung mit dem eingeschobenen Reiter falsch)
           delete nav.dataset.vafTx;
           const akt = nav.querySelector('.ant-tabs-tab-active');
           const wrap = nav.parentElement;
-          if (akt && wrap) {
+          const ausserhalb = akt && wrap && (() => { const a = akt.getBoundingClientRect(), w = wrap.getBoundingClientRect(); return a.left < w.left - 1 || a.right > w.right + 1; })();
+          if (ausserhalb) {
             const sicht = wrap.clientWidth, links = akt.offsetLeft, breite = akt.offsetWidth;
             const max = Math.max(0, nav.scrollWidth - sicht);
             const x = Math.min(max, Math.max(0, links - (sicht - breite) / 2));
             nav.style.transform = `translate(${-Math.round(x)}px, 0px)`;
           }
-          if (ink && ink.dataset.vafInk && akt) { ink.style.left = akt.offsetLeft + 'px'; ink.style.width = akt.offsetWidth + 'px'; delete ink.dataset.vafInk; }
+          if (ink && akt && (ink.dataset.vafInk || ausserhalb)) { ink.style.left = akt.offsetLeft + 'px'; ink.style.width = akt.offsetWidth + 'px'; delete ink.dataset.vafInk; }
         }
       }
       else {
@@ -22719,7 +22733,9 @@ const __scGM = (() => {
       // direkt nach dem Laden mit #sc-fickliste öffnen, sobald der Hauptbereich steht (nicht erst nach 2,5 s)
       if (fickSeiteHier() && location.hash === '#sc-fickliste') {
         // 0.17 (test8, Fire TV): Hash stehen lassen (die Liste setzt ihn selbst); offen erst, wenn wirklich eine Liste da ist
-        let n = 0; const t = setInterval(() => { if (++n > 60 || document.getElementById('sc-fl-liste')) return clearInterval(t); if (mainArea() && mainArea().children.length) fickOeffnen(); }, 500);
+        // 0.17 (test14, Fire TV): erst öffnen, wenn Poppens Liste steht – sonst ist das Ziel der ganze Hauptbereich samt Kopf- und
+        //  Seitenleiste, und die Fickliste steht ohne Seitenrahmen; nach 20 s notfalls trotzdem
+        let n = 0; const t = setInterval(() => { if (++n > 60 || document.getElementById('sc-fl-liste')) return clearInterval(t); if (mainArea() && mainArea().children.length && (document.querySelector('main .ant-list') || n > 40)) fickOeffnen(); }, 500);
       }
     }
 
@@ -24061,6 +24077,8 @@ const __scGM = (() => {
     SC.FL.plattform('poppen', {
       name: 'Poppen',
       listeKarten: true,   // 0.17 (Plan Poppen-Fickliste): Karten wie in „Favoriten & Freunde“
+      // 0.17 (test14): Typ und Alter aus Poppens Mitgliederspeicher, wenn das Archiv der Fickliste kein Alter hat
+      kontoDaten: async (uid) => { try { const m = uid ? await Members.get(String(uid)) : null; if (!m) return null; const g = m.g || []; return { ages: m.ages || [], gk: g.length > 1 ? 'p' : g[0] || null }; } catch (e) { return null; } },
       // 0.17 (test9, Fire TV): die Liste bleibt in Poppens Seitenrahmen – Ziel ist der Behälter der Kartenliste, solange er
       //  die Leiste mit den Einträgen nicht mit enthält (sonst verschwände sie beim Ausblenden); sonst der Hauptbereich
       listeZiel: () => {
@@ -34034,6 +34052,9 @@ const __scGM = (() => {
       const spur = (schritt, mehr = {}) => { try { const w = SC.W || window; const z = w.__scErnIch || (w.__scErnIch = []); z.push(Object.assign({ t: Date.now(), schritt, klasse, verbunden: !!(platz && platz.isConnected) }, mehr)); if (z.length > 40) z.shift(); } catch (e) { /* egal */ } console.info('[EroNity-SC] Ich-Bild:', schritt, mehr); };
       spur('start', { nick: !!nick });
       if (!nick) return;
+      // 0.17 (test15): Leiste und Kopf werden erst nach dem Aufruf eingehängt – bis zu 3 s darauf warten
+      for (let i = 0; i < 60 && platz && !platz.isConnected; i++) await new Promise((r) => setTimeout(r, 50));
+      spur('bereit');
       // 0.17 (test13): in der App gibt es kein GM_getValue – Speicher des Skripts (SC.gm) und ein Zwischenspeicher im Arbeitsspeicher;
       //  die Leiste wird neu gebaut, bevor das Bild geladen ist – dann zeigt der nächste Aufbau es sofort
       let c = avatarMerk && avatarMerk.nick === nick ? avatarMerk : null;
