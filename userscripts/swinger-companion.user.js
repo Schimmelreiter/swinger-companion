@@ -5746,7 +5746,7 @@ const __scGM = (() => {
       }
       SC.Regeln.anbieterSetzen('joyclub', () => joyRegeln(CONFIG));
       // 0.17: Seiten, auf denen alle auf der Whitelist stehen (Freunde, Matches): Rahmen mit weißen Ecken
-      SC.Karte.alleWhitelistSetzen(() => /(^|\.)joyclub\./.test(location.hostname) && /^\/(kontakte\/friendship\.html|my_joy\/voting\/match)/.test(location.pathname));
+      SC.Karte.alleWhitelistSetzen(() => /(^|\.)joyclub\./.test(location.hostname) && (/^\/my_joy\/voting\/match/.test(location.pathname) || eigeneFreunde()));
       // Einordnung eines Mitglieds { type, ages } für eine Quelle:
       // { group, kind: 'opa'|'oma'|'geronto'|'sd'|'sm'|null, hit (Kriterien erfüllt), active (wird ignoriert), stage, unclear, why }
       function judge(c, src, cfg = CONFIG) {
@@ -12905,7 +12905,11 @@ const __scGM = (() => {
         '/my_joy/voting/fav': { src: 'Likes', key: 'MagIch', label: 'Mag ich', tab: 'Mag ich', path: '/my_joy/voting/fav/', nurAnzeige: true },
         '/my_joy/visits': { src: 'Besucher', key: 'Besucht', label: 'Besuchte Profile', tab: 'Besuchte Profile', path: '/my_joy/visits/', nurAnzeige: true },
       };
-      const myJoyAnzeige = () => myJoyPage() || MYJOY_ANZEIGE[cleanPath(location.pathname)] || null;
+      // 0.17: Freundesliste im Profil (/profile/friends/<id>.<nick>.html) – Mitgliederkarten wie „Profilbesuche & Likes“
+      const FREUNDE_RE = /^\/profile\/friends\/(\d+)\./;
+      const eigeneFreunde = () => { const m = FREUNDE_RE.exec(location.pathname); const me = document.body && document.body.getAttribute('data-session-user-id'); return !!(m && me && m[1] === String(me)); };
+      const myJoyAnzeige = () => myJoyPage() || MYJOY_ANZEIGE[cleanPath(location.pathname)]
+        || (FREUNDE_RE.test(location.pathname) ? { src: 'Likes', key: 'Freunde', label: 'Freunde', nurAnzeige: true } : null);
       const K_MJ = 'jaf_myjoy'; // { Besucher: { lastDay, ts }, Likes: { lastDay, ts } } – letzter vollständiger Scan
       const WEEKDAYS = ['sonntag', 'montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag'];
       function badgeDay(txt, now = new Date()) {
@@ -12933,7 +12937,7 @@ const __scGM = (() => {
         if (/^\/clubmail\/?$/.test(location.pathname)) return readClubMailItems(root, opt);
         const out = [];
         const seen = new Set();
-        for (const card of root.querySelectorAll('section.my-joy-visits-view j-member-card, .my_joy_view j-member-card')) {
+        for (const card of root.querySelectorAll('section.my-joy-visits-view j-member-card, .my_joy_view j-member-card, .profile-friends-page j-member-card')) {
           if (seen.has(card)) continue;
           seen.add(card);
           const sr = card.shadowRoot;
