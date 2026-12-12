@@ -2250,6 +2250,25 @@ const __scGM = (() => {
       .stift:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
       .leer { opacity: .7; padding: 12px 4px; }
       @media (max-width: 600px) { .zeile { grid-template-columns: 40px 1fr auto; } .zeile .klein.datum { display: none; } .av { width: 40px; height: 40px; } }
+      /* 0.17 (Plan Poppen-Fickliste): Karten statt Zeilen, Statusknöpfe gefüllt/umrandet, Sortierung rechts */
+      :host(.karten) .chips button { opacity: 1; background: transparent; border: 1.5px solid var(--st); color: inherit; }
+      :host(.karten) .chips button.an { background: var(--st); border-color: var(--st); color: var(--st-t); }
+      .leiste { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 14px; }
+      .leiste .chips { margin: 0; flex: 1; }
+      .sort { display: inline-flex; gap: 6px; margin-left: auto; }
+      .sort button { background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 999px; padding: .3em .9em; }
+      .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; font-weight: 600; }
+      .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
+      .karte { position: relative; display: block; color: inherit; text-decoration: none; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, currentColor 8%, transparent); }
+      .karte .bild { position: relative; aspect-ratio: 1 / 1; background: color-mix(in srgb, currentColor 14%, transparent) center/cover no-repeat; }
+      .karte .bild .ecke { position: absolute; display: flex; flex-direction: column; gap: 4px; }
+      .karte .bild .ul { left: 8px; bottom: 8px; } .karte .bild .ur { right: 8px; bottom: 8px; align-items: flex-end; }
+      .karte .tx { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 2px; }
+      .karte .tx b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .karte .tx span { font-size: .85em; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .karte .stift { position: absolute; top: 6px; right: 6px; z-index: 1; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
+      .p { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border-radius: 999px; font: 700 12.5px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+      @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .leiste .chips { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; } .sort { flex: 1 1 100%; justify-content: flex-end; } }
     `;
     const STIFT_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
     let listeOffen = null;
@@ -2325,7 +2344,9 @@ const __scGM = (() => {
       // Ziel in der Seite: Plattform-Vorgabe, sonst der Hauptbereich; dessen Inhalt wird ausgeblendet, solange die Liste offen ist
       const fest = !!ziel;
       ziel = ziel || (PF[pf] && PF[pf].listeZiel && PF[pf].listeZiel()) || document.querySelector('main, [role="main"], #content, #main') || document.body;
-      const host = el('div', { id: 'sc-fl-liste', style: `--sc-akzent:${(PF[pf] && PF[pf].akzent) || '#c71b1b'}` });
+      const karten = !!(PF[pf] && PF[pf].listeKarten);
+      let sortArt = 'fick';
+      const host = el('div', { id: 'sc-fl-liste', class: karten ? 'karten' : null, style: `--sc-akzent:${(PF[pf] && PF[pf].akzent) || '#c71b1b'}` });
       const sr = host.attachShadow({ mode: 'open' });
       sr.append(el('style', { text: LISTE_CSS }));
       const versteckt = [];
@@ -2398,7 +2419,7 @@ const __scGM = (() => {
         const n = Object.fromEntries(ORDER.map((k) => [k, alle.filter((e) => e.status === k).length]));
         // 0.14.13: ohne „Alle“-Pille – die Status-Pillen schalten einzeln
         chips.replaceChildren(
-          ...ORDER.map((k) => el('button', { class: an.has(k) ? 'an' : '', title: an.has(k) ? 'Ausblenden' : 'Einblenden', html: `${statusIcon(k, { size: 16, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { if (an.has(k)) an.delete(k); else an.add(k); malen(); } })));
+          ...ORDER.map((k) => el('button', { style: `--st:${(SC.Karte.FICK[k] || ['#888'])[0]};--st-t:${(SC.Karte.FICK[k] || ['', '#fff'])[1]}`, class: an.has(k) ? 'an' : '', title: an.has(k) ? 'Ausblenden' : 'Einblenden', html: `${statusIcon(k, { size: 16, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { if (an.has(k)) an.delete(k); else an.add(k); malen(); } })));
         const ql = q.toLowerCase();
         const l2 = alle.filter((e) => an.has(e.status)).map((e) => {
           const links = profilLinks(e.person, pf, V);
@@ -2406,7 +2427,8 @@ const __scGM = (() => {
           const tr = F.treffenVon(ich, e.person, V).map((t) => t.datum || '').sort().pop() || '';
           return { e, ks, links, tr, name: F.anzeigename(ich, e.person, V) };
         }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick), ...x.links.verknuepft.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
-          .sort((a, b) => (b.tr || '').localeCompare(a.tr || '') || a.name.localeCompare(b.name, 'de'));
+          .sort((a, b) => (karten && sortArt === 'az' ? 0 : (b.tr || '').localeCompare(a.tr || '')) || a.name.localeCompare(b.name, 'de'));
+        if (karten) { kartenMalen(l2, V); return; }
         rows.replaceChildren(...l2.map((x) => {
           const h = x.links.haupt, u = h && !h.tot ? kontoUrl(h) : '';
           const fremd = h && h.pf !== pf;
@@ -2428,10 +2450,41 @@ const __scGM = (() => {
         }));
         if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
       };
+      // 0.17 (Plan Poppen-Fickliste): Karten im Stil der Plattform – Bild, Fickliste unten links, Moppel unten rechts,
+      //  Stift oben rechts = Eintrag bearbeiten, Karte = Profil (ohne Konto auf der Plattform: Ersatzbild, Klick = Eintrag)
+      function kartenMalen(l2, V) {
+        rows.className = 'raster';
+        rows.replaceChildren(...l2.map((x) => {
+          const h = x.links.haupt, u = h && !h.tot ? kontoUrl(h) : '';
+          const fremd = h && h.pf !== pf;
+          const karte = el('a', { class: 'karte', href: u || '#', target: u && fremd ? '_blank' : null, rel: 'noopener', onclick: (ev) => hauptOeffnen(ev, x) });
+          const bild = el('div', { class: 'bild' });
+          const th = (h && h.thumb) || (x.ks.find((k) => k.thumb) || {}).thumb;
+          if (th) bild.style.backgroundImage = `url("${th}")`; else bildNachladen(bild, ich, x.e.person, x.ks);
+          const fp = SC.Karte.FICK[x.e.status];
+          const ul = el('div', { class: 'ecke ul' });
+          if (fp) ul.append(el('span', { class: 'p', style: `background:${fp[0]};color:${fp[1]}`, text: ST[x.e.status].label }));
+          const ur = el('div', { class: 'ecke ur' });
+          const k0 = x.ks.find((k) => k.pf === pf && k.uid) || null;
+          const w = k0 ? SC.Karte.wissen(pf, k0.uid) : {};
+          const mp = w.moppel ? SC.Karte.moppelPille(w.moppel) : null;
+          if (mp) ur.append(mp);
+          bild.append(ul, ur);
+          const unter = [x.tr ? 'Zuletzt ' + new Date(x.tr).toLocaleDateString('de-DE') : '', h && fremd ? (PF_NAME[h.pf] || h.pf) : ''].filter(Boolean).join(' · ');
+          karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), el('span', { text: unter || '\u00a0' })),
+            el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
+          return karte;
+        }));
+        if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
+      }
+      const sortBox = el('div', { class: 'sort' });
+      const sortMalen = () => sortBox.replaceChildren(...[['fick', 'Letzter Fick'], ['az', 'A–Z']].map(([k, t]) => el('button', { class: sortArt === k ? 'an' : '', text: t, onclick: () => { sortArt = k; sortMalen(); malen(); } })));
+      if (karten) sortMalen();
       ichWahl.addEventListener('change', () => { ich = ichWahl.value; SC.gs('sc_fl_ich', ich); malen(); });
       such.addEventListener('input', () => { q = such.value.trim(); malen(); });
-      sr.append(el('div', { class: 'kopf' }, el('h2', { html: `${icon('gef', { size: 28, redGef: true, shadow: false })} Meine Fickliste` }), ichWahl, such,
-        fest ? null : el('button', { class: 'zu', text: 'Schließen', onclick: () => { if (location.hash === '#sc-fickliste') history.back(); else zu(); } })), chips, rows);
+      sr.append(el('div', { class: 'kopf' }, el('h2', { html: karten ? 'Fickliste' : `${icon('gef', { size: 28, redGef: true, shadow: false })} Meine Fickliste` }), ichWahl, such,
+        fest ? null : el('button', { class: 'zu', text: 'Schließen', onclick: () => { if (location.hash === '#sc-fickliste') history.back(); else zu(); } })),
+        karten ? el('div', { class: 'leiste' }, chips, sortBox) : chips, rows);
       malen();
       ab = F.beiAenderung(() => { if (host.isConnected) malen(); else ab(); });
       return zu;
@@ -19362,6 +19415,22 @@ const __scGM = (() => {
       hasData() { try { return !!(GM_getValue('vaf2_settings', null) || (GM_listValues() || []).filter((k) => k.startsWith('vaf2_')).length > 8); } catch { return false; } },   // 0.9.0: vaf2_me nicht (schreibt loadMe kurz vorher selbst)
       bind(me) { G.set('owner', { uid: String(me.uid), nick: me.nick, seit: now() }); this.state = 'ok'; },
       async check() {
+        // 0.17 (test7): bekannter Besitzer = zuletzt angemeldetes Konto → sofort weiter, Prüfung im Hintergrund.
+        //  Die erste eigene Abfrage wartet sonst bis zu 8 s auf die Kopfzeilen der Seite, und so lange blieb alles ohne Aufbau.
+        {
+          const o0 = this.get(), me0 = Me.get();
+          if (o0 && !o0.handover && me0 && me0.uid && String(o0.uid) === String(me0.uid)) {
+            this.state = 'ok';
+            loadMe(true).then((me) => {
+              if (!me || !me.uid || String(me.uid) === String(o0.uid)) return;
+              if (!SC.hostErlaubt('kontobindung')) { this.bind(me); return; }
+              this.state = 'off'; this.why = me ? 'other' : 'nologin';
+              try { this.showOff(); } catch (e) { warn('Kontobindung', e); }
+              setTimeout(() => location.reload(), 1500);   // neu laden: dann greift die volle Prüfung und das Skript bleibt aus
+            }).catch((e) => warn('Kontobindung', e));
+            return true;
+          }
+        }
         const me = await loadMe(true);
         if (!me || !me.uid) { this.state = 'off'; this.why = 'nologin'; return false; }
         let o = this.get();
@@ -22222,8 +22291,59 @@ const __scGM = (() => {
       try { if (scanActive()) openScanProgress(); } catch (e) { warn('Scan-Fenster', e); }
     }
     function goHash(hash) {
+      if (hash === 'fickliste') { fickOeffnen(); return; }
       if (location.pathname === '/setting/profile') { if (location.hash !== '#' + hash) { location.hash = hash; } else routeSettings(); }
       else location.href = '/setting/profile#' + hash;
+    }
+
+    // ---------- 0.17 (Plan Poppen-Fickliste): Eintrag „Fickliste“ oben in „Favoriten & Freunde“ ----------
+    //  Desktop: linke Leiste, Symbol hinter dem Wort. Mobil: erster Reiter der Symbolreihe (Symbol über dem Wort).
+    const FICK_SEITE = '/favourite/1#sc-fickliste';
+    const fickSeiteHier = () => /^\/(favourite|friends)(\/|$)/.test(location.pathname);
+    function fickOeffnen() {
+      if (!fickSeiteHier()) { location.href = FICK_SEITE; return; }
+      SC.FL.liste('poppen');
+      setTimeout(popFickNav, 0);
+    }
+    function popFickNav() {
+      if (!fickSeiteHier()) return;
+      const basis = [...document.querySelectorAll('a[href^="/favourite"], a[href^="/friends"]')].find((x) => x.querySelector('[data-type="label"]') && x.id !== 'vaf-fick-nav' && !x.closest('#vaf-fick-nav-z'));
+      if (!basis) return;
+      const zelle = antZelle(basis);
+      const nav = (zelle || basis).parentElement;
+      const erste = [...nav.children].find((c) => c.id !== 'vaf-fick-nav' && c.id !== 'vaf-fick-nav-z');
+      let a = document.getElementById('vaf-fick-nav');
+      if (!a) {
+        const k = antKlon(basis);
+        a = k.link; a.id = 'vaf-fick-nav';
+        if (k.zelle) k.einheit.id = 'vaf-fick-nav-z';
+        for (const n of [a, ...a.querySelectorAll('*')]) { if (n.removeAttribute) { n.removeAttribute('aria-current'); n.removeAttribute('data-active'); } }
+        a.dataset.vafBase = a.className;
+        a.setAttribute('href', FICK_SEITE);
+        a.querySelector('[data-type="badge"]')?.remove();
+        const lab = a.querySelector('[data-type="label"]'); if (lab) lab.textContent = 'Fickliste';
+        const ic = a.querySelector('[data-type="icon"]');
+        if (k.zelle) { if (ic) ic.innerHTML = fickIcon(2, 20); }
+        else { if (ic) ic.remove(); const hinter = document.createElement('span'); hinter.style.cssText = 'display:inline-flex;margin-left:8px;vertical-align:middle'; hinter.innerHTML = fickIcon(2, 18); (lab || a).after(hinter); }
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (location.hash !== '#sc-fickliste') fickOeffnen(); }, true);
+        (erste || nav.firstChild) ? nav.insertBefore(k.einheit, erste || nav.firstChild) : nav.appendChild(k.einheit);
+      } else if (erste && (a.closest('#vaf-fick-nav-z') || a).nextElementSibling !== erste && nav.firstElementChild !== (a.closest('#vaf-fick-nav-z') || a)) nav.insertBefore(a.closest('#vaf-fick-nav-z') || a, nav.firstElementChild);
+      // Hervorhebung: bei offener Fickliste unser Eintrag statt poppens aktivem
+      const offen = location.hash === '#sc-fickliste' && !!document.getElementById('sc-fl-liste');
+      const act = xxlNavActive(nav) || [];
+      const cur = [...nav.querySelectorAll('a')].find((x) => x !== a && (x.getAttribute('href') || '') === location.pathname);
+      if (zelle) { antAktiv(a, offen); if (cur) antAktiv(cur, !offen); }
+      else {
+        for (const c of act) { a.classList.toggle(c, offen); if (cur) cur.classList.toggle(c, !offen); }
+        if (offen) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      }
+    }
+    if (!IN_FRAME) {
+      setInterval(() => { try { popFickNav(); } catch (e) { warn('Fickliste-Eintrag', e); } }, 1000);
+      // direkt nach dem Laden mit #sc-fickliste öffnen, sobald der Hauptbereich steht (nicht erst nach 2,5 s)
+      if (fickSeiteHier() && location.hash === '#sc-fickliste') {
+        let n = 0; const t = setInterval(() => { if (++n > 40 || document.getElementById('sc-fl-liste')) return clearInterval(t); if (mainArea() && mainArea().children.length) { clearInterval(t); history.replaceState(null, '', location.pathname + location.search); fickOeffnen(); } }, 250);
+      }
     }
 
     // ---------- eigener Inhalt im Hauptbereich ----------
@@ -22255,7 +22375,7 @@ const __scGM = (() => {
         settingsDirty = false;
       }
       if (h === 'opa-schutz') { showOwn('opa', renderSettings); setTimeout(openPendingScanProgress, 600); }
-      else if (h === 'fickliste') { history.replaceState(null, '', location.pathname + location.search); SC.FL.liste('poppen'); }
+      else if (h === 'fickliste') { location.replace(FICK_SEITE); return; }   // 0.17: die Fickliste wohnt in „Favoriten & Freunde“
       else if (ownView) { if (!settingsDirty || confirmLeaveSync()) hideOwn(); }
       settingsMenu();
     }
@@ -23563,6 +23683,8 @@ const __scGM = (() => {
     let popProfil = null;   // { slug, uid, nick, url, typ } des gerade gezeigten Profils
     SC.FL.plattform('poppen', {
       name: 'Poppen',
+      listeKarten: true,   // 0.17 (Plan Poppen-Fickliste): Karten wie in „Favoriten & Freunde“
+      listeZiel: () => mainArea(),
       ich: () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick } : null; },
       profil: () => (popProfil && (popProfil.slug === profileNick() || popProfil.slug === chatSlug()) ? popProfil : null),   // 0.17: auch in der Chat-Spalte
       partys: async (q) => {
@@ -27854,12 +27976,12 @@ const __scGM = (() => {
     }
 
     // ---------- Seite (aus dem Gedächtnis, sieht aus wie die Mitgliedersuche) ----------
-    const XXL_SORTS = [['dist', 'Entfernung'], ['bmi', 'BMI'], ['age', 'Alter'], ['login', 'Nach letzter Login'], ['signup', 'Nach Anmeldedatum']];
+    const XXL_SORTS = [['stufe', 'Nach Stufe'], ['dist', 'Entfernung'], ['bmi', 'BMI'], ['age', 'Alter'], ['login', 'Nach letzter Login'], ['signup', 'Nach Anmeldedatum']];
     const XXL_ZODIAC = [['1', 'Steinbock'], ['2', 'Wassermann'], ['3', 'Fische'], ['4', 'Widder'], ['5', 'Stier'], ['6', 'Zwillinge'], ['7', 'Krebs'], ['8', 'Löwe'], ['9', 'Jungfrau'], ['10', 'Waage'], ['11', 'Skorpion'], ['12', 'Schütze']];
     const XXL_SEX = [['2', 'Hetero'], ['1', 'Gay'], ['3', 'Bi'], ['4', 'bi-interessiert']];
     const XXL_REL = [['', 'Spielt keine Rolle'], ['single', 'Single'], ['taken', 'In einer Beziehung']];
     const xxlDefaults = () => ({ g: ['m', 'w', 'p', 'ts', 'tv'].filter((t) => (t === 'p' ? mop().types.some((x) => x === 'pw' || x === 'pm') : mop().types.includes(t))), age: [18, 99], radius: mop().radius, pics: false, online: false, verified: false,
-      stage: 0, unclear: false, msgok: false, lf: [], rel: '', zod: '', smoker: '', sex: '', size: [130, 220], weight: [0, 300], sort: 'bmi' });
+      stufen: [1, 2, 3], unclear: false, msgok: false, lf: [], rel: '', zod: '', smoker: '', sex: '', sort: 'stufe' });   // 0.17: Stufen an/aus statt „Figur“, ohne Größe/Gewicht
     const xxlF = () => ({ ...xxlDefaults(), ...(G.get('xxl_filter', {}) || {}) });
     let xxlCache = null;          // { at, list: [members] }
     async function xxlLoad(force = false) {
@@ -27892,9 +28014,7 @@ const __scGM = (() => {
         if (!bi) { if (!f.unclear) continue; }
         else {
           const st = mopStage(bi.lo);
-          if (st < f.stage || (st === 0 && !mopPlusDeclared(m))) continue;
-          if (bi.h < f.size[0] || (f.size[1] < 220 && bi.h > f.size[1])) continue;
-          if (bi.whi < f.weight[0] || (f.weight[1] < 300 && bi.wlo > f.weight[1])) continue;
+          if (!(f.stufen || [1, 2, 3]).includes(st)) continue;
         }
         if (f.msgok) { const r = msgOf(m); if (r && !r.ok) continue; if (!r) MsgQ.want(m.uid, m.nick); }
         if (f.lf.length && !(m.lf || []).some((c) => f.lf.includes(String(c)))) continue;
@@ -27905,7 +28025,7 @@ const __scGM = (() => {
         if (f.sex && !(tr.sex || []).map(String).includes(f.sex)) continue;
         out.push({ m, bi, ages });
       }
-      const key = { dist: (x) => (x.m.dist ? x.m.dist.km : 1e9), bmi: (x) => (x.bi ? -x.bi.lo : 1e9), age: (x) => (x.ages[0] || 999), login: (x) => -(x.m.lastLogin || 0), signup: (x) => -(x.m.signup || 0) }[f.sort] || ((x) => 0);
+      const key = { stufe: (x) => (x.bi ? -(mopStage(x.bi.lo) * 1000 + x.bi.lo) : 1e9), dist: (x) => (x.m.dist ? x.m.dist.km : 1e9), bmi: (x) => (x.bi ? -x.bi.lo : 1e9), age: (x) => (x.ages[0] || 999), login: (x) => -(x.m.lastLogin || 0), signup: (x) => -(x.m.signup || 0) }[f.sort] || ((x) => 0);
       out.sort((a, b) => key(a) - key(b) || (b.bi ? b.bi.wlo : 0) - (a.bi ? a.bi.wlo : 0));
       return out;
     }
@@ -28085,7 +28205,7 @@ const __scGM = (() => {
           return `<a class="card" data-uid="${esc(m.uid)}" href="${esc(pathOfName(m.nick))}"><div class="pic"${pic}>${badge}</div><div class="tx"><b>${esc(m.nick)}</b><span>${esc(meta)}</span></div></a>`;
         }).join('') || `<div style="color:#a6a6a6">Keine Treffer. Die ${esc(xxlName())}-Suche im Opa-Scan füllt diese Liste.</div>`;
         const sig = html.length + ':' + xxlHash(html);
-        if (grid.dataset.vafSig !== sig) { grid.innerHTML = html; grid.dataset.vafSig = sig; xxlPicsFor(grid); }
+        if (grid.dataset.vafSig !== sig) { grid.innerHTML = html; grid.dataset.vafSig = sig; xxlPicsFor(grid); xxlKarten(grid, rows.slice(0, shown)).catch((e) => warn('Quallen-Karten', e)); }
         if (recGate()) { clearTimeout(draw.diagT); draw.diagT = setTimeout(() => xxlDiag(grid).catch((e) => warn('Moppel-Diagnose', e)), 6000); }
         if (rows.length > shown) { const b = document.createElement('button'); b.type = 'button'; b.className = 'vaf-btn more'; b.textContent = `Weitere ${fmtN(Math.min(120, rows.length - shown))} anzeigen`; b.addEventListener('click', () => { shown += 120; draw(); }); grid.after(b); }
       };
@@ -28103,7 +28223,12 @@ const __scGM = (() => {
         cbs.append(pkCheck('Mit Bildern', f.pics, (v) => { f.pics = v; upd(); }), pkCheck('Jetzt online', f.online, (v) => { f.online = v; upd(); }), pkCheck('Nur verifiziert', f.verified, (v) => { f.verified = v; upd(); }));
         cbs.style.cssText = 'display:flex;flex-direction:column;margin-bottom:12px'; fbox.appendChild(cbs);
         fbox.appendChild(pkDivider());
-        add('Figur', pkSelect([[0, MOP_STAGE0], [1, mopLabel(1)], [2, mopLabel(2)], [3, mopLabel(3)]], f.stage, (v) => { f.stage = +v; upd(); }));
+        // 0.17 (Plan Quallen-Seite): Block „Stufe“ – die eigenen Stufen an/aus, mit Hinweis; poppens Figur/Größe/Gewicht entfallen
+        { const st = document.createElement('div'); st.style.cssText = 'display:flex;flex-direction:column';
+          for (const k of [1, 2, 3]) st.appendChild(pkCheck(mopLabel(k), (f.stufen || [1, 2, 3]).includes(k), (v) => { const a = new Set(f.stufen || [1, 2, 3]); if (v) a.add(k); else a.delete(k); f.stufen = [...a].sort(); upd(); }));
+          const hint = document.createElement('div'); hint.className = 'vaf-mini'; hint.style.cssText = 'color:#9a9a9a;font-size:12.5px;margin:4px 0 0';
+          hint.textContent = `Stufen nach BMI (${mop().bmi.join(' / ')}), einstellbar in den ${SC.pfPlus('poppen')}-Einstellungen.`;
+          st.appendChild(hint); add('Stufe', st); }
         const cb2 = document.createElement('div'); cb2.style.cssText = 'display:flex;flex-direction:column;margin:-8px 0 12px';
         cb2.append(pkCheck('auch unklarer BMI', f.unclear, (v) => { f.unclear = v; upd(); }), pkCheck('nur anschreibbare', f.msgok, (v) => { f.msgok = v; upd(); }));
         fbox.appendChild(cb2);
@@ -28112,8 +28237,6 @@ const __scGM = (() => {
         add('Sternzeichen', pkSelect([['', 'Beliebig'], ...XXL_ZODIAC], f.zod, (v) => { f.zod = v; upd(); }));
         add('Raucher', pkSelect([['', 'Keine Angabe'], ['1', 'Ja'], ['0', 'Nein']], f.smoker, (v) => { f.smoker = v; upd(); }));
         add('Sexualität', pkSelect([['', 'Keine Angabe'], ...XXL_SEX], f.sex, (v) => { f.sex = v; upd(); }));
-        add('Größe', pkSlider({ min: 130, max: 220, values: f.size, fmt: (v) => v + ' cm', marks: [[130, '130 cm'], [220, '220 cm']], onChange: (v) => { f.size = v; upd(); } }));
-        add('Gewicht', pkSlider({ min: 0, max: 300, values: f.weight, fmt: (v) => v + ' kg', marks: [[0, '0 kg'], [300, '300 kg']], onChange: (v) => { f.weight = v; upd(); } }));
         const btns = document.createElement('div'); btns.className = 'btns';
         const rst = document.createElement('button'); rst.type = 'button'; rst.className = 'rst'; rst.textContent = 'Filter zurücksetzen';
         rst.addEventListener('click', () => { f = xxlDefaults(); save(); buildFilters(); draw(); });
@@ -28132,6 +28255,30 @@ const __scGM = (() => {
         if (!view.isConnected) { clearInterval(iv); try { if (lid != null) GM_removeValueChangeListener(lid); } catch {} return; }
         if (f.msgok) draw();
       }, 8000);
+    }
+    // 0.17 (Plan Quallen-Seite): Karten im gemeinsamen Aufbau – Rahmen und Alter in Stufenfarbe, Fickliste unten links,
+    //  Moppel-Stufe immer unten rechts (BMI im Tooltip)
+    async function xxlKarten(grid, rows) {
+      const byUid = new Map(rows.map((r) => [String(r.m.uid), r]));
+      for (const card of grid.querySelectorAll('a.card[data-uid]')) {
+        const r = byUid.get(card.dataset.uid); if (!r) continue;
+        const { m, bi, ages } = r;
+        const tx = card.querySelector('.tx span');
+        const info = markInfo({ card, nick: m.nick, uid: m.uid, ages, g: m.g || [], host: tx }, 'Suche', m);
+        const c = info && info.c;
+        const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!(!(c && c.white) && ((m.blk && !m.unblk) || (c && c.ignore))) }) : null;
+        SC.Karte.rahmen(card, farb && farb.rahmen, { radius: getComputedStyle(card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen });
+        if (tx) { SC.Karte.alterImText(tx, farb, info ? info.text : ''); SC.Karte.wortErsetzen(tx, popStufenWort(c)); }
+        const pic = card.querySelector('.pic');
+        if (!pic) continue;
+        pic.querySelector('.bd')?.remove();
+        const w = SC.Karte.wissen('poppen', m.uid);
+        const st = bi ? mopStage(bi.lo) : -1;
+        const mp = SC.Karte.moppelPille(w.moppel || st);
+        if (mp && bi) mp.title = `${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}${bi.pair ? ' (einer von beiden)' : ''}`;
+        SC.Karte.stapel(pic, [SC.Karte.fickPille(w.fick)], { ecke: 'ul', abstand: 8, klasse: 'sc-st-fick', z: POP_Z.pillen });
+        SC.Karte.stapel(pic, [mp], { ecke: 'ur', abstand: 8, klasse: 'sc-st-moppel', z: POP_Z.pillen });
+      }
     }
     function xxlHash(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h >>> 0; }
     function xxlTick() { try { xxlMenuLink(); xxlRoute(); } catch (e) { warn('XXL', e); } }

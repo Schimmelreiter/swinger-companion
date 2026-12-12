@@ -158,3 +158,23 @@ test('Liste öffnen: ganz oben unter einem hohen festen Block (scrollY 0) → r�
   });
   assert.ok(top[0] >= 202 && top[0] <= 216 && top[1] === 0, 'unter dem festen Block: ' + top);
 });
+
+test('Liste mit Karten (Plattform mit listeKarten): Sortierknöpfe, Statusknöpfe mit Farbe', async () => {
+  const r = await page.evaluate(async () => {
+    document.body.innerHTML = '<main><p>Inhalt</p></main>';
+    window.__SC.FL.plattform('testkarten', { name: 'T', listeKarten: true, aktiv: () => false, ich: () => ({ uid: '1' }), profil: () => null });
+    window.__SC.FL.liste('testkarten', null);
+    await new Promise((res) => setTimeout(res, 50));
+    const host = document.getElementById('sc-fl-liste'), sr = host.shadowRoot;
+    const out = { karten: host.classList.contains('karten'), sort: [...sr.querySelectorAll('.sort button')].map((b) => b.textContent), st: [...sr.querySelectorAll('.chips button')].map((b) => b.style.getPropertyValue('--st')), titel: sr.querySelector('h2').textContent.trim() };
+    sr.querySelectorAll('.sort button')[1].click();
+    out.az = sr.querySelector('.sort button.an').textContent;
+    history.back(); await new Promise((res) => setTimeout(res, 50));
+    return out;
+  });
+  assert.equal(r.karten, true);
+  assert.deepEqual(r.sort, ['Letzter Fick', 'A–Z']);
+  assert.equal(r.az, 'A–Z');
+  assert.equal(r.titel, 'Fickliste');
+  assert.ok(r.st.every((x) => /^#/.test(x)), r.st.join(','));   // ohne eigenes Ich gibt es keine Statusknöpfe
+});
