@@ -99,3 +99,12 @@ Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher u
 - **Unsinnige Alter** (über 99 oder unter 18): unbekannt, Paar dann unklar, Pille „44/? J.“.
 
 - **Alter kurz (12.12., Hauke):** Altersangaben mit „J.“ abkürzen, wenn dadurch Abschneiden oder ein Umbruch vermieden werden kann – überall, nicht nur mobil (ab test12).
+
+## Für die nächste Übergabe an den App-Chat
+
+- **EroNity „Ich“-Bild (Hauke, 12.12.):** App und Skript sollen dasselbe Bild zeigen. Das Skript bestimmt es so (`avatar()` in der EroNity-Leiste, Desktop):
+  1. Eigenes Profil `profil.php?n=<eigener Nick>` laden (same-origin, mit Anmeldung).
+  2. Bild = `src` des **ersten** `.content_box img.gallerythumbnail` (Titelbild der ersten eigenen Galerie, Pfad `/content/…`). EroNity zeigt das eigene Profilbild sonst nirgends direkt an.
+  3. Ohne eigene Galerie: Ersatzbild nach „Geschlecht“ im Profil – Frau: `/images/nitygirl_big.png`; Mann, Paar, andere: eigene SVG-Symbole des Skripts (blaues ♂, Paar-Symbol, graue Person). Die App kann hier ihren Buchstaben behalten.
+  4. Ergebnis wird je Nick einen Tag lang gemerkt (`ern_avatar`: { nick, src, at }); nach einem Kontowechsel sofort neu.
+  - Die runde „Ich“-Fläche der Handy-Leiste und der Phone-Knopf zeigen im Skript bisher nur den Anfangsbuchstaben; das wird an dieselbe Regel angeglichen.
