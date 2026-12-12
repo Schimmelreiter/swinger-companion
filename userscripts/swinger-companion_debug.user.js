@@ -2785,7 +2785,10 @@ const __scGM = (() => {
       }
     }
     // nach dem Neuladen einer Seite mit #sc-fickliste: Liste wieder öffnen
-    if (window.top === window && location.hash === '#sc-fickliste') setTimeout(() => { if (!listeOffen && pfHier()) { history.replaceState(null, '', location.pathname + location.search); liste(); } }, 2500);
+    // 0.17 (test16): Plattformen mit eigenem Öffnen (Poppen wartet auf seine Liste) hier auslassen – sonst öffnen zwei Wege
+    if (window.top === window && location.hash === '#sc-fickliste') setTimeout(() => { const p0 = pfHier(); if (!listeOffen && p0 && !(PF[p0] && PF[p0].selbstOeffnen)) { history.replaceState(null, '', location.pathname + location.search); liste(); } }, 2500);
+    // offene Liste schließen (Inhalt der Seite wieder einblenden)
+    function schliessen() { if (listeOffen) listeOffen(); }
 
     // ---------- für die Regeln der Plattformen ----------
     // Kennungen der Konten einer Plattform, deren Personen in irgendeiner Fickliste stehen (Opa-Schutz: nie sperren)
@@ -3015,7 +3018,7 @@ const __scGM = (() => {
       setInterval(tick, alle);
     }
 
-    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, schliessen, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -22639,7 +22642,7 @@ const __scGM = (() => {
     function popFickNav() {
       // 0.17 (test12): Reiterwechsel aus der Fickliste (Poppen ändert die Adresse ohne #sc-fickliste) – Liste schließen
       { const fl = document.getElementById('sc-fl-liste');
-        if (fl && location.hash !== '#sc-fickliste') { try { if (typeof fickZu === 'function') fickZu(); } catch (e) { /* egal */ } if (fl.isConnected) fl.remove(); fickZu = null; } }
+        if (fl && location.hash !== '#sc-fickliste') { try { if (typeof fickZu === 'function') fickZu(); else SC.FL.schliessen(); } catch (e) { /* egal */ } if (fl.isConnected) fl.remove(); fickZu = null; } }
       // 0.17 (test10): auch auf den Verbindungs-Seiten (Besucher, Sparks, Likes …), sonst gilt die Reihenfolge erst nach einem Reiterwechsel
       if (!fickSeiteHier() && !/^\/connection\//.test(location.pathname)) return;
       const basis = [...document.querySelectorAll('a[href^="/favourite"], a[href^="/friends"]')].find((x) => x.querySelector('[data-type="label"]') && x.id !== 'vaf-fick-nav' && !x.closest('#vaf-fick-nav-z'));
@@ -24077,6 +24080,7 @@ const __scGM = (() => {
     SC.FL.plattform('poppen', {
       name: 'Poppen',
       listeKarten: true,   // 0.17 (Plan Poppen-Fickliste): Karten wie in „Favoriten & Freunde“
+      selbstOeffnen: true,   // 0.17 (test16): #sc-fickliste öffnet fickOeffnen(), sobald Poppens Liste steht
       // 0.17 (test14): Typ und Alter aus Poppens Mitgliederspeicher, wenn das Archiv der Fickliste kein Alter hat
       kontoDaten: async (uid) => { try { const m = uid ? await Members.get(String(uid)) : null; if (!m) return null; const g = m.g || []; return { ages: m.ages || [], gk: g.length > 1 ? 'p' : g[0] || null }; } catch (e) { return null; } },
       // 0.17 (test9, Fire TV): die Liste bleibt in Poppens Seitenrahmen – Ziel ist der Behälter der Kartenliste, solange er
