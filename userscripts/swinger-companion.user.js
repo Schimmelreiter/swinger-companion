@@ -1152,7 +1152,8 @@ const __scGM = (() => {
       const e = eintrag(ich, p, V);
       if (e && e.name) return e.name;
       if (!pf) try { pf = (SC.FL && SC.FL.pfHier && SC.FL.pfHier()) || ''; } catch (err) { pf = ''; }   // Plattform der Seite
-      const rang = (k) => (pf && k.pf === pf ? -1 : (NAME_RANG.indexOf(k.pf) + 1 || 99)) * 2 + ((k.personen || []).length === 1 ? 0 : 1);
+      const pfVon = (k) => k.pf || String(k.id || '').split(':')[0];
+      const rang = (k) => (pf && pfVon(k) === pf ? -1 : (NAME_RANG.indexOf(pfVon(k)) + 1 || 99)) * 2 + ((k.personen || []).length === 1 ? 0 : 1);
       const k = kontenVon(p, V).filter((x) => x.nick).sort((a, b) => rang(a) - rang(b))[0];
       const pr = V.person[p] || {};
       return (k && k.nick) || (pr.ext && pr.ext.kurz) || p;
@@ -2676,6 +2677,7 @@ const __scGM = (() => {
         }
       }
       if (typeof ResizeObserver === 'function') new ResizeObserver(() => kurzPruefen()).observe(host);
+      let fokusTaste = null;   // 0.17 (test19): einmaliger Tastenhaken für den Fokus nach „Zurück“
       function kartenMalen(l2, V) {
         kurzZiele = [];
         rows.className = 'raster';
@@ -2738,11 +2740,25 @@ const __scGM = (() => {
         kurzPruefen(); setTimeout(kurzPruefen, 300); setTimeout(kurzPruefen, 1500);
         // 0.17 (test10, Fire TV): nach „Zurück“ den Fokus wieder auf die zuletzt geöffnete Karte
         let fk = ''; try { fk = sessionStorage.getItem('sc_fl_fokus') || ''; } catch (e) { /* egal */ }
-        if (fk && (!document.activeElement || document.activeElement === document.body)) {
+        const leer = () => { const a = document.activeElement; return !a || a === document.body || a === document.documentElement || (a === host && !sr.activeElement); };
+        if (fk && leer()) {
           // 0.17 (test17/18): mehrfach versuchen und die Karte jedes Mal neu suchen – Poppen setzt den Fokus beim Aufbau zurück,
           //  und ein Neuzeichnen der Liste ersetzt die Karten
           const suche = () => [...rows.querySelectorAll('.karte')].find((k) => k.dataset.person === fk);
-          if (suche()) [300, 1200, 3000, 6000].forEach((ms, i) => setTimeout(() => { const z = suche(); if (z && (!document.activeElement || document.activeElement === document.body)) { z.focus({ preventScroll: i > 0 }); if (!i) z.scrollIntoView({ block: 'center' }); } }, ms));
+          if (suche()) [300, 1200, 3000, 6000].forEach((ms, i) => setTimeout(() => { const z = suche(); if (z && leer()) { z.focus({ preventScroll: i > 0 }); if (!i) z.scrollIntoView({ block: 'center' }); } }, ms));
+          // 0.17 (test19, Fire TV): Bleibt der Fokus trotzdem auf der Seite liegen, holt der erste Pfeil-/OK-Druck ihn auf die
+          //  gemerkte Karte, statt dass die Plattform von der Seitenmitte aus weitersucht (landete sonst auf einem Stift).
+          if (!fokusTaste) {
+            fokusTaste = (ev) => {
+              if (!host.isConnected) { document.removeEventListener('keydown', fokusTaste, true); fokusTaste = null; return; }
+              if (!/^(Arrow(Up|Down|Left|Right)|Enter)$/.test(ev.key) || !leer()) return;
+              const z = suche() || rows.querySelector('.karte');
+              document.removeEventListener('keydown', fokusTaste, true); fokusTaste = null;
+              if (!z) return;
+              ev.preventDefault(); ev.stopPropagation(); z.focus(); z.scrollIntoView({ block: 'center' });
+            };
+            document.addEventListener('keydown', fokusTaste, true);
+          }
         }
       }
       const sortBox = el('div', { class: 'sort' });
