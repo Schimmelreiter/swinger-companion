@@ -425,7 +425,7 @@ test('JOYclub am PC: Profilmenü schließt nach „Fickliste“, Fickliste ohne 
   const html = '<html><head></head><body data-session-user-id="9000"><div id="mfs"><div id="main_navigation"><button class="navigation_user_profile_toggle" data-menu-toggle="profile_menu" aria-expanded="true" onclick="this.setAttribute(\'aria-expanded\', this.getAttribute(\'aria-expanded\') === \'true\' ? \'false\' : \'true\')">Ich</button>' +
     '<div id="navigation_user_profile_menu"><ul class="main_navigation_menu main_navigation_settings_menu"><li class="menu_title">Ich</li><li><a href="/edit">Profil</a></li></ul></div></div>' +
     '<div id="mfs_core"><div id="page"><div class="row">Inhalt</div></div></div></div></body></html>';
-  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/member/', html, gm: { jaf_owner: { uid: '9000', nick: 'Ich', seit: 1 }, sc_f3_v: 1, sc_f3_units: { 'f3/ich/i:a': { ts: 1, by: 't', v: true } } }, init: HOOK, api: () => null });
+  const { page, ctx } = await openPage(browser, { url: 'https://www.joyclub.de/member/', html, gm: { jaf_owner: { uid: '9000', nick: 'Ich', seit: 1 }, sc_f3_v: 1, sc_f3_units: { 'f3/ich/i:a': { ts: 1, by: 't', v: true }, 'f3/ich/i:a/konten': { ts: 1, by: 't', v: ['joyclub:9000'] } } }, init: HOOK, api: () => null });
   assert.ok(await waitFor(page, () => !!document.querySelector('.jaf-menu-fl a')), 'Menüeintrag');
   await page.click('.jaf-menu-fl a');
   assert.ok(await waitFor(page, () => !!document.getElementById('sc-fl-liste')));

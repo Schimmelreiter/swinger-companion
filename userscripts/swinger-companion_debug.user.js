@@ -725,8 +725,9 @@ const __scGM = (() => {
   };
   // 0.17 (Festlegung 12.12.): Symbol „<Plattform>+-Einstellungen“ – Logo der Plattform, darüber ein Stift (unten rechts)
   SC.einstSymbol = (pf, size = 20) => {
-    const s2 = Math.round(size * 0.66);
-    const stift = `<svg viewBox="0 0 24 24" width="${s2}" height="${s2}" style="position:absolute;right:-${Math.round(size * 0.14)}px;bottom:-${Math.round(size * 0.1)}px" aria-hidden="true">` +
+    // 0.17 (Festlegung 12.12.): das Logo füllt das Symbol, ein kleiner Stift sitzt in der Ecke unten rechts
+    const s2 = Math.max(8, Math.round(size * 0.46));
+    const stift = `<svg viewBox="0 0 24 24" width="${s2}" height="${s2}" style="position:absolute;right:-2px;bottom:-2px" aria-hidden="true">` +
       '<path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor" stroke="#000" stroke-width="2.2" paint-order="stroke"/></svg>';
     const scan = SC.scanSymbol(pf, size);
     return scan.replace(/<svg viewBox="0 0 32 32"[\s\S]*?<\/svg><\/span>$/, stift + '</span>').replace('sc-scan-symbol', 'sc-einst-symbol');
@@ -834,6 +835,20 @@ const __scGM = (() => {
       }
       p.style.cssText = `${PILLE};height:18px;padding:0 7px;background:${farb.alter}!important;color:${farb.alterText}!important`;
       p.title = titel;
+      // 0.17 (Grundsatz 12.12.): mobil und in der App „xx J.“, wenn sich damit ein Umbruch der Zeile vermeiden lässt
+      if (!p.dataset.lang) p.dataset.lang = p.textContent;
+      if (p.textContent !== p.dataset.lang) p.textContent = p.dataset.lang;
+      if ((SC.host || innerWidth < 768) && /Jahre/.test(p.dataset.lang)) {
+        const zeile = p.parentElement;
+        const hoch = () => (zeile ? zeile.getBoundingClientRect().height : 0);
+        const lang = hoch();
+        const lh = zeile ? parseFloat(getComputedStyle(zeile).lineHeight) || 20 : 20;
+        const umbruch = zeile && (lang > lh * 1.6 || zeile.scrollWidth > zeile.clientWidth + 1);
+        if (umbruch) {
+          p.textContent = p.dataset.lang.replace(/\s*Jahre\b/, ' J.');
+          if (!(hoch() < lang - 2 || zeile.scrollWidth <= zeile.clientWidth + 1)) p.textContent = p.dataset.lang;   // hilft nicht → lang lassen
+        }
+      }
       return p;
     }
     // 0.17: Ring um ein (rundes) Bild, wo es keinen äußeren Rahmen gibt. Whitelist: zweifarbig – vier Viertel, um 45° gedreht,
@@ -873,7 +888,9 @@ const __scGM = (() => {
         const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         let n;
         while ((n = tw.nextNode())) {
-          if (n.parentElement && n.parentElement.closest('.sc-pille, .sc-stapel, .sc-alter-txt, a')) continue;
+          if (n.parentElement && n.parentElement.closest('.sc-pille, .sc-stapel, .sc-alter-txt')) continue;
+          // 0.17 (test9): nur Links innerhalb des Bereichs überspringen (Nick); ist die ganze Karte ein Link, gilt das nicht
+          { const a = n.parentElement && n.parentElement.closest('a'); if (a && a !== root && root.contains(a)) continue; }
           const mm = GESCHLECHT.exec(n.nodeValue);
           if (!mm) continue;
           const rest = n.splitText(mm.index);
@@ -927,7 +944,7 @@ const __scGM = (() => {
         : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '') : null)).filter(Boolean);
       if (d.rahmen) rahmen(d.rahmen.host, farb && farb.rahmen, { radius: d.rahmen.radius || 'inherit', gestrichelt: !!d.rahmen.gestrichelt, z: d.rahmen.z == null ? 6 : d.rahmen.z });
       if (d.abstand) textAbstand(d.abstand, !!(farb && d.rahmen));
-      if (d.alterText) alterImText(d.alterText.host, farb, d.alterText.titel || '', d.alterText.muster ? { muster: d.alterText.muster } : undefined);
+      if (d.alterText) alterImText(d.alterText.host, 'farb' in d.alterText ? d.alterText.farb : farb, d.alterText.titel || '', d.alterText.muster ? { muster: d.alterText.muster } : undefined);
       if (d.alterEl && d.alterEl.el) {
         const el = d.alterEl.el;
         if (!farb) { if (el.dataset.scAlt != null) { el.style.cssText = el.dataset.scAlt; delete el.dataset.scAlt; } }
@@ -2395,7 +2412,11 @@ const __scGM = (() => {
       .karte .tx span { font-size: .85em; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .karte .stift { position: absolute; top: 6px; right: 6px; z-index: auto; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
       .p { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border-radius: 999px; font: 700 12.5px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
-      @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .leiste .chips { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; } .sort { flex: 1 1 100%; justify-content: flex-end; } }
+      :host(.karten) .kopf { flex-wrap: nowrap; } :host(.karten) .kopf h2 { flex: none; } :host(.karten) .kopf input { flex: 1; min-width: 0; }
+      /* Fokus mit Steuerkreuz/Tastatur: deutlich dicker als die Kartenrahmen */
+      .karte:focus-visible, .karte:focus { outline: 5px solid #fff; outline-offset: 3px; }
+      button:focus-visible, input:focus-visible { outline: 4px solid #fff; outline-offset: 2px; }
+      @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .leiste .chips { flex: 1 1 100%; flex-wrap: wrap; } .sort { flex: 1 1 100%; justify-content: flex-end; } }
     `;
     const STIFT_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
     let listeOffen = null;
@@ -2445,9 +2466,14 @@ const __scGM = (() => {
         const { f: g, alle } = ziel();
         const f = g || (!gemerkt || versuche >= 6 ? (typeof erst === 'function' ? erst() : erst) || alle[0] : null);
         if (f && sr.activeElement !== f) { f.focus({ preventScroll: f === alle[0] }); if (f !== alle[0]) try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* egal */ } }
-        if (++versuche < 12 && (!f || sr.activeElement !== f || document.activeElement !== host || (gemerkt && !g))) setTimeout(setzen, 500);
+        // 0.17 (test9): länger versuchen (Poppen baut nach „Zurück“ bis zu ~10 s um) und auch dann, wenn der Fokus inzwischen
+        //  auf BODY gefallen ist
+        if (++versuche < 30 && (!f || sr.activeElement !== f || document.activeElement !== host || (gemerkt && !g))) setTimeout(setzen, 500);
       };
       setTimeout(setzen, verzoegerung);
+      // fällt der Fokus später auf BODY (Seite baut um), einmal neu ansetzen
+      const zurueckHolen = () => { if (host.isConnected && (document.activeElement === document.body || !document.activeElement)) { versuche = Math.min(versuche, 20); setzen(); } };
+      window.addEventListener('pageshow', zurueckHolen); window.addEventListener('focus', zurueckHolen);
       if (schluessel) sr.addEventListener('focusin', () => {
         try { const a = sr.activeElement; sessionStorage.setItem(merk, JSON.stringify({ href: (a && a.getAttribute && a.getAttribute('href')) || '', i: bedienbar().indexOf(a) })); } catch (e) { /* egal */ }
       });
@@ -2467,7 +2493,10 @@ const __scGM = (() => {
     SC.pfeilNav = pfeilNav;
     function liste(pf = pfHier(), ziel = null) {
       if (listeOffen) listeOffen();
-      let ich = ichAktiv(pf);
+      // 0.17 (Festlegung 12.12.): nur die Fickliste des angemeldeten Kontos, keine Auswahl
+      //  (ist das angemeldete Konto gar nicht erkennbar, etwa beim Laden, die zuletzt gewählte eigene Person – ohne Auswahl)
+      const ichJetzt = (V) => ichFuer(pf, V) || (!(PF[pf] && PF[pf].ich && PF[pf].ich()) ? ichAktiv(pf) : null);
+      let ich = ichJetzt();
       // Ziel in der Seite: Plattform-Vorgabe, sonst der Hauptbereich; dessen Inhalt wird ausgeblendet, solange die Liste offen ist
       const fest = !!ziel;
       ziel = ziel || (PF[pf] && PF[pf].listeZiel && PF[pf].listeZiel()) || document.querySelector('main, [role="main"], #content, #main') || document.body;
@@ -2540,8 +2569,9 @@ const __scGM = (() => {
       const malen0 = () => {
         const V = F.view();
         ichWahl.replaceChildren(...Object.values(V.ich).map((i) => el('option', { value: i.id, selected: i.id === ich, text: i.name || i.id })));
-        ichWahl.style.display = Object.keys(V.ich).length > 1 ? '' : 'none';
-        if (!ich) { rows.replaceChildren(el('p', { class: 'leer', text: 'Keine eigene Person gewählt.' })); return; }
+        ichWahl.style.display = 'none';
+        if (!ich) ich = ichJetzt(V);
+        if (!ich) { rows.replaceChildren(el('p', { class: 'leer', text: 'Das angemeldete Konto gehört noch zu keiner eigenen Person – in den Einstellungen unter „Ich“ zuordnen.' })); return; }
         const alle = F.fickliste(ich, V);
         const n = Object.fromEntries(ORDER.map((k) => [k, alle.filter((e) => e.status === k).length]));
         // 0.14.13: ohne „Alle“-Pille – die Status-Pillen schalten einzeln
@@ -2610,7 +2640,7 @@ const __scGM = (() => {
       ichWahl.addEventListener('change', () => { ich = ichWahl.value; SC.gs('sc_fl_ich', ich); malen(); });
       such.addEventListener('input', () => { q = such.value.trim(); malen(); });
       sr.append(el('div', { class: 'kopf' }, el('h2', { html: karten ? 'Fickliste' : `${icon('gef', { size: 28, redGef: true, shadow: false })} Meine Fickliste` }), ichWahl, such,
-        fest ? null : el('button', { class: 'zu', text: 'Schließen', onclick: () => { if (location.hash === '#sc-fickliste') history.back(); else zu(); } })),
+        fest || karten ? null : el('button', { class: 'zu', text: 'Schließen', onclick: () => { if (location.hash === '#sc-fickliste') history.back(); else zu(); } })),
         karten ? el('div', { class: 'leiste' }, chips, sortBox) : chips, rows);
       malen();
       ab = F.beiAenderung(() => { if (host.isConnected) malen(); else ab(); });
@@ -20930,9 +20960,17 @@ const __scGM = (() => {
     //  und „Hervorgehoben“ frei); Whitelist: nur der äußere Rahmen weiß, Alterspille in der Stufenfarbe; Geschlechtswort
     //  → Stufenbezeichnung; niedrige Ebenen, damit nichts über Poppens Leiste unten liegt
     const POP_Z = { rahmen: 'auto', pillen: 'auto' };   // 0.17 (test1): ohne eigene Ebene – Poppens Leiste unten (später im DOM) liegt darüber
+    const popSichtbar = (c, s = S()) => !!(c && c.gk && s.on !== false && s.groups[c.gk] && s.groups[c.gk].visual);
+    // Farben einer Poppen-Karte: ohne sichtbare Einstufung keine Altersfarbe (nur Weiß für die Whitelist), Festlegung 12.12.
+    const popFarben = (c, m) => {
+      if (!c) return null;
+      if (!popSichtbar(c)) return c.white ? SC.Karte.farben(0, { weiss: true }) : null;
+      return SC.Karte.farben(c.stage || 0, { weiss: !!c.white, rot: !c.white && !!((m && m.blk && !m.unblk) || c.ignore) });
+    };
     function popStufenWort(c, s = S()) {
-      // 0.17 (Festlegung 12.12.): das Geschlechtswort wird überall durch die Stufe ersetzt, nicht nur bei sichtbarer Einstufung
-      if (!c || !c.gk || s.on === false) return '';
+      // 0.17 (Festlegung 12.12.): mit sichtbarer Einstufung der Gruppe wird das Geschlechtswort überall durch die Stufe ersetzt,
+      //  ohne bleibt es stehen
+      if (!popSichtbar(c, s)) return '';
       return c.label || '';
     }
     // Textblock einer Poppen-Karte: Kind der Karte ohne Bild (für den Abstand zum Rahmen)
@@ -20945,10 +20983,10 @@ const __scGM = (() => {
     // 0.17 (Grundsatz 12.12.): Aufbau über den Kern (SC.Karte.aufbau); hier nur, welche Elemente der Poppen-Karte was sind
     function poppenKarte(x, info, m) {
       const c = info && info.c;
-      const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!(!(c && c.white) && ((m && m.blk && !m.unblk) || (c && c.ignore))) }) : null;
+      const farb = popFarben(c, m);
       const w = SC.Karte.wissen('poppen', x.uid);
       const img = x.card.querySelector('img');
-      const d = { sig: x.card, farb, w, wort: { host: x.host, wort: popStufenWort(c) }, alterText: { host: x.host, titel: info ? info.text : '' },
+      const d = { sig: x.card, farb, w, wort: { host: x.host, wort: popStufenWort(c) }, alterText: popSichtbar(c) ? { host: x.host, titel: info ? info.text : '' } : { host: x.host, farb: null },
         rahmen: { host: x.card, radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen },
         abstand: textBlock(x.card, x.host) };
       // 0.17: Zeilen mit kleinem rundem Bild (Likes): Ring ums Bild, Moppel/Fickliste hinter dem Nick statt im Bild
@@ -21225,7 +21263,11 @@ const __scGM = (() => {
         const desc = descEl ? descEl.textContent : '';
         const img = card.querySelector('img');
         const src = img ? img.getAttribute('src') : '';
-        out.set(card, { card, nick, uid: card.getAttribute('data-item-id') || uidFromAvatar(src), ages: agesFromText(desc), g: genderFromText(desc), host: descEl ? descEl.parentElement : card });
+        // 0.17 (test9): Geschlecht aus der ganzen Infozeile – bei neuen Profilen ohne Foto stehen „Frau“ und „26 Jahre“ in
+        //  getrennten Elementen, aus dem Alter-Element allein blieb das Profil uneingestuft
+        const zeileTxt = descEl && descEl.parentElement ? descEl.parentElement.textContent : desc;
+        const gx = genderFromText(desc);
+        out.set(card, { card, nick, uid: card.getAttribute('data-item-id') || uidFromAvatar(src), ages: agesFromText(desc), g: gx && gx.length ? gx : genderFromText(zeileTxt || ''), host: descEl ? descEl.parentElement : card });
       }
       // Posteingang: Einträge ohne Profil-Link
       for (const it of root.querySelectorAll('[data-item-id]')) {
@@ -21497,15 +21539,24 @@ const __scGM = (() => {
         if (blatt) blatt.textContent = 'Fickliste';
         // 0.17 (Festlegung 12.12.): Symbol wie die anderen Aktionen – gleiche Farbe, Größe und Klassen (dann steht der Text bündig)
         const ico = n.querySelector('svg');
-        const vorbild = her.closest('li, [role="menuitem"]') ? reihe.querySelector('svg') : null;
+        const vorbild = reihe.querySelector('svg');   // 0.17 (test9): immer das Symbol von „Hervorheben“ (auch ohne li)
         if (ico) {
           const cs = vorbild ? getComputedStyle(vorbild) : null;
-          const farbe = cs ? ((cs.fill && !/^(none|rgba\(0, 0, 0, 0\))$/.test(cs.fill) && cs.fill !== 'rgb(0, 0, 0)') ? cs.fill : cs.color) : '';
+          // Farbe: die erste sichtbare Füll- oder Strichfarbe im Vorbild (Poppen färbt die Pfade, nicht das svg)
+          const leer = (f) => !f || /^(none|rgb\(0, 0, 0\)|rgba\(0, 0, 0, 0\)|currentcolor)$/i.test(f);
+          let farbe = '';
+          if (vorbild) for (const e of [vorbild, ...vorbild.querySelectorAll('*')]) { const c2 = getComputedStyle(e); if (!leer(c2.fill)) { farbe = c2.fill; break; } if (!leer(c2.stroke)) { farbe = c2.stroke; break; } }
+          if (!farbe && cs) farbe = cs.color;
           const gr = vorbild ? Math.round(vorbild.getBoundingClientRect().width) || 20 : 20;
           const t = document.createElement('span');
           t.innerHTML = SC.FL.icon(['', 'will', 'gef', 'nein', 'nie'][w.fick ? FSTATES[w.fick].i : 0] || 'gef', { size: gr, shadow: false, color: farbe || undefined });
           const neu = t.firstElementChild;
-          if (neu) { const kl = ico.getAttribute('class'); if (kl) neu.setAttribute('class', kl); ico.replaceWith(neu); }
+          if (neu) {
+            const kl = ico.getAttribute('class'); if (kl) neu.setAttribute('class', kl);
+            // 0.17 (Festlegung 12.12.): exakt so groß wie Poppens Symbole (CSS-Maß des Vorbilds, nicht gerundet)
+            if (cs && parseFloat(cs.width) > 0) { neu.style.setProperty('width', cs.width, 'important'); neu.style.setProperty('height', cs.height, 'important'); neu.style.setProperty('flex', 'none'); }
+            ico.replaceWith(neu);
+          }
         }
         const p = SC.Karte.fickPille(w.fick);
         if (p) { p.style.setProperty('margin-left', 'auto'); n.appendChild(p); }
@@ -22462,6 +22513,19 @@ const __scGM = (() => {
         a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!document.getElementById('sc-fl-liste')) fickOeffnen(); }, true);
         (erste || nav.firstChild) ? nav.insertBefore(k.einheit, erste || nav.firstChild) : nav.appendChild(k.einheit);
       } else if (erste && (a.closest('#vaf-fick-nav-z') || a).nextElementSibling !== erste && nav.firstElementChild !== (a.closest('#vaf-fick-nav-z') || a)) nav.insertBefore(a.closest('#vaf-fick-nav-z') || a, nav.firstElementChild);
+      // 0.17 (Festlegung 12.12.): Reihenfolge Fickliste · Freunde · Favoriten · Sparks · Likes · Besucher · Fantasy Matches –
+      //  per CSS „order“ (DOM-Reihenfolge bleibt Poppens, sonst stolpert React beim Neuzeichnen)
+      {
+        const REIHE = ['fickliste', 'freunde', 'favoriten', 'sparks', 'likes', 'besucher', 'fantasy matches'];
+        const cs = getComputedStyle(nav);
+        if (!/flex|grid/.test(cs.display)) { nav.style.display = 'flex'; nav.style.flexDirection = 'column'; }
+        for (const u of nav.children) {
+          const lab = u.querySelector('[data-type="label"]');
+          const i = lab ? REIHE.indexOf(norm(lab.textContent)) : -1;
+          const o = String(i < 0 ? REIHE.length : i);
+          if (u.style.order !== o) u.style.order = o;
+        }
+      }
       // Hervorhebung: bei offener Fickliste unser Eintrag statt poppens aktivem
       const offen = location.hash === '#sc-fickliste' && !!document.getElementById('sc-fl-liste');
       const act = xxlNavActive(nav) || [];
@@ -23819,7 +23883,17 @@ const __scGM = (() => {
     SC.FL.plattform('poppen', {
       name: 'Poppen',
       listeKarten: true,   // 0.17 (Plan Poppen-Fickliste): Karten wie in „Favoriten & Freunde“
-      listeZiel: () => mainArea(),
+      // 0.17 (test9, Fire TV): die Liste bleibt in Poppens Seitenrahmen – Ziel ist der Behälter der Kartenliste, solange er
+      //  die Leiste mit den Einträgen nicht mit enthält (sonst verschwände sie beim Ausblenden); sonst der Hauptbereich
+      listeZiel: () => {
+        const l = document.querySelector('main .ant-list');
+        const nav = document.getElementById('vaf-fick-nav');
+        for (let z = l && l.parentElement; z && z !== document.body; z = z.parentElement) {
+          if (nav && z.contains(nav)) break;
+          if (z.children.length > 1 || z.parentElement.contains(nav)) return z;
+        }
+        return mainArea();
+      },
       ich: () => { const m = Me.get(); return m && m.uid ? { uid: String(m.uid), nick: m.nick } : null; },
       profil: () => (popProfil && (popProfil.slug === profileNick() || popProfil.slug === chatSlug()) ? popProfil : null),   // 0.17: auch in der Chat-Spalte
       partys: async (q) => {
@@ -24495,6 +24569,9 @@ const __scGM = (() => {
       if (skip) return 'werbung';
       const err = doc.querySelector('main .ant-result-error');
       if (err && /spurlos verschwunden|nicht gefunden/i.test(err.textContent || '')) return 'notfound';
+      // 0.17 (test9): mobil (App) gibt es keine Kopfzeile mit dem Posteingang – der Link steckt in der Leiste unten. Vorher
+      //  wartete die Prüfung dann bis zur Zeitgrenze (8 s) und nichts wurde aufgebaut
+      if (doc.querySelector('a[href="/inbox"], a[href^="/inbox?"], a[href="/notifications"], a[href^="/favourite"]') && !doc.querySelector('input#password')) return 'normal';
       const header = doc.querySelector('header');
       if (!header) {
         // Kein SPA-Rahmen: evtl. Server-Totalausfall (502/503/504, Bad Gateway …) → wie Wartung behandeln
@@ -28112,13 +28189,14 @@ const __scGM = (() => {
     }
 
     // ---------- Seite (aus dem Gedächtnis, sieht aus wie die Mitgliedersuche) ----------
-    const XXL_SORTS = [['stufe', 'Nach Stufe'], ['dist', 'Entfernung'], ['bmi', 'BMI'], ['age', 'Alter'], ['login', 'Nach letzter Login'], ['signup', 'Nach Anmeldedatum']];
+    // 0.17 (Festlegung 12.12.): „Nach Stufe“ entfällt (die Stufe folgt aus dem BMI); Reihenfolge BMI · Entfernung · Alter · Login · Anmeldung
+    const XXL_SORTS = [['bmi', 'BMI'], ['dist', 'Entfernung'], ['age', 'Alter'], ['login', 'Nach letzter Login'], ['signup', 'Nach Anmeldedatum']];
     const XXL_ZODIAC = [['1', 'Steinbock'], ['2', 'Wassermann'], ['3', 'Fische'], ['4', 'Widder'], ['5', 'Stier'], ['6', 'Zwillinge'], ['7', 'Krebs'], ['8', 'Löwe'], ['9', 'Jungfrau'], ['10', 'Waage'], ['11', 'Skorpion'], ['12', 'Schütze']];
     const XXL_SEX = [['2', 'Hetero'], ['1', 'Gay'], ['3', 'Bi'], ['4', 'bi-interessiert']];
     const XXL_REL = [['', 'Spielt keine Rolle'], ['single', 'Single'], ['taken', 'In einer Beziehung']];
     const xxlDefaults = () => ({ g: ['m', 'w', 'p', 'ts', 'tv'].filter((t) => (t === 'p' ? mop().types.some((x) => x === 'pw' || x === 'pm') : mop().types.includes(t))), age: [18, 99], radius: mop().radius, pics: false, online: false, verified: false,
-      stufen: [1, 2, 3], unclear: false, msgok: false, lf: [], rel: '', zod: '', smoker: '', sex: '', sort: 'stufe' });   // 0.17: Stufen an/aus statt „Figur“, ohne Größe/Gewicht
-    const xxlF = () => ({ ...xxlDefaults(), ...(G.get('xxl_filter', {}) || {}) });
+      stufen: [1, 2, 3], unclear: false, msgok: false, lf: [], rel: '', zod: '', smoker: '', sex: '', sort: 'bmi' });   // 0.17: Stufen an/aus statt „Figur“, ohne Größe/Gewicht
+    const xxlF = () => { const f = { ...xxlDefaults(), ...(G.get('xxl_filter', {}) || {}) }; if (!XXL_SORTS.some(([k]) => k === f.sort)) f.sort = 'bmi'; return f; };
     let xxlCache = null;          // { at, list: [members] }
     async function xxlLoad(force = false) {
       if (!force && xxlCache && now() - xxlCache.at < 60000) return xxlCache.list;
@@ -28324,7 +28402,7 @@ const __scGM = (() => {
       const draw = () => {
         for (const old of view.querySelectorAll('.more')) old.remove();
         const rows = xxlFilter(list, f);
-        sorts.innerHTML = XXL_SORTS.map(([k, n]) => `<span class="chip${f.sort === k ? ' on' : ''}" data-sort="${k}">${esc(n)}</span>`).join('') + `<span class="cnt">${fmtN(rows.length)} Treffer</span>` +
+        sorts.innerHTML = XXL_SORTS.map(([k, n]) => `<span class="chip${f.sort === k ? ' on' : ''}" data-sort="${k}">${esc(W.innerWidth < 768 && k === 'login' ? 'Letzter Login' : n)}</span>`).join('') + `<span class="cnt">${fmtN(rows.length)} Treffer</span>` +
           (rows.noDist ? `<span class="cnt" title="poppen hat bei der Sichtung keine Entfernung angezeigt – mit gesetztem Radius lässt sich nicht prüfen, ob sie im Umkreis liegen.">${fmtN(rows.noDist)} ohne bekannte Entfernung ausgeblendet</span>` : '');
         sorts.querySelectorAll('[data-sort]').forEach((c) => c.addEventListener('click', () => { f.sort = c.dataset.sort; save(); shown = 120; draw(); }));
         const phD = xxlPhDateien();
@@ -28403,13 +28481,13 @@ const __scGM = (() => {
         const tx = card.querySelector('.tx span');
         const info = markInfo({ card, nick: m.nick, uid: m.uid, ages, g: m.g || [], host: tx }, 'Suche', m);
         const c = info && info.c;
-        const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!(!(c && c.white) && ((m.blk && !m.unblk) || (c && c.ignore))) }) : null;
+        const farb = popFarben(c, m);
         const pic = card.querySelector('.pic');
         if (pic) pic.querySelector('.bd')?.remove();
         // Moppel-Stufe immer (aus der Vermessung, falls das Gedächtnis noch keine hat), BMI im Tooltip
         const w = { ...SC.Karte.wissen('poppen', m.uid) };
         if (!w.moppel && bi) w.moppel = mopStage(bi.lo);
-        SC.Karte.aufbau({ sig: card, farb, w, wort: tx && { host: tx, wort: popStufenWort(c) }, alterText: tx && { host: tx, titel: info ? info.text : '' },
+        SC.Karte.aufbau({ sig: card, farb, w, wort: tx && { host: tx, wort: popStufenWort(c) }, alterText: tx && (popSichtbar(c) ? { host: tx, titel: info ? info.text : '' } : { host: tx, farb: null }),
           rahmen: { host: card, radius: getComputedStyle(card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen },
           stapel: pic ? [{ host: pic, ecke: 'ul', klasse: 'sc-st-fick', inhalt: ['fick'], z: POP_Z.pillen }, { host: pic, ecke: 'ur', klasse: 'sc-st-moppel', inhalt: ['moppel'], z: POP_Z.pillen }] : [] });
         const mp = pic && pic.querySelector('.sc-st-moppel .sc-pille');
