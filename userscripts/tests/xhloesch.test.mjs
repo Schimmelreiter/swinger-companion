@@ -87,7 +87,7 @@ test('xHamster 0.15: mobiles Seitenmenü umsortiert', async () => {
   // 0.17 (Hauke 12.12.): Requests/Messages/Notifications oben, dann unser Kasten; Upload unter den Medien
   assert.equal(r[0], 'Requests,Messages,Notifications', r.join(' | '));
   assert.ok(/Fickliste/.test(r[1]), r.join(' | '));
-  assert.ok(r.includes('Videos,Short videos,Galleries,GIFs,Upload'), r.join(' | '));
+  assert.ok(r.includes('Videos,Short videos,Galleries,GIFs') && r[r.indexOf('Videos,Short videos,Galleries,GIFs') + 1] === 'Upload', r.join(' | '));
   const c = r.indexOf('Creator Dashboard,Co-performers');
   assert.ok(c > 0 && r[c + 1] === 'Edit profile,Log out', r.join(' | '));
   await ctx.close();

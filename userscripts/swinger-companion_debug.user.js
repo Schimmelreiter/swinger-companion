@@ -5653,6 +5653,8 @@ const __scGM = (() => {
         // 0.17 (Grundsatz 12.12.): Aufbau über den Kern; JOYclub-Karte: Alter-Element selbst als Pille, Pillen oben rechts
         const sr = card && card.shadowRoot;
         const jc = sr && sr.querySelector('.j-card');
+        // 0.17 (test13): ohne eigene Zelle (Freundesliste) im Schatten-DOM der Karte zeichnen – Kinder des Elements selbst sieht man nicht
+        if (host === card && jc) host = jc;
         SC.Karte.aufbau({ farb, w, rahmen: { host, radius: (jc && getComputedStyle(jc).borderRadius) || '16px', gestrichelt },
           alterEl: { el: sr && sr.querySelector('.j-member-card__user-info > div'), titel },
           stapel: [{ host, ecke: 'or', inhalt: ['moppel', 'fick'] }] });
@@ -7932,7 +7934,7 @@ const __scGM = (() => {
           li.querySelector('.jaf-badge')?.remove();
           card.style.outline = '';
           const w = SC.Karte.wissen('joyclub', g.id);
-          const farb = st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk });
+          const farb = st.none ? null : SC.Karte.farben((st.group && CONFIG.GROUPS[st.group] && CONFIG.GROUPS[st.group].visual ? st.j.stage : 0) || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk });
           const sigG = [st.none, st.color, st.dashed, !!blk, w.moppel, w.fick, g.ages.join('+')].join('|');
           if (li.__scSig !== sigG) {
             li.__scSig = sigG;
@@ -12077,7 +12079,7 @@ const __scGM = (() => {
             a.querySelector('.jaf-badge')?.remove();
             a.style.outline = '';
             if (getComputedStyle(a).display === 'inline') a.style.display = 'block';
-            karteZeichnen(a, c.card, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), st.dashed, w,
+            karteZeichnen(a, c.card, st.none ? null : SC.Karte.farben((st.group && CONFIG.GROUPS[st.group] && CONFIG.GROUPS[st.group].visual ? st.j.stage : 0) || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), st.dashed, w,
               [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
             const x = a.querySelector('.jaf-x');
             const wantX = blk && showX(st);
@@ -13001,7 +13003,8 @@ const __scGM = (() => {
           // 0.17: eigene Konten des Haushalts wie jede Whitelist – normal eingestuft, nur der äußere Rahmen weiß
           const st = guestStyle(g, ctx, pg.src);
           const host = c.card;
-          const cell = host.parentElement || host;
+          // 0.17 (test13): in der Freundesliste liegen die Karten direkt im Raster – dann ist die Karte selbst die Zelle
+          const cell = host.parentElement && !host.parentElement.matches('.profile-cards-grid, [class*="cards-grid"]') ? host.parentElement : host;
           const blk = g.id && ctx.blocked.get(g.id);
           const w = SC.Karte.wissen('joyclub', g.id);
           const sig = [st.none, st.color, st.dashed, st.txt, !!blk, g.ages.join('+'), showX(st), w.moppel, w.fick].join('|');
@@ -13010,7 +13013,7 @@ const __scGM = (() => {
             host.__jafSig = sig;
             cell.querySelector(':scope > .jaf-badge')?.remove();
             host.style.outline = '';
-            karteZeichnen(cell, host, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), st.dashed, w,
+            karteZeichnen(cell, host, st.none ? null : SC.Karte.farben((st.group && CONFIG.GROUPS[st.group] && CONFIG.GROUPS[st.group].visual ? st.j.stage : 0) || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), st.dashed, w,
               [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
             const x = cell.querySelector(':scope > .jaf-x');
             const wantX = blk && showX(st);
@@ -13025,7 +13028,7 @@ const __scGM = (() => {
             host.__jafSig = sig;
             cell.querySelector(':scope > .jaf-badge')?.remove();
             host.style.outline = '';
-            clubMailZeichnen(cmIt, st.none ? null : SC.Karte.farben(st.j.stage || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), w, g.ages.join('+'),
+            clubMailZeichnen(cmIt, st.none ? null : SC.Karte.farben((st.group && CONFIG.GROUPS[st.group] && CONFIG.GROUPS[st.group].visual ? st.j.stage : 0) || 0, { weiss: st.color === COLORS.white, rot: st.color === COLORS.red || !!blk }), w, g.ages.join('+'),
               [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
           }
           if (host.__jafSig !== sig) {
@@ -22687,7 +22690,8 @@ const __scGM = (() => {
         for (const h of document.querySelectorAll('h1, main h2, header h2')) {
           if (h.closest('#sc-fl-liste') || h.closest('nav')) continue;
           if (offen && norm(h.textContent) === curLab && h.dataset.vafTitel == null) { h.dataset.vafTitel = h.textContent; h.textContent = 'Fickliste'; }
-          else if (!offen && h.dataset.vafTitel != null) { h.textContent = h.dataset.vafTitel; delete h.dataset.vafTitel; }
+          // 0.17 (test13): beim Verlassen den Titel des jetzt aktiven Reiters setzen (nicht den der Seite, von der aus geöffnet wurde)
+          else if (!offen && h.dataset.vafTitel != null) { h.textContent = ((cur.querySelector('[data-type="label"]') || cur).textContent || '').trim() || h.dataset.vafTitel; delete h.dataset.vafTitel; }
         }
       }
       const fl = offen && document.getElementById('sc-fl-liste');
@@ -33156,7 +33160,14 @@ const __scGM = (() => {
       if (erster) erster.after(kasten); else ebene.insertBefore(kasten, vKasten);
       // „Upload“ unter Videos / Short videos / Galleries / GIFs
       const up = anker(/^Upload$/i);
-      if (up) { const uz = zeile(up); if (uz.parentElement !== vKasten) vKasten.appendChild(uz); }
+      // 0.17 (Hauke, test13): als eigener, abgesetzter Kasten direkt unter dem Medien-Kasten
+      if (up) {
+        const uz = zeile(up);
+        const uk = vKasten.cloneNode(false);
+        uk.classList.remove('xhsc-mm'); uk.classList.add('xhsc-upload');
+        uk.appendChild(uz);
+        vKasten.after(uk);
+      }
       // 2. Creator-Kasten vor dem Kasten mit „Edit profile“
       const edit = nav.querySelector('a[href*="/my/edit/profile"]');
       const creator = ['Creator Dashboard', 'Co-performers', 'Content protection', 'Referral program'].map((t) => anker(new RegExp('^' + t + '$', 'i'))).filter(Boolean).map(zeile);
@@ -34003,11 +34014,14 @@ const __scGM = (() => {
     }
 
     // eigenes Bild: EroNity zeigt es nirgends direkt an -> Titelbild der ersten eigenen Galerie (einmal am Tag nachsehen)
+    let avatarMerk = null;
     // 0.17: klasse/stil – dasselbe Bild auch in der Handy-Leiste und im Phone-Knopf (Hauke 12.12.: überall gleich, auch in der App)
     async function avatar(nick, platz, { klasse = '', stil = '' } = {}) {
       if (!nick) return;
-      let c = null;
-      try { c = GM_getValue(K_AVATAR, null); } catch (e) { /* ohne Speicher */ }
+      // 0.17 (test13): in der App gibt es kein GM_getValue – Speicher des Skripts (SC.gm) und ein Zwischenspeicher im Arbeitsspeicher;
+      //  die Leiste wird neu gebaut, bevor das Bild geladen ist – dann zeigt der nächste Aufbau es sofort
+      let c = avatarMerk && avatarMerk.nick === nick ? avatarMerk : null;
+      if (!c) try { c = SC.gm(K_AVATAR, null); } catch (e) { /* ohne Speicher */ }
       const zeigen = (src) => {
         if (!src || !platz.isConnected) return;
         const img = document.createElement('img');
@@ -34028,7 +34042,8 @@ const __scGM = (() => {
         try { const lab = [...d.querySelectorAll('.content_box .labelfont')].find((y) => y.textContent.trim() === 'Geschlecht'); const ty = lab && lab.nextElementSibling ? typCode(lab.nextElementSibling.textContent) : ''; if (ty) ichTypSetzen(nick, ty); } catch (e) { /* egal */ }
         // ohne eigene Galerie: Ersatzbild nach dem Geschlecht im Profil ("Geschlecht Frau")
         const src = img ? img.getAttribute('src') : ersatz(geschlecht((/Geschlecht\s*(\S+)/i.exec(d.body ? d.body.textContent : '') || [])[1]));
-        try { GM_setValue(K_AVATAR, { nick, src, at: Date.now() }); } catch (e) { /* egal */ }
+        avatarMerk = { nick, src, at: Date.now() };
+        try { SC.gs(K_AVATAR, avatarMerk); } catch (e) { /* egal */ }
         if (!c || c.src !== src) zeigen(src);
       } catch (e) { /* kein Bild */ }
     }
@@ -34856,14 +34871,13 @@ const __scGM = (() => {
       const lk = it.querySelector('a[href^="profil.php?n="]');
       const t = it.querySelector('.UniversialBox_title') || (lk && [...it.children].find((c) => c.contains(lk)));
       // 0.17 (test10): ragt der Titel über den Kasten hinaus, den Rahmen um ihn mitziehen; Text mit Abstand zum Rahmen
-      if (rEl && t) [0, 400, 1500].forEach((ms) => setTimeout(() => {
-        if (!rEl.isConnected) return;
-        // 0.17 (test12): oberster sichtbarer Teil des Titels (der Name ragt weiter hinaus als die Titelzeile selbst)
-        const oben = Math.min(...[t, ...t.querySelectorAll('*')].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height).map((r) => r.top));
-        const ob = it.getBoundingClientRect().top - (isFinite(oben) ? oben : t.getBoundingClientRect().top);
-        rEl.style.top = ob > 0 ? -Math.ceil(ob + 4) + 'px' : '0';
+      // 0.17 (Hauke, test13): Rahmen setzt an der eigentlichen Karte an; Nick, Symbol und Pillen stehen deckend darüber
+      //  (ragen auf der Originalseite über die Karte hinaus – der Rahmen läuft dahinter, nicht durch die Schrift)
+      if (rEl && t) {
+        t.style.setProperty('position', 'relative', 'important');
+        t.style.setProperty('z-index', '31', 'important');
         if ((parseFloat(getComputedStyle(t).paddingLeft) || 0) < 8) t.style.setProperty('padding-left', '8px', 'important');
-      }, ms));
+      }
       if (t) {
         t.dataset.scErnTitel = '1';
         t.style.setProperty('background', '#1f2125', 'important');
