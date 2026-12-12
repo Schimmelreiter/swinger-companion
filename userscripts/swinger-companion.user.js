@@ -2452,7 +2452,7 @@ const __scGM = (() => {
       .karte .tx span { font-size: .85em; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .karte .stift { position: absolute; top: 6px; right: 6px; z-index: auto; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
       .p { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border-radius: 999px; font: 700 12.5px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
-      :host(.karten) .kopf { flex-wrap: nowrap; } :host(.karten) .kopf h2 { flex: none; } :host(.karten) .kopf input { flex: 1; min-width: 0; }
+      :host(.karten) .kopf { flex-wrap: nowrap; gap: 0; } :host(.karten) .kopf h2 { flex: none; margin: 0 14px 0 0; }   /* 0.17 (test17): Abstand auch ohne flex-gap (ältere WebView auf Fire TV) */ :host(.karten) .kopf input { flex: 1; min-width: 0; }
       /* 0.17 (test11b): Sortierung als Pillen, aktive in Gelb; mobil ohne Überschrift, kleinere Statuspillen */
       :host(.karten) .chips .sort button { white-space: nowrap; flex: none; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; font: 600 13px/1 system-ui, sans-serif; opacity: 1; cursor: pointer; }
       :host(.karten) .chips .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; }
@@ -2718,7 +2718,7 @@ const __scGM = (() => {
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           malenInfo(ang);
           if (!(ang.e && ang.e.stage) && h && !fremd && PF[pf] && typeof PF[pf].kontoDaten === 'function') {
-            Promise.resolve(PF[pf].kontoDaten(h.uid)).then((d) => { if (d && karte.isConnected) { const a2 = kontoAngaben(h, d); if (a2.e && a2.e.stage) { malenInfo(a2); kurzPruefen(); } } }).catch(() => {});
+            Promise.resolve(PF[pf].kontoDaten(h.uid)).then((d) => { if (d) { const a2 = kontoAngaben(h, d); if (a2.e && a2.e.stage) { malenInfo(a2); kurzPruefen(); } } }).catch(() => {});
           }
           return karte;
         }));
@@ -2728,7 +2728,8 @@ const __scGM = (() => {
         let fk = ''; try { fk = sessionStorage.getItem('sc_fl_fokus') || ''; } catch (e) { /* egal */ }
         if (fk && (!document.activeElement || document.activeElement === document.body)) {
           const z = [...rows.querySelectorAll('.karte')].find((k) => k.dataset.person === fk);
-          if (z) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) { z.focus(); z.scrollIntoView({ block: 'center' }); } }, 300);
+          // 0.17 (test17): mehrfach versuchen – Poppen setzt den Fokus beim Aufbau zurück auf die Seite
+          if (z) [300, 1200, 3000].forEach((ms, i) => setTimeout(() => { if (z.isConnected && (!document.activeElement || document.activeElement === document.body)) { z.focus(); if (!i) z.scrollIntoView({ block: 'center' }); } }, ms));
         }
       }
       const sortBox = el('div', { class: 'sort' });
@@ -22712,6 +22713,20 @@ const __scGM = (() => {
       }
       else {
         for (const c of act) { a.classList.toggle(c, offen); if (cur) cur.classList.toggle(c, !offen); }
+        // 0.17 (test17, Fire TV): Poppen färbt auch Beschriftung und Symbol des aktiven Eintrags – solange die Fickliste offen
+        //  ist, bekommt der eigentlich aktive Eintrag die Klassen eines nicht aktiven Nachbarn, danach seine eigenen zurück
+        if (cur) {
+          const teile = (x) => [x, x.querySelector('[data-type="label"]'), x.querySelector('[data-type="icon"]')];
+          const ref = [...nav.querySelectorAll('a')].find((x) => x !== cur && x !== a && x.querySelector('[data-type="label"]') && (x.getAttribute('href') || '') !== location.pathname);
+          if (offen && ref && cur.dataset.vafCls == null) {
+            const t = teile(cur), r = teile(ref);
+            cur.dataset.vafCls = JSON.stringify(t.map((e) => (e ? e.className : null)));
+            t.forEach((e, i) => { if (e && r[i]) e.className = r[i].className; });
+          } else if (!offen && cur.dataset.vafCls != null) {
+            const alt = JSON.parse(cur.dataset.vafCls); delete cur.dataset.vafCls;
+            teile(cur).forEach((e, i) => { if (e && alt[i] != null) e.className = alt[i]; });
+          }
+        }
         if (offen) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       }
       // 0.17 (test10): Seitentitel „Fickliste“ statt des Reiters darunter; Seitenabstand wie Poppen
