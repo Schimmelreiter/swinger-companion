@@ -476,7 +476,8 @@ const __scGM = (() => {
     //    gap (Altersunterschied bei Paaren), label (Bezeichnung der Stufe bzw. Sugar Daddy/Mom)
     function einstufen(x, src, s = load()) {
       const r = { gk: x.gk || null, stage: 0, over: false, ignore: false, near: false, sugar: '', lim: null, per: [], unclear: false, kind: null, gap: null, label: '' };
-      let ages = (x.ages || []).map(Number).filter((a) => a > 0);
+      // 0.17: unsinnige Alter (unter 18, über 99) zählen als unbekannt (Grundsatz 12.12.)
+      let ages = (x.ages || []).map(Number).filter((a) => a >= 18 && a <= 99);
       if (!r.gk || !s.groups[r.gk]) return r;
       if (!ages.length) { r.unclear = true; return r; }
       if (r.gk === 'p' && !x.paar && ages.length === 1 && x.schaetzen) {
@@ -769,10 +770,11 @@ const __scGM = (() => {
     // Farben für Rahmen und Alterspille: stufe 0–3, weiss (Whitelist), rot (ignoriert/blockiert)
     function farben(stufe, { weiss = false, rot = false } = {}) {
       const st = SC.Gfx.STUFE_FARBE[stufe] || '#9e9e9e';
-      return { alter: st, alterText: textFarbe(st), rahmen: rot ? ROT : weiss ? WEISS : st };
+      return { alter: st, alterText: textFarbe(st), rahmen: rot ? ROT : weiss ? WEISS : st, weiss: !!weiss && !rot, stufe: stufe || 0 };
     }
     // Rahmen als Auflage über dem ganzen Element (auch über dem Bild), Form wie das Element
-    function rahmen(host, farbe, { radius = 'inherit', dicke = 3, gestrichelt = false, z = 6 } = {}) {
+    // 0.17: ecken – weiße Ecken (22 px) über dem Rahmen in Altersfarbe: Seiten, auf denen alle auf der Whitelist stehen
+    function rahmen(host, farbe, { radius = 'inherit', dicke = 3, gestrichelt = false, z = 6, ecken = '' } = {}) {
       if (!host) return null;
       let r = host.querySelector(':scope > .sc-rahmen');
       if (!farbe) { if (r) r.remove(); return null; }
@@ -780,6 +782,19 @@ const __scGM = (() => {
       if (!r) { r = document.createElement('div'); r.className = 'sc-rahmen'; host.appendChild(r); }
       // 0.16: !important – Seiten-CSS (z. B. EroNity-Dunkelmodus „#thebody div { border-color … !important }“) darf die Farbe nicht überschreiben
       r.style.cssText = `position:absolute;inset:0;z-index:${z};pointer-events:none;box-sizing:border-box;border:${dicke}px ${gestrichelt ? 'dashed' : 'solid'} ${farbe} !important;border-radius:${radius} !important;background:transparent !important`;
+      const sig = ecken ? ecken + '|' + radius + '|' + dicke : '';
+      if (r.dataset.scEcken !== sig) {
+        r.replaceChildren();
+        if (ecken) {
+          const rad = radius === 'inherit' ? getComputedStyle(host).borderTopLeftRadius : radius;
+          for (const [v, h] of [['top', 'left'], ['top', 'right'], ['bottom', 'left'], ['bottom', 'right']]) {
+            const e = document.createElement('span');
+            e.style.cssText = `position:absolute;${v}:-${dicke}px;${h}:-${dicke}px;width:22px;height:22px;box-sizing:border-box;border-${v}:${dicke}px solid ${ecken} !important;border-${h}:${dicke}px solid ${ecken} !important;border-${v}-${h}-radius:${rad} !important;pointer-events:none`;
+            r.appendChild(e);
+          }
+        }
+        r.dataset.scEcken = sig;
+      }
       return r;
     }
     // Pillen gestapelt in einer Ecke ('or' oben rechts, 'ur' unten rechts, 'ol', 'ul')
@@ -919,6 +934,11 @@ const __scGM = (() => {
     }
     // Farben aus einer Einstufung: e = { stage, white, rot (ignoriert/gesperrt), sichtbar } – ohne sichtbare Einstufung nur Weiß
     //  für die Whitelist (gibt die Plattform „immerWeiss“ an), sonst nichts
+    // 0.17: Adapter melden je Seite, ob dort alle Einträge auf der Whitelist stehen (Freunde, Favoriten, Matches, Fickliste)
+    //  (je Adapter eine Prüfung mit eigener Host-Bedingung; es gilt, wenn eine zutrifft)
+    const alleWlAnbieter = [];
+    function alleWhitelistSetzen(fn) { if (typeof fn === 'function') alleWlAnbieter.push(fn); }
+    function alleWhitelist() { return alleWlAnbieter.some((fn) => { try { return !!fn(); } catch (e) { return false; } }); }
     function farbenVon(e, { immerWeiss = false } = {}) {
       if (!e) return null;
       if (e.sichtbar === false || !e.stage) return e.white && (immerWeiss || e.stage) ? farben(e.stage || 0, { weiss: true }) : null;
@@ -935,14 +955,19 @@ const __scGM = (() => {
     function aufbau(d) {
       const farb = d.farb || null, w = d.w || { moppel: 0, fick: '' };
       const sigEl = d.sig;
+      const alleWl = !!(d.rahmen && (d.rahmen.alleWl != null ? d.rahmen.alleWl : alleWhitelist()));
       if (sigEl) {
-        const sig = [farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick, d.wort && d.wort.wort, d.alterText && d.alterText.titel, d.alterEl && d.alterEl.titel, ...(d.stapel || []).map((x) => (x.alter == null ? '' : x.alter) + '/' + (x.alterTitel || ''))].join('|');
+        const sig = [farb && farb.rahmen, farb && farb.alter, alleWl, w.moppel, w.fick, d.wort && d.wort.wort, d.alterText && d.alterText.titel, d.alterEl && d.alterEl.titel, ...(d.stapel || []).map((x) => (x.alter == null ? '' : x.alter) + '/' + (x.alterTitel || ''))].join('|');
         if (sigEl.__scSig === sig) return false;
         sigEl.__scSig = sig;
       }
       const pillenAus = (inhalt, x) => (inhalt || []).map((k) => (k === 'moppel' ? moppelPille(w.moppel) : k === 'fick' ? fickPille(w.fick)
         : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '') : null)).filter(Boolean);
-      if (d.rahmen) rahmen(d.rahmen.host, farb && farb.rahmen, { radius: d.rahmen.radius || 'inherit', gestrichelt: !!d.rahmen.gestrichelt, z: d.rahmen.z == null ? 6 : d.rahmen.z });
+      if (d.rahmen) {
+        // 0.17: auf Seiten, auf denen alle auf der Whitelist stehen, Rahmen in Altersfarbe mit weißen Ecken
+        const ecken = alleWl && farb && farb.weiss && farb.stufe;
+        rahmen(d.rahmen.host, farb && (ecken ? farb.alter : farb.rahmen), { radius: d.rahmen.radius || 'inherit', gestrichelt: !!d.rahmen.gestrichelt, z: d.rahmen.z == null ? 6 : d.rahmen.z, ecken: ecken ? WEISS : '' });
+      }
       if (d.abstand) textAbstand(d.abstand, !!(farb && d.rahmen));
       if (d.alterText) alterImText(d.alterText.host, 'farb' in d.alterText ? d.alterText.farb : farb, d.alterText.titel || '', d.alterText.muster ? { muster: d.alterText.muster } : undefined);
       if (d.alterEl && d.alterEl.el) {
@@ -972,7 +997,7 @@ const __scGM = (() => {
       }
       return true;
     }
-    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, farbenVon, rahmen, stapel, wissen, textFarbe, alterImText, ring, wortErsetzen, textAbstand, aufbau });
+    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, farbenVon, rahmen, stapel, wissen, textFarbe, alterImText, ring, wortErsetzen, textAbstand, aufbau, alleWhitelist, alleWhitelistSetzen });
   })();
 
   // =====================================================================
@@ -2400,6 +2425,11 @@ const __scGM = (() => {
       .leiste { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 14px; }
       .leiste .chips { margin: 0; flex: 1; }
       .sort { display: inline-flex; gap: 6px; margin-left: auto; }
+      .chips .punkt { display: none; align-self: center; color: #888; font-size: 18px; margin: 0 2px; }
+      .chips .punkt.an { display: inline; }
+      .alt { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font: 700 12px/1 system-ui, sans-serif; opacity: 1 !important; flex: none; }
+      .karte .tx .info { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .karte .tx .info > span:not(.alt) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .sort button { background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 999px; padding: .3em .9em; }
       .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; font-weight: 600; }
       .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
@@ -2416,7 +2446,7 @@ const __scGM = (() => {
       /* Fokus mit Steuerkreuz/Tastatur: deutlich dicker als die Kartenrahmen */
       .karte:focus-visible, .karte:focus { outline: 5px solid #fff; outline-offset: 3px; }
       button:focus-visible, input:focus-visible { outline: 4px solid #fff; outline-offset: 2px; }
-      @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .leiste .chips { flex: 1 1 100%; flex-wrap: wrap; } .sort { flex: 1 1 100%; justify-content: flex-end; } }
+      @media (max-width: 600px) { .raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .leiste .chips { flex: 1 1 100%; flex-wrap: wrap; } .sort { flex: none; } }
     `;
     const STIFT_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
     let listeOffen = null;
@@ -2571,12 +2601,14 @@ const __scGM = (() => {
         ichWahl.replaceChildren(...Object.values(V.ich).map((i) => el('option', { value: i.id, selected: i.id === ich, text: i.name || i.id })));
         ichWahl.style.display = 'none';
         if (!ich) ich = ichJetzt(V);
+        if (!ich && karten) chips.replaceChildren(sortBox);
         if (!ich) { rows.replaceChildren(el('p', { class: 'leer', text: 'Das angemeldete Konto gehört noch zu keiner eigenen Person – in den Einstellungen unter „Ich“ zuordnen.' })); return; }
         const alle = F.fickliste(ich, V);
         const n = Object.fromEntries(ORDER.map((k) => [k, alle.filter((e) => e.status === k).length]));
         // 0.14.13: ohne „Alle“-Pille – die Status-Pillen schalten einzeln
         chips.replaceChildren(
           ...ORDER.map((k) => el('button', { style: `--st:${(SC.Karte.FICK[k] || ['#888'])[0]};--st-t:${(SC.Karte.FICK[k] || ['', '#fff'])[1]}`, class: an.has(k) ? 'an' : '', title: an.has(k) ? 'Ausblenden' : 'Einblenden', html: `${statusIcon(k, { size: 16, shadow: false })} ${esc(ST[k].label)} (${n[k]})`, onclick: () => { if (an.has(k)) an.delete(k); else an.add(k); malen(); } })));
+        if (karten) { chips.append(el('span', { class: 'punkt', text: '•' }), sortBox); requestAnimationFrame(punktPruefen); }
         const ql = q.toLowerCase();
         const l2 = alle.filter((e) => an.has(e.status)).map((e) => {
           const links = profilLinks(e.person, pf, V);
@@ -2627,24 +2659,59 @@ const __scGM = (() => {
           const mp = w.moppel ? SC.Karte.moppelPille(w.moppel) : null;
           if (mp) ur.append(mp);
           bild.append(ul, ur);
-          const unter = [x.tr ? 'Zuletzt ' + new Date(x.tr).toLocaleDateString('de-DE') : '', h && fremd ? (PF_NAME[h.pf] || h.pf) : ''].filter(Boolean).join(' · ');
-          karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), el('span', { text: unter || '\u00a0' })),
+          // 0.17 (Entwurf 12.12.): Infozeile „[Plattform ·] Stufe · xx J.“, Rahmen in Altersfarbe mit weißen Ecken (alle auf der Whitelist)
+          const ang = kontoAngaben(h || x.ks[0]);
+          const info = el('span', { class: 'info' });
+          const teile = [h && fremd ? (PF_NAME[h.pf] || h.pf) : '', ang.e && ang.e.label ? ang.e.label : ang.typ].filter(Boolean);
+          if (teile.length) info.append(el('span', { text: teile.join(' · ') }));
+          const farb = ang.e && ang.e.stage ? SC.Karte.farben(ang.e.stage, { weiss: true }) : null;
+          if (ang.alterText) info.append(el('span', { class: 'alt', text: ang.alterText, style: farb ? `background:${farb.alter};color:${farb.alterText}` : 'background:#9e9e9e;color:#fff' }));
+          if (!info.childNodes.length) info.textContent = '\u00a0';
+          karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
+          SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
           return karte;
         }));
         if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
       }
       const sortBox = el('div', { class: 'sort' });
+      // Sortierung immer rechtsbündig; Pünktchen nur, wenn der Abstand zur letzten Statuspille höchstens zwei Pillenabstände beträgt
+      function punktPruefen() {
+        const pk = chips.querySelector('.punkt'); if (!pk) return;
+        pk.classList.remove('an');
+        const pillen = [...chips.children].filter((c) => c !== pk && c !== sortBox);
+        const letzte = pillen[pillen.length - 1]; if (!letzte) return;
+        const a = letzte.getBoundingClientRect(), b = sortBox.getBoundingClientRect();
+        const gap = parseFloat(getComputedStyle(chips).columnGap) || 6;
+        if (Math.abs(a.top - b.top) < 4 && b.left - a.right <= 2 * gap + 0.5) {
+          pk.classList.add('an');
+          if (Math.abs(sortBox.getBoundingClientRect().top - a.top) >= 4) pk.classList.remove('an');   // bricht sonst um
+        }
+      }
+      if (karten && typeof ResizeObserver === 'function') new ResizeObserver(() => punktPruefen()).observe(chips);
       const sortMalen = () => sortBox.replaceChildren(...[['fick', 'Letzter Fick'], ['az', 'A–Z']].map(([k, t]) => el('button', { class: sortArt === k ? 'an' : '', text: t, onclick: () => { sortArt = k; sortMalen(); malen(); } })));
       if (karten) sortMalen();
       ichWahl.addEventListener('change', () => { ich = ichWahl.value; SC.gs('sc_fl_ich', ich); malen(); });
       such.addEventListener('input', () => { q = such.value.trim(); malen(); });
       sr.append(el('div', { class: 'kopf' }, el('h2', { html: karten ? 'Fickliste' : `${icon('gef', { size: 28, redGef: true, shadow: false })} Meine Fickliste` }), ichWahl, such,
         fest || karten ? null : el('button', { class: 'zu', text: 'Schließen', onclick: () => { if (location.hash === '#sc-fickliste') history.back(); else zu(); } })),
-        karten ? el('div', { class: 'leiste' }, chips, sortBox) : chips, rows);
+        karten ? el('div', { class: 'leiste' }, chips) : chips, rows);
       malen();
       ab = F.beiAenderung(() => { if (host.isConnected) malen(); else ab(); });
       return zu;
+    }
+    // 0.17: Typ und Alter eines Kontos aus dem letzten Archivstand, eingestuft nach den Regeln seiner Plattform
+    function kontoAngaben(k) {
+      const out = { typ: '', alterText: '', e: null };
+      if (!k) return out;
+      const st = (k.staende || []).slice().reverse().find((x) => x.typ || (x.alter && x.alter.length)) || {};
+      const typ = String(st.typ || '').trim(), roh = (st.alter || []).map(Number).filter((a) => a > 0).slice(0, 2);
+      const t = typ.toLowerCase();
+      const gk = /paar|couple|pärchen/.test(t) ? 'p' : /frau|female|woman|weib|^w$|^f$/.test(t) ? 'w' : /mann|male|^m$/.test(t) ? 'm' : null;
+      out.typ = typ;
+      out.alterText = roh.length ? roh.map((a) => (a >= 18 && a <= 99 ? String(a) : '?')).join('/') + ' J.' : '';
+      if (gk) { try { out.e = SC.Regeln.einstufen({ gk, ages: roh }, 'interaktionen', SC.Regeln.fuer(k.pf || String(k.id || '').split(':')[0])); } catch (e) { out.e = null; } }
+      return out;
     }
     // ohne Vorschaubild des Kontos: Profilbild des letzten Archivstands oder erstes eigenes Medium
     async function bildNachladen(av, ich, p, ks) {
@@ -5312,7 +5379,9 @@ const __scGM = (() => {
         return set;
       }
       // 0.16: Konten des Haushalts zählen immer als Whitelist
-      const isWhiteMember = (c, white = whiteList()) => white.includes(norm(c.name)) || whiteIds().has(idOf(c.path || c.url)) || SC.Regeln.imHaushalt(c.name, 'joyclub', idOf(c.path || c.url));
+      // 0.17: Fickliste zählt als Whitelist
+      const isWhiteMember = (c, white = whiteList()) => white.includes(norm(c.name)) || whiteIds().has(idOf(c.path || c.url)) || SC.Regeln.imHaushalt(c.name, 'joyclub', idOf(c.path || c.url))
+        || (() => { try { const id = idOf(c.path || c.url); return !!id && SC.FL.uidsMitStatus('joyclub').has(String(id)); } catch (e) { return false; } })();
       // allgemeiner Eintrag: Begründung + optional Party (VIP-Gast / Party-Freischaltung)
       function addWhiteEntry(m, reason, party) {
         if (inOwnWhite(m.name)) return;
@@ -5649,6 +5718,8 @@ const __scGM = (() => {
         return s;
       }
       SC.Regeln.anbieterSetzen('joyclub', () => joyRegeln(CONFIG));
+      // 0.17: Seiten, auf denen alle auf der Whitelist stehen (Freunde, Matches): Rahmen mit weißen Ecken
+      SC.Karte.alleWhitelistSetzen(() => /(^|\.)joyclub\./.test(location.hostname) && /^\/(kontakte\/friendship\.html|my_joy\/voting\/match)/.test(location.pathname));
       // Einordnung eines Mitglieds { type, ages } für eine Quelle:
       // { group, kind: 'opa'|'oma'|'geronto'|'sd'|'sm'|null, hit (Kriterien erfüllt), active (wird ignoriert), stage, unclear, why }
       function judge(c, src, cfg = CONFIG) {
@@ -19306,6 +19377,7 @@ const __scGM = (() => {
     function autoWhite(m, s = S()) {
       if (!m) return '';
       if (m.pay === 'site_admin') return 'poppen-Mitarbeiter';
+      try { if (m.uid && SC.FL.uidsMitStatus('poppen').has(String(m.uid))) return 'Fickliste'; } catch (e) { /* ohne Fickliste */ }      // 0.17
       const a = m.auto || {};
       if (a.friend) return 'Freund';
       if (a.fav) return 'Favorit';
@@ -19323,6 +19395,8 @@ const __scGM = (() => {
       return '';
     }
     const whiteReason = (m, nick) => manualWhite(nick || (m && m.nick)) || autoWhite(m);
+    // 0.17: Favoriten & Freunde (mit Fickliste): alle auf der Whitelist
+    SC.Karte.alleWhitelistSetzen(() => /^\/(favourite|friends)(\/|$)/.test(location.pathname) && !/(^|\.)(joyclub|xhamster|eronity)\./.test(location.hostname));
 
     // ---------- Einstufung ----------
     // x = { uid, nick, g, ages, pay, auto } (Mitglied oder Treffer), src = Quelle
@@ -30307,6 +30381,8 @@ const __scGM = (() => {
     // xHamster-Geschlecht → Gruppe der poppen-Regeln (Paare aus Mann und Frau; übrige Paar- und Trans-Angaben bleiben ohne Gruppe)
     const groupOfGender = (g) => (g === 'male' ? 'm' : g === 'female' ? 'w' : g === 'couple' ? 'p' : null);
     const fickXhIds = () => SC.FL.uidsMitStatus('xhamster');   // 0.13: Fickliste Format 3
+    // 0.17: eigene Freundesliste: alle auf der Whitelist
+    SC.Karte.alleWhitelistSetzen(() => /xhamster/.test(location.hostname) && /^\/my\/friends\/?$/.test(location.pathname));
     function whiteOf(p, s = rules()) {
       const n = norm(p.nick);
       { const w = R.aufWhitelist(p.nick, 'xhamster', s); if (w) return w; }      // 0.10.0: je Plattform (Kern)
@@ -34504,6 +34580,8 @@ const __scGM = (() => {
       return m;
     }
     // 0.16: „Kontakte“ geöffnet (auch nach Akzeptieren einer Anfrage): Schutzliste sofort neu lesen
+    // 0.17: Kontakte (Freunde, Favoriten): alle auf der Whitelist
+    SC.Karte.alleWhitelistSetzen(() => /eronity\./.test(location.hostname) && /^\/mycontacts\.php$/.test(location.pathname));
     if (window.top === window && /^\/mycontacts\.php$/.test(location.pathname)) setTimeout(() => kontakteMerken().then(() => (document.querySelector('a[href*="job=friend_no"]') ? ernAnfragen() : null)).catch(() => {}), 3000);
     async function schutzlistenAktuell(max = 10 * 60000) {
       const jobs = [];

@@ -166,7 +166,7 @@ test('Liste mit Karten (Plattform mit listeKarten): Sortierknöpfe, Statusknöpf
     window.__SC.FL.liste('testkarten', null);
     await new Promise((res) => setTimeout(res, 50));
     const host = document.getElementById('sc-fl-liste'), sr = host.shadowRoot;
-    const out = { karten: host.classList.contains('karten'), sort: [...sr.querySelectorAll('.sort button')].map((b) => b.textContent), st: [...sr.querySelectorAll('.chips button')].map((b) => b.style.getPropertyValue('--st')), titel: sr.querySelector('h2').textContent.trim() };
+    const out = { karten: host.classList.contains('karten'), sort: [...sr.querySelectorAll('.sort button')].map((b) => b.textContent), st: [...sr.querySelectorAll('.chips > button')].map((b) => b.style.getPropertyValue('--st')), titel: sr.querySelector('h2').textContent.trim() };
     sr.querySelectorAll('.sort button')[1].click();
     out.az = sr.querySelector('.sort button.an').textContent;
     history.back(); await new Promise((res) => setTimeout(res, 50));

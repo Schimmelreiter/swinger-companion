@@ -28,8 +28,11 @@ test('Einzelperson: Stufen und Grenze (Werkswerte 29/48/50)', async () => {
 
 test('99 = offenes Ende, 100 = aus', async () => {
   const p = { groups: { m: { ignore: true, src: { global: [99, 99, 100] } } } };
-  const r = await E({ gk: 'm', ages: [104] }, 'suche', p);
+  const r = await E({ gk: 'm', ages: [99] }, 'suche', p);
   assert.equal(r.stage, 1); assert.equal(r.over, false);
+  // 0.17: unsinnige Alter (über 99, unter 18) zählen als unbekannt
+  const u = await E({ gk: 'm', ages: [104] }, 'suche', p);
+  assert.equal(u.stage, 0);
 });
 
 test('Paare: einer/beide, Sugar Daddy, getrennte Grenzen, ein Alter (xHamster)', async () => {
