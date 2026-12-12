@@ -770,7 +770,7 @@ const __scGM = (() => {
     // Farben für Rahmen und Alterspille: stufe 0–3, weiss (Whitelist), rot (ignoriert/blockiert)
     function farben(stufe, { weiss = false, rot = false } = {}) {
       const st = SC.Gfx.STUFE_FARBE[stufe] || '#9e9e9e';
-      return { alter: st, alterText: textFarbe(st), rahmen: rot ? ROT : weiss ? WEISS : st, weiss: !!weiss && !rot, stufe: stufe || 0 };
+      return { alter: st, alterText: textFarbe(st), rahmen: rot ? ROT : weiss ? WEISS : st, weiss: !!weiss && !rot, rot: !!rot, stufe: stufe || 0 };
     }
     // Rahmen als Auflage über dem ganzen Element (auch über dem Bild), Form wie das Element
     // 0.17: ecken – weiße Ecken (22 px) über dem Rahmen in Altersfarbe: Seiten, auf denen alle auf der Whitelist stehen
@@ -787,9 +787,10 @@ const __scGM = (() => {
         r.replaceChildren();
         if (ecken) {
           const rad = radius === 'inherit' ? getComputedStyle(host).borderTopLeftRadius : radius;
+          const lang = Math.round((parseFloat(rad) || 0) + 14);   // 0.17 (test11b): gerader Teil gleich lang, egal wie rund die Ecke ist
           for (const [v, h] of [['top', 'left'], ['top', 'right'], ['bottom', 'left'], ['bottom', 'right']]) {
             const e = document.createElement('span');
-            e.style.cssText = `position:absolute;${v}:-${dicke}px;${h}:-${dicke}px;width:22px;height:22px;box-sizing:border-box;border-${v}:${dicke}px solid ${ecken} !important;border-${h}:${dicke}px solid ${ecken} !important;border-${v}-${h}-radius:${rad} !important;pointer-events:none`;
+            e.style.cssText = `position:absolute;${v}:-${dicke}px;${h}:-${dicke}px;width:${lang}px;height:${lang}px;box-sizing:border-box;border-${v}:${dicke}px solid ${ecken} !important;border-${h}:${dicke}px solid ${ecken} !important;border-${v}-${h}-radius:${rad} !important;pointer-events:none`;
             r.appendChild(e);
           }
         }
@@ -850,10 +851,10 @@ const __scGM = (() => {
       }
       p.style.cssText = `${PILLE};height:18px;padding:0 7px;background:${farb.alter}!important;color:${farb.alterText}!important`;
       p.title = titel;
-      // 0.17 (Grundsatz 12.12.): mobil und in der App „xx J.“, wenn sich damit ein Umbruch der Zeile vermeiden lässt
+      // 0.17 (Grundsatz 12.12.): „xx J.“, wenn sich damit Abschneiden oder ein Umbruch der Zeile vermeiden lässt (überall)
       if (!p.dataset.lang) p.dataset.lang = p.textContent;
       if (p.textContent !== p.dataset.lang) p.textContent = p.dataset.lang;
-      if ((SC.host || innerWidth < 768) && /Jahre/.test(p.dataset.lang)) {
+      if (/Jahre/.test(p.dataset.lang)) {
         const zeile = p.parentElement;
         const hoch = () => (zeile ? zeile.getBoundingClientRect().height : 0);
         const lang = hoch();
@@ -968,7 +969,7 @@ const __scGM = (() => {
         : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '') : null)).filter(Boolean);
       if (d.rahmen) {
         // 0.17: auf Seiten, auf denen alle auf der Whitelist stehen, Rahmen in Altersfarbe mit weißen Ecken
-        const ecken = alleWl && farb && farb.weiss && farb.stufe;
+        const ecken = alleWl && farb && !farb.rot && farb.stufe;   // 0.17 (test11b): auf diesen Seiten jede eingestufte Karte
         rahmen(d.rahmen.host, farb && (ecken ? farb.alter : farb.rahmen), { radius: d.rahmen.radius || 'inherit', gestrichelt: !!d.rahmen.gestrichelt, z: d.rahmen.z == null ? 6 : d.rahmen.z, ecken: ecken ? WEISS : '' });
       }
       if (d.abstand) textAbstand(d.abstand, !!(farb && d.rahmen));
@@ -2395,7 +2396,7 @@ const __scGM = (() => {
 
     // ---------- Meine Fickliste: direkt in der Seite (Gestaltung der Plattform, eigene Status-Symbole) ----------
     const LISTE_CSS = `
-      :host { display: block; font: inherit; color: inherit; margin: 12px 0 24px; }
+      :host { display: block; font: inherit; color: inherit; margin: 12px 0 24px; isolation: isolate; }   /* 0.17 (test11b): Rahmen der Karten nie über den Leisten der Seite */
       * { box-sizing: border-box; }
       .kopf { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
       h2 { margin: 0; font-size: 1.5em; display: flex; align-items: center; gap: .4em; flex: 1; }
@@ -2423,8 +2424,8 @@ const __scGM = (() => {
       .leer { opacity: .7; padding: 12px 4px; }
       @media (max-width: 600px) { .zeile { grid-template-columns: 40px 1fr auto; } .zeile .klein.datum { display: none; } .av { width: 40px; height: 40px; } }
       /* 0.17 (Plan Poppen-Fickliste): Karten statt Zeilen, Statusknöpfe gefüllt/umrandet, Sortierung rechts */
-      :host(.karten) .chips button { white-space: nowrap; flex: none; opacity: 1; background: transparent; border: 1.5px solid var(--st); color: inherit; }
-      :host(.karten) .chips button.an { background: var(--st); border-color: var(--st); color: var(--st-t); }
+      :host(.karten) .chips > button { white-space: nowrap; flex: none; opacity: 1; background: transparent; border: 1.5px solid var(--st); color: inherit; }
+      :host(.karten) .chips > button.an { background: var(--st); border-color: var(--st); color: var(--st-t); }
       .leiste { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 14px; }
       .leiste .chips { margin: 0; flex: 1; }
       .sort { display: inline-flex; gap: 6px; margin-left: auto; }
@@ -2433,6 +2434,7 @@ const __scGM = (() => {
       .alt { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font: 700 12px/1 system-ui, sans-serif; opacity: 1 !important; flex: none; }
       .karte .tx .info { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .karte .tx .info > span:not(.alt) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .karte .tx .info > .km { flex: none; }
       .sort button { background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 999px; padding: .3em .9em; }
       .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; font-weight: 600; }
       .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
@@ -2446,6 +2448,14 @@ const __scGM = (() => {
       .karte .stift { position: absolute; top: 6px; right: 6px; z-index: auto; background: rgba(0,0,0,.55); color: #fff; opacity: 1; }
       .p { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border-radius: 999px; font: 700 12.5px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
       :host(.karten) .kopf { flex-wrap: nowrap; } :host(.karten) .kopf h2 { flex: none; } :host(.karten) .kopf input { flex: 1; min-width: 0; }
+      /* 0.17 (test11b): Sortierung als Pillen, aktive in Gelb; mobil ohne Überschrift, kleinere Statuspillen */
+      :host(.karten) .chips .sort button { white-space: nowrap; flex: none; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; font: 600 13px/1 system-ui, sans-serif; opacity: 1; cursor: pointer; }
+      :host(.karten) .chips .sort button.an { background: #f5b800; border-color: #f5b800; color: #141414; }
+      @media (max-width: 600px) {
+        :host(.karten) .kopf h2 { display: none; }
+        :host(.karten) .chips > button { height: 30px; padding: 0 10px; font-size: 13px; gap: 4px; }
+        :host(.karten) .chips > button svg { width: 16px; height: 16px; }
+      }
       /* Fokus mit Steuerkreuz/Tastatur: deutlich dicker als die Kartenrahmen */
       .karte:focus-visible, .karte:focus { outline: 5px solid #fff; outline-offset: 3px; }
       button:focus-visible, input:focus-visible { outline: 4px solid #fff; outline-offset: 2px; }
@@ -2673,7 +2683,11 @@ const __scGM = (() => {
           if (teile.length) info.append(el('span', { text: teile.join(' · ') }));
           const farb = ang.e && ang.e.stage ? SC.Karte.farben(ang.e.stage, { weiss: true }) : null;
           if (ang.alterText) info.append(el('span', { class: 'alt', text: ang.alterText, style: farb ? `background:${farb.alter};color:${farb.alterText}` : 'background:#9e9e9e;color:#fff' }));
+          // 0.17 (Entwurf): Entfernung, wenn die Plattform sie kennt (Poppen: wie bei der letzten Sichtung)
+          if (h && !fremd && PF[pf] && typeof PF[pf].entfernung === 'function') Promise.resolve(PF[pf].entfernung(h.uid)).then((km) => { if (km != null && isFinite(km) && karte.isConnected) { info.append(el('span', { class: 'km', text: '· ' + Math.round(km) + ' km' })); } }).catch(() => {});
           if (!info.childNodes.length) info.textContent = '\u00a0';
+          // Grundsatz 12.12.: „J.“ nur, wenn sonst abgeschnitten würde
+          if (ang.alterText) requestAnimationFrame(() => { const p = info.querySelector('.alt'), t = info.querySelector('span:not(.alt)'); if (p && (info.scrollWidth > info.clientWidth + 1 || (t && t.scrollWidth > t.clientWidth + 1))) p.textContent = ang.alterText.replace(/ Jahre$/, ' J.'); });
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
@@ -2722,7 +2736,7 @@ const __scGM = (() => {
       const t = typ.toLowerCase();
       const gk = /paar|couple|pärchen/.test(t) ? 'p' : /frau|female|woman|weib|^w$|^f$/.test(t) ? 'w' : /mann|male|^m$/.test(t) ? 'm' : null;
       out.typ = typ;
-      out.alterText = roh.length ? roh.map((a) => (a >= 18 && a <= 99 ? String(a) : '?')).join('/') + ' J.' : '';
+      out.alterText = roh.length ? roh.map((a) => (a >= 18 && a <= 99 ? String(a) : '?')).join('/') + ' Jahre' : '';
       if (gk) { try { out.e = SC.Regeln.einstufen({ gk, ages: roh }, 'interaktionen', SC.Regeln.fuer(k.pf || String(k.id || '').split(':')[0])); } catch (e) { out.e = null; } }
       return out;
     }
@@ -21346,8 +21360,10 @@ const __scGM = (() => {
         const card = a.closest('.ant-list-item, [data-item-id], .ant-card, [data-index]');
         if (!card || out.has(card)) continue;
         const nick = (a.getAttribute('title') || a.textContent || '').trim() || slugOf(a.getAttribute('href'));
-        const descEl = [...card.querySelectorAll('span, div')].find((e) => e.children.length === 0 && /\d+\s*Jahre/.test(e.textContent || ''));
-        const desc = descEl ? descEl.textContent : '';
+        // 0.17: die Alterspille kann „xx J.“ zeigen – dann gilt ihr Originaltext (data-lang)
+        const txtVon = (e) => (e.classList && e.classList.contains('sc-alter-txt') && e.dataset.lang) || e.textContent || '';
+        const descEl = [...card.querySelectorAll('span, div')].find((e) => e.children.length === 0 && /\d+\s*Jahre/.test(txtVon(e)));
+        const desc = descEl ? txtVon(descEl) : '';
         const img = card.querySelector('img');
         const src = img ? img.getAttribute('src') : '';
         // 0.17 (test9): Geschlecht aus der ganzen Infozeile – bei neuen Profilen ohne Foto stehen „Frau“ und „26 Jahre“ in
@@ -21484,7 +21500,7 @@ const __scGM = (() => {
       const color = COLORS[stage];
       // Zeigt poppen schon Alter/Entfernung (Listenseite), fehlt nur der übersetzte Typ → nur den anzeigen.
       // Bei Kommentaren fehlt alles → Typ + Alter (Entfernung ist dort nicht bekannt).
-      const poppenMeta = /\d+\s*Jahre/.test(rtxt);
+      const poppenMeta = /\d+\s*(Jahre|J\.)/.test(rtxt);
       const text = poppenMeta ? label : `${label} ${ages.join('/')}`;
       return { text, color, dark: color === COLORS[2] };
     }
@@ -21580,7 +21596,7 @@ const __scGM = (() => {
       const slug = decodeURIComponent(mm[1]);
       let meta = leafText(document, /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)\s*·\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/);
       // schon umgebaut (Geschlechtswort ersetzt, Alter als Pille): an der ersetzten Stelle weitermachen
-      if (!meta) { const w0 = document.querySelector('.ant-drawer .sc-wort, main .sc-wort'); if (w0 && /Jahre/.test(w0.parentElement.textContent || '')) meta = w0; }
+      if (!meta) { const w0 = document.querySelector('.ant-drawer .sc-wort, main .sc-wort'); if (w0 && /Jahre|\d J\./.test(w0.parentElement.textContent || '')) meta = w0; }
       if (!meta) return;
       const metaText = meta.classList && meta.classList.contains('sc-wort') ? (meta.dataset.alt || '') + ' · ' + meta.parentElement.textContent : meta.textContent;
       const m = await Members.byNick(slug);
@@ -22638,7 +22654,7 @@ const __scGM = (() => {
       // 0.17 (test10): Seitentitel „Fickliste“ statt des Reiters darunter; Seitenabstand wie Poppen
       if (cur) {
         const curLab = norm((cur.querySelector('[data-type="label"]') || cur).textContent);
-        for (const h of document.querySelectorAll('main h1, main h2, header h1, header h2, [class*="ageTitle"], [class*="header"] > span')) {
+        for (const h of document.querySelectorAll('h1, main h2, header h2')) {
           if (h.closest('#sc-fl-liste') || h.closest('nav')) continue;
           if (offen && norm(h.textContent) === curLab && h.dataset.vafTitel == null) { h.dataset.vafTitel = h.textContent; h.textContent = 'Fickliste'; }
           else if (!offen && h.dataset.vafTitel != null) { h.textContent = h.dataset.vafTitel; delete h.dataset.vafTitel; }
@@ -23981,9 +23997,9 @@ const __scGM = (() => {
       if (!nick && h1Nick && passt(h1Nick.textContent.trim())) nick = h1Nick.textContent.trim();
       if (!nick) nick = slug;
       // 0.17: die Infozeile kann schon umgebaut sein (Alter als Pille, Geschlechtswort ersetzt) – Originaltext lesen
-      const orig = (el) => { const c = el.cloneNode(true); c.querySelectorAll('.sc-wort').forEach((w) => w.replaceWith(document.createTextNode(w.dataset.alt || w.textContent))); c.querySelectorAll('.sc-prof-pillen, .sc-chat-pillen').forEach((x) => x.remove()); return c.textContent; };
-      const zeileVon = (root) => root && [...root.querySelectorAll('div,span')].find((e) => /\d+\s*Jahre/.test(e.textContent) && !e.classList.contains('sc-alter-txt') &&
-        ![...e.children].some((c) => /\d+\s*Jahre/.test(c.textContent || '') && !c.classList.contains('sc-alter-txt') && c.tagName !== 'A'));
+      const orig = (el) => { const c = el.cloneNode(true); c.querySelectorAll('.sc-wort').forEach((w) => w.replaceWith(document.createTextNode(w.dataset.alt || w.textContent))); c.querySelectorAll('.sc-alter-txt').forEach((w) => w.replaceWith(document.createTextNode(w.dataset.lang || w.textContent))); c.querySelectorAll('.sc-prof-pillen, .sc-chat-pillen').forEach((x) => x.remove()); return c.textContent; };
+      const zeileVon = (root) => root && [...root.querySelectorAll('div,span')].find((e) => /\d+\s*(Jahre|J\.)/.test(e.textContent) && !e.classList.contains('sc-alter-txt') &&
+        ![...e.children].some((c) => /\d+\s*(Jahre|J\.)/.test(c.textContent || '') && !c.classList.contains('sc-alter-txt') && c.tagName !== 'A'));
       let desc = zeileVon(box);
       desc = desc ? orig(desc) : '';
       if (!desc && h1) {   // Blatt in der h1 mit „… Jahre“, unabhängig vom Nick
@@ -23998,6 +24014,7 @@ const __scGM = (() => {
     SC.FL.plattform('poppen', {
       name: 'Poppen',
       listeKarten: true,   // 0.17 (Plan Poppen-Fickliste): Karten wie in „Favoriten & Freunde“
+      entfernung: async (uid) => { try { const m = uid ? await Members.get(String(uid)) : null; return m && m.dist ? m.dist.km : null; } catch (e) { return null; } },
       // 0.17 (test9, Fire TV): die Liste bleibt in Poppens Seitenrahmen – Ziel ist der Behälter der Kartenliste, solange er
       //  die Leiste mit den Einträgen nicht mit enthält (sonst verschwände sie beim Ausblenden); sonst der Hauptbereich
       listeZiel: () => {
@@ -24148,8 +24165,8 @@ const __scGM = (() => {
       }
       // Infozeile im selben Block wie der Name (der nächste Vorfahre des Namens mit „… Jahre“)
       let blk = nameEl;
-      for (let k = 0; k < 5 && blk && !/\d+\s*Jahre/.test(blk.textContent || ''); k++) blk = blk.parentElement;
-      const zeile = blk ? [...blk.querySelectorAll('span, div')].find((e) => /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)?\s*·?\s*\d+(\s*[/+&]\s*\d+)?\s*Jahre/.test(e.textContent || '') && !e.closest('.sc-pille, .sc-alter-txt') && ![...e.children].some((c) => !c.classList.contains('sc-alter-txt') && /\d+\s*Jahre/.test(c.textContent || '') && c.tagName !== 'A')) : null;
+      for (let k = 0; k < 5 && blk && !/\d+\s*(Jahre|J\.)/.test(blk.textContent || ''); k++) blk = blk.parentElement;
+      const zeile = blk ? [...blk.querySelectorAll('span, div')].find((e) => /(Mann|Frau|Paar|Trans\w*|Nicht[- ]binär)?\s*·?\s*\d+(\s*[/+&]\s*\d+)?\s*(Jahre|J\.)/.test(e.textContent || '') && !e.closest('.sc-pille, .sc-alter-txt') && ![...e.children].some((c) => !c.classList.contains('sc-alter-txt') && /\d+\s*Jahre/.test(c.textContent || '') && c.tagName !== 'A')) : null;
       if (zeile) {
         SC.Karte.alterImText(zeile, farb, c.reason || c.label || '');
         SC.Karte.wortErsetzen(zeile, visual ? popStufenWort(c, s) : '');
@@ -28522,7 +28539,7 @@ const __scGM = (() => {
       const draw = () => {
         for (const old of view.querySelectorAll('.more')) old.remove();
         const rows = xxlFilter(list, f);
-        sorts.innerHTML = XXL_SORTS.map(([k, n]) => `<span class="chip${f.sort === k ? ' on' : ''}" data-sort="${k}">${esc(W.innerWidth < 768 && k === 'login' ? 'Letzter Login' : n)}</span>`).join('') + `<span class="cnt">${fmtN(rows.length)} Treffer</span>` +
+        sorts.innerHTML = XXL_SORTS.map(([k, n]) => `<span class="chip${f.sort === k ? ' on' : ''}" data-sort="${k}">${esc((SC.host || W.innerWidth < 768) ? ({ login: 'Letzter Login', signup: 'Anmeldedatum' }[k] || n) : n)}</span>`).join('') + `<span class="cnt">${fmtN(rows.length)} Treffer</span>` +
           (rows.noDist ? `<span class="cnt" title="poppen hat bei der Sichtung keine Entfernung angezeigt – mit gesetztem Radius lässt sich nicht prüfen, ob sie im Umkreis liegen.">${fmtN(rows.noDist)} ohne bekannte Entfernung ausgeblendet</span>` : '');
         sorts.querySelectorAll('[data-sort]').forEach((c) => c.addEventListener('click', () => { f.sort = c.dataset.sort; save(); shown = 120; draw(); }));
         const phD = xxlPhDateien();
@@ -33059,7 +33076,10 @@ const __scGM = (() => {
       if (!nav || nav.querySelector('.xhsc-mm')) return;
       const anker = (re) => [...nav.querySelectorAll('a')].find((a) => re.test((a.textContent || '').replace(/\s+/g, ' ').trim()));
       const zeile = (a) => { let r = a; while (r.parentElement && r.parentElement !== nav && r.parentElement.querySelectorAll('a').length === 1) r = r.parentElement; return r; };
-      const vorlage = anker(/^Videos$/i) || anker(/^Galleries$/i);
+      // 0.17: nur „Videos“/„Galleries“ des eigenen Profils als Vorlage – nicht die Kategorien der Kopfzeile (Desktop: liegen im selben nav)
+      const kandidaten = (re) => [...nav.querySelectorAll('a')].filter((a) => re.test((a.textContent || '').replace(/\s+/g, ' ').trim()) && !a.closest('[data-role="header-top-menu"], .top-menu-container'));
+      const eigen = (re) => { const l = kandidaten(re); return l.find((a) => /\/(my|users)\//.test(a.getAttribute('href') || '')) || l[0]; };
+      const vorlage = eigen(/^Videos$/i) || eigen(/^Galleries$/i);
       if (!vorlage) return;
       const vZeile = zeile(vorlage), vKasten = vZeile.parentElement;
       // eigene Einträge, die ein älterer Stand oder ddInsert hier abgelegt hat, entfernen
@@ -34784,8 +34804,8 @@ const __scGM = (() => {
     // GESCHLECHT → Bezeichnung der Stufe, ALTER → Pille in der Stufenfarbe, Rahmen um den Kasten
     function ernKasten(it, sch, wk) {
       const farb = sch ? ernFarben(sch) : null;
-      const al = SC.Karte.alleWhitelist() && farb && farb.weiss && farb.stufe;   // 0.17: Kontakte – Altersfarbe mit weißen Ecken
-      const rEl = SC.Karte.rahmen(it, farb && (al ? farb.alter : farb.rahmen), { radius: getComputedStyle(it).borderRadius || '6px', ecken: al ? SC.Karte.WEISS : '' });
+      const al = SC.Karte.alleWhitelist() && farb && !farb.rot && farb.stufe;   // 0.17: Kontakte – Altersfarbe mit weißen Ecken
+      const rEl = SC.Karte.rahmen(it, farb && (al ? farb.alter : farb.rahmen), { radius: getComputedStyle(it).borderRadius || '6px', ecken: al ? SC.Karte.WEISS : '', z: 30 });   // 0.17 (test11b): über dem Titel
       // 0.16: Titel ist der Teil mit dem Profil-Link direkt unter dem Kasten (falls die Seite ihn anders nennt)
       const lk = it.querySelector('a[href^="profil.php?n="]');
       const t = it.querySelector('.UniversialBox_title') || (lk && [...it.children].find((c) => c.contains(lk)));
