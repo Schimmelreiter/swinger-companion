@@ -967,7 +967,7 @@ const __scGM = (() => {
       }
       const pillenAus = (inhalt, x) => (inhalt || []).map((k) => (k === 'moppel' ? moppelPille(w.moppel) : k === 'fick' ? fickPille(w.fick)
         : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '')
-        : k === 'wort' && x && x.wort ? pille(String(x.wort), 'rgba(20,20,22,.85)', '#fff', 'Stufe') : null)).filter(Boolean);   // 0.17: Stufenwort als Pille (xHamster)
+        : k === 'wort' && x && x.wort ? pille(String(x.wort), farb ? farb.alter : 'rgba(20,20,22,.85)', farb ? farb.alterText : '#fff', 'Stufe') : null)).filter(Boolean);   // 0.17 (Hauke): in Altersfarbe   // 0.17: Stufenwort als Pille (xHamster)
       if (d.rahmen) {
         // 0.17: auf Seiten, auf denen alle auf der Whitelist stehen, Rahmen in Altersfarbe mit weißen Ecken
         const ecken = alleWl && farb && !farb.rot && farb.stufe;   // 0.17 (test11b): auf diesen Seiten jede eingestufte Karte
@@ -22676,8 +22676,21 @@ const __scGM = (() => {
         const ink = tabs && tabs.querySelector('.ant-tabs-ink-bar');
         const zA = antZelle(a);
         if (offen && zA) {
-          if (ink) { ink.style.left = zA.offsetLeft + 'px'; ink.style.width = zA.offsetWidth + 'px'; }
+          if (ink) { ink.style.left = zA.offsetLeft + 'px'; ink.style.width = zA.offsetWidth + 'px'; ink.dataset.vafInk = '1'; }
           if (/translate/.test(nav.style.transform || '') && nav.style.transform !== 'translate(0px, 0px)') nav.style.transform = 'translate(0px, 0px)';
+          nav.dataset.vafTx = '1';
+        } else if (!offen && nav.dataset.vafTx) {
+          // 0.17 (test14): nach dem Verlassen der Fickliste den aktiven Reiter sichtbar halten (unsere Verschiebung zurücknehmen)
+          delete nav.dataset.vafTx;
+          const akt = nav.querySelector('.ant-tabs-tab-active');
+          const wrap = nav.parentElement;
+          if (akt && wrap) {
+            const sicht = wrap.clientWidth, links = akt.offsetLeft, breite = akt.offsetWidth;
+            const max = Math.max(0, nav.scrollWidth - sicht);
+            const x = Math.min(max, Math.max(0, links - (sicht - breite) / 2));
+            nav.style.transform = `translate(${-Math.round(x)}px, 0px)`;
+          }
+          if (ink && ink.dataset.vafInk && akt) { ink.style.left = akt.offsetLeft + 'px'; ink.style.width = akt.offsetWidth + 'px'; delete ink.dataset.vafInk; }
         }
       }
       else {
@@ -34017,19 +34030,23 @@ const __scGM = (() => {
     let avatarMerk = null;
     // 0.17: klasse/stil – dasselbe Bild auch in der Handy-Leiste und im Phone-Knopf (Hauke 12.12.: überall gleich, auch in der App)
     async function avatar(nick, platz, { klasse = '', stil = '' } = {}) {
+      // 0.17 (test14): Zustand für die Fehlersuche in der App lesbar (window.__scErnIch) und in der Konsole
+      const spur = (schritt, mehr = {}) => { try { const w = SC.W || window; const z = w.__scErnIch || (w.__scErnIch = []); z.push(Object.assign({ t: Date.now(), schritt, klasse, verbunden: !!(platz && platz.isConnected) }, mehr)); if (z.length > 40) z.shift(); } catch (e) { /* egal */ } console.info('[EroNity-SC] Ich-Bild:', schritt, mehr); };
+      spur('start', { nick: !!nick });
       if (!nick) return;
       // 0.17 (test13): in der App gibt es kein GM_getValue – Speicher des Skripts (SC.gm) und ein Zwischenspeicher im Arbeitsspeicher;
       //  die Leiste wird neu gebaut, bevor das Bild geladen ist – dann zeigt der nächste Aufbau es sofort
       let c = avatarMerk && avatarMerk.nick === nick ? avatarMerk : null;
       if (!c) try { c = SC.gm(K_AVATAR, null); } catch (e) { /* ohne Speicher */ }
       const zeigen = (src) => {
-        if (!src || !platz.isConnected) return;
+        if (!src || !platz.isConnected) { spur('zeigen übersprungen', { src: !!src }); return; }
         const img = document.createElement('img');
         img.className = [klasse, /^\/content\//.test(src) ? '' : 'ern-ersatz'].filter(Boolean).join(' ');
         if (stil) img.style.cssText = stil;
         img.src = src;
         img.alt = '';
-        img.onload = () => platz.replaceWith(img);
+        img.onload = () => { spur('geladen'); if (platz.isConnected) platz.replaceWith(img); else spur('Platz weg beim Laden'); };
+        img.onerror = () => spur('Bild nicht ladbar');
       };
       if (c && c.nick === nick) zeigen(c.src);
       // Geschlecht je Konto: nach einem Kontowechsel immer neu nachsehen (Opa- oder Oma-Schutz)
@@ -34042,10 +34059,17 @@ const __scGM = (() => {
         try { const lab = [...d.querySelectorAll('.content_box .labelfont')].find((y) => y.textContent.trim() === 'Geschlecht'); const ty = lab && lab.nextElementSibling ? typCode(lab.nextElementSibling.textContent) : ''; if (ty) ichTypSetzen(nick, ty); } catch (e) { /* egal */ }
         // ohne eigene Galerie: Ersatzbild nach dem Geschlecht im Profil ("Geschlecht Frau")
         const src = img ? img.getAttribute('src') : ersatz(geschlecht((/Geschlecht\s*(\S+)/i.exec(d.body ? d.body.textContent : '') || [])[1]));
+        spur('Profil gelesen', { galerie: !!img });
         avatarMerk = { nick, src, at: Date.now() };
         try { SC.gs(K_AVATAR, avatarMerk); } catch (e) { /* egal */ }
         if (!c || c.src !== src) zeigen(src);
-      } catch (e) { /* kein Bild */ }
+      } catch (e) { spur('Fehler', { fehler: String(e && e.message || e).slice(0, 120) }); }
+    }
+    // Ich-Bild aus dem Zwischenspeicher gleich beim Aufbau (ohne Nachladen); sonst der Anfangsbuchstabe
+    function ichIni(nick, cls = 'sc-ini') {
+      const c = avatarMerk && avatarMerk.nick === nick ? avatarMerk : null;
+      if (c && c.src) return `<img class="${cls}${/^\/content\//.test(c.src) ? '' : ' ern-ersatz'}" src="${SC.esc(c.src)}" alt="">`;
+      return `<span class="${cls}">${SC.esc((nick[0] || '?').toUpperCase())}</span>`;
     }
     // ------------------------------------------------------------------ 4. Opa-Schutz: Platzhalter (noch ohne Funktion)
     // Zeigt, wo die Teile des Opa-Schutzes hinkommen (wie bei JOYclub/poppen): Menue, Zaehler im Banner, "Opa-Scan starten",
@@ -34276,9 +34300,9 @@ const __scGM = (() => {
         },
         ich: () => {
           const kopf = document.createElement('div'); kopf.className = 'sc-kopf';
-          kopf.innerHTML = `<span class="sc-ini">${SC.esc((nick[0] || '?').toUpperCase())}</span><span><b>${SC.esc(nick || '')}</b></span>`;
+          kopf.innerHTML = `${ichIni(nick)}<span><b>${SC.esc(nick || '')}</b></span>`;
           if (nick) kopf.lastChild.appendChild(Object.assign(document.createElement('a'), { href: 'profil.php?n=' + encodeURIComponent(nick), textContent: 'Mein Profil ansehen' }));
-          if (nick) avatar(nick, kopf.querySelector('.sc-ini'), { klasse: 'sc-ini' });
+          if (nick && kopf.querySelector('span.sc-ini')) avatar(nick, kopf.querySelector('span.sc-ini'), { klasse: 'sc-ini' });
           const opa = zeile(omaT('Opa-Schutz'), '#', OPA_SVG(18, ' style="fill:currentColor"'));
           const sw = document.createElement('span'); sw.className = 'sc-schalter' + (R.isOn() ? ' sc-an' : ''); opa.appendChild(sw);
           opa.addEventListener('click', (e) => { e.preventDefault(); R.setOn(!R.isOn()); sw.classList.toggle('sc-an', R.isOn()); toastErn(omaT(R.isOn() ? 'Opa-Schutz aktiv' : 'Opa-Schutz aus – nichts wird automatisch gesperrt')); setTimeout(() => location.reload(), 900); });
@@ -34306,11 +34330,11 @@ const __scGM = (() => {
       const kPost = knopf('Postfach', BRIEF_SVG, 'messages.php', ist('messages.php', 'pn.php'));
       if (zahl) kPost.appendChild(Object.assign(document.createElement('span'), { className: 'sc-zahl', textContent: String(zahl) }));
       const kMitgl = knopf('Mitglieder', LEISTE_ICO.mitglieder, '#', ist('search.php', 'online.php', 'mygroups.php', 'chats.php'));
-      const kIch = knopf('Ich', `<span class="sc-ini">${SC.esc((nick[0] || '?').toUpperCase())}</span>`, '#', ist('settings.php', 'mycontacts.php', 'calendar.php', 'ads.php', 'challenges.php', 'faq.php', 'prostatus.php') || /^profil\.php/.test(datei) && new URLSearchParams(location.search).get('n') === nick);
+      const kIch = knopf('Ich', ichIni(nick), '#', ist('settings.php', 'mycontacts.php', 'calendar.php', 'ads.php', 'challenges.php', 'faq.php', 'prostatus.php') || /^profil\.php/.test(datei) && new URLSearchParams(location.search).get('n') === nick);
       kMedien.addEventListener('click', auf('medien', kMedien));
       kMitgl.addEventListener('click', auf('mitglieder', kMitgl));
       kIch.addEventListener('click', auf('ich', kIch));
-      if (nick && kIch.querySelector('.sc-ini')) avatar(nick, kIch.querySelector('.sc-ini'), { klasse: 'sc-ini' });
+      if (nick && kIch.querySelector('span.sc-ini')) avatar(nick, kIch.querySelector('span.sc-ini'), { klasse: 'sc-ini' });
       nav.append(kStart, kMedien, kPost, kMitgl, kIch);
       document.addEventListener('click', (e) => { if (offen && !flaeche.contains(e.target) && !nav.contains(e.target)) zu(); });
       document.addEventListener('keydown', (e) => {
