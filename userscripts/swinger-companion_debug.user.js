@@ -714,7 +714,7 @@ const __scGM = (() => {
       '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M18 18l9 9" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>';
     let logo = '';
     if (pf === 'joyclub') logo = `<span class="joyicons joyicons-herz" style="font-size:${size}px;line-height:1;display:block" aria-hidden="true"></span>`;
-    else if (pf === 'eronity') logo = `<svg viewBox="0 0 58 75" width="${size}" height="${size}" style="display:block;fill:currentColor" aria-hidden="true"><path d="${SC.ERONITY_FIGUR}"/></svg>`;
+    else if (pf === 'eronity') logo = `<svg viewBox="0 0 58 75" width="${size}" height="${size}" style="display:block;fill:currentColor;width:${size}px!important;height:${size}px!important" aria-hidden="true"><path d="${SC.ERONITY_FIGUR}"/></svg>`;
     else {
       let src = '';
       // 0.16: Poppen – das freigestellte Logo oben links statt des App-Symbols (Herz auf schwarzem Quadrat)
@@ -728,7 +728,7 @@ const __scGM = (() => {
   SC.einstSymbol = (pf, size = 20) => {
     // 0.17 (Festlegung 12.12.): das Logo füllt das Symbol, ein kleiner Stift sitzt in der Ecke unten rechts
     const s2 = Math.max(8, Math.round(size * 0.46));
-    const stift = `<svg viewBox="0 0 24 24" width="${s2}" height="${s2}" style="position:absolute;right:-2px;bottom:-2px" aria-hidden="true">` +
+    const stift = `<svg viewBox="0 0 24 24" width="${s2}" height="${s2}" style="position:absolute;right:-2px;bottom:-2px;left:auto;top:auto;width:${s2}px!important;height:${s2}px!important;max-width:none;transform:none" aria-hidden="true">` +
       '<path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 0 0 0-1.42l-2.33-2.33a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor" stroke="#000" stroke-width="2.2" paint-order="stroke"/></svg>';
     const scan = SC.scanSymbol(pf, size);
     return scan.replace(/<svg viewBox="0 0 32 32"[\s\S]*?<\/svg><\/span>$/, stift + '</span>').replace('sc-scan-symbol', 'sc-einst-symbol');
@@ -858,10 +858,13 @@ const __scGM = (() => {
         const hoch = () => (zeile ? zeile.getBoundingClientRect().height : 0);
         const lang = hoch();
         const lh = zeile ? parseFloat(getComputedStyle(zeile).lineHeight) || 20 : 20;
-        const umbruch = zeile && (lang > lh * 1.6 || zeile.scrollWidth > zeile.clientWidth + 1);
+        // 0.17 (test10): auch, wenn ein Vorfahr die Zeile am Ende abschneidet (Ellipse)
+        const vorfahren = []; for (let e = zeile, i = 0; e && i < 4; e = e.parentElement, i++) vorfahren.push(e);
+        const zuBreit = () => vorfahren.some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible');
+        const umbruch = zeile && (lang > lh * 1.6 || zeile.scrollWidth > zeile.clientWidth + 1 || zuBreit());
         if (umbruch) {
           p.textContent = p.dataset.lang.replace(/\s*Jahre\b/, ' J.');
-          if (!(hoch() < lang - 2 || zeile.scrollWidth <= zeile.clientWidth + 1)) p.textContent = p.dataset.lang;   // hilft nicht → lang lassen
+          if (!(hoch() < lang - 2 || !zuBreit())) p.textContent = p.dataset.lang;   // hilft nicht → lang lassen
         }
       }
       return p;
@@ -2582,6 +2585,9 @@ const __scGM = (() => {
       async function hauptOeffnen(ev, x) {
         const k = x.links.haupt;
         const u = k && !k.tot ? kontoUrl(k) : '';
+        try { sessionStorage.setItem('sc_fl_fokus', x.e.person); } catch (e) { /* egal */ }
+        // 0.17 (test10): in der App öffnet ein neues Fenster nichts – fremde Plattform dort im selben Fenster
+        if (u && SC.host && k.pf !== pf) { ev.preventDefault(); location.href = u; return; }
         if (u) return;   // normaler Link
         ev.preventDefault();
         const st = k && (k.staende || []).slice().reverse().find((s2) => s2.seite);
@@ -2647,6 +2653,7 @@ const __scGM = (() => {
           const h = x.links.haupt, u = h && !h.tot ? kontoUrl(h) : '';
           const fremd = h && h.pf !== pf;
           const karte = el('a', { class: 'karte', href: u || '#', target: u && fremd ? '_blank' : null, rel: 'noopener', onclick: (ev) => hauptOeffnen(ev, x) });
+          karte.dataset.person = x.e.person;
           const bild = el('div', { class: 'bild' });
           const th = (h && h.thumb) || (x.ks.find((k) => k.thumb) || {}).thumb;
           if (th) bild.style.backgroundImage = `url("${th}")`; else bildNachladen(bild, ich, x.e.person, x.ks);
@@ -2673,6 +2680,12 @@ const __scGM = (() => {
           return karte;
         }));
         if (!l2.length) rows.append(el('p', { class: 'leer', text: an.size ? 'Keine Einträge.' : 'Alle Status ausgeblendet.' }));
+        // 0.17 (test10, Fire TV): nach „Zurück“ den Fokus wieder auf die zuletzt geöffnete Karte
+        let fk = ''; try { fk = sessionStorage.getItem('sc_fl_fokus') || ''; } catch (e) { /* egal */ }
+        if (fk && (!document.activeElement || document.activeElement === document.body)) {
+          const z = [...rows.querySelectorAll('.karte')].find((k) => k.dataset.person === fk);
+          if (z) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) { z.focus(); z.scrollIntoView({ block: 'center' }); } }, 300);
+        }
       }
       const sortBox = el('div', { class: 'sort' });
       // Sortierung immer rechtsbündig; Pünktchen nur, wenn der Abstand zur letzten Statuspille höchstens zwei Pillenabstände beträgt
@@ -21341,7 +21354,8 @@ const __scGM = (() => {
         //  getrennten Elementen, aus dem Alter-Element allein blieb das Profil uneingestuft
         const zeileTxt = descEl && descEl.parentElement ? descEl.parentElement.textContent : desc;
         const gx = genderFromText(desc);
-        out.set(card, { card, nick, uid: card.getAttribute('data-item-id') || uidFromAvatar(src), ages: agesFromText(desc), g: gx && gx.length ? gx : genderFromText(zeileTxt || ''), host: descEl ? descEl.parentElement : card });
+        out.set(card, { card, nick, uid: card.getAttribute('data-item-id') || uidFromAvatar(src), ages: agesFromText(desc), g: gx && gx.length ? gx : (() => { const z = genderFromText(zeileTxt || ''); return z && z.length ? z : (() => { const w = [...card.querySelectorAll('span, div')].find((e) => !e.children.length && TYPE_WORDS[norm(e.textContent || '')]); return w ? genderFromText(w.textContent) : []; })(); })(),   // 0.17 (test10): notfalls aus der ganzen Karte
+          host: descEl ? descEl.parentElement : card });
       }
       // Posteingang: Einträge ohne Profil-Link
       for (const it of root.querySelectorAll('[data-item-id]')) {
@@ -22565,7 +22579,8 @@ const __scGM = (() => {
       setTimeout(popFickNav, 0);
     }
     function popFickNav() {
-      if (!fickSeiteHier()) return;
+      // 0.17 (test10): auch auf den Verbindungs-Seiten (Besucher, Sparks, Likes …), sonst gilt die Reihenfolge erst nach einem Reiterwechsel
+      if (!fickSeiteHier() && !/^\/connection\//.test(location.pathname)) return;
       const basis = [...document.querySelectorAll('a[href^="/favourite"], a[href^="/friends"]')].find((x) => x.querySelector('[data-type="label"]') && x.id !== 'vaf-fick-nav' && !x.closest('#vaf-fick-nav-z'));
       if (!basis) return;
       const zelle = antZelle(basis);
@@ -22596,7 +22611,8 @@ const __scGM = (() => {
         for (const u of nav.children) {
           const lab = u.querySelector('[data-type="label"]');
           const i = lab ? REIHE.indexOf(norm(lab.textContent)) : -1;
-          const o = String(i < 0 ? REIHE.length : i);
+          // 0.17 (test10, Fire TV): Elemente ohne Beschriftung (Überschrift „‹ Favoriten & Freunde“) bleiben vorn
+          const o = String(!lab ? -1 : i < 0 ? REIHE.length : i);
           if (u.style.order !== o) u.style.order = o;
         }
       }
@@ -22604,10 +22620,35 @@ const __scGM = (() => {
       const offen = location.hash === '#sc-fickliste' && !!document.getElementById('sc-fl-liste');
       const act = xxlNavActive(nav) || [];
       const cur = [...nav.querySelectorAll('a')].find((x) => x !== a && (x.getAttribute('href') || '') === location.pathname);
-      if (zelle) { antAktiv(a, offen); if (cur) antAktiv(cur, !offen); }
+      if (zelle) {
+        antAktiv(a, offen); if (cur) antAktiv(cur, !offen);
+        // 0.17 (test10): Unterstrich unter unseren Reiter, Reiterleiste an den Anfang (sonst steht „Fickliste“ links außerhalb)
+        const tabs = nav.closest('.ant-tabs-nav') || nav.parentElement;
+        const ink = tabs && tabs.querySelector('.ant-tabs-ink-bar');
+        const zA = antZelle(a);
+        if (offen && zA) {
+          if (ink) { ink.style.left = zA.offsetLeft + 'px'; ink.style.width = zA.offsetWidth + 'px'; }
+          if (/translate/.test(nav.style.transform || '') && nav.style.transform !== 'translate(0px, 0px)') nav.style.transform = 'translate(0px, 0px)';
+        }
+      }
       else {
         for (const c of act) { a.classList.toggle(c, offen); if (cur) cur.classList.toggle(c, !offen); }
         if (offen) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      }
+      // 0.17 (test10): Seitentitel „Fickliste“ statt des Reiters darunter; Seitenabstand wie Poppen
+      if (cur) {
+        const curLab = norm((cur.querySelector('[data-type="label"]') || cur).textContent);
+        for (const h of document.querySelectorAll('main h1, main h2, header h1, header h2, [class*="ageTitle"], [class*="header"] > span')) {
+          if (h.closest('#sc-fl-liste') || h.closest('nav')) continue;
+          if (offen && norm(h.textContent) === curLab && h.dataset.vafTitel == null) { h.dataset.vafTitel = h.textContent; h.textContent = 'Fickliste'; }
+          else if (!offen && h.dataset.vafTitel != null) { h.textContent = h.dataset.vafTitel; delete h.dataset.vafTitel; }
+        }
+      }
+      const fl = offen && document.getElementById('sc-fl-liste');
+      if (fl && !fl.dataset.vafRand) {
+        fl.dataset.vafRand = '1';
+        const l = fl.getBoundingClientRect().left;
+        if (l < 4) { const r = nav.getBoundingClientRect().left; fl.style.paddingInline = Math.max(12, Math.round(r) || 16) + 'px'; fl.style.boxSizing = 'border-box'; }
       }
     }
     if (!IN_FRAME) {
@@ -26226,6 +26267,11 @@ const __scGM = (() => {
           }
           a.classList.add('vaf-discover-friends');
         };
+        // 0.17 (test10): steht Poppens eigenes „Freunde“ schon in dieser Leiste, keinen zweiten einsetzen (und einen alten entfernen)
+        if ([...parent.querySelectorAll('a[href^="/friends"]')].some((x) => !x.classList.contains('vaf-discover-friends') && !x.closest('.vaf-discover-friends'))) {
+          parent.querySelectorAll(':scope > .vaf-discover-friends').forEach((x) => x.remove());
+          continue;
+        }
         const prev = einheit.previousElementSibling;
         if (prev && prev.classList && prev.classList.contains('vaf-discover-friends')) { neutralize(prev.tagName === 'A' ? prev : prev.querySelector('a') || prev); continue; }
         const k = antKlon(sparks), a = k.link;
@@ -34738,10 +34784,17 @@ const __scGM = (() => {
     // GESCHLECHT → Bezeichnung der Stufe, ALTER → Pille in der Stufenfarbe, Rahmen um den Kasten
     function ernKasten(it, sch, wk) {
       const farb = sch ? ernFarben(sch) : null;
-      SC.Karte.rahmen(it, farb && farb.rahmen, { radius: getComputedStyle(it).borderRadius || '6px' });
+      const al = SC.Karte.alleWhitelist() && farb && farb.weiss && farb.stufe;   // 0.17: Kontakte – Altersfarbe mit weißen Ecken
+      const rEl = SC.Karte.rahmen(it, farb && (al ? farb.alter : farb.rahmen), { radius: getComputedStyle(it).borderRadius || '6px', ecken: al ? SC.Karte.WEISS : '' });
       // 0.16: Titel ist der Teil mit dem Profil-Link direkt unter dem Kasten (falls die Seite ihn anders nennt)
       const lk = it.querySelector('a[href^="profil.php?n="]');
       const t = it.querySelector('.UniversialBox_title') || (lk && [...it.children].find((c) => c.contains(lk)));
+      // 0.17 (test10): ragt der Titel über den Kasten hinaus, den Rahmen um ihn mitziehen; Text mit Abstand zum Rahmen
+      if (rEl && t) {
+        const ob = it.getBoundingClientRect().top - t.getBoundingClientRect().top;
+        rEl.style.top = ob > 0 ? -Math.ceil(ob + 2) + 'px' : '0';
+        if ((parseFloat(getComputedStyle(t).paddingLeft) || 0) < 8) t.style.setProperty('padding-left', '8px', 'important');
+      }
       if (t) {
         t.dataset.scErnTitel = '1';
         t.style.setProperty('background', '#1f2125', 'important');
