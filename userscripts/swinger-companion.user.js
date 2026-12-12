@@ -1145,11 +1145,15 @@ const __scGM = (() => {
     // ---- Abfragen ----
     const kontenVon = (p, V = view()) => Object.values(V.konto).filter((k) => (k.personen || []).includes(p));
     const eintrag = (ich, p, V = view()) => V.eintrag[`${ich}/${p}`] || null;
-    function anzeigename(ich, p, V = view()) {
+    // 0.17 (Festlegung: kein Hauptkonto): ohne eigenen Namen der Nick des Kontos auf der Plattform pf, sonst nach der
+    //  Rangfolge JOYclub → Poppen → EroNity → xHamster (Konten nur dieser Person vor gemeinsamen)
+    const NAME_RANG = ['joyclub', 'poppen', 'eronity', 'xhamster'];
+    function anzeigename(ich, p, V = view(), pf = '') {
       const e = eintrag(ich, p, V);
       if (e && e.name) return e.name;
-      const eigen = kontenVon(p, V).find((k) => (k.personen || []).length === 1);
-      const k = eigen || kontenVon(p, V)[0];
+      if (!pf) try { pf = (SC.FL && SC.FL.pfHier && SC.FL.pfHier()) || ''; } catch (err) { pf = ''; }   // Plattform der Seite
+      const rang = (k) => (pf && k.pf === pf ? -1 : (NAME_RANG.indexOf(k.pf) + 1 || 99)) * 2 + ((k.personen || []).length === 1 ? 0 : 1);
+      const k = kontenVon(p, V).filter((x) => x.nick).sort((a, b) => rang(a) - rang(b))[0];
       const pr = V.person[p] || {};
       return (k && k.nick) || (pr.ext && pr.ext.kurz) || p;
     }
@@ -2634,7 +2638,7 @@ const __scGM = (() => {
           const links = profilLinks(e.person, pf, V);
           const ks = F.kontenVon(e.person, V);
           const tr = F.treffenVon(ich, e.person, V).map((t) => t.datum || '').sort().pop() || '';
-          return { e, ks, links, tr, name: F.anzeigename(ich, e.person, V) };
+          return { e, ks, links, tr, name: F.anzeigename(ich, e.person, V, pf) };
         }).filter((x) => !ql || [x.name, ...x.ks.map((k) => k.nick), ...x.links.verknuepft.map((k) => k.nick)].join(' ').toLowerCase().includes(ql))
           .sort((a, b) => (karten && sortArt === 'az' ? 0 : (b.tr || '').localeCompare(a.tr || '')) || a.name.localeCompare(b.name, 'de'));
         if (karten) { kartenMalen(l2, V); return; }
@@ -2778,7 +2782,9 @@ const __scGM = (() => {
       const reihe = (ks || []).filter(Boolean).slice().sort((a, b) => rang(a) - rang(b));
       const staende = (k) => (k.staende || []).slice().reverse();
       const typVon = (k) => String((staende(k).find((x) => x.typ) || {}).typ || k.typ || '').trim();
-      const alterVon = (k) => ((staende(k).find((x) => x.alter && x.alter.length) || {}).alter || []);
+      // ältere Poppen-Stände aus der Lebendprüfung haben das Alter nur in den Rohdaten (daten.api.userInfo.age)
+      const rohAlter = (x) => { try { const a = x.daten && x.daten.api && x.daten.api.userInfo && x.daten.api.userInfo.age; return [].concat(a == null ? [] : a).map(Number).filter((n) => n > 0); } catch (e) { return []; } };
+      const alterVon = (k) => { for (const x of staende(k)) { if (x.alter && x.alter.length) return x.alter; const r = rohAlter(x); if (r.length) return r; } return []; };
       const kT = reihe.find((k) => typVon(k)), kA = reihe.find((k) => alterVon(k).length);
       const pseudo = { pf, staende: [{ typ: kT ? typVon(kT) : '', alter: kA ? alterVon(kA) : [] }] };
       return kontoAngaben(pseudo, extra);
@@ -3043,7 +3049,7 @@ const __scGM = (() => {
       setInterval(tick, alle);
     }
 
-    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, schliessen, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, schliessen, pfHier, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
@@ -24170,7 +24176,9 @@ const __scGM = (() => {
           if (JSON.stringify(daten).length > 24000) daten = popStandDaten(d.userInfo || d) || {};
           const ui = d.userInfo || {};
           const av = String(ui.avatar || ui.image || ui.profile_image || (ui.avatar_urls && Object.values(ui.avatar_urls)[0]) || '');
-          return { st: 'ok', daten: { typ: popProfilTyp(ui), bildUrl: /^https:\/\//.test(av) ? av.replace(/_\d+_sq(?=\.[a-z]+)/, '') : '', daten: { api: daten } } };
+          // 0.17: Alter mit ablegen (Poppen liefert es als Liste, bei Paaren je Person)
+          const alter = [].concat(ui.age != null ? ui.age : ((d.user_trait || {}).age || [])).map(Number).filter((a) => a > 0).slice(0, 2);
+          return { st: 'ok', daten: { typ: popProfilTyp(ui), alter: alter.length ? alter : undefined, bildUrl: /^https:\/\//.test(av) ? av.replace(/_\d+_sq(?=\.[a-z]+)/, '') : '', daten: { api: daten } } };
         },
       });
       // Videos der Fickliste: source_url ist nur kurz gültig – frisch holen und die Datei nach HA schicken
