@@ -22,3 +22,11 @@ Gesammelte Wünsche für 0.17.0. Umsetzung erst nach Haukes „Leg los“.
    - Poppen Gruppen und Startseite: Ring wird abgeschnitten?
    - Poppen Events: Liste „Interessiert“ an einem Event mit Interessierten prüfen.
    - Poppen: Overlays bleiben unter der unteren Navigationsleiste (z-index).
+
+## Grundsätze vom 12.12.2026 (dauerhaft, siehe `Grundsatzentscheidungen.md` im Arbeitsordner)
+
+- Gleiche Seiten einer Plattform werden gleich bearbeitet (z. B. Poppen: Top 100, Favoriten, Freunde, Besucher, Suche, Quallen-Seite, Fickliste).
+  - Offen: Quallen-Seite und Fickliste bauen eigene Karten, statt Poppens Karte nachzubilden.
+- Bedienelemente sehen aus wie die der Plattform.
+  - Offen: Die gemeinsamen Dialoge (Fickliste-Eintrag, Auswahl) sind auf allen Plattformen gleich dunkel gestaltet.
+  - Offen: Statusknöpfe und Sortierung der Fickliste brauchen je Plattform Vorbilder.
