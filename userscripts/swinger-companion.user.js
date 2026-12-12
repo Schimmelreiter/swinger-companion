@@ -13837,7 +13837,9 @@ const __scGM = (() => {
         const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
         for (const st of [1, 2, 3]) filter.append(chip(lab(st), F.st.includes(st), () => toggle(F.st, st)));
         filter.append(mk('span', 'trenn'));
-        for (const [k, t] of [['w', 'Frauen'], ['m', 'Männer'], ['p', 'Paare'], ['x', 'Sonstige']]) filter.append(chip(t, F.typ.includes(k), () => toggle(F.typ, k)));
+        { const nTyp = {}; for (const z of zeilen) { const k = typKurz(z.typ); nTyp[k] = (nTyp[k] || 0) + 1; }
+          // 0.17 (test6): Anzahl je Typ am Knopf, damit ein Typ ohne Treffer nicht wie ein wirkungsloser Filter aussieht
+          for (const [k, t] of [['w', 'Frauen'], ['m', 'Männer'], ['p', 'Paare'], ['x', 'Sonstige']]) filter.append(chip(`${t} (${nTyp[k] || 0})`, F.typ.includes(k), () => toggle(F.typ, k))); }
         const suche = mk('input'); suche.type = 'search'; suche.placeholder = 'Nick suchen'; suche.value = F.q;
         let st0 = null;
         suche.addEventListener('input', () => { clearTimeout(st0); st0 = setTimeout(() => { F.q = suche.value.trim(); fMerk(); neu(); }, 300); });
@@ -21060,13 +21062,17 @@ const __scGM = (() => {
         const auto = isOn() && ps.auto && s.auto[ps.auto];
         const weg = [];   // 0.14.1: Ausblenden (höchste Stufe, visuelle Einstufung an)
         const fl = SC.FL.uidsMitStatus('poppen');
+        const spaeter = [];
         for (const x of cardsOn(document)) {
           if (DELETED_NICK.test(x.nick)) { await showDeleted(x); continue; }
           let m = x.uid ? await Members.get(x.uid) : await Members.byNick(x.nick);
           if (m && !x.uid) x.uid = m.uid;
           if (!x.ages.length && m) { x.ages = m.ages || []; x.g = m.g || []; }
           if (m && (!x.g || !x.g.length)) x.g = m.g || [];
-          if (x.uid && x.ages.length && !x.inbox && (!m || !m.ageAt || m.ageAt !== isoDay(new Date()))) m = await seen(x, ps.src);
+          // 0.17 (test6): Erfassen (Speicher schreiben) erst nach dem Aufbau aller Karten – sonst wartet jede Karte auf den Speicher
+          const erfassen = x.uid && x.ages.length && !x.inbox && (!m || !m.ageAt || m.ageAt !== isoDay(new Date()));
+          if (erfassen && !m) m = await seen(x, ps.src);
+          else if (erfassen) spaeter.push(x);
           const info = markInfo(x, ps.src, m);
           if (x.inbox) { putMark(x.card, null); inboxDeko(x, info, m); }   // 0.17: Plan C
           else { putMark(x.host, null); poppenKarte(x, info, m); }   // 0.16: gemeinsamer Aufbau
@@ -21083,6 +21089,7 @@ const __scGM = (() => {
           const ort = erst.closest('.ant-list, [role="list"], ul') || erst.parentElement;
           SC.Ausblenden.liste('poppen', kat, weg, { ort });
         }
+        for (const x of spaeter) { if (x.card.isConnected) await seen(x, ps.src); }
       } catch (e) { warn('Markieren', e); }
       finally { markBusy = false; if (markAgain) { markAgain = false; setTimeout(markPage, 300); } }
     }
@@ -21395,7 +21402,9 @@ const __scGM = (() => {
     function initListPages() {
       inboxLinksNeuerTab();
       let t = null;
-      const run = () => { clearTimeout(t); t = setTimeout(() => { markPage(); decorateNotifications(); if (location.pathname.startsWith('/inbox')) { fixDeletedChatHeader(); chatSpalte().catch((e) => warn('Chat-Spalte', e)); } popFeed().catch((e) => warn('Beiträge', e)); }, 250); };
+      // 0.17 (test6): höchstens 800 ms aufschieben – Poppen ändert die Seite beim Laden ständig, sonst wartete der Aufbau Sekunden
+      let seit = 0;
+      const run = () => { clearTimeout(t); const jetzt = Date.now(); if (!seit) seit = jetzt; t = setTimeout(() => { seit = 0; markPage(); decorateNotifications(); if (location.pathname.startsWith('/inbox')) { fixDeletedChatHeader(); chatSpalte().catch((e) => warn('Chat-Spalte', e)); } popFeed().catch((e) => warn('Beiträge', e)); }, jetzt - seit >= 800 ? 0 : 250); };
       new MutationObserver(run).observe(document.body, { childList: true, subtree: true });
       Bus.on('settings', run);
       run();
