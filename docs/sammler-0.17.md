@@ -25,6 +25,8 @@ Gesammelte Wünsche für 0.17.0. Umsetzung erst nach Haukes „Leg los“.
 
 ## Grundsätze vom 12.12.2026 (dauerhaft, siehe `Grundsatzentscheidungen.md` im Arbeitsordner)
 
+Die offenen Folgen kommen in 0.18 (Hauke, 12.12.2026).
+
 - Gleiche Seiten einer Plattform werden gleich bearbeitet (z. B. Poppen: Top 100, Favoriten, Freunde, Besucher, Suche, Quallen-Seite, Fickliste).
   - Offen: Quallen-Seite und Fickliste bauen eigene Karten, statt Poppens Karte nachzubilden.
 - Bedienelemente sehen aus wie die der Plattform.
