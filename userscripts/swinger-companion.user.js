@@ -2713,15 +2713,17 @@ const __scGM = (() => {
             if (ang.alterText) { info.dataset.lang = ang.alterText; if (!kurzZiele.includes(info)) kurzZiele.push(info); }
             SC.Karte.aufbau({ farb: farb || SC.Karte.farben(0, { weiss: true }), rahmen: { host: karte, radius: '12px', gestrichelt: !!(ang.e && ang.e.unclear), alleWl: true, z: 3 } });
           };
-          // 0.17 (test18): reicht das Hauptkonto nicht für eine Einstufung, ein anderes Konto der Person mit Typ und Alter
-          const ang = [h, ...x.ks].filter(Boolean).map((k) => kontoAngaben(k)).find((a) => a.e && a.e.stage) || kontoAngaben(h || x.ks[0]);
+          // 0.17 (Festlegung Hauke): kein Hauptkonto – Typ und Alter der Person aus ihren Konten, das der eigenen Plattform
+          //  zuerst, sonst JOYclub → Poppen → EroNity → xHamster (je Angabe das erste Konto, das sie hat)
+          const ang = personAngaben(x.ks, pf);
           karte.append(bild, el('div', { class: 'tx' }, el('b', { text: x.name }), info),
             el('button', { class: 'stift', title: 'Eintrag bearbeiten', html: STIFT_SVG, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); eintragDialog({ ich, p: x.e.person, pf }); } }));
           malenInfo(ang);
-          if (!(ang.e && ang.e.stage) && h && !fremd && PF[pf] && typeof PF[pf].kontoDaten === 'function') {
+          const eigenK = x.ks.find((k) => k.pf === pf && k.uid);
+          if (!(ang.e && ang.e.stage) && eigenK && PF[pf] && typeof PF[pf].kontoDaten === 'function') {
             // 0.17 (test18): der Speicher der Plattform ist nach „Zurück“ oft noch nicht bereit – bis zu dreimal nachfragen
-            const frag = (n) => Promise.resolve(PF[pf].kontoDaten(h.uid)).then((d) => {
-              const a2 = d ? kontoAngaben(h, d) : null;
+            const frag = (n) => Promise.resolve(PF[pf].kontoDaten(eigenK.uid)).then((d) => {
+              const a2 = d ? personAngaben(x.ks, pf, d) : null;
               if (a2 && a2.e && a2.e.stage) { malenInfo(a2); kurzPruefen(); } else if (n < 3) setTimeout(() => frag(n + 1), 1000 * (n + 1));
             }).catch(() => { if (n < 3) setTimeout(() => frag(n + 1), 1000 * (n + 1)); });
             frag(0);
@@ -2768,6 +2770,19 @@ const __scGM = (() => {
       return zu;
     }
     // 0.17: Typ und Alter eines Kontos aus dem letzten Archivstand, eingestuft nach den Regeln seiner Plattform
+    // Angaben einer Person aus allen ihren Konten (Festlegung: kein Hauptkonto): Reihenfolge eigene Plattform, dann
+    //  JOYclub → Poppen → EroNity → xHamster; je Angabe (Typ, Alter) das erste Konto, das sie hat; Einstufung nach den Regeln
+    //  der Plattform, auf der die Karte steht. extra: { ages, gk } aus dem Speicher der eigenen Plattform
+    function personAngaben(ks, pf, extra = null) {
+      const rang = (k) => (k.pf === pf ? -1 : (PF_RANG.indexOf(k.pf) + 1 || 99));
+      const reihe = (ks || []).filter(Boolean).slice().sort((a, b) => rang(a) - rang(b));
+      const staende = (k) => (k.staende || []).slice().reverse();
+      const typVon = (k) => String((staende(k).find((x) => x.typ) || {}).typ || k.typ || '').trim();
+      const alterVon = (k) => ((staende(k).find((x) => x.alter && x.alter.length) || {}).alter || []);
+      const kT = reihe.find((k) => typVon(k)), kA = reihe.find((k) => alterVon(k).length);
+      const pseudo = { pf, staende: [{ typ: kT ? typVon(kT) : '', alter: kA ? alterVon(kA) : [] }] };
+      return kontoAngaben(pseudo, extra);
+    }
     // extra: { ages, gk } aus dem Speicher der Plattform, wenn das Archiv kein Alter hat
     function kontoAngaben(k, extra = null) {
       const out = { typ: '', typWort: '', alterText: '', e: null };
