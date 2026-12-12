@@ -86,3 +86,23 @@ test('Markieren gilt für alle Kopien eines Duplikats', async () => {
   });
   assert.deepEqual(r, [['p:x', 'p:y'], ['p:x', 'p:y'], undefined]);
 });
+
+test('Angaben einer Person: Paarprofil verseucht kein Einzelprofil, liefert nur die eigene Hälfte', async () => {
+  const r = await page.evaluate(() => {
+    const A = window.__SC.FL.personAngaben;
+    const frau = { id: 'joyclub:1', pf: 'joyclub', personen: ['p:s'], staende: [{ typ: 'Frau', alter: [48] }] };
+    const frauOhne = { id: 'joyclub:1', pf: 'joyclub', personen: ['p:s'], staende: [{ typ: 'Frau', alter: [] }] };
+    const paar = { id: 'joyclub:2', pf: 'joyclub', personen: ['p:s', 'p:t'], staende: [{ typ: 'Paar', alter: [55, 50], daten: { sed: [{ g: '1', age: 55 }, { g: '2', age: 50 }] } }] };
+    const paarFF = { id: 'joyclub:3', pf: 'joyclub', personen: ['p:s', 'p:u'], staende: [{ typ: 'Paar', alter: [40, 50], daten: { sed: [{ g: '2', age: 40 }, { g: '2', age: 50 }] } }] };
+    const k = (x) => ({ typ: x.typ, alt: x.alterText });
+    return {
+      vorn: k(A([paar, frau], 'poppen')), hinten: k(A([frau, paar], 'poppen')),
+      haelfte: k(A([paar, frauOhne], 'poppen')), gleich: k(A([paarFF, frauOhne], 'poppen')), nurPaar: k(A([paar], 'poppen')),
+    };
+  });
+  assert.equal(r.vorn.typ, 'Frau'); assert.match(r.vorn.alt, /^48\b/);
+  assert.deepEqual(r.hinten, r.vorn);
+  assert.equal(r.haelfte.typ, 'Frau'); assert.match(r.haelfte.alt, /^50\b/, 'nur ihre Hälfte');
+  assert.equal(r.gleich.alt, '', 'zwei Frauen im Paar: unklar, kein Alter');
+  assert.equal(r.nurPaar.typ, ''); assert.equal(r.nurPaar.alt, '');
+});

@@ -2804,7 +2804,20 @@ const __scGM = (() => {
       const rohAlter = (x) => { try { const a = x.daten && x.daten.api && x.daten.api.userInfo && x.daten.api.userInfo.age; return [].concat(a == null ? [] : a).map(Number).filter((n) => n > 0); } catch (e) { return []; } };
       const alterVon = (k) => { for (const x of staende(k)) { if (x.alter && x.alter.length) return x.alter; const r = rohAlter(x); if (r.length) return r; } return []; };
       const kT = reihe.find((k) => typVon(k)), kA = reihe.find((k) => alterVon(k).length);
-      const pseudo = { pf, staende: [{ typ: kT ? typVon(kT) : '', alter: kA ? alterVon(kA) : [] }] };
+      let alter = kA ? alterVon(kA) : [];
+      // ohne eigenes Alter: aus einem Paarprofil nur IHRE Hälfte – genau eine Paarhälfte muss ihr Geschlecht haben
+      //  (JOYclub-Steckbriefe: universal-gender 1 = Mann, 2 = Frau); sonst bleibt das Alter leer
+      if (!alter.length && kT) {
+        const t = typVon(kT).toLowerCase();
+        const g = /frau|female|woman|weib|^w$|^f$/.test(t) ? '2' : /mann|male|^m$/.test(t) ? '1' : '';
+        const paare = (ks || []).filter((k) => k && (k.personen || []).length > 1).sort((a, b) => rang(a) - rang(b));
+        for (const k of g ? paare : []) {
+          const st = staende(k).find((x) => x.daten && Array.isArray(x.daten.sed) && x.daten.sed.length > 1);
+          const passt = st ? st.daten.sed.filter((x) => String(x.g) === g && Number(x.age) > 0) : [];
+          if (passt.length === 1) { alter = [Number(passt[0].age)]; break; }
+        }
+      }
+      const pseudo = { pf, staende: [{ typ: kT ? typVon(kT) : '', alter }] };
       return kontoAngaben(pseudo, extra);
     }
     // extra: { ages, gk } aus dem Speicher der Plattform, wenn das Archiv kein Alter hat
@@ -3067,7 +3080,7 @@ const __scGM = (() => {
       setInterval(tick, alle);
     }
 
-    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, schliessen, pfHier, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
+    return Object.freeze({ lebendWaechter, seitenKopie, archivOeffnen, standAblegen, profilLinks, kontoUrl, historie, partyVorschlag, exportieren, importieren, vermerk, treffenEintragen, setzeStatus, kontoTot, ST, ORDER, PF_NAME, icon, statusIcon, plattform, ichFuer, ichAktiv, lage, menu, menuEintraege, waehle, schliessen, pfHier, personAngaben, eintragDialog, bezugDialog, bezugSetzen, statusSetzen, liste, toast, kontoAusEingabe, kontoId, schale, uidsMitStatus, statusVon, profilBesucht });
   })();
 
   SC.Warteliste = (schluessel, feld, eintrag) => {
