@@ -455,40 +455,91 @@ const __scGM = (() => {
     //        (xHamster: ein Alter für beide Personen eines Paars) }, src = Quelle (SRC_KEYS)
     //  Ergebnis: { gk, stage 0–3, over, ignore, near, sugar, lim (Grenzen der maßgeblichen Person), per: [{ a, lim, stage, over }] }
     //  Whitelist und Bezeichnungen macht die Seite (sie kennt Freunde, Gruppen, Region).
+    // 0.17 (Grundsatz 12.12.): Regeln, die auf einer Plattform tatsächlich gelten – die Plattform meldet sie über ihren
+    //  Adapter (JOYclub: bei „Eigene Einstellungen für JOYclub“ genau diese), sonst die gemeinsamen
+    const anbieter = {};
+    const fuer = (pf) => { try { return (anbieter[pf] && anbieter[pf]()) || load(); } catch (e) { return load(); } };
+    const anbieterSetzen = (pf, fn) => { anbieter[pf] = fn; };
+    // 0.17: Bezeichnungen einer Gruppe [eins, viele] × Stufe 1–3; im Ruhrgebiet „Oppa“/„Omma“ (Stufe 3)
+    function bezeichnungen(gk, s = load(), ruhr = false) {
+      const l = [...((s.groups[gk] && s.groups[gk].labels) || DEFAULTS.groups[gk].labels)];
+      if (ruhr) for (const i of [4, 5]) if (SC.Gfx.REGIONAL[l[i]]) l[i] = SC.Gfx.REGIONAL[l[i]];
+      return l;
+    }
+    // 0.17 (Grundsatz 12.12.: eine Routine für alle Plattformen): größter gemeinsamer Funktionsumfang
+    //  x.paar: 'mm' | 'ww' für Männer-/Frauen-Paare (JOYclub): das höhere Alter zählt, Grenzen der jeweiligen Person,
+    //    Sugar Daddy/Mom über den Altersunterschied der beiden
+    //  x.einzelWer: 'm' | 'w' – Paar mit nur einer Angabe: Grenzen dieser Person (JOYclub: des Mannes); sonst gemeinsame
+    //  x.schaetzen: { wer: 'w'|'m', abstand } – Paar mit nur einer Angabe: das andere Alter schätzen (JOYclub-Anzeige: ±7)
+    //  x.sugarStufe3: Sugar Daddy/Mom gilt als Stufe 3 (JOYclub-Anzeige)
+    //  Ergebnis zusätzlich: unclear (Alter fehlt / Paar mit nur einer Angabe), kind ('opa'|'oma'|'geronto'|'sd'|'sm'|null),
+    //    gap (Altersunterschied bei Paaren), label (Bezeichnung der Stufe bzw. Sugar Daddy/Mom)
     function einstufen(x, src, s = load()) {
-      const r = { gk: x.gk || null, stage: 0, over: false, ignore: false, near: false, sugar: '', lim: null, per: [] };
-      const ages = (x.ages || []).map(Number).filter((a) => a > 0);
-      if (!r.gk || !ages.length || !s.groups[r.gk]) return r;
+      const r = { gk: x.gk || null, stage: 0, over: false, ignore: false, near: false, sugar: '', lim: null, per: [], unclear: false, kind: null, gap: null, label: '' };
+      let ages = (x.ages || []).map(Number).filter((a) => a > 0);
+      if (!r.gk || !s.groups[r.gk]) return r;
+      if (!ages.length) { r.unclear = true; return r; }
+      if (r.gk === 'p' && !x.paar && ages.length === 1 && x.schaetzen) {
+        const a = ages[0], d = x.schaetzen.abstand || 7;
+        ages = x.schaetzen.wer === 'w' ? [a, Math.min(120, a + d)] : [Math.max(18, a - d), a];
+        r.geschaetzt = true;
+      }
       const grp = s.groups[r.gk];
       const key = s.expert && s.expert.sharedLimits ? 'global' : SRC_KEYS.includes(src) ? src : 'suche';
       const aus = (set) => (set && (set[key] || set.interaktionen || set.global)) || [AGE_MAX, AGE_MAX, AGE_AUS];
+      const vonWem = (w) => aus(grp.separate ? (w === 'w' ? grp.srcW : grp.srcM) : grp.src);
       const any = r.gk !== 'p' || grp.coupleMode !== 'all';
+      const stufe = (a, lim) => ({ a, lim, stage: a <= openTop(lim[0]) ? 1 : a <= openTop(lim[1]) ? 2 : 3, over: a >= ignTop(lim[2]), near: a < ignTop(lim[2]) && a + (s.warnYears || 0) >= ignTop(lim[2]) });
+      const lbl = bezeichnungen(r.gk, s, !!x.ruhr);
+      const fertig = () => {
+        if (x.sugarStufe3 && r.sugar) r.stage = 3;
+        r.lim = (r.per.find((p) => p.stage === r.stage) || r.per[0]).lim;
+        r.label = r.sugar || lbl[(Math.max(1, r.stage) - 1) * 2];
+        r.ignore = !!grp.ignore && (r.over || !!r.sugar);
+        return r;
+      };
+      // Männer-/Frauen-Paar
+      if (r.gk === 'p' && (x.paar === 'mm' || x.paar === 'ww')) {
+        const w = x.paar === 'mm' ? 'm' : 'w';
+        const a = Math.max(...ages);
+        r.per = [stufe(a, vonWem(w))];
+        r.stage = r.per[0].stage; r.over = r.per[0].over; r.near = !r.over && r.per[0].near && !!s.watch;
+        r.gap = ages.length === 2 ? Math.abs(ages[0] - ages[1]) : null;
+        const reg = w === 'm' ? grp.sugarDaddy : grp.sugarMom;
+        if (r.gap != null && reg && reg.on && r.gap >= reg.gap) { r.sugar = w === 'm' ? 'Sugar Daddy' : 'Sugar Mom'; r.kind = w === 'm' ? 'sd' : 'sm'; }
+        else if (r.over) r.kind = 'geronto';
+        if (ages.length < 2 && !r.kind) r.unclear = true;
+        return fertig();
+      }
       let lims;
-      if (r.gk === 'p' && grp.separate) {
+      if (r.gk === 'p' && ages.length < 2 && !x.einAlter) {
+        // Paar mit nur einer Angabe: unklar; Grenzen der genannten Person (JOYclub: Mann), sonst die gemeinsamen
+        r.unclear = true;
+        lims = [x.einzelWer ? vonWem(x.einzelWer) : aus(grp.src)];
+      } else if (r.gk === 'p' && grp.separate) {
         const w = aus(grp.srcW), m = aus(grp.srcM);
         // ein Alter für beide: „einer darüber“ = die niedrigere Grenze, „beide“ = die höhere
-        lims = x.einAlter ? [[0, 1, 2].map((i) => (any ? Math.min : Math.max)(w[i], m[i]))] : ages.length < 2 ? [aus(grp.src)] : [w, m];
+        lims = x.einAlter ? [[0, 1, 2].map((i) => (any ? Math.min : Math.max)(w[i], m[i]))] : [w, m];
       } else lims = ages.map(() => aus(grp.src));
-      r.per = ages.slice(0, lims.length).map((a, i) => {
-        const lim = lims[i] || lims[0];
-        return { a, lim, stage: a <= openTop(lim[0]) ? 1 : a <= openTop(lim[1]) ? 2 : 3, over: a >= ignTop(lim[2]), near: a < ignTop(lim[2]) && a + (s.warnYears || 0) >= ignTop(lim[2]) };
-      });
+      r.per = ages.slice(0, lims.length).map((a, i) => stufe(a, lims[i] || lims[0]));
       const pick = (f) => (any ? r.per.some(f) : r.per.every(f));
       r.stage = any ? Math.max(...r.per.map((p) => p.stage)) : Math.min(...r.per.map((p) => p.stage));
       r.over = pick((p) => p.over);
       r.near = !r.over && pick((p) => p.over || p.near) && !!s.watch;
-      r.lim = (r.per.find((p) => p.stage === r.stage) || r.per[0]).lim;
       // Sugar Daddy / Sugar Mom: nur Paare aus Frau und Mann mit beiden Altersangaben
       if (r.gk === 'p' && ages.length === 2 && x.g && x.g.length === 2) {
         const iw = x.g.indexOf('w'), im = x.g.indexOf('m');
         if (iw >= 0 && im >= 0) {
           const gap = ages[im] - ages[iw];
+          r.gap = Math.abs(gap);
           if (grp.sugarDaddy && grp.sugarDaddy.on && gap >= grp.sugarDaddy.gap) r.sugar = 'Sugar Daddy';
           else if (grp.sugarMom && grp.sugarMom.on && -gap >= grp.sugarMom.gap) r.sugar = 'Sugar Mom';
         }
       }
-      r.ignore = !!grp.ignore && (r.over || !!r.sugar);
-      return r;
+      // Art in der Rangfolge von JOYclub: Sugar Daddy vor Geronto-Paar vor Sugar Mom
+      if (r.gk === 'p') r.kind = r.sugar === 'Sugar Daddy' ? 'sd' : r.over ? 'geronto' : r.sugar === 'Sugar Mom' ? 'sm' : null;
+      else r.kind = r.over ? (r.gk === 'w' ? 'oma' : 'opa') : null;
+      return fertig();
     }
     const isOn = () => lokalAn() !== false;
     const setOn = (v) => SC.gs(K_AN, !!v);
@@ -560,7 +611,7 @@ const __scGM = (() => {
       SC.gs('sc_umst_visuell', SC.now());
       return n;
     }
-    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, aufWhitelist, haushalt, imHaushalt, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
+    return { K, merge, altern, shift, umstellungVisuell, SRC_KEYS, LIM_KEYS, GROUP_KEYS, aufraeumen, einstufen, bezeichnungen, fuer, anbieterSetzen, aufWhitelist, haushalt, imHaushalt, WL_PF, AGE_MIN, AGE_MAX, AGE_AUS, DEFAULTS, clone, same, flatten, getPath, setPath, load, save, patch, normalize, openTop, ignTop, isOn, setOn, ohneAn, K_AN, onChange };
   })();
 
   // =====================================================================
@@ -838,7 +889,73 @@ const __scGM = (() => {
       if (sp.textContent !== wort) sp.textContent = wort;
       return sp;
     }
-    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, rahmen, stapel, wissen, textFarbe, alterImText, ring, wortErsetzen });
+    // 0.17 (Festlegung 12.12.): Text auf Karten hat sichtbaren Abstand zum Rahmen – der Textblock bekommt innen links und
+    //  rechts mindestens „min“ px (zurückgestellt, wenn kein Rahmen mehr da ist)
+    function textAbstand(blk, an, min = 9) {
+      if (!blk) return;
+      if (!an) { if (blk.dataset.scAbstand) { blk.style.paddingLeft = blk.dataset.scPl; blk.style.paddingRight = blk.dataset.scPr; delete blk.dataset.scAbstand; } return; }
+      if (blk.dataset.scAbstand) return;
+      const cs = getComputedStyle(blk);
+      blk.dataset.scAbstand = '1'; blk.dataset.scPl = blk.style.paddingLeft; blk.dataset.scPr = blk.style.paddingRight;
+      if (parseFloat(cs.paddingLeft) < min) blk.style.paddingLeft = min + 'px';
+      if (parseFloat(cs.paddingRight) < min) blk.style.paddingRight = min + 'px';
+    }
+    // Farben aus einer Einstufung: e = { stage, white, rot (ignoriert/gesperrt), sichtbar } – ohne sichtbare Einstufung nur Weiß
+    //  für die Whitelist (gibt die Plattform „immerWeiss“ an), sonst nichts
+    function farbenVon(e, { immerWeiss = false } = {}) {
+      if (!e) return null;
+      if (e.sichtbar === false || !e.stage) return e.white && (immerWeiss || e.stage) ? farben(e.stage || 0, { weiss: true }) : null;
+      return farben(e.stage, { weiss: !!e.white, rot: !e.white && !!e.rot });
+    }
+    // 0.17 (Grundsatz 12.12.: eine Routine für alle Plattformen): Aufbau eines Eintrags (Karte, Zeile, rundes Bild) aus einer
+    //  Beschreibung der Plattform (Adapter). Alle Angaben sind wahlfrei:
+    //  { sig: Element für den Vergleichsstempel, farb (aus farbenVon/farben),
+    //    rahmen: { host, radius, gestrichelt, z }, abstand: Textblock (Abstand zum Rahmen),
+    //    alterText: { host, titel, muster } (Alter im Text als Pille) | alterEl: { el, titel } (Element selbst als Pille),
+    //    wort: { host, wort } (Geschlechtswort → Stufe), ring: { el, weiss, z },
+    //    stapel: [{ host, ecke, abstand, klasse, z, inhalt: ['alter'|'moppel'|'fick'], alter, alterTitel }],
+    //    nachNick: { el, inhalt, hoehe, klasse }, w: { moppel, fick } }
+    function aufbau(d) {
+      const farb = d.farb || null, w = d.w || { moppel: 0, fick: '' };
+      const sigEl = d.sig;
+      if (sigEl) {
+        const sig = [farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick, d.wort && d.wort.wort, d.alterText && d.alterText.titel, d.alterEl && d.alterEl.titel, ...(d.stapel || []).map((x) => (x.alter == null ? '' : x.alter) + '/' + (x.alterTitel || ''))].join('|');
+        if (sigEl.__scSig === sig) return false;
+        sigEl.__scSig = sig;
+      }
+      const pillenAus = (inhalt, x) => (inhalt || []).map((k) => (k === 'moppel' ? moppelPille(w.moppel) : k === 'fick' ? fickPille(w.fick)
+        : k === 'alter' && farb && x && x.alter ? pille(String(x.alter), farb.alter, farb.alterText, x.alterTitel || '') : null)).filter(Boolean);
+      if (d.rahmen) rahmen(d.rahmen.host, farb && farb.rahmen, { radius: d.rahmen.radius || 'inherit', gestrichelt: !!d.rahmen.gestrichelt, z: d.rahmen.z == null ? 6 : d.rahmen.z });
+      if (d.abstand) textAbstand(d.abstand, !!(farb && d.rahmen));
+      if (d.alterText) alterImText(d.alterText.host, farb, d.alterText.titel || '', d.alterText.muster ? { muster: d.alterText.muster } : undefined);
+      if (d.alterEl && d.alterEl.el) {
+        const el = d.alterEl.el;
+        if (!farb) { if (el.dataset.scAlt != null) { el.style.cssText = el.dataset.scAlt; delete el.dataset.scAlt; } }
+        else {
+          if (el.dataset.scAlt == null) el.dataset.scAlt = el.style.cssText;
+          el.style.cssText = `${PILLE};height:20px;margin-right:4px;background:${farb.alter}!important;color:${farb.alterText}!important`;
+        }
+        el.title = d.alterEl.titel || '';
+      }
+      if (d.wort) wortErsetzen(d.wort.host, d.wort.wort || '');
+      if (d.ring) ring(d.ring.el, farb && (d.ring.weiss ? farb.alter : farb.rahmen), { weiss: !!d.ring.weiss, z: d.ring.z == null ? 2 : d.ring.z });
+      for (const st of d.stapel || []) stapel(st.host, pillenAus(st.inhalt, st), { ecke: st.ecke || 'or', abstand: st.abstand == null ? 8 : st.abstand, klasse: st.klasse || 'sc-stapel', z: st.z == null ? 7 : st.z });
+      if (d.nachNick && d.nachNick.el) {
+        const nn = d.nachNick, kl = nn.klasse || 'sc-zeile-pillen';
+        const par = nn.el.parentElement;
+        if (par) par.querySelectorAll(':scope > .' + kl).forEach((e) => e.remove());
+        const pl = pillenAus(nn.inhalt || ['moppel', 'fick'], nn);
+        if (pl.length) {
+          const g = document.createElement('span');
+          g.className = kl;
+          g.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;width:max-content';
+          g.append(...pl.map((p) => { p.style.setProperty('height', (nn.hoehe || 18) + 'px'); p.style.setProperty('padding', '0 7px'); return p; }));
+          nn.el.after(g);
+        }
+      }
+      return true;
+    }
+    return Object.freeze({ MOPPEL, FICK, ROT, WEISS, PILLE, pille, moppelPille, fickPille, farben, farbenVon, rahmen, stapel, wissen, textFarbe, alterImText, ring, wortErsetzen, textAbstand, aufbau });
   })();
 
   // =====================================================================
@@ -3426,7 +3543,7 @@ const __scGM = (() => {
       return { lesen, weg };
     }
     // Wird dieses Mitglied ausgeblendet? x = { gk, ages, g?, nick?, einAlter? }; schutz = Whitelist/Fickliste/Freund (von der Seite)
-    function urteil(x, pf, src = 'suche', s = SC.Regeln.load(), schutz = false) {
+    function urteil(x, pf, src = 'suche', s = SC.Regeln.fuer(pf), schutz = false) {
       if (schutz || s.on === false || !x || !x.gk || !s.groups[x.gk] || !s.groups[x.gk].visual) return false;
       if (x.nick && SC.Regeln.aufWhitelist(x.nick, pf, s)) return false;
       return SC.Regeln.einstufen(x, src, s).stage === 3;
@@ -5385,20 +5502,12 @@ const __scGM = (() => {
       }
       // 0.16: eine Karte (<j-member-card> in host) im gemeinsamen Aufbau zeichnen; farb = SC.Karte.farben(…) oder null
       function karteZeichnen(host, card, farb, gestrichelt, w = { moppel: 0, fick: '' }, titel = '') {
+        // 0.17 (Grundsatz 12.12.): Aufbau über den Kern; JOYclub-Karte: Alter-Element selbst als Pille, Pillen oben rechts
         const sr = card && card.shadowRoot;
         const jc = sr && sr.querySelector('.j-card');
-        const radius = (jc && getComputedStyle(jc).borderRadius) || '16px';
-        SC.Karte.rahmen(host, farb && farb.rahmen, { radius, gestrichelt });
-        const d = sr && sr.querySelector('.j-member-card__user-info > div');
-        if (d) {
-          if (!farb) { if (d.dataset.scAlt != null) { d.style.cssText = d.dataset.scAlt; delete d.dataset.scAlt; } }
-          else {
-            if (d.dataset.scAlt == null) d.dataset.scAlt = d.style.cssText;
-            d.style.cssText = `${SC.Karte.PILLE};height:20px;margin-right:4px;background:${farb.alter}!important;color:${farb.alterText}!important`;
-          }
-          d.title = titel;
-        }
-        SC.Karte.stapel(host, [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)], { ecke: 'or', abstand: 8 });
+        SC.Karte.aufbau({ farb, w, rahmen: { host, radius: (jc && getComputedStyle(jc).borderRadius) || '16px', gestrichelt },
+          alterEl: { el: sr && sr.querySelector('.j-member-card__user-info > div'), titel },
+          stapel: [{ host, ecke: 'or', inhalt: ['moppel', 'fick'] }] });
       }
 
       function cardType(card) {
@@ -5482,6 +5591,36 @@ const __scGM = (() => {
       const stageOf = (age, v) => (age == null ? null : age <= v[0] ? 1 : age <= v[1] ? 2 : 3);
       // Einordnung eines Mitglieds { type, ages } für eine Quelle:
       // { group, kind: 'opa'|'oma'|'geronto'|'sd'|'sm'|null, hit (Kriterien erfüllt), active (wird ignoriert), stage, unclear, why }
+      // 0.17 (Grundsatz 12.12.): die Einstufung selbst rechnet der Kern (SC.Regeln.einstufen); hier nur die Übersetzung
+      //  der JOYclub-Einstellungen (cfg, auch Entwürfe) in die Form der gemeinsamen Regeln und zurück in JOYclubs Ergebnis
+      const joyRegelnCache = new WeakMap();
+      function joyRegeln(cfg) {
+        const G = cfg.GROUPS;
+        const sig = JSON.stringify([G, cfg.SHARED]);
+        const alt = joyRegelnCache.get(cfg);
+        if (alt && alt.sig === sig) return alt.s;
+        const basis = SC.Regeln.load();
+        const zeilen = (g, wer) => {
+          const out = {};
+          for (const q of SCAN_SOURCES) { const v = G[g].src[q]; if (!v) continue; const z = g === 'p' ? v[wer] : v; if (z) out[QKEY[q]] = [...z]; }
+          const erste = G[g].src.Likes; if (erste) out.global = [...(g === 'p' ? erste[wer] : erste)];
+          return out;
+        };
+        const gruppe = (g) => {
+          const x = G[g], n = x.names || { one: [], many: [] };
+          const r = { ignore: !!x.ignore, visual: !!x.visual, labels: [n.one[0], n.many[0], n.one[1], n.many[1], n.one[2], n.many[2]] };
+          if (g === 'p') Object.assign(r, { src: zeilen('p', 'f'), srcW: zeilen('p', 'f'), srcM: zeilen('p', 'm'), separate: true, coupleMode: x.coupleMode === 'all' ? 'all' : 'any',
+            sugarDaddy: { on: !!(x.sd && x.sd.on), gap: x.sd ? x.sd.gap : 99 }, sugarMom: { on: !!(x.sm && x.sm.on), gap: x.sm ? x.sm.gap : 99 } });
+          else r.src = zeilen(g, null);
+          return r;
+        };
+        const s = { ...basis, groups: { m: gruppe('m'), w: gruppe('f'), p: gruppe('p') }, expert: { ...(basis.expert || {}), sharedLimits: !!cfg.SHARED } };
+        joyRegelnCache.set(cfg, { sig, s });
+        return s;
+      }
+      SC.Regeln.anbieterSetzen('joyclub', () => joyRegeln(CONFIG));
+      // Einordnung eines Mitglieds { type, ages } für eine Quelle:
+      // { group, kind: 'opa'|'oma'|'geronto'|'sd'|'sm'|null, hit (Kriterien erfüllt), active (wird ignoriert), stage, unclear, why }
       function judge(c, src, cfg = CONFIG) {
         const out = { group: null, kind: null, hit: false, active: false, stage: null, unclear: false, why: '' };
         const type = c.type || '';
@@ -5491,38 +5630,15 @@ const __scGM = (() => {
         const G = cfg.GROUPS[g];
         const ages = (c.ages || []).filter((a) => a >= 18 && a <= 120);
         if (!ages.length) { out.unclear = true; out.why = 'Alter unbekannt'; return out; }
-        if (g === 'p') {
-          const k = knownType(type.split('|')[0]) || type;
-          if (k === 'Männer-Paar' || k === 'Frauen-Paar') {
-            const who = k === 'Männer-Paar' ? 'm' : 'f';
-            const a = Math.max(...ages);
-            const v = vals('p', src, who, cfg);
-            out.stage = stageOf(a, v);
-            const gap = ages.length === 2 ? Math.abs(ages[0] - ages[1]) : null;
-            const gapRule = who === 'm' ? G.sd : G.sm;
-            if (gap != null && gapRule && gapRule.on && gap >= gapRule.gap) { out.kind = who === 'm' ? 'sd' : 'sm'; out.why = `Unterschied ${gap}`; }
-            else if (a >= v[2]) { out.kind = 'geronto'; out.why = G.names.one[2]; }
-            if (ages.length < 2 && !out.kind) out.unclear = true;
-          } else {
-            if (ages.length < 2) { out.unclear = true; out.why = 'Paar mit nur einer Altersangabe'; out.stage = stageOf(ages[0], vals('p', src, 'm', cfg)); return out; }
-            const [fa, ma] = ages; // JOYclub: zuerst die Frau, dann der Mann
-            const vf = vals('p', src, 'f', cfg), vm = vals('p', src, 'm', cfg);
-            // Paar-Regel: „beide über der Grenze“ (Standard) oder „einer über der Grenze“
-            const anyMode = G.coupleMode === 'any';
-            out.stage = anyMode ? Math.max(stageOf(fa, vf), stageOf(ma, vm)) : Math.min(stageOf(fa, vf), stageOf(ma, vm));
-            const ger = anyMode ? (fa >= vf[2] || ma >= vm[2]) : (fa >= vf[2] && ma >= vm[2]);
-            const sd = G.sd && G.sd.on && ma - fa >= G.sd.gap;
-            const sm = G.sm && G.sm.on && fa - ma >= G.sm.gap;
-            if (sd) { out.kind = 'sd'; out.why = `Sugar Daddy, Unterschied ${ma - fa}`; }
-            else if (ger) { out.kind = 'geronto'; out.why = G.names.one[2]; }
-            else if (sm) { out.kind = 'sm'; out.why = `Sugar Mom, Unterschied ${fa - ma}`; }
-          }
-        } else {
-          const a = Math.max(...ages); // Paar-Typen in der Gruppe Männer/Frauen: das höhere Alter zählt
-          const v = vals(g, src, null, cfg);
-          out.stage = stageOf(a, v);
-          if (a >= v[2]) { out.kind = g === 'm' ? 'opa' : 'oma'; out.why = G.names.one[2]; }
-        }
+        const k = g === 'p' ? (knownType(type.split('|')[0]) || type) : '';
+        const paar = k === 'Männer-Paar' ? 'mm' : k === 'Frauen-Paar' ? 'ww' : null;
+        const e = SC.Regeln.einstufen({ gk: GKEY[g], ages, g: g === 'p' && !paar ? ['w', 'm'] : null, paar, einzelWer: 'm' }, QKEY[srcKey(src, cfg)] || 'suche', joyRegeln(cfg));
+        out.stage = e.stage || null;
+        out.unclear = e.unclear;
+        if (g === 'p' && !paar && ages.length < 2) { out.why = 'Paar mit nur einer Angabe'; return out; }   // ohne zweite Angabe keine Art
+        out.kind = e.kind;
+        if (out.kind === 'sd' || out.kind === 'sm') out.why = paar ? `Unterschied ${e.gap}` : `${out.kind === 'sd' ? 'Sugar Daddy' : 'Sugar Mom'}, Unterschied ${e.gap}`;
+        else if (out.kind) out.why = G.names.one[2];
         out.hit = !!out.kind;
         out.active = out.hit && !!G.ignore;
         return out;
@@ -7670,9 +7786,10 @@ const __scGM = (() => {
           const sigG = [st.none, st.color, st.dashed, !!blk, w.moppel, w.fick, g.ages.join('+')].join('|');
           if (li.__scSig !== sigG) {
             li.__scSig = sigG;
-            SC.Karte.rahmen(card, farb && farb.rahmen, { radius: getComputedStyle(card).borderRadius || '6px', gestrichelt: st.dashed });
-            alterTextPille(li, farb, [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · '));
-            SC.Karte.stapel(li.querySelector('.date_avatar') || card, [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)], { ecke: 'or', abstand: 6 });
+            // 0.17 (Grundsatz 12.12.): Aufbau über den Kern
+            SC.Karte.aufbau({ farb, w, rahmen: { host: card, radius: getComputedStyle(card).borderRadius || '6px', gestrichelt: st.dashed },
+              alterText: { host: li, titel: [st.color === COLORS.red ? st.txt : '', blk ? 'ignoriert' : ''].filter(Boolean).join(' · ') },
+              stapel: [{ host: li.querySelector('.date_avatar') || card, ecke: 'or', abstand: 6, inhalt: ['moppel', 'fick'] }] });
           }
           // Kreuz über dem Bild (nur bei aktivem Ignorieren der Gruppe) + Popup statt Link
           const av = li.querySelector('.date_avatar');
@@ -8169,27 +8286,15 @@ const __scGM = (() => {
       // Paar mit nur einem Alter: für den Reiter (opt.tab) nach dem bekannten Alter; für den AWO mit ergänztem Partner
       // (Frau bekannt → Mann = Alter + 7, Mann bekannt → Frau = Alter − 7). Paar-Regel: „einer“ → höhere, sonst niedrigere Stufe.
       function guestStage(g, grp, cfg = CONFIG, src = 'Party', opt = {}) {
-        let ages = (g.ages || []).filter((a) => a >= 18 && a <= 120);
+        // 0.17 (Grundsatz 12.12.): Rechnung im Kern; Grenzen aus cfg – bei „Eigene Einstellungen für JOYclub“ also genau diese
+        const ages = (g.ages || []).filter((a) => a >= 18 && a <= 120);
         if (!ages.length) return 3;
-        if (grp !== 'p') return stageOf(Math.max(...ages), vals(grp, src, null, cfg));
-        const P = cfg.GROUPS.p;
-        const k = knownType(String(g.type || '').split('|')[0]);
-        if (k === 'Männer-Paar' || k === 'Frauen-Paar') {
-          const who = k === 'Frauen-Paar' ? 'f' : 'm';
-          const gap = ages.length === 2 ? Math.abs(ages[0] - ages[1]) : null;
-          const rule = who === 'm' ? P.sd : P.sm;
-          if (gap != null && rule && rule.on && gap >= rule.gap) return 3;
-          return stageOf(Math.max(...ages), vals('p', src, who, cfg));
-        }
-        if (ages.length < 2) {
-          const who = oneAgeWho(g), a = ages[0];
-          if (opt.tab) return stageOf(a, vals('p', src, who, cfg));
-          ages = who === 'f' ? [a, Math.min(120, a + 7)] : [Math.max(18, a - 7), a];
-        }
-        const [fa, ma] = ages;
-        if ((P.sd && P.sd.on && ma - fa >= P.sd.gap) || (P.sm && P.sm.on && fa - ma >= P.sm.gap)) return 3;
-        const sf = stageOf(fa, vals('p', src, 'f', cfg)), sm = stageOf(ma, vals('p', src, 'm', cfg));
-        return P.coupleMode === 'any' ? Math.max(sf, sm) : Math.min(sf, sm);
+        const k = grp === 'p' ? knownType(String(g.type || '').split('|')[0]) : '';
+        const paar = k === 'Männer-Paar' ? 'mm' : k === 'Frauen-Paar' ? 'ww' : null;
+        const wer = grp === 'p' && !paar && ages.length < 2 ? oneAgeWho(g) : null;
+        const e = SC.Regeln.einstufen({ gk: GKEY[grp], ages, g: grp === 'p' && !paar ? ['w', 'm'] : null, paar, sugarStufe3: true,
+          einzelWer: wer ? (wer === 'f' ? 'w' : 'm') : undefined, schaetzen: wer && !opt.tab ? { wer: wer === 'f' ? 'w' : 'm', abstand: 7 } : null }, QKEY[srcKey(src, cfg)] || 'party', joyRegeln(cfg));
+        return e.stage || 3;
       }
       // Reiter einer Gruppe: [{ key, label, stages:[…] }] – gleiche Bezeichnungen zusammengefasst
       function groupTabs(grp, cfg = CONFIG) {
@@ -18201,7 +18306,7 @@ const __scGM = (() => {
             } },
         ],
       });
-      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ quallenListe, uiAvatarUrl, apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder, syFirstTs });   // nur für die Tests
+      if (typeof unsafeWindow.__scJoyTest === 'function') unsafeWindow.__scJoyTest({ quallenListe, uiAvatarUrl, apiGuests, apiMyJoy, jcEigeneEvents, gvKreiseHtml, readGroupMembers, parseGuest, htmlToItems, scrollGuests, shCheckOwner, personDialog: (id) => SC.Person.dialog(id, 'JOYclub'), joyMoppelScan, joyBedarf, quallenListe, sichtSperreZeigen, joyAufraeumen, joyAusblenden, listenAnfang, clubmailZaehlerPruefen, comboOrder, syFirstTs, judge, guestStage, knownType, cfgJetzt: () => JSON.parse(JSON.stringify(CONFIG)) });   // nur für die Tests
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __jafMain, { once: true });
       else __jafMain();
@@ -19147,9 +19252,7 @@ const __scGM = (() => {
     }
     const REGIONAL = SC.Gfx.REGIONAL;
     function labelsOf(gk, s = S()) {
-      const l = [...(s.groups[gk].labels || DEFAULTS.groups[gk].labels)];
-      if (Me.region() === 'ruhr') for (const i of [4, 5]) if (REGIONAL[l[i]]) l[i] = REGIONAL[l[i]];
-      return l;
+      return R.bezeichnungen(gk, s, Me.region() === 'ruhr');   // 0.17: aus dem Kern
     }
 
     // ---------- Altersgrenzen ----------
@@ -19200,10 +19303,9 @@ const __scGM = (() => {
       r.gk = groupOf(x.g, s);
       r.white = whiteReason(x, x.nick);
       if (!ages.length || !r.gk) return r;
-      const e = R.einstufen({ gk: r.gk, ages, g: x.g }, srcKeyOf(src), s);      // 0.10.0: Einstufung aus dem Kern
+      const e = R.einstufen({ gk: r.gk, ages, g: x.g, ruhr: Me.region() === 'ruhr' }, srcKeyOf(src), s);      // 0.10.0: Einstufung aus dem Kern
       r.stage = e.stage; r.near = e.near; r.sugar = e.sugar;
-      const lbl = labelsOf(r.gk, s);
-      r.label = r.sugar || lbl[(Math.max(1, r.stage) - 1) * 2];
+      r.label = e.label;   // 0.17: Bezeichnung aus dem Kern
       r.ignore = e.ignore && !r.white;
       if (r.ignore) r.reason = r.sugar ? r.sugar : `über der Grenze (${e.per.map((p) => p.a).join('/')} ≥ ${e.per.map((p) => p.lim[2]).join('/')})`;
       if (r.white) { r.near = false; r.reason = r.white; }
@@ -20833,53 +20935,32 @@ const __scGM = (() => {
       if (!c || !c.gk || s.on === false) return '';
       return c.label || '';
     }
-    // 0.17 (Festlegung 12.12.): Text auf Karten hat sichtbaren Abstand zum Rahmen – der Textblock (Kind der Karte ohne Bild)
-    //  bekommt innen mindestens 9 px links und rechts
-    function textAbstand(card, host, an) {
-      if (!host || host === card) return;
+    // Textblock einer Poppen-Karte: Kind der Karte ohne Bild (für den Abstand zum Rahmen)
+    function textBlock(card, host) {
+      if (!host || host === card) return null;
       let blk = host;
       while (blk.parentElement && blk.parentElement !== card && !blk.parentElement.querySelector('img')) blk = blk.parentElement;
-      if (blk.querySelector('img')) blk = host;
-      if (!an) { if (blk.dataset.scAbstand) { blk.style.paddingLeft = blk.dataset.scPl; blk.style.paddingRight = blk.dataset.scPr; delete blk.dataset.scAbstand; } return; }
-      if (blk.dataset.scAbstand) return;
-      const cs = getComputedStyle(blk);
-      blk.dataset.scAbstand = '1'; blk.dataset.scPl = blk.style.paddingLeft; blk.dataset.scPr = blk.style.paddingRight;
-      if (parseFloat(cs.paddingLeft) < 9) blk.style.paddingLeft = '9px';
-      if (parseFloat(cs.paddingRight) < 9) blk.style.paddingRight = '9px';
+      return blk.querySelector('img') ? host : blk;
     }
+    // 0.17 (Grundsatz 12.12.): Aufbau über den Kern (SC.Karte.aufbau); hier nur, welche Elemente der Poppen-Karte was sind
     function poppenKarte(x, info, m) {
       const c = info && info.c;
       const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!(!(c && c.white) && ((m && m.blk && !m.unblk) || (c && c.ignore))) }) : null;
       const w = SC.Karte.wissen('poppen', x.uid);
-      const wort = popStufenWort(c);
-      const sig = [farb && farb.rahmen, farb && farb.alter, w.moppel, w.fick, info && info.text, wort].join('|');
-      if (x.card.__scSig === sig) return;
-      x.card.__scSig = sig;
-      SC.Karte.rahmen(x.card, farb && farb.rahmen, { radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen });
-      textAbstand(x.card, x.host, !!farb);
-      SC.Karte.alterImText(x.host, farb, info ? info.text : '');
-      SC.Karte.wortErsetzen(x.host, wort);
       const img = x.card.querySelector('img');
+      const d = { sig: x.card, farb, w, wort: { host: x.host, wort: popStufenWort(c) }, alterText: { host: x.host, titel: info ? info.text : '' },
+        rahmen: { host: x.card, radius: getComputedStyle(x.card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen },
+        abstand: textBlock(x.card, x.host) };
       // 0.17: Zeilen mit kleinem rundem Bild (Likes): Ring ums Bild, Moppel/Fickliste hinter dem Nick statt im Bild
       if (img && img.getBoundingClientRect().width < 100) {
-        const rb = rundBild(img);
-        SC.Karte.ring(rb, farb && (c && c.white ? farb.alter : farb.rahmen), { weiss: !!(c && c.white), z: POP_Z.pillen });
-        const nickA = [...x.card.querySelectorAll('a[href^="/p/"]')].find((a) => (a.textContent || '').trim());
-        x.card.querySelectorAll('.sc-zeile-pillen').forEach((e) => e.remove());
-        const pl = [SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)].filter(Boolean);
-        if (nickA && pl.length) {
-          const g = document.createElement('span');
-          g.className = 'sc-zeile-pillen';
-          g.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;width:max-content';
-          g.append(...pl.map((p) => { p.style.setProperty('height', '18px'); p.style.setProperty('padding', '0 7px'); return p; }));
-          nickA.after(g);
-        }
-        return;
+        d.ring = { el: rundBild(img), weiss: !!(c && c.white), z: POP_Z.pillen };
+        d.nachNick = { el: [...x.card.querySelectorAll('a[href^="/p/"]')].find((a) => (a.textContent || '').trim()), inhalt: ['moppel', 'fick'] };
+      } else {
+        const bildBox = img ? (img.closest('.ant-avatar, [class*="avatar"], [class*="image"], picture') || img.parentElement) : x.card;
+        bildBox.querySelector(':scope > .sc-stapel:not([data-sc-stapel])')?.remove();   // Stapel oben rechts aus 0.16
+        d.stapel = [{ host: bildBox, ecke: 'ul', klasse: 'sc-st-fick', inhalt: ['fick'], z: POP_Z.pillen }, { host: bildBox, ecke: 'ur', klasse: 'sc-st-moppel', inhalt: ['moppel'], z: POP_Z.pillen }];
       }
-      const bildBox = img ? (img.closest('.ant-avatar, [class*="avatar"], [class*="image"], picture') || img.parentElement) : x.card;
-      bildBox.querySelector(':scope > .sc-stapel:not([data-sc-stapel])')?.remove();   // Stapel oben rechts aus 0.16
-      SC.Karte.stapel(bildBox, [SC.Karte.fickPille(w.fick)], { ecke: 'ul', abstand: 8, klasse: 'sc-st-fick', z: POP_Z.pillen });
-      SC.Karte.stapel(bildBox, [SC.Karte.moppelPille(w.moppel)], { ecke: 'ur', abstand: 8, klasse: 'sc-st-moppel', z: POP_Z.pillen });
+      SC.Karte.aufbau(d);
     }
     // 0.17 (Plan C): Posteingang – Ring ums Bild, Alter als kleine Pille unten mittig auf dem Bild, Moppel/Fickliste hinter dem
     //  Nick; kein Zeilenrahmen. Poppens eigenes Team bleibt unmarkiert.
@@ -28323,17 +28404,16 @@ const __scGM = (() => {
         const info = markInfo({ card, nick: m.nick, uid: m.uid, ages, g: m.g || [], host: tx }, 'Suche', m);
         const c = info && info.c;
         const farb = info ? SC.Karte.farben((c && c.stage) || 0, { weiss: !!(c && c.white), rot: !!(!(c && c.white) && ((m.blk && !m.unblk) || (c && c.ignore))) }) : null;
-        SC.Karte.rahmen(card, farb && farb.rahmen, { radius: getComputedStyle(card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen });
-        if (tx) { SC.Karte.alterImText(tx, farb, info ? info.text : ''); SC.Karte.wortErsetzen(tx, popStufenWort(c)); }
         const pic = card.querySelector('.pic');
-        if (!pic) continue;
-        pic.querySelector('.bd')?.remove();
-        const w = SC.Karte.wissen('poppen', m.uid);
-        const st = bi ? mopStage(bi.lo) : -1;
-        const mp = SC.Karte.moppelPille(w.moppel || st);
+        if (pic) pic.querySelector('.bd')?.remove();
+        // Moppel-Stufe immer (aus der Vermessung, falls das Gedächtnis noch keine hat), BMI im Tooltip
+        const w = { ...SC.Karte.wissen('poppen', m.uid) };
+        if (!w.moppel && bi) w.moppel = mopStage(bi.lo);
+        SC.Karte.aufbau({ sig: card, farb, w, wort: tx && { host: tx, wort: popStufenWort(c) }, alterText: tx && { host: tx, titel: info ? info.text : '' },
+          rahmen: { host: card, radius: getComputedStyle(card).borderRadius || '12px', gestrichelt: !!(c && c.unclear), z: POP_Z.rahmen },
+          stapel: pic ? [{ host: pic, ecke: 'ul', klasse: 'sc-st-fick', inhalt: ['fick'], z: POP_Z.pillen }, { host: pic, ecke: 'ur', klasse: 'sc-st-moppel', inhalt: ['moppel'], z: POP_Z.pillen }] : [] });
+        const mp = pic && pic.querySelector('.sc-st-moppel .sc-pille');
         if (mp && bi) mp.title = `${bi.h} cm · ${bi.exact ? bi.wlo : `${bi.wlo}–${bi.whi}`} kg · BMI ${Math.floor(bi.lo)}${bi.exact ? '' : '+'}${bi.pair ? ' (einer von beiden)' : ''}`;
-        SC.Karte.stapel(pic, [SC.Karte.fickPille(w.fick)], { ecke: 'ul', abstand: 8, klasse: 'sc-st-fick', z: POP_Z.pillen });
-        SC.Karte.stapel(pic, [mp], { ecke: 'ur', abstand: 8, klasse: 'sc-st-moppel', z: POP_Z.pillen });
       }
     }
     function xxlHash(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h >>> 0; }
@@ -30142,10 +30222,9 @@ const __scGM = (() => {
     async function rulesRefresh() { rulesCache = null; return false; }
     // 0.8.0: Änderungen auf der xHamster-Einstellungsseite gelten global
     function rulesPatch(changes) { R.patch(changes); rulesCache = null; }
+    const xhRuhr = (gk, s) => !!(s.ruhr && !(s.ownLabels || {})[gk]);
     function labelsOf(gk, s = rules()) {
-      const l = [...(s.groups[gk].labels || POP_DEFAULTS.groups[gk].labels)];
-      if (s.ruhr && !(s.ownLabels || {})[gk]) for (const i of [4, 5]) if (REGIONAL[l[i]]) l[i] = REGIONAL[l[i]];
-      return l;
+      return R.bezeichnungen(gk, s, xhRuhr(gk, s));   // 0.17: aus dem Kern
     }
     // xHamster-Geschlecht → Gruppe der poppen-Regeln (Paare aus Mann und Frau; übrige Paar- und Trans-Angaben bleiben ohne Gruppe)
     const groupOfGender = (g) => (g === 'male' ? 'm' : g === 'female' ? 'w' : g === 'couple' ? 'p' : null);
@@ -30172,9 +30251,9 @@ const __scGM = (() => {
       if (p.age == null || !r.gk) return r;
       const grp = s.groups[r.gk];
       // 0.10.0: Einstufung aus dem Kern; xHamster zeigt nur ein Alter je Profil, das gilt bei Paaren für beide Personen
-      const e = R.einstufen({ gk: r.gk, ages: [p.age], einAlter: true }, src, s);
+      const e = R.einstufen({ gk: r.gk, ages: [p.age], einAlter: true, ruhr: xhRuhr(r.gk, s) }, src, s);
       r.lim = e.lim; r.stage = e.stage; r.near = e.near;
-      r.label = labelsOf(r.gk, s)[(r.stage - 1) * 2];
+      r.label = e.label;   // 0.17: Bezeichnung aus dem Kern
       r.ignore = e.ignore && !r.white;
       if (r.ignore) r.reason = `über der Grenze (${p.age} ≥ ${e.lim[2]})`;
       if (r.white) { r.near = false; r.reason = r.white; }
@@ -30376,13 +30455,9 @@ const __scGM = (() => {
           const w = SC.Karte.wissen('xhamster', p.id);
           if (!w.moppel && rules().moppel.on) w.moppel = Math.max(0, bodyStage((gm(BODY_K, {}) || {})[p.id]) || 0);
           const farb = c.visual && c.stage ? SC.Karte.farben(c.stage, { weiss: !!c.white, rot: !!c.ignore }) : null;
-          const sig = [farb && farb.rahmen, farb && farb.alter, p.age, w.moppel, w.fick].join('|');
-          if (it.__scSig !== sig) {
-            it.__scSig = sig;
-            SC.Karte.rahmen(inner, farb && farb.rahmen, { radius: '8px' });
-            SC.Karte.stapel(av, [farb && p.age != null ? SC.Karte.pille(String(p.age), farb.alter, farb.alterText, c.white ? c.white : c.label || '') : null,
-              SC.Karte.moppelPille(w.moppel), SC.Karte.fickPille(w.fick)], { ecke: 'ur', abstand: 8 });
-          }
+          // 0.17 (Grundsatz 12.12.): Aufbau über den Kern
+          SC.Karte.aufbau({ sig: it, farb, w, rahmen: { host: inner, radius: '8px' },
+            stapel: [{ host: av, ecke: 'ur', inhalt: ['alter', 'moppel', 'fick'], alter: p.age, alterTitel: c.white ? c.white : c.label || '' }] });
           it.style.display = ''; it.style.opacity = '';
           if (c.ignore) { if (opa().hide && src === 'suche') it.style.display = 'none'; else { it.style.opacity = '.35'; it.title = `${c.label}: ${c.reason}`; } }
           continue;
@@ -34288,7 +34363,7 @@ const __scGM = (() => {
       // Sugar Daddy/Mom gibt es hier weiter nicht: EroNity nennt nicht, welches Alter zu wem gehört.
       const e = R.einstufen({ gk: g, ages: alter }, quelle, s);
       const stufe = e.stage;
-      const lab = (G.labels || R.DEFAULTS.groups[g].labels)[(stufe - 1) * 2];
+      const lab = e.label;   // 0.17: Bezeichnung aus dem Kern
       return { g, stufe, ign: !!G.ignore && e.over, sichtbar: !!G.visual && R.isOn(), label: lab, farbe: STUFE_FARBE[stufe] };
     }
     // Nie einstufen oder blockieren (wie auf xHamster „immer ausgenommen“): ich selbst, Whitelist, Kontakte (Freundschaft)
@@ -34589,9 +34664,10 @@ const __scGM = (() => {
         if (it.matches('.UniversialBox_type_user')) { ernKasten(it, s, wk); if (s && s.kreuz) kreuz(it); continue; }
         if (it.matches('a.ern-fan')) {
           const farb = s ? ernFarben(s) : null;
-          SC.Karte.rahmen(it, farb && farb.rahmen, { radius: getComputedStyle(it).borderRadius || '8px' });
           const al = (wissen(nick) || {}).alter || [];
-          SC.Karte.stapel(it, [farb && al.length ? SC.Karte.pille(al.join('/'), farb.alter, farb.alterText, s.text) : null, SC.Karte.moppelPille(wk.moppel), SC.Karte.fickPille(wk.fick)], { ecke: 'or', abstand: 6 });
+          // 0.17 (Grundsatz 12.12.): Aufbau über den Kern
+          SC.Karte.aufbau({ farb, w: wk, rahmen: { host: it, radius: getComputedStyle(it).borderRadius || '8px' },
+            stapel: [{ host: it, ecke: 'or', abstand: 6, inhalt: ['alter', 'moppel', 'fick'], alter: al.length ? al.join('/') : null, alterTitel: s && s.text }] });
           if (s && s.kreuz) kreuz(it);
           continue;
         }

@@ -56,3 +56,27 @@ Vorschlag zur Reihenfolge: je Version ein Teilgebiet, jeweils mit Tests vorher u
 3. Alterseinstufung und Kartenaufbau (ist schon größtenteils im Kern)
 4. Scans
 5. Einstellungsseiten
+
+### Umbau-Stand 0.17: Alterseinstufung und Kartenaufbau (begonnen 12.12.2026)
+
+- **Einstufung:** Es gibt eine Routine im Kern, `SC.Regeln.einstufen`. Sie hat den größten Umfang aller Plattformen:
+  - Männer- und Frauen-Paare
+  - Paar mit einer Angabe (unklar bzw. geschätzt)
+  - Sugar Daddy/Mom, wahlweise als Stufe 3
+  - Art (opa/oma/geronto/sd/sm)
+  - Bezeichnung, auch die Ruhrgebiet-Fassung
+
+  JOYclub (`judge`, `guestStage`), Poppen, xHamster und EroNity rechnen darüber.
+- **JOYclub-Adapter:** `joyRegeln(cfg)` übersetzt die JOYclub-Einstellungen. Bei „Eigene Einstellungen für JOYclub“ sind das genau diese. `SC.Regeln.fuer(pf)` liefert die auf einer Plattform geltenden Regeln.
+- **Vergleichstest:** `tests/judge.test.mjs` prüft die alte gegen die neue Rechnung auf über 500 Fällen je Funktion.
+- **Kartenaufbau:** `SC.Karte.aufbau(beschreibung)` macht Rahmen, Textabstand, Alter im Text bzw. Alter-Element als Pille, Wort, Ring, Stapel und Pillen hinter dem Nick, samt Vergleichsstempel.
+  - Bereits umgestellt:
+    - Poppen: Karten und Quallen-Seite
+    - JOYclub: Mitgliederkarten und Partygäste
+    - xHamster: Karten
+    - EroNity: Fans
+  - Noch offen, mit eigenem Aufbau:
+    - JOYclub: ClubMail
+    - Poppen: Posteingang, Benachrichtigungen, Chat-Spalte, Beiträge, runde Bilder, Profil
+    - xHamster: Messenger und Benachrichtigungen, Profil
+    - EroNity: Kästen

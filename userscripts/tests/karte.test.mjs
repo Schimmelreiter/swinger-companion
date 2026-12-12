@@ -40,3 +40,28 @@ test('Karte: Stapel unten links und rechts getrennt, Ring einfarbig und zweifarb
   assert.equal(r.ohne, 'Frau · 56 Jahre · Köln');
   await ctx.close();
 });
+
+test('Aufbau aus einer Beschreibung (Kern): Rahmen, Abstand, Alter im Text, Wort, Stapel; ohne Farbe alles zurück', async () => {
+  const { page, ctx } = await openPage(browser, { url: 'https://xhamster.com/', html: HTML, init: 'window.__scTest = (SC) => { window.__SC = SC; };' });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !(await page.evaluate(() => !!window.__SC))) await wait(100);
+  const r = await page.evaluate(() => {
+    const K = window.__SC.Karte, k = document.getElementById('k'), bild = document.getElementById('bild'), text = document.getElementById('text');
+    const d = (farb) => ({ sig: k, farb, w: { moppel: 3, fick: 'want' }, rahmen: { host: k, radius: '12px' }, abstand: text,
+      alterText: { host: text, titel: 'Oma' }, wort: { host: text, wort: farb ? 'Oma' : '' },
+      stapel: [{ host: bild, ecke: 'ul', klasse: 'sc-st-fick', inhalt: ['fick'] }, { host: bild, ecke: 'ur', klasse: 'sc-st-moppel', inhalt: ['moppel'] }] });
+    const erst = K.aufbau(d(K.farbenVon({ stage: 3, white: '', rot: false })));
+    const nochmal = K.aufbau(d(K.farbenVon({ stage: 3, white: '', rot: false })));
+    const an = { rahmen: !!k.querySelector(':scope > .sc-rahmen'), pl: text.style.paddingLeft, alter: !!text.querySelector('.sc-alter-txt'), text: text.textContent.replace(/\s+/g, ' ').trim(),
+      fick: bild.querySelector('.sc-st-fick').textContent, moppel: bild.querySelector('.sc-st-moppel').textContent };
+    K.aufbau(d(null));
+    const aus = { rahmen: !!k.querySelector(':scope > .sc-rahmen'), pl: text.style.paddingLeft, alter: !!text.querySelector('.sc-alter-txt'), text: text.textContent.replace(/\s+/g, ' ').trim() };
+    const weissOhneStufe = K.farbenVon({ stage: 0, white: 'Freund' }, { immerWeiss: true });
+    return { erst, nochmal, an, aus, weiss: weissOhneStufe && weissOhneStufe.rahmen, nichts: K.farbenVon({ stage: 2, sichtbar: false }) };
+  });
+  await ctx.close();
+  assert.equal(r.erst, true); assert.equal(r.nochmal, false, 'gleicher Stand → nichts neu zeichnen');
+  assert.deepEqual(r.an, { rahmen: true, pl: '9px', alter: true, text: 'Oma · 56 Jahre · Köln', fick: 'Will ich', moppel: 'XXL' });   // Werksbezeichnung der Stufe 3
+  assert.deepEqual(r.aus, { rahmen: false, pl: '', alter: false, text: 'Frau · 56 Jahre · Köln' });
+  assert.equal(r.weiss, '#ffffff'); assert.equal(r.nichts, null);
+});
